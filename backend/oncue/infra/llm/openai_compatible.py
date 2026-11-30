@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 from urllib.parse import urlparse
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -15,7 +15,7 @@ from oncue.domain.errors import LLMNotConfiguredError, LLMUpstreamError
 from oncue.domain.ports import LLMRole, SecretCipher, UnitOfWork
 from oncue.infra.config import Settings
 
-TModel = TypeVar("TModel", bound=BaseModel)
+TModel = TypeVar("TModel")
 
 
 class OpenAICompatibleLLMProvider:
@@ -122,11 +122,14 @@ class OpenAICompatibleLLMProvider:
                 lc_messages.append(HumanMessage(content=msg.get("content", "")))
 
         try:
-            structured = client.with_structured_output(output_schema)
+            structured = client.with_structured_output(cast(type[BaseModel], output_schema))
             result = await structured.ainvoke(lc_messages)
             if isinstance(result, output_schema):
                 return result
-            return output_schema.model_validate(result)
+            validator = getattr(output_schema, "model_validate", None)
+            if callable(validator):
+                return cast(TModel, validator(result))
+            return cast(TModel, result)
         except LLMNotConfiguredError:
             raise
         except Exception as exc:

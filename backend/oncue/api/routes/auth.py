@@ -1,0 +1,230 @@
+"""Authentication, session cookies, API tokens (PAT/Bot), personal preferences & BYOK LLM."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, Request, Response
+
+from oncue.api.deps import AppContainer, extract_raw_token, get_container, get_principal
+from oncue.api.schemas import (
+    CreateTokenRequest,
+    LLMConfigPutRequest,
+    LoginRequest,
+    PreferencesPatchRequest,
+    RegisterRequest,
+    token_to_dto,
+    user_to_dto,
+)
+from oncue.domain.errors import ForbiddenScopeError, UnauthorizedError
+from oncue.domain.models import Principal
+from oncue.domain.services import ALL_USER_PERMISSIONS
+
+router = APIRouter(prefix="/api/v1")
+
+
+@router.post("/auth/register")
+async def register(
+    body: RegisterRequest,
+    response: Response,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    user, raw_session = container.auth_service.register_user(
+        username=body.username,
+        display_name=body.display_name,
+        password=body.password,
+        email=body.email,
+        timezone=body.timezone,
+    )
+    claimed: dict[str, object] | None = None
+    if body.invite_code:
+        p = Principal("user", user.user_id, None, ALL_USER_PERMISSIONS)
+        claimed = container.scope_service.accept_invite(p, body.invite_code)
+    _, prefs = container.auth_service.get_user_and_prefs(user.user_id)
+    response.set_cookie("oncue_session", raw_session, httponly=True, samesite="lax", max_age=2592000)
+    return {
+        "user": user_to_dto(user, prefs),
+        "session_token": raw_session,
+        "invite_claimed": claimed,
+    }
+
+
+@router.post("/auth/login")
+async def login(
+    body: LoginRequest,
+    response: Response,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    user, raw_session = container.auth_service.login(username_or_email=body.username_or_email, password=body.password)
+    _, prefs = container.auth_service.get_user_and_prefs(user.user_id)
+    response.set_cookie("oncue_session", raw_session, httponly=True, samesite="lax", max_age=2592000)
+    return {"user": user_to_dto(user, prefs), "session_token": raw_session}
+
+
+@router.post("/auth/logout")
+async def logout(
+    request: Request,
+    response: Response,
+    authorization: str | None = Header(default=None),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, str]:
+    raw = extract_raw_token(request, authorization)
+    if raw:
+        container.auth_service.logout(raw)
+    response.delete_cookie("oncue_session")
+    return {"status": "logged_out"}
+
+
+@router.get("/auth/me")
+@router.get("/me")
+async def get_me(
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if not principal.user_id:
+        raise UnauthorizedError("Bot 或桥接令牌无个人账号上下文。")
+    user, prefs = container.auth_service.get_user_and_prefs(principal.user_id)
+    return {
+        "auth_mode": container.settings.auth_mode.value,
+        "principal_type": principal.principal_type,
+        "user": user_to_dto(user, prefs),
+    }
+
+
+@router.patch("/me/preferences")
+async def patch_preferences(
+    body: PreferencesPatchRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if not principal.user_id or principal.principal_type not in {"user", "pat"}:
+        raise ForbiddenScopeError("仅本人可修改个人作息偏好。")
+    user, prefs = container.auth_service.update_preferences(
+        principal.user_id,
+        display_name=body.display_name,
+        work_preset=body.work_preset,
+        work_start_min=body.work_start_min,
+        work_end_min=body.work_end_min,
+        timezone=body.timezone,
+        quiet_start_min=body.quiet_start_min,
+        quiet_end_min=body.quiet_end_min,
+        clear_quiet_hours=body.clear_quiet_hours,
+        cooldown_minutes=body.cooldown_minutes,
+    )
+    return {"user": user_to_dto(user, prefs)}
+
+
+@router.get("/me/llm-config")
+async def get_llm_config(
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if not principal.user_id or principal.principal_type != "user":
+        raise ForbiddenScopeError("仅交互式用户会话可查看大模型配置。")
+    rec = container.auth_service.get_llm_config(principal.user_id)
+    llm = container.llm_provider.for_user(principal.user_id)
+    if rec is None:
+        return {
+            "configured": llm.is_configured(),
+            "source": "global_env" if llm.is_configured() else "none",
+            "base_url": container.settings.llm_base_url or "",
+            "model": container.settings.llm_model or "",
+            "planning_model": container.settings.llm_planning_model or "",
+            "negotiation_model": container.settings.llm_negotiation_model or "",
+            "has_api_key": bool(container.settings.llm_api_key),
+        }
+    return {
+        "configured": llm.is_configured(),
+        "source": "user_byok",
+        "base_url": rec.base_url,
+        "model": rec.model,
+        "planning_model": rec.planning_model or "",
+        "negotiation_model": rec.negotiation_model or "",
+        "has_api_key": bool(rec.api_key_encrypted),
+    }
+
+
+@router.put("/me/llm-config")
+async def put_llm_config(
+    body: LLMConfigPutRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if not principal.user_id or principal.principal_type != "user":
+        raise ForbiddenScopeError("仅交互式用户会话可配置 BYOK 大模型。")
+    rec = container.auth_service.save_llm_config(
+        principal.user_id,
+        base_url=body.base_url,
+        model=body.model,
+        api_key=body.api_key,
+        planning_model=body.planning_model,
+        negotiation_model=body.negotiation_model,
+    )
+    return {
+        "configured": container.llm_provider.for_user(principal.user_id).is_configured(),
+        "base_url": rec.base_url,
+        "model": rec.model,
+    }
+
+
+@router.delete("/me/llm-config")
+async def delete_llm_config(
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, str]:
+    if not principal.user_id or principal.principal_type != "user":
+        raise ForbiddenScopeError("仅交互式用户会话可清除模型配置。")
+    container.auth_service.delete_llm_config(principal.user_id)
+    return {"status": "deleted"}
+
+
+@router.post("/me/llm-config/test")
+async def test_llm_config(
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if not principal.user_id or principal.principal_type != "user":
+        raise ForbiddenScopeError("仅交互式用户会话可执行模型连通测试。")
+    return await container.llm_provider.for_user(principal.user_id).test_connection()
+
+
+@router.get("/tokens")
+async def list_tokens(
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if not principal.user_id or principal.principal_type != "user":
+        raise ForbiddenScopeError("仅本人用户会话可列出访问令牌。")
+    toks = container.auth_service.list_tokens(principal.user_id)
+    return {"items": [token_to_dto(t) for t in toks]}
+
+
+@router.post("/tokens", status_code=201)
+async def create_token(
+    body: CreateTokenRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if principal.principal_type != "user":
+        raise ForbiddenScopeError("仅交互式登录用户可创建 PAT 或 Bot 令牌。")
+    tok, raw = container.auth_service.create_api_token(
+        principal,
+        token_type=body.token_type,
+        name=body.name,
+        permissions=set(body.permissions),
+        allowed_scope_ids=set(body.allowed_scope_ids) if body.allowed_scope_ids else None,
+        expires_days=body.expires_days,
+    )
+    return {"token": raw, "meta": token_to_dto(tok)}
+
+
+@router.delete("/tokens/{token_id}")
+async def revoke_token(
+    token_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, str]:
+    if not principal.user_id or principal.principal_type != "user":
+        raise ForbiddenScopeError("仅令牌持有者可吊销。")
+    container.auth_service.revoke_token(token_id, principal.user_id)
+    return {"status": "revoked"}

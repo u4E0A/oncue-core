@@ -1,0 +1,252 @@
+"""SSE event streams, Webhooks, FederationBridge inbound, ICS calendar feed, and file parser."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Header, Query, Request, Response, UploadFile
+from fastapi.responses import StreamingResponse
+
+from oncue.adapters.parsers.builtin import MarkdownMinutesParser, PlainTextParser
+from oncue.api.deps import AppContainer, extract_raw_token, get_container, get_principal
+from oncue.api.schemas import (
+    CreateWebhookRequest,
+    SyncExternalBlocksRequest,
+    delivery_to_dto,
+    task_to_dto,
+    webhook_to_dto,
+)
+from oncue.domain.errors import ForbiddenScopeError
+from oncue.domain.models import DomainEvent, Principal
+from oncue.domain.ports import ExternalBusySlot, IngestionParser
+from oncue.domain.rules.perspective import needs_perspective_prompt
+from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access
+
+router = APIRouter(prefix="/api/v1")
+
+
+def _format_sse(ev: DomainEvent) -> str:
+    payload = {
+        "event_id": ev.event_id,
+        "event_uid": ev.event_uid,
+        "event_type": ev.event_type,
+        "schema_version": ev.schema_version,
+        "occurred_at": ev.occurred_at.isoformat(),
+        "scope_id": ev.scope_id,
+        "actor_id": ev.actor_id,
+        "payload": ev.payload,
+    }
+    return f"id: {ev.event_id}\nevent: {ev.event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+@router.get("/me/events")
+async def stream_my_events(
+    request: Request,
+    after_event_id: int | None = Query(default=None),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> StreamingResponse:
+    ensure_permission(principal, "schedule:read")
+    if not principal.user_id:
+        raise ForbiddenScopeError("个人事件流需要用户主体。")
+    cursor_id = after_event_id
+    if cursor_id is None and last_event_id and last_event_id.isdigit():
+        cursor_id = int(last_event_id)
+
+    async def event_gen() -> AsyncIterator[str]:
+        async with container.event_bus.subscribe(
+            user_id=principal.user_id, scope_id=None, after_event_id=cursor_id
+        ) as (backlog, queue):
+            for ev in backlog:
+                yield _format_sse(ev)
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    ev = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    yield _format_sse(ev)
+                except TimeoutError:
+                    yield ": ping\n\n"
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/scopes/{scope_id:path}/events")
+async def stream_scope_events(
+    scope_id: str,
+    request: Request,
+    after_event_id: int | None = Query(default=None),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> StreamingResponse:
+    ensure_permission(principal, "schedule:read")
+    with container.uow_factory() as uow:
+        is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
+        links = uow.scopes.list_links(scope_id)
+        ensure_scope_access(principal, scope_id, is_member=is_member, links=links, write=False)
+
+    cursor_id = after_event_id
+    if cursor_id is None and last_event_id and last_event_id.isdigit():
+        cursor_id = int(last_event_id)
+
+    async def event_gen() -> AsyncIterator[str]:
+        async with container.event_bus.subscribe(
+            user_id=principal.user_id, scope_id=scope_id, after_event_id=cursor_id
+        ) as (backlog, queue):
+            for ev in backlog:
+                yield _format_sse(ev)
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    ev = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    yield _format_sse(ev)
+                except TimeoutError:
+                    yield ": ping\n\n"
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/webhooks")
+async def list_webhooks(
+    scope_id: str | None = None,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    subs = container.webhook_service.list_subscriptions(principal, scope_id=scope_id)
+    return {"items": [webhook_to_dto(s) for s in subs]}
+
+
+@router.post("/webhooks", status_code=201)
+async def create_webhook(
+    body: CreateWebhookRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    sub, secret = container.webhook_service.create_subscription(
+        principal, url=body.url, events=body.events, scope_id=body.scope_id
+    )
+    return {"webhook": webhook_to_dto(sub), "secret": secret}
+
+
+@router.delete("/webhooks/{webhook_id}")
+async def delete_webhook(
+    webhook_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, str]:
+    container.webhook_service.delete_subscription(principal, webhook_id)
+    return {"status": "deleted"}
+
+
+@router.get("/webhooks/{webhook_id}/deliveries")
+async def list_webhook_deliveries(
+    webhook_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    items = container.webhook_service.list_deliveries(principal, webhook_id)
+    return {"items": [delivery_to_dto(d) for d in items]}
+
+
+@router.post("/webhooks/{webhook_id}/deliveries/{delivery_id}/replay")
+async def replay_webhook_delivery(
+    webhook_id: str,
+    delivery_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    delivery = container.webhook_service.schedule_replay(principal, webhook_id, delivery_id)
+    return {"delivery": delivery_to_dto(delivery)}
+
+
+@router.post("/bridges/{bridge_id}/inbound")
+async def bridge_inbound(
+    bridge_id: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+    timestamp_hdr: str | None = Header(default=None, alias="X-OnCue-Timestamp"),
+    signature_hdr: str | None = Header(default=None, alias="X-OnCue-Signature-256"),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    raw_body = await request.body()
+    payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    bearer = extract_raw_token(request, authorization)
+    task, events = container.bridge_service.apply_inbound_sync(
+        bridge_id=bridge_id,
+        bearer_token=bearer,
+        timestamp_hdr=timestamp_hdr,
+        signature_hdr=signature_hdr,
+        raw_body=raw_body,
+        payload=payload,
+    )
+    await container.event_bus.publish(events)
+    return {"task": task_to_dto(task)}
+
+
+@router.get("/me/calendar.ics")
+async def get_ics_feed(
+    privacy: str = Query(default="full"),
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> Response:
+    ics = container.calendar_service.render_ics_feed(principal, privacy=privacy)
+    return Response(content=ics, media_type="text/calendar; charset=utf-8")
+
+
+@router.post("/me/external-blocks/sync")
+async def sync_external_blocks(
+    body: SyncExternalBlocksRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    slots = [
+        ExternalBusySlot(
+            external_event_id=s.external_event_id,
+            start_at=s.start_at,
+            end_at=s.end_at,
+            default_rigidity=s.default_rigidity,
+        )
+        for s in body.slots
+    ]
+    count = container.calendar_service.sync_external_blocks(
+        principal, source_calendar_id=body.source_calendar_id, slots=slots
+    )
+    return {"synced_blocks": count}
+
+
+@router.post("/parsers/upload")
+async def parse_uploaded_file(
+    file: UploadFile = File(...),
+    principal: Principal = Depends(get_principal),
+) -> dict[str, Any]:
+    raw_bytes = await file.read()
+    sample = raw_bytes[:1024].decode("utf-8", errors="replace")
+    parsers: list[IngestionParser] = [MarkdownMinutesParser(), PlainTextParser()]
+    best = max(
+        parsers,
+        key=lambda p: p.can_parse(filename=file.filename, content_type=file.content_type, sample_text=sample),
+    )
+    doc = best.parse(raw_bytes, filename=file.filename)
+    return {
+        "doc_id": doc.doc_id,
+        "filename": doc.source_filename,
+        "detected_format": doc.detected_format,
+        "char_count": len(doc.raw_text),
+        "segment_count": len(doc.segments),
+        "raw_text": doc.raw_text,
+        "needs_perspective_prompt": needs_perspective_prompt(doc.raw_text),
+    }

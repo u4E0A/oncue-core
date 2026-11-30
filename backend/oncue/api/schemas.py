@@ -1,0 +1,490 @@
+"""Pydantic request/response schemas and domain-to-API DTO mappers."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from oncue.domain.models import (
+    ApiToken,
+    CanonicalFact,
+    FederationBridge,
+    RebalanceTransaction,
+    Rigidity,
+    Scope,
+    ScopeLink,
+    ScopeMember,
+    ScopeTier,
+    TaskAction,
+    TaskCard,
+    TimeMode,
+    User,
+    UserPreferences,
+    WebhookDelivery,
+    WebhookSubscription,
+    WorkPreset,
+)
+from oncue.orchestrator.runner import RunRecord
+
+
+class RegisterRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=40)
+    display_name: str = Field(min_length=1, max_length=40)
+    password: str = Field(min_length=6, max_length=128)
+    email: str | None = None
+    timezone: str = "Asia/Shanghai"
+    invite_code: str | None = None
+
+
+class LoginRequest(BaseModel):
+    username_or_email: str
+    password: str
+
+
+class PreferencesPatchRequest(BaseModel):
+    display_name: str | None = None
+    work_preset: WorkPreset | None = None
+    work_start_min: int | None = None
+    work_end_min: int | None = None
+    timezone: str | None = None
+    quiet_start_min: int | None = None
+    quiet_end_min: int | None = None
+    clear_quiet_hours: bool = False
+    cooldown_minutes: int | None = None
+
+
+class LLMConfigPutRequest(BaseModel):
+    base_url: str
+    model: str
+    api_key: str = ""
+    planning_model: str | None = None
+    negotiation_model: str | None = None
+
+
+class CreateTokenRequest(BaseModel):
+    token_type: Literal["pat", "bot"] = "pat"
+    name: str = Field(min_length=1, max_length=60)
+    permissions: list[str]
+    allowed_scope_ids: list[str] | None = None
+    expires_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class CreateScopeRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    scope_id: str | None = None
+    parent_scope_id: str | None = None
+    accent_color: str = "#4F46E5"
+    default_work_preset: WorkPreset = WorkPreset.STANDARD_9_18
+
+
+class UpdateScopeRequest(BaseModel):
+    name: str | None = None
+    liaison_user_id: str | None = None
+    accent_color: str | None = None
+    default_work_preset: WorkPreset | None = None
+
+
+class CreateShadowMemberRequest(BaseModel):
+    display_name: str = Field(min_length=1, max_length=40)
+    unique_aliases: list[str] = Field(default_factory=list)
+
+
+class CreateInviteRequest(BaseModel):
+    shadow_user_id: str | None = None
+    expires_days: int = Field(default=7, ge=1, le=90)
+
+
+class CreateScopeLinkRequest(BaseModel):
+    target_scope_id: str
+    tier: ScopeTier
+
+
+class CreateTaskRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=15)
+    checklist: list[str] = Field(default_factory=list, max_length=3)
+    deliverable: str | None = None
+    assignee_id: str | None = None
+    due_at: datetime | None = None
+    duration_minutes: int = Field(default=60, ge=1, le=1440)
+    time_mode: TimeMode = TimeMode.TBD
+    flex_window_end: datetime | None = None
+    rigidity: Rigidity = Rigidity.NEGOTIABLE
+    depends_on: list[str] = Field(default_factory=list)
+    fact_refs: list[str] = Field(default_factory=list)
+    missing_slots: list[str] = Field(default_factory=list, max_length=2)
+    source_text: str | None = None
+    external_refs: dict[str, str] = Field(default_factory=dict)
+    extensions: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    mark_conflict_on_hard_lock: bool = False
+
+
+class UpdateTaskRequest(BaseModel):
+    expected_version: int | None = None
+    title: str | None = None
+    checklist: list[str] | None = None
+    deliverable: str | None = None
+    clear_deliverable: bool = False
+    due_at: datetime | None = None
+    clear_due_at: bool = False
+    duration_minutes: int | None = None
+    time_mode: TimeMode | None = None
+    flex_window_end: datetime | None = None
+    depends_on: list[str] | None = None
+    fact_refs: list[str] | None = None
+    unlock_fields: list[str] | None = None
+    extensions: dict[str, dict[str, Any]] | None = None
+    external_refs: dict[str, str] | None = None
+
+
+class TaskActionRequest(BaseModel):
+    action: TaskAction
+    payload: dict[str, Any] = Field(default_factory=dict)
+    expected_version: int | None = None
+
+
+class RipplePreviewRequest(BaseModel):
+    proposed_due_at: datetime
+    proposed_duration_minutes: int | None = None
+
+
+class CreateFactRequest(BaseModel):
+    label: str = Field(min_length=1, max_length=40)
+    definition: str = Field(min_length=1, max_length=240)
+    value: str = Field(min_length=1)
+    fact_id: str | None = None
+    extensions: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+class UpdateFactRequest(BaseModel):
+    update_mode: Literal["value_only", "semantic_definition"]
+    value: str | None = None
+    definition: str | None = None
+    label: str | None = None
+    expected_version: int | None = None
+
+
+class PerspectivePayload(BaseModel):
+    speaker_id: str | None = None
+    addressee_id: str | None = None
+    input_mode: Literal["self_composer", "im_dm", "pasted_dm_to_me", "pasted_dm_from_me", "group_chat"] = (
+        "self_composer"
+    )
+
+
+class IngestRequest(BaseModel):
+    raw_text: str = Field(min_length=1, max_length=200000)
+    mode: Literal["auto", "parse", "plan", "batch"] = "auto"
+    perspective_meta: PerspectivePayload = Field(default_factory=PerspectivePayload)
+
+
+class ResumeRunRequest(BaseModel):
+    resume: dict[str, Any] = Field(default_factory=dict)
+
+
+class InitiateRebalanceRequest(BaseModel):
+    target_user_id: str
+    team_b_scope_id: str
+    team_b_title: str = Field(min_length=1, max_length=15)
+    team_b_checklist: list[str] = Field(default_factory=list, max_length=3)
+    team_b_start_at: datetime
+    team_b_duration_minutes: int = Field(default=60, ge=15, le=480)
+
+
+class RebalanceDecideRequest(BaseModel):
+    decision: Literal["defer", "handoff", "decline"]
+    handoff_to_user_id: str | None = None
+    reason: str | None = None
+
+
+class RebalanceTeamARespondRequest(BaseModel):
+    decision: Literal["approve", "reject"]
+    reason: str | None = None
+
+
+class CreateWebhookRequest(BaseModel):
+    url: str
+    events: list[str] = Field(default_factory=lambda: ["*"])
+    scope_id: str | None = None
+
+
+class CreateBridgeRequest(BaseModel):
+    contract_title: str = Field(min_length=1, max_length=15)
+    due_at: datetime | None = None
+    deliverable: str | None = None
+    peer_endpoint_url: str | None = None
+
+
+class ExternalSlotInput(BaseModel):
+    external_event_id: str
+    start_at: datetime
+    end_at: datetime
+    default_rigidity: Rigidity = Rigidity.HARD_LOCK
+
+
+class SyncExternalBlocksRequest(BaseModel):
+    source_calendar_id: str
+    slots: list[ExternalSlotInput]
+
+
+def user_to_dto(user: User, prefs: UserPreferences) -> dict[str, Any]:
+    return {
+        "user_id": user.user_id,
+        "username": user.username,
+        "email": user.email,
+        "display_name": user.display_name,
+        "personal_scope_id": user.personal_scope_id,
+        "is_local_owner": user.is_local_owner,
+        "preferences": {
+            "work_preset": prefs.work_preset.value,
+            "work_start_min": prefs.work_start_min,
+            "work_end_min": prefs.work_end_min,
+            "timezone": prefs.timezone,
+            "quiet_start_min": prefs.quiet_start_min,
+            "quiet_end_min": prefs.quiet_end_min,
+            "cooldown_minutes": prefs.cooldown_minutes,
+            "due_soon_minutes": prefs.due_soon_minutes,
+        },
+    }
+
+
+def token_to_dto(tok: ApiToken) -> dict[str, Any]:
+    return {
+        "token_id": tok.token_id,
+        "token_type": tok.token_type,
+        "name": tok.name,
+        "token_prefix": tok.token_prefix,
+        "permissions": sorted(tok.permissions),
+        "allowed_scope_ids": sorted(tok.allowed_scope_ids) if tok.allowed_scope_ids is not None else None,
+        "created_at": tok.created_at.isoformat(),
+        "expires_at": tok.expires_at.isoformat() if tok.expires_at else None,
+        "revoked_at": tok.revoked_at.isoformat() if tok.revoked_at else None,
+        "last_used_at": tok.last_used_at.isoformat() if tok.last_used_at else None,
+    }
+
+
+def scope_to_dto(scope: Scope, effective_tier: str | None = None) -> dict[str, Any]:
+    return {
+        "scope_id": scope.scope_id,
+        "name": scope.name,
+        "parent_scope_id": scope.parent_scope_id,
+        "liaison_user_id": scope.liaison_user_id,
+        "accent_color": scope.accent_color,
+        "default_work_preset": scope.default_work_preset.value,
+        "default_work_start_min": scope.default_work_start_min,
+        "default_work_end_min": scope.default_work_end_min,
+        "effective_tier": effective_tier,
+        "version": scope.version,
+        "extensions": scope.extensions,
+    }
+
+
+def member_to_dto(m: ScopeMember) -> dict[str, Any]:
+    return {
+        "scope_id": m.scope_id,
+        "user_id": m.user_id,
+        "display_name": m.display_name,
+        "unique_aliases": m.unique_aliases,
+        "status": m.status.value,
+        "role": m.role,
+    }
+
+
+def link_to_dto(lk: ScopeLink) -> dict[str, Any]:
+    return {
+        "source_scope_id": lk.source_scope_id,
+        "target_scope_id": lk.target_scope_id,
+        "tier": lk.tier.value,
+    }
+
+
+def fact_to_dto(f: CanonicalFact, reference_count: int | None = None) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "fact_id": f.fact_id,
+        "scope_id": f.scope_id,
+        "label": f.label,
+        "definition": f.definition,
+        "value": f.value,
+        "version": f.version,
+        "semantic_version": f.semantic_version,
+        "extensions": f.extensions,
+        "updated_at": f.updated_at.isoformat() if f.updated_at else None,
+    }
+    if reference_count is not None:
+        data["reference_count"] = reference_count
+    return data
+
+
+def task_to_dto(
+    t: TaskCard,
+    *,
+    facts_by_id: dict[str, CanonicalFact] | None = None,
+) -> dict[str, Any]:
+    linked_facts: list[dict[str, Any]] = []
+    if facts_by_id is not None:
+        for fid in t.fact_refs:
+            f = facts_by_id.get(fid)
+            if f is not None:
+                ack_ver = t.fact_ack_versions.get(fid, 0)
+                linked_facts.append(
+                    {
+                        "fact_id": f.fact_id,
+                        "label": f.label,
+                        "definition": f.definition,
+                        "value": f.value,
+                        "version": f.version,
+                        "semantic_version": f.semantic_version,
+                        "recently_updated": f.version > 1,
+                        "semantic_change_pending": f.semantic_version > ack_ver,
+                    }
+                )
+    return {
+        "task_id": t.task_id,
+        "scope_id": t.scope_id,
+        "creator_id": t.creator_id,
+        "assignee_id": t.assignee_id,
+        "pending_handoff_to": t.pending_handoff_to,
+        "state": t.state.value,
+        "title": t.title,
+        "checklist": t.checklist,
+        "deliverable": t.deliverable,
+        "due_at": t.due_at.isoformat() if t.due_at else None,
+        "duration_minutes": t.duration_minutes,
+        "time_mode": t.time_mode.value,
+        "flex_window_end": t.flex_window_end.isoformat() if t.flex_window_end else None,
+        "rigidity": t.rigidity.value,
+        "depends_on": t.depends_on,
+        "fact_refs": t.fact_refs,
+        "fact_ack_versions": t.fact_ack_versions,
+        "linked_facts": linked_facts,
+        "missing_slots": [
+            {
+                "slot_id": s.slot_id,
+                "label": s.label,
+                "requested": s.requested,
+                "requested_at": s.requested_at.isoformat() if s.requested_at else None,
+            }
+            for s in t.missing_slots
+        ],
+        "locked_fields": sorted(t.locked_fields),
+        "pending_diff": [{"field_name": d.field_name, "before": d.before, "after": d.after} for d in t.pending_diff],
+        "source_spans": [
+            {
+                "span_id": sp.span_id,
+                "start_char": sp.start_char,
+                "end_char": sp.end_char,
+                "excerpt": sp.excerpt,
+                "speaker": sp.speaker,
+            }
+            for sp in t.source_spans
+        ],
+        "source_text": t.source_text,
+        "contract_bridge_id": t.contract_bridge_id,
+        "upstream_cancelled": t.upstream_cancelled,
+        "external_refs": t.external_refs,
+        "extensions": t.extensions,
+        "version": t.version,
+        "created_at": t.created_at.isoformat() if t.created_at else None,
+        "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+    }
+
+
+def rebalance_to_dto(
+    tx: RebalanceTransaction,
+    *,
+    viewer_role: Literal["mediator", "team_a_creator"] = "mediator",
+    team_a_task: TaskCard | None = None,
+) -> dict[str, Any]:
+    if viewer_role == "team_a_creator":
+        # Strictly NEVER expose Team B identity, scope, or title to Team A!
+        return {
+            "rebalance_id": tx.rebalance_id,
+            "viewer_role": "team_a_creator",
+            "user_id": tx.user_id,
+            "team_a_task_id": tx.team_a_task_id,
+            "team_a_task_title": team_a_task.title if team_a_task else None,
+            "proposed_new_start_at": tx.proposed_new_start_at.isoformat(),
+            "proposed_new_end_at": tx.proposed_new_end_at.isoformat(),
+            "slack_summary": tx.slack_summary,
+            "sanitized_reason": (
+                f"因突发高优排期冲突，申请顺延至 {tx.proposed_new_start_at.strftime('%m/%d %H:%M')}"
+                f"（{tx.slack_summary}）。"
+            ),
+            "status": tx.status.value,
+            "attempt_count": tx.attempt_count,
+            "version": tx.version,
+        }
+
+    return {
+        "rebalance_id": tx.rebalance_id,
+        "viewer_role": "mediator",
+        "user_id": tx.user_id,
+        "team_a_task_id": tx.team_a_task_id,
+        "team_a_task_title": team_a_task.title if team_a_task else None,
+        "team_a_scope_id": team_a_task.scope_id if team_a_task else None,
+        "team_a_due_at": team_a_task.due_at.isoformat() if team_a_task and team_a_task.due_at else None,
+        "team_b_scope_id": tx.team_b_scope_id,
+        "team_b_title": tx.team_b_title,
+        "team_b_checklist": tx.team_b_checklist,
+        "team_b_start_at": tx.team_b_start_at.isoformat(),
+        "team_b_duration_minutes": tx.team_b_duration_minutes,
+        "proposed_new_start_at": tx.proposed_new_start_at.isoformat(),
+        "proposed_new_end_at": tx.proposed_new_end_at.isoformat(),
+        "slack_summary": tx.slack_summary,
+        "status": tx.status.value,
+        "attempt_count": tx.attempt_count,
+        "last_rejection_reason": tx.last_rejection_reason,
+        "version": tx.version,
+    }
+
+
+def run_to_dto(rec: RunRecord) -> dict[str, Any]:
+    return {
+        "run_id": rec.run_id,
+        "graph_name": rec.graph_name,
+        "scope_id": rec.scope_id,
+        "status": rec.status,
+        "stage": rec.stage,
+        "interrupt_payload": rec.interrupt_payload,
+        "result": rec.result,
+        "error_code": rec.error_code,
+        "error_detail": rec.error_detail,
+    }
+
+
+def webhook_to_dto(sub: WebhookSubscription) -> dict[str, Any]:
+    return {
+        "webhook_id": sub.webhook_id,
+        "scope_id": sub.scope_id,
+        "url": sub.url,
+        "events": sub.events,
+        "active": sub.active,
+        "created_at": sub.created_at.isoformat() if sub.created_at else None,
+    }
+
+
+def delivery_to_dto(d: WebhookDelivery) -> dict[str, Any]:
+    return {
+        "delivery_id": d.delivery_id,
+        "webhook_id": d.webhook_id,
+        "event_id": d.event_id,
+        "event_uid": d.event_uid,
+        "status": d.status,
+        "attempt_count": d.attempt_count,
+        "next_retry_at": d.next_retry_at.isoformat() if d.next_retry_at else None,
+        "last_status_code": d.last_status_code,
+        "last_error": d.last_error,
+        "updated_at": d.updated_at.isoformat(),
+    }
+
+
+def bridge_to_dto(b: FederationBridge) -> dict[str, Any]:
+    return {
+        "bridge_id": b.bridge_id,
+        "scope_id": b.scope_id,
+        "contract_task_id": b.contract_task_id,
+        "peer_endpoint_url": b.peer_endpoint_url,
+        "status": b.status,
+        "created_at": b.created_at.isoformat() if b.created_at else None,
+    }

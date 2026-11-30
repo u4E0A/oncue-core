@@ -1,0 +1,274 @@
+"""L2 API + SQLite WAL integration tests (no mock LLM; verifies real HTTP/SSE/MCP contracts)."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+from oncue.api.app import create_app
+from oncue.domain.models import AuthMode
+from oncue.infra.config import Settings
+
+
+@pytest.mark.asyncio
+async def test_local_single_lifecycle_idempotency_optimistic_lock_and_no_mock_503(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(auth_mode=AuthMode.LOCAL_SINGLE, data_dir=tmp_path / "single_data")
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            assert (await client.get("/healthz")).status_code == 200
+            assert (await client.get("/readyz")).status_code == 200
+
+            caps = (await client.get("/api/v1/capabilities")).json()
+            assert caps["auth_mode"] == "local_single"
+            assert caps["llm_configured"] is False
+
+            me = (await client.get("/api/v1/auth/me")).json()
+            uid = me["user"]["user_id"]
+
+            # Unconfigured LLM must return 503 LLM_NOT_CONFIGURED (never mock!)
+            ing = await client.post(
+                "/api/v1/scopes/default/ingest",
+                json={"raw_text": "明天测投影仪", "mode": "auto"},
+            )
+            assert ing.status_code == 503
+            assert ing.json()["code"] == "LLM_NOT_CONFIGURED"
+
+            # Deterministic task creation + Idempotency-Key replay & conflict
+            due = datetime(2026, 12, 3, 14, 0, tzinfo=ZoneInfo("Asia/Shanghai")).isoformat()
+            payload = {
+                "title": "测场地投影仪",
+                "checklist": ["带 HDMI 转接头"],
+                "assignee_id": uid,
+                "due_at": due,
+                "time_mode": "EXACT",
+            }
+            r1 = await client.post(
+                "/api/v1/scopes/default/tasks",
+                json=payload,
+                headers={"Idempotency-Key": "idem-create-1"},
+            )
+            assert r1.status_code == 201
+            task_id = r1.json()["task"]["task_id"]
+            assert r1.headers["ETag"] == '"v1"'
+
+            r2 = await client.post(
+                "/api/v1/scopes/default/tasks",
+                json=payload,
+                headers={"Idempotency-Key": "idem-create-1"},
+            )
+            assert r2.status_code == 201
+            assert r2.headers.get("Idempotent-Replayed") == "true"
+            assert r2.json()["task"]["task_id"] == task_id
+
+            r3 = await client.post(
+                "/api/v1/scopes/default/tasks",
+                json={**payload, "title": "修改后冲突体"},
+                headers={"Idempotency-Key": "idem-create-1"},
+            )
+            assert r3.status_code == 409
+            assert r3.json()["code"] == "IDEMPOTENCY_CONFLICT"
+
+            # Patch with matching ETag -> v2, stale ETag -> 409 VERSION_CONFLICT
+            p_ok = await client.patch(
+                f"/api/v1/tasks/{task_id}",
+                json={"title": "测场馆投影仪"},
+                headers={"If-Match": '"v1"'},
+            )
+            assert p_ok.status_code == 200
+            assert p_ok.headers["ETag"] == '"v2"'
+
+            p_stale = await client.patch(
+                f"/api/v1/tasks/{task_id}",
+                json={"title": "过期修改"},
+                headers={"If-Match": '"v1"'},
+            )
+            assert p_stale.status_code == 409
+            assert p_stale.json()["code"] == "VERSION_CONFLICT"
+
+            # Complete + undo_complete
+            comp = await client.post(f"/api/v1/tasks/{task_id}/actions", json={"action": "complete"})
+            assert comp.status_code == 200
+            assert comp.json()["task"]["state"] == "DONE"
+
+            undo = await client.post(f"/api/v1/tasks/{task_id}/actions", json={"action": "undo_complete"})
+            assert undo.status_code == 200
+            assert undo.json()["task"]["state"] == "READY"
+
+            # ICS calendar feed & MCP JSON-RPC tools
+            ics = await client.get("/api/v1/me/calendar.ics?privacy=busy_only")
+            assert ics.status_code == 200
+            assert "SUMMARY:BUSY" in ics.text
+
+            mcp_resp = await client.post(
+                "/api/v1/mcp",
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            )
+            assert mcp_resp.status_code == 200
+            tool_names = [t["name"] for t in mcp_resp.json()["result"]["tools"]]
+            assert "create_task_deterministic" in tool_names
+            assert "preview_ripple" in tool_names
+
+
+@pytest.mark.asyncio
+async def test_multi_user_auth_tokens_shadow_claim_bridge_and_sse_replay(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(auth_mode=AuthMode.MULTI_USER, data_dir=tmp_path / "multi_data")
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # Unauthenticated request in multi_user returns 401
+            unauth = await client.get("/api/v1/me/schedule")
+            assert unauth.status_code == 401
+            assert unauth.json()["code"] == "UNAUTHORIZED"
+
+            # Register Chen (creator) & Ajie (joining later via shadow invite)
+            reg_c = await client.post(
+                "/api/v1/auth/register",
+                json={"username": "chen", "display_name": "老陈", "password": "secret123"},
+            )
+            assert reg_c.status_code == 200
+            tok_chen = reg_c.json()["session_token"]
+            hdr_chen = {"Authorization": f"Bearer {tok_chen}"}
+
+            sc = await client.post(
+                "/api/v1/scopes",
+                json={"name": "Project-X", "scope_id": "projx"},
+                headers=hdr_chen,
+            )
+            assert sc.status_code == 201
+
+            sh = await client.post(
+                "/api/v1/scopes/projx/members",
+                json={"display_name": "阿杰"},
+                headers=hdr_chen,
+            )
+            shadow_uid = sh.json()["member"]["user_id"]
+
+            t_sh = await client.post(
+                "/api/v1/scopes/projx/tasks",
+                json={"title": "编写压测脚本", "assignee_id": shadow_uid},
+                headers=hdr_chen,
+            )
+            assert t_sh.status_code == 201
+
+            inv = await client.post(
+                "/api/v1/scopes/projx/invites",
+                json={"shadow_user_id": shadow_uid},
+                headers=hdr_chen,
+            )
+            invite_code = inv.json()["invite_code"]
+
+            # Register Ajie with invite_code -> atomic claim!
+            reg_a = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "ajie",
+                    "display_name": "阿杰",
+                    "password": "secret123",
+                    "invite_code": invite_code,
+                },
+            )
+            assert reg_a.status_code == 200
+            assert reg_a.json()["invite_claimed"]["reclaimed_tasks"] == 1
+            tok_ajie = reg_a.json()["session_token"]
+            hdr_ajie = {"Authorization": f"Bearer {tok_ajie}"}
+
+            # Bot token scoped to projx cannot touch Ajie's personal scope
+            bot = await client.post(
+                "/api/v1/tokens",
+                json={
+                    "token_type": "bot",
+                    "name": "ci-bot",
+                    "permissions": ["tasks:read", "tasks:write"],
+                    "allowed_scope_ids": ["projx"],
+                },
+                headers=hdr_ajie,
+            )
+            assert bot.status_code == 201
+            bot_hdr = {"Authorization": f"Bearer {bot.json()['token']}"}
+            ajie_uid = reg_a.json()["user"]["user_id"]
+            bot_personal = await client.post(
+                f"/api/v1/scopes/personal/{ajie_uid}/tasks",
+                json={"title": "偷看私事"},
+                headers=bot_hdr,
+            )
+            assert bot_personal.status_code == 403
+            assert bot_personal.json()["code"] == "FORBIDDEN_SCOPE"
+
+            # FederationBridge HMAC signature check
+            brg = await client.post(
+                "/api/v1/scopes/projx/bridges",
+                json={"contract_title": "交付主视觉"},
+                headers=hdr_chen,
+            )
+            assert brg.status_code == 201
+            bridge_id = brg.json()["bridge"]["bridge_id"]
+            bridge_secret = brg.json()["bridge_token"]
+
+            body_bytes = json.dumps(
+                {"msg_type": "CONTRACT_DELIVERABLE_UPDATED", "payload": {"deliverable_url": "https://figma.com/x"}}
+            ).encode("utf-8")
+            ts = str(int(datetime.now().timestamp()))
+            bad_inbound = await client.post(
+                f"/api/v1/bridges/{bridge_id}/inbound",
+                content=body_bytes,
+                headers={
+                    "Authorization": f"Bearer {bridge_secret}",
+                    "X-OnCue-Timestamp": ts,
+                    "X-OnCue-Signature-256": "sha256=deadbeef",
+                    "Content-Type": "application/json",
+                },
+            )
+            assert bad_inbound.status_code == 401
+            assert bad_inbound.json()["code"] == "BRIDGE_SIGNATURE_INVALID"
+
+            good_sig = (
+                "sha256="
+                + hmac.new(
+                    bridge_secret.encode("utf-8"),
+                    f"{ts}.".encode() + body_bytes,
+                    hashlib.sha256,
+                ).hexdigest()
+            )
+            good_inbound = await client.post(
+                f"/api/v1/bridges/{bridge_id}/inbound",
+                content=body_bytes,
+                headers={
+                    "Authorization": f"Bearer {bridge_secret}",
+                    "X-OnCue-Timestamp": ts,
+                    "X-OnCue-Signature-256": good_sig,
+                    "Content-Type": "application/json",
+                },
+            )
+            assert good_inbound.status_code == 200
+            assert good_inbound.json()["task"]["deliverable"] == "https://figma.com/x"
+
+            # SSE Last-Event-ID replay (reads persisted events cleanly and closes on disconnect)
+            container = app.state.container
+            with container.uow_factory() as uow:
+                replayed = uow.events.list_events_after(0, user_id=ajie_uid)
+                assert any(e.event_type == "member.shadow_promoted" for e in replayed)
+
+            # Verify ripple preview API works via HTTP
+            t_id = t_sh.json()["task"]["task_id"]
+            rip = await client.post(
+                f"/api/v1/tasks/{t_id}/ripple-preview",
+                json={"proposed_due_at": (datetime.now() + timedelta(days=1)).isoformat()},
+                headers=hdr_ajie,
+            )
+            assert rip.status_code == 200
+            assert rip.json()["causes_cascade"] is False

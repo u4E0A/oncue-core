@@ -1,0 +1,255 @@
+"""Scope management, members, invites (SHADOW -> ACTIVE claim), links, radar, and bridges."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query
+
+from oncue.api.deps import AppContainer, get_container, get_principal
+from oncue.api.schemas import (
+    CreateBridgeRequest,
+    CreateInviteRequest,
+    CreateScopeLinkRequest,
+    CreateScopeRequest,
+    CreateShadowMemberRequest,
+    UpdateScopeRequest,
+    bridge_to_dto,
+    link_to_dto,
+    member_to_dto,
+    scope_to_dto,
+    task_to_dto,
+)
+from oncue.domain.errors import NotFoundError
+from oncue.domain.models import Principal
+
+router = APIRouter(prefix="/api/v1")
+catchall_router = APIRouter(prefix="/api/v1")
+
+
+@router.get("/scopes")
+async def list_scopes(
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    entries = container.scope_service.list_visible_scopes(principal)
+    return {
+        "items": [scope_to_dto(e["scope"], effective_tier=str(e["effective_tier"])) for e in entries]  # type: ignore[arg-type]
+    }
+
+
+@router.post("/scopes", status_code=201)
+async def create_scope(
+    body: CreateScopeRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    scope = container.scope_service.create_scope(
+        principal,
+        name=body.name,
+        scope_id=body.scope_id,
+        parent_scope_id=body.parent_scope_id,
+        accent_color=body.accent_color,
+        default_work_preset=body.default_work_preset,
+    )
+    return {"scope": scope_to_dto(scope, effective_tier="SHARED")}
+
+
+@router.get("/scopes/{scope_id:path}/schedule")
+async def get_scope_schedule(
+    scope_id: str,
+    assignee_id: str | None = None,
+    include_done: bool = False,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    tasks = container.schedule_service.get_scope_schedule(
+        principal, scope_id, assignee_id=assignee_id, include_done=include_done
+    )
+    facts_by_id = {}
+    with container.uow_factory() as uow:
+        for f in uow.facts.list_facts_in_scope(scope_id):
+            facts_by_id[f.fact_id] = f
+    return {"items": [task_to_dto(t, facts_by_id=facts_by_id) for t in tasks]}
+
+
+@router.get("/scopes/{scope_id:path}/members/{uid}/radar")
+async def get_member_radar(
+    scope_id: str,
+    uid: str,
+    from_at: datetime | None = Query(default=None, alias="from"),
+    to_at: datetime | None = Query(default=None, alias="to"),
+    duration_minutes: int = Query(default=60, ge=15, le=480),
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    snap = container.schedule_service.get_member_radar(
+        principal,
+        scope_id,
+        uid,
+        from_at=from_at,
+        to_at=to_at,
+        duration_minutes=duration_minutes,
+    )
+    return {
+        "user_id": snap.user_id,
+        "active_task_count": snap.active_task_count,
+        "blocks": [
+            {
+                "start_at": b.start_at.isoformat(),
+                "end_at": b.end_at.isoformat(),
+                "rigidity": b.rigidity.value,
+            }
+            for b in snap.blocks
+        ],
+        "suggested_slots": [
+            {"start_at": s.start_at.isoformat(), "end_at": s.end_at.isoformat()} for s in snap.suggested_slots
+        ],
+    }
+
+
+@router.get("/scopes/{scope_id:path}/members")
+async def list_members(
+    scope_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    members = container.scope_service.list_members(principal, scope_id)
+    return {"items": [member_to_dto(m) for m in members]}
+
+
+@router.post("/scopes/{scope_id:path}/members", status_code=201)
+async def add_shadow_member(
+    scope_id: str,
+    body: CreateShadowMemberRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    member = container.scope_service.add_shadow_member(
+        principal,
+        scope_id,
+        display_name=body.display_name,
+        unique_aliases=body.unique_aliases,
+    )
+    return {"member": member_to_dto(member)}
+
+
+@router.post("/scopes/{scope_id:path}/invites", status_code=201)
+async def create_invite(
+    scope_id: str,
+    body: CreateInviteRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    inv, raw_code = container.scope_service.create_invite(
+        principal,
+        scope_id,
+        shadow_user_id=body.shadow_user_id,
+        expires_days=body.expires_days,
+    )
+    return {
+        "invite_code": raw_code,
+        "scope_id": inv.scope_id,
+        "shadow_user_id": inv.shadow_user_id,
+        "expires_at": inv.expires_at.isoformat(),
+    }
+
+
+@router.post("/invites/{code}/accept")
+async def accept_invite(
+    code: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    return container.scope_service.accept_invite(principal, code)
+
+
+@router.get("/scopes/{scope_id:path}/links")
+async def list_scope_links(
+    scope_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    links = container.scope_service.list_links(principal, scope_id)
+    return {"items": [link_to_dto(lk) for lk in links]}
+
+
+@router.post("/scopes/{scope_id:path}/links", status_code=201)
+async def create_scope_link(
+    scope_id: str,
+    body: CreateScopeLinkRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    link = container.scope_service.set_scope_link(
+        principal,
+        source_scope_id=scope_id,
+        target_scope_id=body.target_scope_id,
+        tier=body.tier,
+    )
+    return {"link": link_to_dto(link)}
+
+
+@router.get("/scopes/{scope_id:path}/bridges")
+async def list_bridges(
+    scope_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    bridges = container.bridge_service.list_bridges(principal, scope_id)
+    return {"items": [bridge_to_dto(b) for b in bridges]}
+
+
+@router.post("/scopes/{scope_id:path}/bridges", status_code=201)
+async def create_bridge(
+    scope_id: str,
+    body: CreateBridgeRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    bridge, task, raw_secret = container.bridge_service.create_bridge(
+        principal,
+        scope_id,
+        contract_title=body.contract_title,
+        due_at=body.due_at,
+        deliverable=body.deliverable,
+        peer_endpoint_url=body.peer_endpoint_url,
+    )
+    return {
+        "bridge": bridge_to_dto(bridge),
+        "bridge_token": raw_secret,
+        "contract_task": task_to_dto(task),
+    }
+
+
+@catchall_router.patch("/scopes/{scope_id:path}")
+async def update_scope(
+    scope_id: str,
+    body: UpdateScopeRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    scope = container.scope_service.update_scope(
+        principal,
+        scope_id,
+        name=body.name,
+        liaison_user_id=body.liaison_user_id,
+        accent_color=body.accent_color,
+        default_work_preset=body.default_work_preset,
+    )
+    return {"scope": scope_to_dto(scope)}
+
+
+@catchall_router.get("/scopes/{scope_id:path}")
+async def get_scope(
+    scope_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    entries = container.scope_service.list_visible_scopes(principal)
+    for e in entries:
+        sc = e["scope"]
+        if getattr(sc, "scope_id", None) == scope_id:
+            return {"scope": scope_to_dto(sc, effective_tier=str(e["effective_tier"]))}  # type: ignore[arg-type]
+    raise NotFoundError("空间不存在或无权访问。")

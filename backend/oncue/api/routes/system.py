@@ -1,0 +1,145 @@
+"""System health, capabilities discovery, and event JSON schema endpoints."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, Request
+
+from oncue import __version__
+from oncue.api.deps import AppContainer, extract_raw_token, get_container
+from oncue.domain.models import (
+    MAX_CHECKLIST_ITEM_CHARS,
+    MAX_CHECKLIST_ITEMS,
+    MAX_EXTENSIONS_BYTES,
+    MAX_MISSING_SLOTS,
+    MAX_TITLE_CHARS,
+)
+
+router = APIRouter()
+
+
+@router.get("/healthz")
+async def healthz() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@router.get("/readyz")
+async def readyz(container: AppContainer = Depends(get_container)) -> dict[str, Any]:
+    with container.uow_factory() as uow:
+        uow.scopes.list_all_scopes()
+    return {
+        "status": "ready",
+        "storage_backend": "sqlite",
+        "auth_mode": container.settings.auth_mode.value,
+    }
+
+
+@router.get("/api/v1/capabilities")
+async def capabilities(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    user_id: str | None = None
+    try:
+        raw = extract_raw_token(request, authorization)
+        principal = container.auth_service.authenticate_bearer_or_session(raw)
+        user_id = principal.user_id
+    except Exception:
+        user_id = None
+
+    llm = container.llm_provider.for_user(user_id)
+    return {
+        "api_version": "v1",
+        "server_version": __version__,
+        "auth_mode": container.settings.auth_mode.value,
+        "storage_backend": "sqlite",
+        "llm_configured": llm.is_configured("extraction"),
+        "llm_roles": {
+            "extraction": llm.is_configured("extraction"),
+            "planning": llm.is_configured("planning"),
+            "negotiation": llm.is_configured("negotiation"),
+        },
+        "features": {
+            "multi_user": True,
+            "federation_bridges": True,
+            "webhooks": True,
+            "sse": True,
+            "ics_feed": True,
+            "mcp_server": True,
+        },
+        "plugins": container.plugins.snapshot_names(),
+        "limits": {
+            "max_ingest_chars": 200000,
+            "batch_threshold_chars": 2000,
+            "max_task_title_chars": MAX_TITLE_CHARS,
+            "max_checklist_items": MAX_CHECKLIST_ITEMS,
+            "max_checklist_item_chars": MAX_CHECKLIST_ITEM_CHARS,
+            "max_missing_slots": MAX_MISSING_SLOTS,
+            "max_extensions_bytes": MAX_EXTENSIONS_BYTES,
+        },
+    }
+
+
+@router.get("/api/v1/schemas/events.json")
+async def event_schemas() -> dict[str, Any]:
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "OnCueDomainEvent",
+        "type": "object",
+        "required": [
+            "event_id",
+            "event_uid",
+            "event_type",
+            "schema_version",
+            "occurred_at",
+            "payload",
+        ],
+        "properties": {
+            "event_id": {"type": "integer"},
+            "event_uid": {"type": "string"},
+            "event_type": {
+                "type": "string",
+                "enum": [
+                    "task.created",
+                    "task.updated",
+                    "task.state_changed",
+                    "task.unlocked",
+                    "task.completed",
+                    "task.completion_undone",
+                    "task.cancelled",
+                    "task.cancel_acked",
+                    "task.handed_off",
+                    "task.relayed",
+                    "task.rigidity_changed",
+                    "task.slot_requested",
+                    "task.slot_filled",
+                    "fact.created",
+                    "fact.value_updated",
+                    "fact.definition_changed",
+                    "fact.semantic_ack",
+                    "rebalance.requested",
+                    "rebalance.deferred_to_team_a",
+                    "rebalance.approved",
+                    "rebalance.rejected_rollback",
+                    "rebalance.declined",
+                    "rebalance.withdrawn",
+                    "rebalance.handed_off",
+                    "run.stage_changed",
+                    "run.interrupted",
+                    "run.completed",
+                    "run.failed",
+                    "run.cancelled",
+                    "member.shadow_promoted",
+                    "notification.queued",
+                    "notification.dispatched",
+                ],
+            },
+            "schema_version": {"type": "integer"},
+            "occurred_at": {"type": "string", "format": "date-time"},
+            "scope_id": {"type": ["string", "null"]},
+            "actor_id": {"type": ["string", "null"]},
+            "payload": {"type": "object"},
+        },
+    }

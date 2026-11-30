@@ -1,0 +1,176 @@
+"""Application dependency container and request authentication / header parsers."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from fastapi import Header, Request
+
+from oncue.adapters.registry import PluginRegistry, discover_plugins
+from oncue.domain.errors import ValidationError
+from oncue.domain.models import Principal
+from oncue.domain.ports import UnitOfWork
+from oncue.domain.services import (
+    AuthService,
+    BridgeService,
+    CalendarService,
+    FactService,
+    RebalanceService,
+    ScheduleService,
+    ScopeService,
+    TaskService,
+    WebhookService,
+)
+from oncue.infra.config import Settings, SortableIdGenerator, SystemClock
+from oncue.infra.event_bus import HybridEventBus
+from oncue.infra.llm.openai_compatible import OpenAICompatibleLLMProvider
+from oncue.infra.security import FernetSecretCipher, ScryptPasswordHasher
+from oncue.infra.sqlite.checkpointer import ManagedSQLiteCheckpointer
+from oncue.infra.sqlite.factory import SQLiteStorageBackendFactory
+from oncue.infra.worker import BackgroundDispatcher
+from oncue.orchestrator.runner import GraphRunner
+
+
+@dataclass
+class AppContainer:
+    settings: Settings
+    clock: SystemClock
+    id_gen: SortableIdGenerator
+    hasher: ScryptPasswordHasher
+    cipher: FernetSecretCipher
+    uow_factory: Callable[[], UnitOfWork]
+    plugins: PluginRegistry
+    event_bus: HybridEventBus
+    llm_provider: OpenAICompatibleLLMProvider
+    auth_service: AuthService
+    scope_service: ScopeService
+    fact_service: FactService
+    task_service: TaskService
+    schedule_service: ScheduleService
+    rebalance_service: RebalanceService
+    webhook_service: WebhookService
+    bridge_service: BridgeService
+    calendar_service: CalendarService
+    checkpointer_mgr: ManagedSQLiteCheckpointer
+    graph_runner: GraphRunner | None
+    dispatcher: BackgroundDispatcher
+
+    @classmethod
+    def build(cls, settings: Settings | None = None) -> AppContainer:
+        cfg = settings or Settings()
+        cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        clock = SystemClock(cfg.default_timezone)
+        id_gen = SortableIdGenerator()
+        hasher = ScryptPasswordHasher()
+        cipher = FernetSecretCipher(cfg.resolve_secret_key())
+
+        storage = SQLiteStorageBackendFactory()
+        storage.initialize(db_path=cfg.sqlite_path)
+        uow_factory = storage.create_uow_factory(db_path=cfg.sqlite_path)
+
+        plugins = discover_plugins()
+        event_bus = HybridEventBus(uow_factory=uow_factory, clock=clock, id_gen=id_gen)
+        llm_provider = OpenAICompatibleLLMProvider(settings=cfg, uow_factory=uow_factory, cipher=cipher)
+
+        auth_service = AuthService(uow_factory, clock, id_gen, hasher, cipher, cfg.auth_mode)
+        scope_service = ScopeService(uow_factory, clock, id_gen)
+        fact_service = FactService(uow_factory, clock, id_gen)
+        task_service = TaskService(uow_factory, clock, id_gen)
+        schedule_service = ScheduleService(uow_factory, clock)
+        rebalance_service = RebalanceService(uow_factory, clock, id_gen)
+        webhook_service = WebhookService(uow_factory, clock, id_gen, cipher)
+        bridge_service = BridgeService(uow_factory, clock, id_gen)
+        calendar_service = CalendarService(uow_factory, clock, id_gen)
+
+        checkpointer_mgr = ManagedSQLiteCheckpointer(cfg.checkpoints_path)
+        dispatcher = BackgroundDispatcher(
+            uow_factory=uow_factory,
+            clock=clock,
+            id_gen=id_gen,
+            cipher=cipher,
+            event_bus=event_bus,
+        )
+
+        return cls(
+            settings=cfg,
+            clock=clock,
+            id_gen=id_gen,
+            hasher=hasher,
+            cipher=cipher,
+            uow_factory=uow_factory,
+            plugins=plugins,
+            event_bus=event_bus,
+            llm_provider=llm_provider,
+            auth_service=auth_service,
+            scope_service=scope_service,
+            fact_service=fact_service,
+            task_service=task_service,
+            schedule_service=schedule_service,
+            rebalance_service=rebalance_service,
+            webhook_service=webhook_service,
+            bridge_service=bridge_service,
+            calendar_service=calendar_service,
+            checkpointer_mgr=checkpointer_mgr,
+            graph_runner=None,
+            dispatcher=dispatcher,
+        )
+
+    async def startup(self) -> None:
+        if self.settings.auth_mode.value == "local_single":
+            self.auth_service.ensure_local_single_owner()
+        saver = await self.checkpointer_mgr.open()
+        self.graph_runner = GraphRunner(
+            uow_factory=self.uow_factory,
+            clock=self.clock,
+            id_gen=self.id_gen,
+            llm_factory=lambda uid: self.llm_provider.for_user(uid),
+            llm_configured_fn=lambda uid: self.llm_provider.for_user(uid).is_configured(),
+            task_service=self.task_service,
+            fact_service=self.fact_service,
+            rebalance_service=self.rebalance_service,
+            event_bus=self.event_bus,
+            checkpointer=saver,
+        )
+        self.dispatcher.start()
+
+    async def shutdown(self) -> None:
+        await self.dispatcher.stop()
+        await self.checkpointer_mgr.close()
+
+
+def get_container(request: Request) -> AppContainer:
+    return request.app.state.container  # type: ignore[no-any-return]
+
+
+def extract_raw_token(request: Request, authorization: str | None) -> str | None:
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    cookie_tok = request.cookies.get("oncue_session")
+    if cookie_tok:
+        return cookie_tok.strip()
+    query_tok = request.query_params.get("token")
+    if query_tok:
+        return query_tok.strip()
+    return None
+
+
+def get_principal(
+    request: Request,
+    authorization: str | None = Header(default=None),
+) -> Principal:
+    container = get_container(request)
+    raw = extract_raw_token(request, authorization)
+    return container.auth_service.authenticate_bearer_or_session(raw)
+
+
+def parse_if_match(if_match: str | None = Header(default=None)) -> int | None:
+    if not if_match:
+        return None
+    cleaned = if_match.strip().strip('"').strip("'")
+    if cleaned.startswith("v"):
+        cleaned = cleaned[1:]
+    try:
+        return int(cleaned)
+    except ValueError as exc:
+        raise ValidationError(f"无效的 If-Match ETag 格式: {if_match}") from exc

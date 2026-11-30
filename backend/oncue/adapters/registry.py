@@ -1,0 +1,57 @@
+"""Entry-point based plugin auto-discovery across all 6 standard SPI groups."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from importlib.metadata import entry_points
+from typing import Any
+
+SPI_GROUPS: tuple[str, ...] = (
+    "oncue.adapters.channel",
+    "oncue.adapters.llm",
+    "oncue.adapters.calendar",
+    "oncue.parsers.ingest",
+    "oncue.hooks.domain",
+    "oncue.storage.backend",
+)
+
+
+@dataclass
+class PluginRegistry:
+    channels: dict[str, Any] = field(default_factory=dict)
+    llm_providers: dict[str, Any] = field(default_factory=dict)
+    calendars: dict[str, Any] = field(default_factory=dict)
+    parsers: dict[str, Any] = field(default_factory=dict)
+    hooks: dict[str, Any] = field(default_factory=dict)
+    storage_backends: dict[str, Any] = field(default_factory=dict)
+
+    def snapshot_names(self) -> dict[str, list[str]]:
+        return {
+            "channels": sorted(self.channels.keys()),
+            "llm_providers": sorted(self.llm_providers.keys()),
+            "calendars": sorted(self.calendars.keys()),
+            "parsers": sorted(self.parsers.keys()),
+            "hooks": sorted(self.hooks.keys()),
+            "storage_backends": sorted(self.storage_backends.keys()),
+        }
+
+
+def discover_plugins() -> PluginRegistry:
+    reg = PluginRegistry()
+    group_map = {
+        "oncue.adapters.channel": reg.channels,
+        "oncue.adapters.llm": reg.llm_providers,
+        "oncue.adapters.calendar": reg.calendars,
+        "oncue.parsers.ingest": reg.parsers,
+        "oncue.hooks.domain": reg.hooks,
+        "oncue.storage.backend": reg.storage_backends,
+    }
+    eps = entry_points()
+    for group_name, bucket in group_map.items():
+        for ep in eps.select(group=group_name):
+            try:
+                loaded = ep.load()
+                bucket[ep.name] = loaded
+            except Exception:
+                continue
+    return reg
