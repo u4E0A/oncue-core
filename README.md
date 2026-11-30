@@ -1,108 +1,332 @@
+<div align="center">
+
 # OnCue
 
-> **开源 AI 原生多人动态备忘与排期协调引擎（LangGraph + FastAPI + React 19）**  
-> 平时安静隐身，前置条件就绪或需要人类决策时精准发出提示（Cue）。
+**Open-source AI-native dynamic memo and deterministic schedule coordinator.**  
+*Quiet by default. Surfaces a precision cue only when upstream blockers clear, calendars collide, or human judgment is needed.*
 
-OnCue 将杂乱的自然语言、聊天片段或长篇会议纪要转化为严格**四要素微卡片**，并在底层维护团队共享的任务 DAG 依赖，同时为每个人聚合成跨团队唯一且严格脱敏的个人全局时间线。
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](backend/pyproject.toml)
+[![FastAPI](https://img.shields.io/badge/FastAPI-OpenAPI%203.1-009688?logo=fastapi&logoColor=white)](backend/oncue/api/app.py)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Durable%20Interrupts-1C3C3C)](backend/oncue/orchestrator/ingest_graph.py)
+[![React 19](https://img.shields.io/badge/React-19%20%2B%20Motion-61DAFB?logo=react&logoColor=18181B)](clients/web/package.json)
+[![SQLite WAL/FTS5](https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5-003B57?logo=sqlite&logoColor=white)](backend/oncue/infra/sqlite/migrations/0001_init.sql)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
----
+**English** · [简体中文](README.zh-CN.md)
 
-## 核心特性
-
-- **宽进严出 + 双向溯源 Review**：支持一句话、乱序聊天与超长会议纪要分片导入；强制交付 3 秒扫读微卡片；长文抽取出后支持原文 ↔ 卡片双向高亮核对与一键补录。
-- **确定性领域内核（零玄学打分）**：身份视角 4 场景矩阵、个人作息时间锚点换算、DAG 成环拦截与硬 AND 前置解锁、拓扑涟漪余量试算、4 小时冷却 + 免打扰时段 + **5 秒撤销防抖窗**全由纯 Python 确定性代码兜底。
-- **全局唯一忙闲总线 & 跨团隐私脱敏**：支持一键手动上锁（`HARD_LOCK` / `NEGOTIABLE`）；外部与兄弟团队查询排期雷达仅返回脱敏时间块；跨团撞车由夹在中间的本人发起**两阶段隐私保密腾挪**，支持随时撤回与原子回滚。
-- **三档空间隔离 + 规范化公共事实**：`SHARED`（共享）/ `SCOPED`（隔离，接口人协作）/ `FEDERATED`（外部契约桥）；任务仅引用 `CanonicalFact` 指针，改值零 LLM 自动同步，改语义精确标红待核对。
-- **统一账号体系与协作者平滑升级（无 Mock）**：单人与多人团队共享同一套账号认证模型（注册、登录、会话管理、邀请链接预览与 `SHADOW → ACTIVE` 原子认领）；个人使用仅需创建账号即可排期，未入驻成员的待办自动归入 `未关联账号` 虚拟席位，后续受邀注册一键接管；未配置 BYOK 大模型时，全部确定性功能 100% 离线可用（无假数据/Mock 降级）。
-- **面向生态的开放协议**：标准 OpenAPI 3.1（`/api/v1/*`）、RFC 7807 错误码、乐观锁 `ETag`/`If-Match`、`Idempotency-Key`、支持 `Last-Event-ID` 断点续传的 SSE、HMAC 签名 Outbound Webhooks、iCalendar (`.ics`)、6 大 Python 插件 SPI 与内置 MCP Server。
+</div>
 
 ---
 
-## 四层单向解耦架构
+## Table of Contents
 
-```text
-clients/web (React 19 + TS + Motion) & adapters/ (Plugins / Webhooks)
-                         │  REST / SSE / MCP / SPI
-                         ▼
-               api/ (FastAPI 薄网关 + RFC 7807 + Principal 鉴权)
-                         │                  │
-        ~80% 确定性直通   │                  │  ~20% 语义/规划/协商
-                         ▼                  ▼
-              domain/ (纯 Python 内核) ◄── orchestrator/ (LangGraph 3 图)
-                         ▲
-                         │  Dependency Injection
-               infra/ (SQLite WAL + FTS5 + SqliteSaver + BYOK LLM)
+- [Why OnCue?](#why-oncue)
+- [Core Capabilities](#core-capabilities)
+- [Architecture](#architecture)
+- [Quick Start](#quick-start)
+- [BYOK LLM Providers & Reasoning Models](#byok-llm-providers--reasoning-models)
+- [Configuration Reference](#configuration-reference)
+- [API, MCP & Plugin Quickstarts](#api-mcp--plugin-quickstarts)
+- [Testing & Quality Gates](#testing--quality-gates)
+- [Documentation](#documentation)
+- [Roadmap](#roadmap)
+- [Contributing & Security](#contributing--security)
+- [License](#license)
+
+---
+
+## Why OnCue?
+
+Team work originates in messy channels—chat threads, forwarded DMs, and multi-hour meeting transcripts—while execution still depends on brittle manual copy-paste into calendars or heavyweight issue trackers. Most "AI task apps" fail in real multi-user teams for three concrete reasons:
+
+1. **Silent hallucinations on identity and time**: Guessing who `"你"` / `"老王"` refers to, or hallucinating `"before work ends"` as `18:00` when a developer works `10:00–20:00`, corrupts trust immediately.
+2. **Privacy leakage across teams**: Checking a collaborator's availability shouldn't leak their hospital appointment (`personal/`) or confidential tasks from another team (`FEDERATED` / `SCOPED`).
+3. **Fake/mock degradation & black-box scoring**: Hiding LLM failures behind hardcoded keyword fallbacks or opaque notification priority scores makes team state unpredictable.
+
+OnCue separates **semantic work (~20%)** from **deterministic coordination (~80%)**:
+
+- **LangGraph handles strictly bounded language tasks** (archive query planning, structured 4-element card extraction, goal-to-DAG planning, and multi-round conflict proposals).
+- **A pure-Python domain kernel guarantees all invariants** (4-scenario identity/perspective matrix, same-surname ambiguity clamping, timezone-aware work-preset resolution, DAG acyclicity + hard AND unlocking, ripple slack simulation, sanitized availability radars, cooldown/quiet-hours suppression, and 5-second undo grace windows).
+- **Zero mock code in production**: If no BYOK model is configured, every deterministic capability works offline while AI endpoints fail explicitly with `503 LLM_NOT_CONFIGURED`.
+
+---
+
+## Core Capabilities
+
+### 1. Compact 4-Element Cards & Bidirectional Traceability
+Every extracted or created task card enforces a scannable 4-element budget (`title <= 15` chars verb-first, `<= 3` checklist items, deliverable + time mode, dependencies + facts + `<= 2` ghost slots). Long notes route through `IngestGraph`'s cold-archive lookup and interactive `ReviewPanel` / `StagingModal` with bidirectional source-span highlighting.
+
+### 2. Deterministic Multi-User Name & Perspective Alignment
+- **4-Scenario Perspective Matrix** (`self_composer`, `im_dm`, `pasted_dm_to_me`, `pasted_dm_from_me`, `group_chat`): Maps `"我"` / `"你"` deterministically using explicit `PerspectiveMeta` instead of LLM guessing.
+- **Ambiguity Safety Net**: Unique `@mentions`, display names, and scope-unique aliases resolve to opaque `user_id`s; shared-surname honorifics (e.g., `"小王"` / `"老王"` when `王伟` and `王磊` share a scope) and unknown outsiders deterministically clamp to `UNASSIGNED` for 1-click human selection.
+- **Speaker-Header Attribution**: Multi-speaker chat transcripts (`老陈: 我周五...`) preserve speaker identity per line across full raw logs.
+- **Deterministic Schedule Anchors**: Anchors (`WORK_START`, `NOON`, `WORK_END`, `EVENING`) resolve against each assignee's personal `UserPreferences` (`STANDARD_9_18`, `DEV_10_20`, or `CUSTOM`) and IANA timezone.
+
+### 3. Global Availability Bus & Two-Phase Cross-Team Rebalance
+- Each user holds one unified global timeline aggregating `personal/{user_id}` commitments, accepted team tasks, and external calendar busy blocks.
+- Team tasks default to `NEGOTIABLE`; one click toggles `HARD_LOCK`.
+- Availability radars (`GET /api/v1/scopes/{scope_id}/members/{uid}/radar`) strip all scope IDs, team names, and task titles, returning only `(start_at, end_at, rigidity)` + computed free openings.
+- When Team B overlaps a `NEGOTIABLE` Team A slot, the shared member resolves a **two-phase `RebalanceTransaction`** (`defer`, `handoff`, or `decline`) with atomic lock reservation, Team A privacy blinders ("due to high-priority conflict", zero Team B leakage), one-click withdrawal, and rollback on rejection.
+
+### 4. Three-Tier Scope Isolation & Pointer-Referenced Canonical Facts
+- Links between scopes use three hard boundaries: **`SHARED`** (shared roster, tasks, and facts), **`SCOPED`** (isolated internals; liaison handoff + inherited parent facts only), and **`FEDERATED`** (contract bridge only; zero member/radar visibility).
+- Tasks reference `CanonicalFact` IDs rather than copying values. Updating a fact (`value_only`) syncs all cards without calling an LLM; changing semantics (`semantic_definition`) increments `semantic_version` and flags referencing cards for explicit human acknowledgment.
+
+### 5. Unified Solo-to-Team Auth & Animated HCI Web Client
+- Single unified auth lifecycle (`scrypt` password hashing, multi-device session revocation, `?invite=` preview + atomic `SHADOW -> ACTIVE` task claim). Solo users start immediately with zero configuration and can assign pending work to virtual `SHADOW` seats until teammates join.
+- React 19 + TypeScript + Motion client with Timeline, 7-Day Week Grid (15-min drag/resize snap + 200ms debounced ripple preview), Status Board, CJK IME composition protection, 5-second undo-grace toasts (`Ctrl+Z`), and **animated `GestureCoach`** micro-demos that auto-replay on repeated unsuccessful gestures.
+
+### 6. Headless Protocol & Extensibility Surface
+- Versioned REST API (`/api/v1/*`) with OpenAPI 3.1 + Swagger UI (`/api/v1/docs`)
+- RFC 7807 Problem Details (`application/problem+json`) with `X-Request-ID` tracing
+- `ETag` / `If-Match` optimistic locking & `Idempotency-Key` request deduplication
+- Real-time SSE (`/api/v1/me/events`, `/api/v1/scopes/{scope_id}/events`) with `Last-Event-ID` replay
+- Outbound Webhooks with HMAC-SHA256 signatures (`X-OnCue-Signature-256`) and delivery replay
+- Built-in MCP Server (stdio via `oncue mcp` and HTTP JSON-RPC via `POST /api/v1/mcp`)
+- Read-only iCalendar feed (`/api/v1/me/calendar.ics`) & 6 Python `importlib.metadata` SPI groups
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TB
+    Web["clients/web<br/>React 19 · TanStack Query · Motion"]
+    Adapters["adapters/ & Third-Party Plugins<br/>Webhooks · Bridges · MCP · 6 Python SPIs"]
+    API["backend/oncue/api/<br/>FastAPI Gateway · Auth · RFC 7807 · SSE · MCP"]
+    Orch["backend/oncue/orchestrator/<br/>LangGraph: IngestGraph · PlannerGraph · NegotiationGraph"]
+    Domain["backend/oncue/domain/<br/>Pure Python Kernel (~80% direct deterministic path)<br/>FSM · DAG · Perspective · Radar · Ripple · ContextBuilder"]
+    Infra["backend/oncue/infra/<br/>SQLite WAL/FTS5 · SqliteSaver · Fernet · BYOK LLMProvider"]
+
+    Web -->|"REST / SSE"| API
+    Adapters -->|"REST / MCP / SPI"| API
+    API -->|"~80% deterministic ops"| Domain
+    API -->|"~20% semantic / plan / rebalance"| Orch
+    Orch -->|"Services & DomainTools"| Domain
+    Infra -.->|"DI Protocols (UnitOfWork, LLMProvider, Cipher)"| API
+    Infra -.->|"Checkpointer & LLMProvider"| Orch
 ```
 
-- `IngestGraph`：按需冷库检索 Tool-Use Loop + 大文本 Map-Reduce 暂存盒 + `domain.reconcile()` 校验 + `interrupt()` 人工核对。
-- `PlannerGraph`：模糊目标 `Plan → Verify → Fix` 零硬冲突闭环规划。
-- `NegotiationGraph`：跨天、跨团冲突试算与多轮 `Command(resume=...)` 协商。
+*Dependency inversion & AST enforcement*: `backend/tests/test_architecture_boundaries.py` statically parses imports across the package on every test run to guarantee that `domain/` imports zero web, LLM, LangGraph, or SQLite dependencies, and `orchestrator/` never touches SQLite or HTTP primitives directly.
+
+| Graph | Purpose | Human Interrupt Point | Persistence |
+| ----- | ----- | ----- | ----- |
+| [`IngestGraph`](backend/oncue/orchestrator/ingest_graph.py) | Archive tool lookup, chunked extraction (`>2000` chars), `domain.reconcile()` clamp | `review_mode` / `staging_inbox` | `SqliteSaver` (`interrupt()`) |
+| [`PlannerGraph`](backend/oncue/orchestrator/planner_graph.py) | Goal decomposition -> `verify_conflicts` -> `fix_conflicts` loop (max 3 fixes) | `planner_dag` | `SqliteSaver` (`interrupt()`) |
+| [`NegotiationGraph`](backend/oncue/orchestrator/negotiation_graph.py) | Member radar + ripple simulation -> privacy-safe mediation proposals | `negotiation_options` (`defer`/`handoff`/`decline`/`replan`) | `SqliteSaver` (`Command(resume=...)`) |
 
 ---
 
-## 快速开始（30 秒本地运行）
+## Quick Start
 
-### 环境要求
-- Python `>= 3.11`（首期使用标准库 `venv` 隔离在项目根目录 `.venv/`）
-- Node.js `>= 20` 与 `npm`
+### Prerequisites
 
-### 1. 初始化后端环境
+- **Python** `>= 3.11` (3.12+ recommended; strictly isolated in project-local `.venv/`)
+- **Node.js** `>= 20` and `npm`
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e "backend[dev]"
-```
+### 1. Clone, Install & Build
 
-### 2. 安装并构建前端（或启动开发服务器）
+<details open>
+<summary><b>macOS / Linux (bash / zsh)</b></summary>
 
-```powershell
+```bash
+git clone <your-fork-or-repo-url> OnCue
+cd OnCue
+
+# Backend (project-local .venv)
+python3 -m venv .venv
+./.venv/bin/python -m pip install -e "backend[dev]"
+
+# Frontend production bundle (served automatically by `oncue serve`)
 npm --prefix clients/web install
 npm --prefix clients/web run build
+
+# Start unified HTTP + SSE + Web UI server (http://127.0.0.1:8000)
+./.venv/bin/python -m oncue serve
 ```
 
-### 3. 启动服务
+</details>
+
+<details>
+<summary><b>Windows (PowerShell)</b></summary>
 
 ```powershell
-# 启动单体服务（同时托管 API、SSE 与已构建的 Web SPA）
+git clone <your-fork-or-repo-url> OnCue
+cd OnCue
+
+# Backend (project-local .venv)
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e "backend[dev]"
+
+# Frontend production bundle
+npm --prefix clients/web install
+npm --prefix clients/web run build
+
+# Start unified HTTP + SSE + Web UI server (http://127.0.0.1:8000)
 .\.venv\Scripts\python.exe -m oncue serve
 ```
 
-浏览器访问 `http://127.0.0.1:8000` 即可使用（首次访问自动引导创建首个账号即可开始使用；需要多人协作时在「设置 → 空间成员」生成邀请链接发送给队友）。
+</details>
 
-*可选：如需在开发时启用前端热更新，可额外运行 `npm --prefix clients/web run dev` 并访问 `http://127.0.0.1:5173`。*
+Open `http://127.0.0.1:8000` in your browser. On a fresh `.data/oncue.db`, OnCue guides you to register the first user (automatically creating `personal/{user_id}` and a `default` shared workspace).
 
-### 4. 配置大模型（BYOK，可选）
+### 2. Frontend Hot-Reload Development Mode (Optional)
 
-在前端 **设置 → AI 模型** 填写任意 OpenAI-compatible（如 OpenAI、DeepSeek、本地 Ollama `http://127.0.0.1:11434/v1`）Base URL、Model 与 Key，点击 **测试连接** 即可启用自然语言拆解与智能规划；未配置时可随时使用结构化快建与全部排期/协同能力。
+Run the backend API on `:8000` (`./.venv/bin/python -m oncue serve`) and start Vite dev server in a second terminal:
 
-### 5. 启动 MCP Server（供 Cursor / Claude / Antigravity 等调用）
-
-```powershell
-.\.venv\Scripts\python.exe -m oncue mcp
+```bash
+npm --prefix clients/web run dev
 ```
+
+Visit `http://127.0.0.1:5173` (CORS is preconfigured for `127.0.0.1:5173` and `localhost:5173`).
 
 ---
 
-## 运行全量测试与质量门禁
+## BYOK LLM Providers & Reasoning Models
 
-```powershell
-.\.venv\Scripts\python.exe -m ruff check backend
-.\.venv\Scripts\python.exe -m mypy backend\oncue
-.\.venv\Scripts\python.exe -m pytest backend\tests -m "not live_llm"
+OnCue never bundles mock LLM outputs. AI orchestration activates as soon as an API endpoint is configured either globally via `.env` or per user in **Settings -> AI Model Configuration** (`/api/v1/me/llm-config`):
 
+| Provider | Base URL Example | Model Example | Notes |
+| ----- | ----- | ----- | ----- |
+| **DeepSeek** | `https://api.deepseek.com` | `deepseek-flash`, `deepseek-chat` | Tested with `deepseek-flash` reasoning model (`reasoning_content` handled in connection tests; automatic `json_schema` fallback) |
+| **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini`, `gpt-4.1-mini` | Role-split supported (`extraction` / `planning` / `negotiation`) |
+| **Ollama (local)** | `http://127.0.0.1:11434/v1` | `qwen2.5:14b`, `llama3.1` | Loopback hosts (`127.0.0.1`, `localhost`, `::1`) require no API key |
+| **OpenRouter / vLLM** | Custom OpenAI-compatible URL | Provider-specific model ID | Standard Chat Completions + tool/schema output |
+
+Stored per-user API keys are encrypted at rest with Fernet (`ONCUE_SECRET_KEY`, or `.data/.secret_key` auto-generated with `0600` permissions on first boot).
+
+---
+
+## Configuration Reference
+
+Copy [`.env.example`](.env.example) to `.env` when overriding defaults. All settings use the `ONCUE_` prefix via Pydantic Settings ([`backend/oncue/infra/config.py`](backend/oncue/infra/config.py)):
+
+| Variable | Default | Description |
+| ----- | ----- | ----- |
+| `ONCUE_DATA_DIR` | `.data` | Local directory storing `oncue.db`, `langgraph_checkpoints.db`, and `.secret_key` |
+| `ONCUE_SQLITE_FILENAME` | `oncue.db` | Primary domain SQLite database filename (WAL + FTS5) |
+| `ONCUE_CHECKPOINTS_FILENAME` | `langgraph_checkpoints.db` | LangGraph `SqliteSaver` checkpoint database filename |
+| `ONCUE_HOST` | `127.0.0.1` | Server bind host (`oncue serve --host` overrides) |
+| `ONCUE_PORT` | `8000` | Server bind port (`oncue serve --port` overrides) |
+| `ONCUE_SECRET_KEY` | *(auto-generated)* | Fernet key for encrypting stored BYOK API keys and webhook signing secrets |
+| `ONCUE_CORS_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | Comma-separated allowed CORS origins |
+| `ONCUE_DEFAULT_TIMEZONE` | `Asia/Shanghai` | Default system clock & fallback scope IANA timezone |
+| `ONCUE_LLM_BASE_URL` | `""` | Optional global OpenAI-compatible base URL fallback |
+| `ONCUE_LLM_API_KEY` | `""` | Optional global LLM API key fallback |
+| `ONCUE_LLM_MODEL` | `""` | Optional global extraction model name |
+| `ONCUE_LLM_PLANNING_MODEL` | `""` | Optional override model for `PlannerGraph` |
+| `ONCUE_LLM_NEGOTIATION_MODEL` | `""` | Optional override model for `NegotiationGraph` |
+
+---
+
+## API, MCP & Plugin Quickstarts
+
+Interactive OpenAPI docs are available at `http://127.0.0.1:8000/api/v1/docs` (schema JSON at `/api/v1/openapi.json`).
+
+### Deterministic Task Creation via REST (`Idempotency-Key` + `ETag`)
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/scopes/default/tasks \
+  -H "Authorization: Bearer oc_pat_your_token" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: deploy-check-20261203" \
+  -d '{
+    "title": "验证发布环境",
+    "checklist": ["核对环境变量", "检查健康探针"],
+    "due_at": "2026-12-03T18:00:00+08:00",
+    "time_mode": "EXACT"
+  }'
+```
+
+### Built-in MCP Server (stdio or HTTP JSON-RPC)
+
+Add OnCue to Cursor, Claude Desktop, or Antigravity via stdio (`--token` or `ONCUE_TOKEN` with an `oc_pat_*` created in **Settings -> Developer**):
+
+```json
+{
+  "mcpServers": {
+    "oncue": {
+      "command": "/path/to/OnCue/.venv/bin/python",
+      "args": ["-m", "oncue", "mcp", "--token", "oc_pat_your_token"],
+      "cwd": "/path/to/OnCue"
+    }
+  }
+}
+```
+
+Or target HTTP JSON-RPC directly at `POST http://127.0.0.1:8000/api/v1/mcp`. See [docs/guides/api-and-integrations.md](docs/guides/api-and-integrations.md) for all 8 MCP tools and 3 resources.
+
+### Python Plugin Discovery (6 SPI Entry-Point Groups)
+
+Third-party packages register adapters in `pyproject.toml` without patching OnCue core:
+
+```toml
+[project.entry-points."oncue.parsers.ingest"]
+feishu_minutes = "my_oncue_plugin.parsers:FeishuMinutesParser"
+```
+
+Supported groups: `oncue.adapters.channel`, `oncue.adapters.llm`, `oncue.adapters.calendar`, `oncue.parsers.ingest`, `oncue.hooks.domain`, `oncue.storage.backend`. See [docs/guides/plugin-development.md](docs/guides/plugin-development.md).
+
+---
+
+## Testing & Quality Gates
+
+All test doubles stay strictly inside `backend/tests/` and `clients/web/tests/`.
+
+```bash
+# Backend lint, strict typing, AST layer gates & offline domain/API/graph suite
+./.venv/bin/python -m ruff check backend
+./.venv/bin/python -m mypy backend/oncue
+./.venv/bin/python -m pytest backend/tests -m "not live_llm" -v
+
+# Frontend typecheck, Vitest suite & production bundle
 npm --prefix clients/web run typecheck
 npm --prefix clients/web run test
 npm --prefix clients/web run build
 ```
 
+Optional live BYOK LLM verification (requires explicit env vars at runtime; never commit keys):
+
+```bash
+ONCUE_TEST_LLM_BASE_URL=https://api.deepseek.com \
+ONCUE_TEST_LLM_MODEL=deepseek-flash \
+ONCUE_TEST_LLM_API_KEY=sk-your-key \
+./.venv/bin/python -m pytest backend/tests -m live_llm -v -s
+```
+
 ---
 
-## 规格与文档导航
+## Documentation
 
-- [docs/README.md — 文档总览与原型归档索引](docs/README.md)
-- [docs/specs/spec.md — 功能与架构总规格说明书](docs/specs/spec.md)
-- [docs/specs/extensibility-and-api.md — 第三方开发接口、开放协议与插件 SPI 标准](docs/specs/extensibility-and-api.md)
-- [docs/specs/hci-and-frontend.md — 人机交互、动效微交互与前端工程规范](docs/specs/hci-and-frontend.md)
-- [docs/specs/engineering-and-testing.md — 首期工程约束、无 Mock 测试门禁与演进路线](docs/specs/engineering-and-testing.md)
-- [docs/prototypes/oncue_ref.html — 初期静态 UI 参考原型（归档）](docs/prototypes/oncue_ref.html)
-- [CONTRIBUTING.md — 贡献指南](CONTRIBUTING.md) · [LICENSE (MIT)](LICENSE)
+Browse the full documentation hub at [docs/README.md](docs/README.md):
+
+- **Developer & Operator Guides**:
+  - [Getting Started & Team Workflows](docs/guides/getting-started.md)
+  - [Architecture, FSM & Deterministic Core](docs/guides/architecture.md)
+  - [REST API, SSE, Webhooks & MCP Guide](docs/guides/api-and-integrations.md)
+  - [Python Plugin & Adapter Development (SPI)](docs/guides/plugin-development.md)
+- **Authoritative Specifications**:
+  - [SPEC v2.0 — Core Model & System Overview](docs/specs/spec.md)
+  - [Extensibility, Open API & SPI Contracts](docs/specs/extensibility-and-api.md)
+  - [HCI, Motion & Frontend Engineering Standard](docs/specs/hci-and-frontend.md)
+  - [Engineering Constraints & Zero-Mock Test Standard](docs/specs/engineering-and-testing.md)
+- **Archived Visual Baseline**: [docs/prototypes/oncue_ref.html](docs/prototypes/oncue_ref.html)
+
+---
+
+## Roadmap
+
+- **Phase 1 (Current — v0.1.x)**: Unified single/multi-user accounts (`ACTIVE`/`SHADOW`), SQLite WAL + FTS5 + `SqliteSaver`, LangGraph 3-graph orchestrator with live DeepSeek/OpenAI/Ollama verification, React 19 + animated `GestureCoach`, SSE/Webhooks/ICS/MCP, and 6 Python SPI extension points.
+- **Phase 2 (Planned)**: Pluggable PostgreSQL `StorageBackendFactory` + distributed checkpointer/event bus, official IM channel adapters (Feishu/Slack/Discord), two-way CalDAV/Google Calendar sync adapters, and standalone SDK packaging from `/api/v1/openapi.json`.
+
+---
+
+## Contributing & Security
+
+- Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md) before opening a pull request.
+- See [CHANGELOG.md](CHANGELOG.md) for release history.
+- Please report security vulnerabilities privately as outlined in [SECURITY.md](SECURITY.md).
+
+## License
+
+Released under the [MIT License](LICENSE).

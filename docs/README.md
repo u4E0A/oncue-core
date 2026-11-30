@@ -1,16 +1,39 @@
-# OnCue 文档与设计资产索引
+# OnCue Documentation Hub
 
-本目录集中存放 OnCue 的正式架构规格说明书（Specification Suite）与早期视觉原型归档。
+Welcome to the OnCue documentation portal. Resources are organized into practical developer guides, authoritative engineering specifications, community governance policies, and archived early prototypes.
 
-## 规格说明书体系（权威规范）
+---
 
-| 文档 | 覆盖范围 | 路径 |
-| ----- | ----- | ----- |
-| **总规格说明书（SPEC v2.0）** | 产品定位、非目标、四层单向依赖架构、核心领域模型、有限状态机、确定性引擎规则与 LangGraph 三图总览 | [specs/spec.md](specs/spec.md) |
-| **第三方开发接口与扩展标准** | REST `/api/v1/*`、RFC 7807、乐观锁与幂等性、SSE/Webhook、6 大 Python 插件 SPI、MCP Server 与 `FederationBridge` | [specs/extensibility-and-api.md](specs/extensibility-and-api.md) |
-| **人机交互与前端工程规范** | Calm Tech 6 条红线、动态手势教学与失败重放规范、React 19/Motion 技术栈、7 日周网格拖拽与涟漪预览 | [specs/hci-and-frontend.md](specs/hci-and-frontend.md) |
-| **首期工程约束与测试标准** | 统一账号同构模型、SQLite WAL/FTS5、项目内 `venv` 隔离、生产零 Mock 铁律、AST 门禁与 L0–L4 测试 | [specs/engineering-and-testing.md](specs/engineering-and-testing.md) |
+## 1. User & Developer Guides (`docs/guides/`)
 
-## 原型归档（只读参考）
+| Guide | Audience | Summary |
+| ----- | -------- | ------- |
+| [Getting Started & Team Workflows](guides/getting-started.md) | Self-hosters, Teams | Cross-platform setup in `.venv/`, solo first-run, `SHADOW -> ACTIVE` teammate claims, BYOK model setup (`DeepSeek`, `OpenAI`, `Ollama`), shortcuts & troubleshooting |
+| [Architecture, FSM & Deterministic Core](guides/architecture.md) | Core Contributors | Four-layer dependency diagram, 6-state / 11-action Task FSM, Two-Phase Rebalance sequence, perspective & ambiguity clamping rules, SQLite WAL/FTS5 persistence |
+| [REST API, SSE, Webhooks & MCP](guides/api-and-integrations.md) | Integrators, Agent Builders | Authentication tokens (`oncue_session`, `oc_pat_*`, `oc_bot_*`, `oc_brg_*`), `ETag`/`Idempotency-Key`, RFC 7807 errors, `curl` cookbook, HMAC-SHA256 verification, 8 MCP tools & 3 resources |
+| [Python Plugin & Adapter Development (SPI)](guides/plugin-development.md) | Plugin Authors | Writing and packaging extensions across all 6 `importlib.metadata` entry-point groups (`ChannelAdapter`, `IngestionParser`, `LLMProvider`, `CalendarSyncAdapter`, `DomainEventHook`, `StorageBackendFactory`) |
 
-- [prototypes/oncue_ref.html](prototypes/oncue_ref.html)：项目初期的静态交互参考基线。正式 Web 生产客户端位于 [clients/web](../clients/web)，并已按 [hci-and-frontend.md §10](specs/hci-and-frontend.md#10-与参考原型-oncue_refhtml-的差异修正对照表) 完成全面工程化重构。
+---
+
+## 2. Authoritative Specifications (`docs/specs/`)
+
+| Specification | Scope | Link |
+| ------------- | ----- | ---- |
+| **Core Specification (SPEC v2.0)** | Product non-goals, canonical schemas, 3-tier isolation, deterministic matrix & LangGraph 3-graph contract | [specs/spec.md](specs/spec.md) |
+| **Extensibility & Open Protocol Standard** | Full REST v1 contract, RFC 7807 error catalog, SSE/Webhook/Federation Bridge specs & 6 SPI contracts | [specs/extensibility-and-api.md](specs/extensibility-and-api.md) |
+| **HCI, Motion & Frontend Standard** | Calm Tech principles, `GestureCoach` animation & replay rules, 7-day Week Grid interactions, CJK IME safety & prototype diff list | [specs/hci-and-frontend.md](specs/hci-and-frontend.md) |
+| **Engineering Constraints & Test Standard** | Unified solo/team model, SQLite pragmas, zero-mock enforcement, AST checks & L0–L4 testing gates | [specs/engineering-and-testing.md](specs/engineering-and-testing.md) |
+
+---
+
+## 3. Repository Governance & Operations
+
+- [English README](../README.md) · [简体中文 README](../README.zh-CN.md)
+- [Contributing Guide](../CONTRIBUTING.md) · [Code of Conduct](../CODE_OF_CONDUCT.md)
+- [Security Policy](../SECURITY.md) · [Changelog](../CHANGELOG.md)
+
+---
+
+## 4. Archived Design Assets (`docs/prototypes/`)
+
+- [prototypes/oncue_ref.html](prototypes/oncue_ref.html): Initial static single-file visual prototype (read-only historical reference; superseded by the React 19 + Motion SPA in [clients/web](../clients/web) per [hci-and-frontend.md §10](specs/hci-and-frontend.md#10-与参考原型-oncue_refhtml-的差异修正对照表)).

@@ -218,7 +218,7 @@
 
 ## 7. 前端工程、HCI 微交互与无障碍总览
 
-> 完整细节与交互红线参见 [`docs/specs/hci-and-frontend.md`](docs/specs/hci-and-frontend.md)。
+> 完整细节与交互红线参见 [`hci-and-frontend.md`](hci-and-frontend.md)。
 
 * **生产级工程栈（`clients/web/`）**：React 19 + TypeScript + Vite + Tailwind CSS v4 + Radix UI / shadcn/ui + Lucide React + Motion（`motion/react`）+ TanStack Query + Zustand + 原生 `EventSource`（带 `Last-Event-ID` 断点续传）。严禁使用手写原生 HTML/JS 或 CDN 运行时脚本。
 * **核心交互亮点与体验打磨**：
@@ -231,7 +231,7 @@
 
 ## 8. 开放扩展接口、测试体系与阶段演进
 
-> 接口全量契约参见 [`docs/specs/extensibility-and-api.md`](docs/specs/extensibility-and-api.md)；工程目录、SQLite 表与测试门禁参见 [`docs/specs/engineering-and-testing.md`](docs/specs/engineering-and-testing.md)。
+> 接口全量契约参见 [`extensibility-and-api.md`](extensibility-and-api.md)；工程目录、SQLite 表与测试门禁参见 [`engineering-and-testing.md`](engineering-and-testing.md)。
 
 ### 8.1 标准化开放协议
 
