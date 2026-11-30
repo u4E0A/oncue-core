@@ -4,14 +4,14 @@
 
 ## 0. 规格文档体系索引（Specification Suite）
 
-`spec.md` 作为权威总纲，与 `docs/specs/` 下三份专项标准共同组成完整规格体系（若无冲突，均具有同等强制效力）：
+[`docs/specs/spec.md`](spec.md) 作为权威总纲，与同目录下三份专项标准共同组成完整规格体系（若无冲突，均具有同等强制效力）：
 
 | 文档 | 权威范围 | 链接 |
 | ----- | ----- | ----- |
 | **总规格说明书（本文件）** | 产品定位、非目标、四层解耦架构、领域实体模型、状态机、确定性核心规则与三图总览 | [`spec.md`](spec.md) |
-| **第三方开发接口与插件扩展标准** | REST `/api/v1/*` 完整契约、RFC 7807 错误码、乐观锁与幂等性、SSE/Webhook 协议、6 大 Python SPI、MCP Server 与 `FederationBridge` 协议 | [`docs/specs/extensibility-and-api.md`](docs/specs/extensibility-and-api.md) |
-| **人机交互（HCI）与前端工程规范** | 6 条核心体验红线、React/Motion 技术栈、Composer 与 CJK IME 保护、7 日周网格拖拽与涟漪预览、Inspector/Inbox 微交互与 `oncue_ref.html` 差异修正 | [`docs/specs/hci-and-frontend.md`](docs/specs/hci-and-frontend.md) |
-| **首期工程约束与无 Mock 测试标准** | 首期范围（统一账号单人/多人同构、仅 SQLite、项目内 `venv`、生产零 Mock）、AST 边界门禁、SQLite 表清单、L0–L4 测试门禁与二期演进路线 | [`docs/specs/engineering-and-testing.md`](docs/specs/engineering-and-testing.md) |
+| **第三方开发接口与插件扩展标准** | REST `/api/v1/*` 完整契约、RFC 7807 错误码、乐观锁与幂等性、SSE/Webhook 协议、6 大 Python SPI、MCP Server 与 `FederationBridge` 协议 | [`extensibility-and-api.md`](extensibility-and-api.md) |
+| **人机交互（HCI）与前端工程规范** | 6 条核心体验红线、动态手势教学、React/Motion 技术栈、7 日周网格拖拽与涟漪预览、与参考原型的差异修正 | [`hci-and-frontend.md`](hci-and-frontend.md) |
+| **首期工程约束与无 Mock 测试标准** | 首期范围（统一账号单人/多人同构、仅 SQLite、项目内 `venv`、生产零 Mock）、AST 边界门禁、SQLite 表清单、L0–L4 测试门禁与二期演进路线 | [`engineering-and-testing.md`](engineering-and-testing.md) |
 
 ---
 

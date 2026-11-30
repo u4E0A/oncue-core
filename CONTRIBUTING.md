@@ -4,9 +4,9 @@
 
 ## 1. 必读规格文档
 
-在开发任何功能或扩展前，请先阅读：
+在开发任何功能或扩展前，请先阅读 [文档总览](docs/README.md)：
 
-- 总纲：[spec.md](spec.md)
+- 总纲：[docs/specs/spec.md](docs/specs/spec.md)
 - 第三方开放协议与插件 SPI：[docs/specs/extensibility-and-api.md](docs/specs/extensibility-and-api.md)
 - 人机交互与前端工程规范：[docs/specs/hci-and-frontend.md](docs/specs/hci-and-frontend.md)
 - 首期工程约束与无 Mock 测试标准：[docs/specs/engineering-and-testing.md](docs/specs/engineering-and-testing.md)

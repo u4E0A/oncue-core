@@ -1,6 +1,6 @@
 # OnCue 首期工程规范、无 Mock 测试标准与工程化演进路线
 
-> **文档状态**：权威规范（与 [`spec.md`](../../spec.md) 同效）  
+> **文档状态**：权威规范（与 [`spec.md`](spec.md) 同效）  
 > **适用对象**：核心开发工程师、测试工程师、编程 Agent 与运维贡献者  
 > **核心目标**：锁定首期“**统一账号单人/多人同构、仅 SQLite 存储、标准 `venv` 隔离、零 Mock 生产代码、完整分层测试体系**”的工程约束，并为二期高并发工程化部署预留零侵入演进通道。
 
@@ -60,13 +60,15 @@
 OnCue/
 ├── .venv/                              # 首期项目内 Python 虚拟环境（gitignore）
 ├── .data/                              # 首期本地 SQLite 与运行时数据（gitignore）
-├── spec.md                             # 总架构与核心规格书（v2.0）
-├── oncue_ref.html                      # 静态 UI 原型参考基线（只读参考）
-├── docs/
-│   └── specs/
-│       ├── extensibility-and-api.md    # 第三方开发接口与扩展标准
-│       ├── hci-and-frontend.md         # 人机交互与前端工程规范
-│       └── engineering-and-testing.md  # 本文件：工程落地、测试与演进规范
+└── docs/
+    ├── README.md                       # 文档与原型总索引
+    ├── prototypes/
+    │   └── oncue_ref.html              # 初期静态 UI 原型参考基线（只读归档）
+    └── specs/
+        ├── spec.md                     # 总架构与核心规格书（v2.0）
+        ├── extensibility-and-api.md    # 第三方开发接口与扩展标准
+        ├── hci-and-frontend.md         # 人机交互与前端工程规范
+        └── engineering-and-testing.md  # 本文件：工程落地、测试与演进规范
 ├── backend/
 │   ├── pyproject.toml                  # Python 包定义、依赖、Entry-Point 声明与 ruff/mypy/pytest 配置
 │   ├── oncue/

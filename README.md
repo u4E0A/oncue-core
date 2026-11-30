@@ -99,8 +99,10 @@ npm --prefix clients/web run build
 
 ## 规格与文档导航
 
-- [SPEC.md — 功能与架构总规格说明书](spec.md)
+- [docs/README.md — 文档总览与原型归档索引](docs/README.md)
+- [docs/specs/spec.md — 功能与架构总规格说明书](docs/specs/spec.md)
 - [docs/specs/extensibility-and-api.md — 第三方开发接口、开放协议与插件 SPI 标准](docs/specs/extensibility-and-api.md)
 - [docs/specs/hci-and-frontend.md — 人机交互、动效微交互与前端工程规范](docs/specs/hci-and-frontend.md)
 - [docs/specs/engineering-and-testing.md — 首期工程约束、无 Mock 测试门禁与演进路线](docs/specs/engineering-and-testing.md)
+- [docs/prototypes/oncue_ref.html — 初期静态 UI 参考原型（归档）](docs/prototypes/oncue_ref.html)
 - [CONTRIBUTING.md — 贡献指南](CONTRIBUTING.md) · [LICENSE (MIT)](LICENSE)
