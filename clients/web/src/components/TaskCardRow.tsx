@@ -108,7 +108,9 @@ export function TaskCardRow({
                 <span className="font-semibold" style={{ color: accent }}>
                   {scope?.effective_tier === "PERSONAL" ? "私事" : scope?.name || task.scope_id}
                 </span>
-                {showAssignee && (
+                {(showAssignee ||
+                  (task.assignee_id !== currentUserId &&
+                    membersMap[task.assignee_id]?.status === "SHADOW")) && (
                   <>
                     <span>·</span>
                     <strong className="text-[#18181B]">{getUserLabel(task.assignee_id)}</strong>
