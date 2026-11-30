@@ -9,7 +9,6 @@ from typing import Any, TypeVar
 
 import pytest
 from oncue.domain.models import (
-    AuthMode,
     PerspectiveMeta,
     Principal,
     Rigidity,
@@ -75,7 +74,7 @@ class DriverForLangGraphTests:
 async def test_ingest_graph_cold_archive_reconcile_and_interrupt_resume(
     tmp_path: Path, sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
 ) -> None:
-    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher, AuthMode.MULTI_USER)
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
     scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
     task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
     fact_svc = FactService(sqlite_uow_factory, fixed_clock, id_gen)
@@ -171,7 +170,7 @@ async def test_ingest_graph_cold_archive_reconcile_and_interrupt_resume(
 async def test_planner_graph_verify_fix_loop_and_negotiation_persistence(
     tmp_path: Path, sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
 ) -> None:
-    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher, AuthMode.MULTI_USER)
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
     scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
     task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
     fact_svc = FactService(sqlite_uow_factory, fixed_clock, id_gen)

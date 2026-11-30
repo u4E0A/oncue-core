@@ -1,17 +1,20 @@
-"""Authentication, session cookies, API tokens (PAT/Bot), personal preferences & BYOK LLM."""
+"""Authentication, registration, session management, profile, API tokens (PAT/Bot), preferences & BYOK LLM."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Body, Depends, Header, Request, Response
 
 from oncue.api.deps import AppContainer, extract_raw_token, get_container, get_principal
 from oncue.api.schemas import (
+    ChangePasswordRequest,
     CreateTokenRequest,
     LLMConfigPutRequest,
     LoginRequest,
+    LogoutAllRequest,
     PreferencesPatchRequest,
+    ProfileUpdateRequest,
     RegisterRequest,
     token_to_dto,
     user_to_dto,
@@ -29,17 +32,24 @@ async def register(
     response: Response,
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    invite_code = body.invite_code.strip() if body.invite_code and body.invite_code.strip() else None
+    if invite_code:
+        # Validate invite before creating any user record so bad/expired invites never orphan an account.
+        container.scope_service.preview_invite(invite_code)
+
     user, raw_session = container.auth_service.register_user(
         username=body.username,
         display_name=body.display_name,
         password=body.password,
+        confirm_password=body.confirm_password,
         email=body.email,
         timezone=body.timezone,
+        create_default_workspace=(invite_code is None),
     )
     claimed: dict[str, object] | None = None
-    if body.invite_code:
+    if invite_code:
         p = Principal("user", user.user_id, None, ALL_USER_PERMISSIONS)
-        claimed = container.scope_service.accept_invite(p, body.invite_code)
+        claimed = container.scope_service.accept_invite(p, invite_code)
     _, prefs = container.auth_service.get_user_and_prefs(user.user_id)
     response.set_cookie("oncue_session", raw_session, httponly=True, samesite="lax", max_age=2592000)
     return {
@@ -55,10 +65,25 @@ async def login(
     response: Response,
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    user, raw_session = container.auth_service.login(username_or_email=body.username_or_email, password=body.password)
+    invite_code = body.invite_code.strip() if body.invite_code and body.invite_code.strip() else None
+    if invite_code:
+        container.scope_service.preview_invite(invite_code)
+
+    user, raw_session = container.auth_service.login(
+        username_or_email=body.username_or_email,
+        password=body.password,
+    )
+    claimed: dict[str, object] | None = None
+    if invite_code:
+        p = Principal("user", user.user_id, None, ALL_USER_PERMISSIONS)
+        claimed = container.scope_service.accept_invite(p, invite_code)
     _, prefs = container.auth_service.get_user_and_prefs(user.user_id)
     response.set_cookie("oncue_session", raw_session, httponly=True, samesite="lax", max_age=2592000)
-    return {"user": user_to_dto(user, prefs), "session_token": raw_session}
+    return {
+        "user": user_to_dto(user, prefs),
+        "session_token": raw_session,
+        "invite_claimed": claimed,
+    }
 
 
 @router.post("/auth/logout")
@@ -75,6 +100,25 @@ async def logout(
     return {"status": "logged_out"}
 
 
+@router.post("/auth/logout-all")
+async def logout_all(
+    request: Request,
+    response: Response,
+    body: LogoutAllRequest = Body(default_factory=LogoutAllRequest),
+    authorization: str | None = Header(default=None),
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if not principal.user_id or principal.principal_type != "user":
+        raise ForbiddenScopeError("仅登录用户会话可操作。")
+    raw = extract_raw_token(request, authorization)
+    current_sid = container.auth_service.get_current_session_id(raw) if body.keep_current else None
+    revoked = container.auth_service.logout_all(principal.user_id, keep_session_id=current_sid)
+    if not body.keep_current:
+        response.delete_cookie("oncue_session")
+    return {"revoked_sessions": revoked, "kept_current": body.keep_current}
+
+
 @router.get("/auth/me")
 @router.get("/me")
 async def get_me(
@@ -85,10 +129,75 @@ async def get_me(
         raise UnauthorizedError("Bot 或桥接令牌无个人账号上下文。")
     user, prefs = container.auth_service.get_user_and_prefs(principal.user_id)
     return {
-        "auth_mode": container.settings.auth_mode.value,
         "principal_type": principal.principal_type,
         "user": user_to_dto(user, prefs),
     }
+
+
+@router.patch("/auth/profile")
+async def update_profile(
+    body: ProfileUpdateRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if not principal.user_id or principal.principal_type != "user":
+        raise ForbiddenScopeError("仅登录用户可修改个人资料。")
+    user, prefs = container.auth_service.update_profile(
+        principal.user_id,
+        display_name=body.display_name,
+        email=body.email,
+        clear_email=body.clear_email,
+    )
+    return {"user": user_to_dto(user, prefs)}
+
+
+@router.post("/auth/change-password")
+async def change_password(
+    body: ChangePasswordRequest,
+    request: Request,
+    authorization: str | None = Header(default=None),
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if not principal.user_id or principal.principal_type != "user":
+        raise ForbiddenScopeError("仅交互式登录用户可修改密码。")
+    raw = extract_raw_token(request, authorization)
+    current_sid = container.auth_service.get_current_session_id(raw)
+    revoked = container.auth_service.change_password(
+        principal.user_id,
+        current_password=body.current_password,
+        new_password=body.new_password,
+        keep_session_id=current_sid,
+        revoke_other_sessions=body.revoke_other_sessions,
+    )
+    return {"status": "password_updated", "revoked_other_sessions": revoked}
+
+
+@router.get("/auth/sessions")
+async def list_sessions(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if not principal.user_id or principal.principal_type != "user":
+        raise ForbiddenScopeError("仅登录用户可查看活跃会话。")
+    raw = extract_raw_token(request, authorization)
+    current_sid = container.auth_service.get_current_session_id(raw)
+    items = container.auth_service.list_sessions(principal.user_id, current_session_id=current_sid)
+    return {"items": items}
+
+
+@router.delete("/auth/sessions/{session_id}")
+async def revoke_session(
+    session_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, str]:
+    if not principal.user_id or principal.principal_type != "user":
+        raise ForbiddenScopeError("仅登录用户可注销会话。")
+    container.auth_service.revoke_session(principal.user_id, session_id)
+    return {"status": "revoked"}
 
 
 @router.patch("/me/preferences")

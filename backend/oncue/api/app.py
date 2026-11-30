@@ -95,7 +95,7 @@ def create_app(
             raw_body = await request.body()
             body_sha = hashlib.sha256(raw_body).hexdigest()
             raw_tok = extract_raw_token(request, request.headers.get("Authorization"))
-            principal_key = hashlib.sha256(raw_tok.encode()).hexdigest()[:24] if raw_tok else "local_single"
+            principal_key = hashlib.sha256(raw_tok.encode()).hexdigest()[:24] if raw_tok else "anonymous"
             now = container.clock.now()
             with container.uow_factory() as uow:
                 cached = uow.idempotency.get(principal_key, request.method, request.url.path, idem_key, now)

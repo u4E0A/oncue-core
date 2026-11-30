@@ -115,7 +115,8 @@ OnCue 的全部外部能力均建立在严格的四层单向依赖架构之上�
 {
   "api_version": "v1",
   "server_version": "0.1.0",
-  "auth_mode": "local_single",
+  "initialized": true,
+  "registration_open": true,
   "storage_backend": "sqlite",
   "llm_configured": true,
   "llm_roles": {
@@ -124,6 +125,7 @@ OnCue 的全部外部能力均建立在严格的四层单向依赖架构之上�
     "negotiation": true
   },
   "features": {
+    "unified_accounts": true,
     "multi_user": true,
     "federation_bridges": true,
     "webhooks": true,
@@ -170,8 +172,7 @@ class Principal:
 
 | 凭证类型 | 前缀/载体 | 典型用途 | 作用域约束 |
 | ----- | ----- | ----- | ----- |
-| **本地单人会话** | `local_single` 默认主体 | 本机单人开箱即用 | 拥有本机 `default` 用户全权 |
-| **用户会话（Session）** | HttpOnly Cookie / Bearer | Web SPA、官方 C/S 客户端 | 按用户在各 Scope 成员身份判定 |
+| **用户会话（Session）** | HttpOnly Cookie / Bearer `oc_ses_*` | Web SPA、官方 C/S 客户端（单人/多人统一凭证） | 按用户在各 Scope 成员身份判定 |
 | **个人访问令牌（PAT）** | `oc_pat_<random32>` | CLI、MCP Server、个人自动化脚本 | 可指定最小权限集与允许的 `scope_ids`，可设过期时间 |
 | **空间集成机器人（Bot Token）** | `oc_bot_<random32>` | GitHub/CI/飞书/Discord 双向集成 | **强制绑定特定 `scope_ids`，绝对禁止访问 `personal/{uid}`** |
 | **联邦桥密钥（Bridge Secret）** | `oc_brg_<random32>` | `FEDERATED` 外部组织单卡同步 | **仅限读写所绑定的那一条 `contract_bridge_id` 状态与交付物链接** |
@@ -218,10 +219,15 @@ class Principal:
 | `GET /healthz` | 公开 / `api/` | 进程存活探针 |
 | `GET /readyz` | 公开 / `api/` | 检查 SQLite 连通性、Schema 版本与插件注册表 |
 | `GET /api/v1/capabilities` | 公开或已认证 / `api/` | 能力发现与限额元数据 |
-| `POST /api/v1/auth/register` | `multi_user` / `domain/` | 多用户注册（支持同时附带 `invite_code` 自动完成 `SHADOW → ACTIVE` 认领） |
-| `POST /api/v1/auth/login` | `multi_user` / `domain/` | 密码或 Magic Link 登录，签发 Session |
+| `POST /api/v1/auth/register` | 公开 / `domain/` | 统一账号注册（首位用户初始化 `default` 工作区；支持校验 `invite_code` 并自动完成 `SHADOW → ACTIVE` 认领） |
+| `POST /api/v1/auth/login` | 公开 / `domain/` | 账密或邮箱登录（可选附带 `invite_code` 同时认领团队），签发 30 天 Session |
 | `POST /api/v1/auth/logout` | 已认证 / `domain/` | 销毁当前会话 |
-| `GET /api/v1/auth/me` | 已认证 / `domain/` | 获取当前用户与运行模式；`local_single` 模式免登录直返本机主用户 |
+| `POST /api/v1/auth/logout-all` | 已认证 / `domain/` | 注销其他或全部活跃会话 |
+| `GET /api/v1/auth/me` | 已认证 / `domain/` | 获取当前账号主信息与作息偏好 |
+| `PATCH /api/v1/auth/profile` | `user` / `domain/` | 更新显示昵称与绑定邮箱（同步更新个人私有空间花名册） |
+| `POST /api/v1/auth/change-password` | `user` / `domain/` | 校验旧密码并更换新密码，可选保留当前设备、自动注销其他会话 |
+| `GET/DELETE /api/v1/auth/sessions` | `user` / `domain/` | 列出或踢出活跃登录会话 |
+| `GET /api/v1/invites/{code}` | 公开 / `domain/` | 只读校验并预览邀请链接详情、来源团队与待认领 `SHADOW` 席位任务数 |
 | `GET/POST/DELETE /api/v1/tokens` | 已认证 / `domain/` | 管理 `oc_pat_*` 与 `oc_bot_*` 令牌（仅创建响应返回明文 `token`） |
 | `GET/PATCH /api/v1/me/preferences` | `user`/`pat` / `domain/` | 管理 `work_preset`、自定义起止时段、`timezone`、免打扰时段 `quiet_hours`、冷却分钟数 `cooldown_minutes`（默认 240） |
 | `GET/PUT/DELETE /api/v1/me/llm-config` | `user` / `infra/` | 管理 BYOK 模型配置（`base_url`、`model`、角色路由、加密保存的 `api_key`） |

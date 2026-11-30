@@ -10,8 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT NOT NULL UNIQUE,
     email TEXT UNIQUE,
     display_name TEXT NOT NULL,
-    password_hash TEXT,
-    is_local_owner INTEGER NOT NULL DEFAULT 0,
+    password_hash TEXT NOT NULL,
     platform_uids_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
 );
@@ -33,6 +32,7 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
     session_id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
 );
 

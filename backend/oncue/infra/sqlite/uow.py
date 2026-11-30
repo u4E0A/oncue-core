@@ -13,6 +13,7 @@ from typing import Any, Literal
 from oncue.domain.errors import VersionConflictError
 from oncue.domain.models import (
     ApiToken,
+    AuthSession,
     CanonicalFact,
     DomainEvent,
     FederationBridge,
@@ -80,9 +81,9 @@ class SQLiteUserRepository(_BaseRepo):
         row = self._conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
         return self._to_user(row) if row else None
 
-    def get_local_owner(self) -> User | None:
-        row = self._conn.execute("SELECT * FROM users WHERE is_local_owner = 1 LIMIT 1").fetchone()
-        return self._to_user(row) if row else None
+    def count_users(self) -> int:
+        row = self._conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+        return int(row["cnt"]) if row else 0
 
     def list_all(self) -> list[User]:
         rows = self._conn.execute("SELECT * FROM users ORDER BY created_at").fetchall()
@@ -94,9 +95,9 @@ class SQLiteUserRepository(_BaseRepo):
             """
             INSERT INTO users (
               user_id, username, email, display_name, password_hash,
-              is_local_owner, platform_uids_json, created_at
+              platform_uids_json, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
               email = excluded.email,
               display_name = excluded.display_name,
@@ -108,8 +109,7 @@ class SQLiteUserRepository(_BaseRepo):
                 user.username,
                 user.email,
                 user.display_name,
-                user.password_hash,
-                1 if user.is_local_owner else 0,
+                user.password_hash or "",
                 json.dumps(user.platform_uids, ensure_ascii=False),
                 _dt_to_str(user.created_at) or "",
             ),
@@ -210,27 +210,78 @@ class SQLiteUserRepository(_BaseRepo):
         self._begin_write()
         self._conn.execute("UPDATE user_preferences SET llm_config_encrypted = NULL WHERE user_id = ?", (user_id,))
 
-    def create_session(self, session_id: str, user_id: str, token_hash: str, expires_at: datetime) -> None:
+    def create_session(
+        self,
+        session_id: str,
+        user_id: str,
+        token_hash: str,
+        created_at: datetime,
+        expires_at: datetime,
+    ) -> None:
         self._begin_write()
         self._conn.execute(
-            "INSERT INTO auth_sessions (session_id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)",
-            (session_id, user_id, token_hash, expires_at.isoformat()),
+            "INSERT INTO auth_sessions (session_id, user_id, token_hash, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (session_id, user_id, token_hash, created_at.isoformat(), expires_at.isoformat()),
         )
 
-    def get_session_user_id(self, token_hash: str, now: datetime) -> str | None:
+    def get_session_info(self, token_hash: str, now: datetime) -> tuple[str, str] | None:
         row = self._conn.execute(
-            "SELECT user_id, expires_at FROM auth_sessions WHERE token_hash = ?", (token_hash,)
+            "SELECT session_id, user_id, expires_at FROM auth_sessions WHERE token_hash = ?", (token_hash,)
         ).fetchone()
         if not row:
             return None
         exp = _str_to_dt(row["expires_at"])
         if exp is None or exp <= now:
             return None
-        return str(row["user_id"])
+        return (str(row["session_id"]), str(row["user_id"]))
+
+    def list_sessions(self, user_id: str, now: datetime) -> list[AuthSession]:
+        rows = self._conn.execute(
+            "SELECT session_id, user_id, created_at, expires_at FROM auth_sessions "
+            "WHERE user_id = ? ORDER BY created_at DESC",
+            (user_id,),
+        ).fetchall()
+        out: list[AuthSession] = []
+        for row in rows:
+            created = _str_to_dt(row["created_at"]) or now
+            exp = _str_to_dt(row["expires_at"])
+            if exp is None or exp <= now:
+                continue
+            out.append(
+                AuthSession(
+                    session_id=str(row["session_id"]),
+                    user_id=str(row["user_id"]),
+                    created_at=created,
+                    expires_at=exp,
+                )
+            )
+        return out
 
     def delete_session(self, token_hash: str) -> None:
         self._begin_write()
         self._conn.execute("DELETE FROM auth_sessions WHERE token_hash = ?", (token_hash,))
+
+    def delete_session_by_id(self, session_id: str, user_id: str) -> bool:
+        self._begin_write()
+        cur = self._conn.execute(
+            "DELETE FROM auth_sessions WHERE session_id = ? AND user_id = ?",
+            (session_id, user_id),
+        )
+        return cur.rowcount > 0
+
+    def delete_other_sessions(self, user_id: str, keep_session_id: str) -> int:
+        self._begin_write()
+        cur = self._conn.execute(
+            "DELETE FROM auth_sessions WHERE user_id = ? AND session_id != ?",
+            (user_id, keep_session_id),
+        )
+        return int(cur.rowcount)
+
+    def delete_all_sessions(self, user_id: str) -> int:
+        self._begin_write()
+        cur = self._conn.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
+        return int(cur.rowcount)
 
     @staticmethod
     def _to_user(row: sqlite3.Row) -> User:
@@ -240,7 +291,6 @@ class SQLiteUserRepository(_BaseRepo):
             email=row["email"],
             display_name=row["display_name"],
             password_hash=row["password_hash"],
-            is_local_owner=bool(row["is_local_owner"]),
             platform_uids=json.loads(row["platform_uids_json"]),
             created_at=_str_to_dt(row["created_at"]),
         )

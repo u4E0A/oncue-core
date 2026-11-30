@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 
 import uvicorn
 
@@ -21,13 +22,14 @@ def main() -> None:
     serve_p.add_argument("--port", type=int, default=None)
 
     mcp_p = sub.add_parser("mcp", help="Start OnCue MCP stdio server")
-    mcp_p.add_argument("--token", default=None, help="Optional oc_pat_* token")
+    mcp_p.add_argument("--token", default=None, help="oc_pat_* personal access token (or ONCUE_TOKEN env)")
 
     args = parser.parse_args()
     settings = Settings()
 
     if args.command == "mcp":
-        asyncio.run(run_mcp_stdio(args.token))
+        tok = args.token or os.environ.get("ONCUE_TOKEN")
+        asyncio.run(run_mcp_stdio(tok))
         return
 
     host = getattr(args, "host", None) or settings.host

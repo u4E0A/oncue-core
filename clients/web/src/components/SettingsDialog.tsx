@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Copy, Link2, Plus, Trash2, Webhook, X } from "lucide-react";
-import { api, ApiProblemError } from "../lib/api";
-import type { Capabilities, Scope, ScopeMember, ScopeTier, User } from "../lib/types";
+import { Check, Copy, Link2, LogOut, Plus, ShieldCheck, Trash2, Webhook, X } from "lucide-react";
+import { api, ApiProblemError, setStoredToken } from "../lib/api";
+import type { AuthSessionInfo, Capabilities, Scope, ScopeMember, ScopeTier, User } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 
 interface SettingsDialogProps {
@@ -44,10 +44,21 @@ export function SettingsDialog({
   user,
   scopes,
   membersByScope,
-  capabilities,
+  capabilities: _capabilities,
   onChanged,
 }: SettingsDialogProps) {
   const { settingsTab, openSettings, pushToast } = useUIStore();
+
+  // Tab 0: Account & Security
+  const [profileDisplayName, setProfileDisplayName] = useState(user.display_name);
+  const [profileEmail, setProfileEmail] = useState(user.email || "");
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [currentPw, setCurrentPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [confirmNewPw, setConfirmNewPw] = useState("");
+  const [revokeOthers, setRevokeOthers] = useState(true);
+  const [changingPw, setChangingPw] = useState(false);
+  const [sessions, setSessions] = useState<AuthSessionInfo[]>([]);
 
   // Tab 1: Preferences
   const [preset, setPreset] = useState(user.preferences.work_preset);
@@ -98,6 +109,8 @@ export function SettingsDialog({
 
   useEffect(() => {
     if (!open) return;
+    setProfileDisplayName(user.display_name);
+    setProfileEmail(user.email || "");
     setPreset(user.preferences.work_preset);
     setWorkStart(minsToTime(user.preferences.work_start_min));
     setWorkEnd(minsToTime(user.preferences.work_end_min));
@@ -105,11 +118,13 @@ export function SettingsDialog({
     setQuietStart(minsToTime(user.preferences.quiet_start_min));
     setQuietEnd(minsToTime(user.preferences.quiet_end_min));
     setCooldown(user.preferences.cooldown_minutes);
-  }, [open, user.preferences]);
+  }, [open, user.display_name, user.email, user.preferences]);
 
   useEffect(() => {
     if (!open) return;
-    if (settingsTab === "llm") {
+    if (settingsTab === "account") {
+      api.listSessions().then((r) => setSessions(r.items)).catch(() => {});
+    } else if (settingsTab === "llm") {
       api.getLLMConfig()
         .then((cfg) => {
           setBaseUrl(cfg.base_url);
@@ -151,9 +166,10 @@ export function SettingsDialog({
             </Dialog.Close>
           </div>
 
-          <div className="flex border-b border-[#EAEAEF] bg-[#F7F7F8] px-4 text-xs font-medium">
+          <div className="flex flex-wrap border-b border-[#EAEAEF] bg-[#F7F7F8] px-4 text-xs font-medium">
             {(
               [
+                { id: "account", label: "账号与安全" },
                 { id: "prefs", label: "工作节奏与偏好" },
                 { id: "llm", label: "AI 模型配置" },
                 { id: "scopes", label: "空间成员与隐私边界" },
@@ -176,6 +192,227 @@ export function SettingsDialog({
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 text-xs">
+            {/* TAB 0: ACCOUNT & SECURITY */}
+            {settingsTab === "account" && (
+              <div className="flex flex-col gap-5">
+                <div className="rounded-xl border border-[#EAEAEF] p-4">
+                  <div className="mb-3 flex items-center justify-between">
+                    <span className="font-semibold text-[#18181B]">基本资料</span>
+                    <span className="rounded bg-[#F4F4F5] px-2 py-0.5 font-mono-num text-[11px] text-[#52525B]">
+                      @{user.username}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label className="text-[#52525B]">
+                      显示昵称
+                      <input
+                        type="text"
+                        value={profileDisplayName}
+                        onChange={(e) => setProfileDisplayName(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2 text-[#18181B]"
+                      />
+                    </label>
+                    <label className="text-[#52525B]">
+                      绑定邮箱（可用于登录）
+                      <input
+                        type="email"
+                        value={profileEmail}
+                        onChange={(e) => setProfileEmail(e.target.value)}
+                        placeholder="未绑定邮箱"
+                        className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2 text-[#18181B]"
+                      />
+                    </label>
+                  </div>
+                  <div className="mt-3 flex justify-end">
+                    <button
+                      type="button"
+                      disabled={savingProfile || !profileDisplayName.trim()}
+                      onClick={async () => {
+                        setSavingProfile(true);
+                        try {
+                          await api.updateProfile({
+                            display_name: profileDisplayName.trim(),
+                            email: profileEmail.trim(),
+                            clear_email: !profileEmail.trim(),
+                          });
+                          pushToast({ message: "个人资料已更新", tone: "success" });
+                          onChanged();
+                        } catch (err) {
+                          const msg = err instanceof ApiProblemError ? err.detail : "保存失败";
+                          pushToast({ message: msg, tone: "warn" });
+                        } finally {
+                          setSavingProfile(false);
+                        }
+                      }}
+                      className="rounded-lg bg-[#18181B] px-4 py-1.5 font-medium text-white disabled:opacity-40"
+                    >
+                      保存资料
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#EAEAEF] p-4">
+                  <div className="mb-3 flex items-center gap-1.5 font-semibold text-[#18181B]">
+                    <ShieldCheck className="h-4 w-4 text-[#4F46E5]" />
+                    <span>修改登录密码</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <label className="text-[#52525B]">
+                      当前密码
+                      <input
+                        type="password"
+                        value={currentPw}
+                        onChange={(e) => setCurrentPw(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2"
+                      />
+                    </label>
+                    <label className="text-[#52525B]">
+                      新密码（至少 6 位）
+                      <input
+                        type="password"
+                        value={newPw}
+                        onChange={(e) => setNewPw(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2"
+                      />
+                    </label>
+                    <label className="text-[#52525B]">
+                      确认新密码
+                      <input
+                        type="password"
+                        value={confirmNewPw}
+                        onChange={(e) => setConfirmNewPw(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2"
+                      />
+                    </label>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-[#52525B]">
+                      <input
+                        type="checkbox"
+                        checked={revokeOthers}
+                        onChange={(e) => setRevokeOthers(e.target.checked)}
+                        className="accent-[#4F46E5]"
+                      />
+                      <span>改密后同时注销其他设备会话</span>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={
+                        changingPw ||
+                        !currentPw ||
+                        newPw.length < 6 ||
+                        newPw !== confirmNewPw
+                      }
+                      onClick={async () => {
+                        setChangingPw(true);
+                        try {
+                          const res = await api.changePassword({
+                            current_password: currentPw,
+                            new_password: newPw,
+                            revoke_other_sessions: revokeOthers,
+                          });
+                          setCurrentPw("");
+                          setNewPw("");
+                          setConfirmNewPw("");
+                          const list = await api.listSessions();
+                          setSessions(list.items);
+                          pushToast({
+                            message:
+                              res.revoked_other_sessions > 0
+                                ? `密码已修改，并已注销 ${res.revoked_other_sessions} 个其他会话`
+                                : "登录密码已更新",
+                            tone: "success",
+                          });
+                        } catch (err) {
+                          const msg = err instanceof ApiProblemError ? err.detail : "密码修改失败";
+                          pushToast({ message: msg, tone: "warn" });
+                        } finally {
+                          setChangingPw(false);
+                        }
+                      }}
+                      className="rounded-lg border border-[#EAEAEF] bg-white px-3.5 py-1.5 font-medium text-[#18181B] hover:border-[#4F46E5] disabled:opacity-40"
+                    >
+                      更新密码
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#EAEAEF] p-4">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[#18181B]">活跃登录会话 ({sessions.length})</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await api.logoutAll(true);
+                          const list = await api.listSessions();
+                          setSessions(list.items);
+                          pushToast({
+                            message: `已退出其他 ${res.revoked_sessions} 个设备会话`,
+                            tone: "info",
+                          });
+                        }}
+                        className="rounded-lg border border-[#EAEAEF] px-2.5 py-1 text-[11px] text-[#52525B] hover:border-[#18181B]"
+                      >
+                        退出其他设备
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.logoutAll(false).catch(() => {});
+                          setStoredToken(null);
+                          onOpenChange(false);
+                          onChanged();
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1 text-[11px] font-medium text-[#DC2626]"
+                      >
+                        <LogOut className="h-3 w-3" />
+                        退出所有设备
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {sessions.map((s) => (
+                      <div
+                        key={s.session_id}
+                        className="flex items-center justify-between rounded-lg bg-[#F7F7F8] px-3 py-2"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono-num text-[11px] text-[#18181B]">
+                              {s.session_id}
+                            </span>
+                            {s.is_current && (
+                              <span className="rounded bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-medium text-[#047857]">
+                                当前设备
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-[#71717A]">
+                            登录于 {new Date(s.created_at).toLocaleString("zh-CN")} · 过期{" "}
+                            {new Date(s.expires_at).toLocaleDateString("zh-CN")}
+                          </div>
+                        </div>
+                        {!s.is_current && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.revokeSession(s.session_id);
+                              const list = await api.listSessions();
+                              setSessions(list.items);
+                            }}
+                            className="text-[11px] text-[#DC2626] hover:underline"
+                          >
+                            注销
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* TAB 1: PREFS */}
             {settingsTab === "prefs" && (
               <div className="flex flex-col gap-4">
@@ -436,20 +673,18 @@ export function SettingsDialog({
                       </option>
                     ))}
                   </select>
-                  {capabilities?.auth_mode === "multi_user" && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const inv = await api.createInvite(activeScope.scope_id);
-                        const link = `${window.location.origin}/?invite=${inv.invite_code}`;
-                        setGeneratedInvite(link);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-1.5 font-medium text-white"
-                    >
-                      <Link2 className="h-3.5 w-3.5" />
-                      生成成员邀请链接
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const inv = await api.createInvite(activeScope.scope_id);
+                      const link = `${window.location.origin}/?invite=${inv.invite_code}`;
+                      setGeneratedInvite(link);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-1.5 font-medium text-white"
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    生成成员邀请链接
+                  </button>
                 </div>
 
                 {generatedInvite && (
@@ -470,7 +705,7 @@ export function SettingsDialog({
 
                 <div>
                   <div className="mb-2 font-semibold text-[#18181B]">
-                    成员名录（支持先用虚拟席位建任务，注册后一键认领）
+                    成员名录（可先添加未关联账号的协作者席位，后续随时生成认领邀请链接）
                   </div>
                   <div className="flex flex-col gap-1.5">
                     {activeMembers.map((m) => (

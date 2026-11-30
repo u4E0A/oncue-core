@@ -245,6 +245,7 @@ function Workspace() {
   );
 
   const invalidateAll = () => {
+    void qc.invalidateQueries({ queryKey: ["me"] });
     void qc.invalidateQueries({ queryKey: ["my-schedule"] });
     void qc.invalidateQueries({ queryKey: ["my-inbox"] });
     void qc.invalidateQueries({ queryKey: ["scope-schedule"] });
@@ -375,9 +376,11 @@ function Workspace() {
   }
 
   if (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401) {
+    setStoredToken(null);
     return (
       <>
         <AuthScreen
+          initialized={capabilities?.initialized ?? true}
           onAuthenticated={() => {
             void qc.invalidateQueries();
           }}
@@ -455,20 +458,18 @@ function Workspace() {
                 <HelpCircle className="h-3.5 w-3.5" />
                 <span>快捷键</span>
               </button>
-              {capabilities?.auth_mode === "multi_user" && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await api.logout().catch(() => {});
-                    setStoredToken(null);
-                    void qc.resetQueries();
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1 text-xs text-[#71717A] hover:text-[#DC2626]"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>退出</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  await api.logout().catch(() => {});
+                  setStoredToken(null);
+                  void qc.resetQueries();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1 text-xs text-[#71717A] hover:text-[#DC2626]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>退出</span>
+              </button>
             </div>
           </div>
 

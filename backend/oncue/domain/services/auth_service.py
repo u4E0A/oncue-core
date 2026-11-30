@@ -1,7 +1,8 @@
-"""Authentication, personal preferences, API tokens (PAT/Bot), and local_single bootstrap."""
+"""Unified Authentication, Registration, Sessions, Preferences, PAT/Bot Tokens & BYOK LLM."""
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -9,7 +10,6 @@ from zoneinfo import ZoneInfo
 from oncue.domain.errors import NotFoundError, UnauthorizedError, ValidationError
 from oncue.domain.models import (
     ApiToken,
-    AuthMode,
     LLMConfigRecord,
     MemberStatus,
     Principal,
@@ -40,6 +40,9 @@ ALL_USER_PERMISSIONS: frozenset[str] = frozenset(
     }
 )
 
+_USERNAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{2,32}$")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
 
 class AuthService:
     def __init__(
@@ -49,79 +52,19 @@ class AuthService:
         id_gen: IdGenerator,
         password_hasher: PasswordHasher,
         cipher: SecretCipher,
-        auth_mode: AuthMode,
     ) -> None:
         self._uow_factory = uow_factory  # callable returning UnitOfWork
         self._clock = clock
         self._id_gen = id_gen
         self._hasher = password_hasher
         self._cipher = cipher
-        self._auth_mode = auth_mode
 
     def _uow(self) -> UnitOfWork:
         return self._uow_factory()  # type: ignore[operator, no-any-return]
 
-    def ensure_local_single_owner(self) -> User:
-        """Idempotently initialize local_single owner, personal scope, and `default` workspace."""
+    def has_any_users(self) -> bool:
         with self._uow() as uow:
-            owner = uow.users.get_local_owner()
-            if owner is not None:
-                return owner
-
-            now = self._clock.now()
-            user = User(
-                user_id="u_local",
-                username="owner",
-                email=None,
-                display_name="我",
-                password_hash=None,
-                is_local_owner=True,
-                created_at=now,
-            )
-            uow.users.save(user)
-            uow.users.save_preferences(UserPreferences(user_id=user.user_id))
-
-            personal = Scope(
-                scope_id=user.personal_scope_id,
-                name="私事",
-                parent_scope_id=None,
-                liaison_user_id=user.user_id,
-                accent_color="#7C3AED",
-                created_at=now,
-            )
-            uow.scopes.save_scope(personal)
-            uow.scopes.save_member(
-                ScopeMember(
-                    scope_id=personal.scope_id,
-                    user_id=user.user_id,
-                    display_name=user.display_name,
-                    unique_aliases=["我"],
-                    status=MemberStatus.ACTIVE,
-                    role="OWNER",
-                )
-            )
-
-            default_scope = Scope(
-                scope_id="default",
-                name="默认空间",
-                parent_scope_id=None,
-                liaison_user_id=user.user_id,
-                accent_color="#4F46E5",
-                created_at=now,
-            )
-            uow.scopes.save_scope(default_scope)
-            uow.scopes.save_member(
-                ScopeMember(
-                    scope_id=default_scope.scope_id,
-                    user_id=user.user_id,
-                    display_name=user.display_name,
-                    unique_aliases=["我"],
-                    status=MemberStatus.ACTIVE,
-                    role="OWNER",
-                )
-            )
-            uow.commit()
-            return user
+            return uow.users.count_users() > 0
 
     def register_user(
         self,
@@ -129,35 +72,43 @@ class AuthService:
         username: str,
         display_name: str,
         password: str,
+        confirm_password: str | None = None,
         email: str | None = None,
         timezone: str = "Asia/Shanghai",
+        create_default_workspace: bool = True,
     ) -> tuple[User, str]:
         username_clean = username.strip().lower()
-        if not username_clean or len(username_clean) < 2:
-            raise ValidationError("用户名至少需要 2 个字符。")
+        if not _USERNAME_RE.fullmatch(username_clean):
+            raise ValidationError("用户名需为 2–32 位字母、数字、下划线、点或连字符。")
         if len(password) < 6:
             raise ValidationError("密码至少需要 6 个字符。")
+        if confirm_password is not None and confirm_password != password:
+            raise ValidationError("两次输入的密码不一致。")
+        email_clean = email.strip().lower() if email and email.strip() else None
+        if email_clean is not None and not _EMAIL_RE.fullmatch(email_clean):
+            raise ValidationError("请输入有效的邮箱地址。")
         self._validate_timezone(timezone)
 
         with self._uow() as uow:
             if uow.users.get_by_username(username_clean) is not None:
                 raise ValidationError(f"用户名 '{username_clean}' 已被注册。")
-            if email and uow.users.get_by_email(email.strip().lower()) is not None:
+            if email_clean is not None and uow.users.get_by_email(email_clean) is not None:
                 raise ValidationError("该邮箱已被注册。")
 
             now = self._clock.now()
+            resolved_display = (display_name.strip() or username_clean)[:30]
             user = User(
                 user_id=self._id_gen.new_id("u"),
                 username=username_clean,
-                email=email.strip().lower() if email else None,
-                display_name=display_name.strip() or username_clean,
+                email=email_clean,
+                display_name=resolved_display,
                 password_hash=self._hasher.hash_password(password),
-                is_local_owner=False,
                 created_at=now,
             )
             uow.users.save(user)
             uow.users.save_preferences(UserPreferences(user_id=user.user_id, timezone=timezone))
 
+            # Always create personal private scope ("私事")
             personal = Scope(
                 scope_id=user.personal_scope_id,
                 name="私事",
@@ -171,18 +122,44 @@ class AuthService:
                 ScopeMember(
                     scope_id=personal.scope_id,
                     user_id=user.user_id,
-                    display_name=user.display_name,
+                    display_name=resolved_display,
                     unique_aliases=["我"],
                     status=MemberStatus.ACTIVE,
                     role="OWNER",
                 )
             )
 
+            # Create initial working workspace when user registers standalone (not solely joining via invite)
+            if create_default_workspace:
+                default_exists = uow.scopes.get_scope("default") is not None
+                ws_id = f"ws_{user.user_id}" if default_exists else "default"
+                ws_name = "我的工作区" if default_exists else "默认工作区"
+                ws = Scope(
+                    scope_id=ws_id,
+                    name=ws_name,
+                    parent_scope_id=None,
+                    liaison_user_id=user.user_id,
+                    accent_color="#4F46E5",
+                    created_at=now,
+                )
+                uow.scopes.save_scope(ws)
+                uow.scopes.save_member(
+                    ScopeMember(
+                        scope_id=ws.scope_id,
+                        user_id=user.user_id,
+                        display_name=resolved_display,
+                        unique_aliases=["我"],
+                        status=MemberStatus.ACTIVE,
+                        role="OWNER",
+                    )
+                )
+
             raw_session = generate_raw_token("oc_ses_")
             uow.users.create_session(
                 session_id=self._id_gen.new_id("ses"),
                 user_id=user.user_id,
                 token_hash=hash_token_sha256(raw_session),
+                created_at=now,
                 expires_at=now + timedelta(days=30),
             )
             uow.commit()
@@ -203,6 +180,7 @@ class AuthService:
                 session_id=self._id_gen.new_id("ses"),
                 user_id=user.user_id,
                 token_hash=hash_token_sha256(raw_session),
+                created_at=now,
                 expires_at=now + timedelta(days=30),
             )
             uow.commit()
@@ -213,51 +191,48 @@ class AuthService:
             uow.users.delete_session(hash_token_sha256(raw_session))
             uow.commit()
 
+    def get_current_session_id(self, raw_token: str | None) -> str | None:
+        if not raw_token or raw_token.startswith(("oc_pat_", "oc_bot_")):
+            return None
+        now = self._clock.now()
+        with self._uow() as uow:
+            info = uow.users.get_session_info(hash_token_sha256(raw_token), now)
+            return info[0] if info is not None else None
+
     def authenticate_bearer_or_session(self, raw_token: str | None) -> Principal:
-        if raw_token:
-            token_hash = hash_token_sha256(raw_token)
-            now = self._clock.now()
-            if raw_token.startswith(("oc_pat_", "oc_bot_")):
-                with self._uow() as uow:
-                    tok = uow.tokens.get_by_hash(token_hash)
-                    if tok is None or tok.revoked_at is not None:
-                        raise UnauthorizedError("访问令牌无效或已吊销。")
-                    if tok.expires_at is not None and tok.expires_at <= now:
-                        raise UnauthorizedError("访问令牌已过期。")
-                    uow.tokens.touch_last_used(tok.token_id, now)
-                    uow.commit()
-                    return Principal(
-                        principal_type=tok.token_type,
-                        user_id=tok.user_id,
-                        token_id=tok.token_id,
-                        permissions=tok.permissions,
-                        allowed_scope_ids=tok.allowed_scope_ids,
-                    )
+        if not raw_token:
+            raise UnauthorizedError("请先登录或提供有效访问令牌。")
 
+        token_hash = hash_token_sha256(raw_token)
+        now = self._clock.now()
+        if raw_token.startswith(("oc_pat_", "oc_bot_")):
             with self._uow() as uow:
-                uid = uow.users.get_session_user_id(token_hash, now)
-                if uid is not None:
-                    return Principal(
-                        principal_type="user",
-                        user_id=uid,
-                        token_id=None,
-                        permissions=ALL_USER_PERMISSIONS,
-                        allowed_scope_ids=None,
-                    )
-            if self._auth_mode == AuthMode.MULTI_USER:
-                raise UnauthorizedError("会话已失效，请重新登录。")
+                tok = uow.tokens.get_by_hash(token_hash)
+                if tok is None or tok.revoked_at is not None:
+                    raise UnauthorizedError("访问令牌无效或已吊销。")
+                if tok.expires_at is not None and tok.expires_at <= now:
+                    raise UnauthorizedError("访问令牌已过期。")
+                uow.tokens.touch_last_used(tok.token_id, now)
+                uow.commit()
+                return Principal(
+                    principal_type=tok.token_type,
+                    user_id=tok.user_id,
+                    token_id=tok.token_id,
+                    permissions=tok.permissions,
+                    allowed_scope_ids=tok.allowed_scope_ids,
+                )
 
-        if self._auth_mode == AuthMode.LOCAL_SINGLE:
-            owner = self.ensure_local_single_owner()
-            return Principal(
-                principal_type="user",
-                user_id=owner.user_id,
-                token_id=None,
-                permissions=ALL_USER_PERMISSIONS,
-                allowed_scope_ids=None,
-            )
-
-        raise UnauthorizedError("请先登录或提供有效访问令牌。")
+        with self._uow() as uow:
+            info = uow.users.get_session_info(token_hash, now)
+            if info is not None:
+                return Principal(
+                    principal_type="user",
+                    user_id=info[1],
+                    token_id=None,
+                    permissions=ALL_USER_PERMISSIONS,
+                    allowed_scope_ids=None,
+                )
+        raise UnauthorizedError("会话已失效，请重新登录。")
 
     def get_user_and_prefs(self, user_id: str) -> tuple[User, UserPreferences]:
         with self._uow() as uow:
@@ -266,6 +241,112 @@ class AuthService:
                 raise NotFoundError("用户不存在。")
             prefs = uow.users.get_preferences(user_id) or UserPreferences(user_id=user_id)
             return user, prefs
+
+    def update_profile(
+        self,
+        user_id: str,
+        *,
+        display_name: str | None = None,
+        email: str | None = None,
+        clear_email: bool = False,
+    ) -> tuple[User, UserPreferences]:
+        with self._uow() as uow:
+            user = uow.users.get_by_id(user_id)
+            if user is None:
+                raise NotFoundError("用户不存在。")
+
+            if display_name is not None:
+                cleaned_dn = display_name.strip()
+                if not cleaned_dn:
+                    raise ValidationError("显示名称不能为空。")
+                user.display_name = cleaned_dn[:30]
+                p_member = uow.scopes.get_member(user.personal_scope_id, user.user_id)
+                if p_member is not None:
+                    p_member.display_name = user.display_name
+                    uow.scopes.save_member(p_member)
+
+            if clear_email:
+                user.email = None
+            elif email is not None:
+                cleaned_em = email.strip().lower()
+                if cleaned_em:
+                    if not _EMAIL_RE.fullmatch(cleaned_em):
+                        raise ValidationError("请输入有效的邮箱地址。")
+                    other = uow.users.get_by_email(cleaned_em)
+                    if other is not None and other.user_id != user.user_id:
+                        raise ValidationError("该邮箱已被其他账号使用。")
+                    user.email = cleaned_em
+                else:
+                    user.email = None
+
+            uow.users.save(user)
+            prefs = uow.users.get_preferences(user_id) or UserPreferences(user_id=user_id)
+            uow.commit()
+            return user, prefs
+
+    def change_password(
+        self,
+        user_id: str,
+        *,
+        current_password: str,
+        new_password: str,
+        keep_session_id: str | None = None,
+        revoke_other_sessions: bool = True,
+    ) -> int:
+        if len(new_password) < 6:
+            raise ValidationError("新密码至少需要 6 个字符。")
+        with self._uow() as uow:
+            user = uow.users.get_by_id(user_id)
+            if user is None or not user.password_hash:
+                raise NotFoundError("用户不存在。")
+            if not self._hasher.verify_password(current_password, user.password_hash):
+                raise UnauthorizedError("当前密码不正确。")
+            user.password_hash = self._hasher.hash_password(new_password)
+            uow.users.save(user)
+
+            revoked = 0
+            if revoke_other_sessions:
+                if keep_session_id:
+                    revoked = uow.users.delete_other_sessions(user_id, keep_session_id)
+                else:
+                    revoked = uow.users.delete_all_sessions(user_id)
+            uow.commit()
+            return revoked
+
+    def list_sessions(
+        self,
+        user_id: str,
+        *,
+        current_session_id: str | None = None,
+    ) -> list[dict[str, object]]:
+        now = self._clock.now()
+        with self._uow() as uow:
+            rows = uow.users.list_sessions(user_id, now)
+            return [
+                {
+                    "session_id": s.session_id,
+                    "created_at": s.created_at.isoformat(),
+                    "expires_at": s.expires_at.isoformat(),
+                    "is_current": current_session_id is not None and s.session_id == current_session_id,
+                }
+                for s in rows
+            ]
+
+    def revoke_session(self, user_id: str, session_id: str) -> None:
+        with self._uow() as uow:
+            ok = uow.users.delete_session_by_id(session_id, user_id)
+            if not ok:
+                raise NotFoundError("会话不存在或已过期。")
+            uow.commit()
+
+    def logout_all(self, user_id: str, *, keep_session_id: str | None = None) -> int:
+        with self._uow() as uow:
+            if keep_session_id:
+                count = uow.users.delete_other_sessions(user_id, keep_session_id)
+            else:
+                count = uow.users.delete_all_sessions(user_id)
+            uow.commit()
+            return count
 
     def update_preferences(
         self,
@@ -346,7 +427,7 @@ class AuthService:
         tok = ApiToken(
             token_id=self._id_gen.new_id("tok"),
             token_type=token_type,
-            user_id=principal.user_id if token_type == "pat" else principal.user_id,
+            user_id=principal.user_id,
             name=name.strip() or f"{token_type}-token",
             token_prefix=raw_token[:12],
             token_hash=hash_token_sha256(raw_token),

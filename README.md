@@ -13,7 +13,7 @@ OnCue 将杂乱的自然语言、聊天片段或长篇会议纪要转化为严�
 - **确定性领域内核（零玄学打分）**：身份视角 4 场景矩阵、个人作息时间锚点换算、DAG 成环拦截与硬 AND 前置解锁、拓扑涟漪余量试算、4 小时冷却 + 免打扰时段 + **5 秒撤销防抖窗**全由纯 Python 确定性代码兜底。
 - **全局唯一忙闲总线 & 跨团隐私脱敏**：支持一键手动上锁（`HARD_LOCK` / `NEGOTIABLE`）；外部与兄弟团队查询排期雷达仅返回脱敏时间块；跨团撞车由夹在中间的本人发起**两阶段隐私保密腾挪**，支持随时撤回与原子回滚。
 - **三档空间隔离 + 规范化公共事实**：`SHARED`（共享）/ `SCOPED`（隔离，接口人协作）/ `FEDERATED`（外部契约桥）；任务仅引用 `CanonicalFact` 指针，改值零 LLM 自动同步，改语义精确标红待核对。
-- **单用户 / 多用户同构（无 Mock）**：支持 `local_single`（开箱即用免登录）与 `multi_user`（注册、邀请链接、`SHADOW → ACTIVE` 原子认领）；未配置 BYOK 大模型时，全部确定性功能 100% 离线可用（无假数据/Mock 降级）。
+- **统一账号体系与协作者平滑升级（无 Mock）**：单人与多人团队共享同一套账号认证模型（注册、登录、会话管理、邀请链接预览与 `SHADOW → ACTIVE` 原子认领）；个人使用仅需创建账号即可排期，未入驻成员的待办自动归入 `未关联账号` 虚拟席位，后续受邀注册一键接管；未配置 BYOK 大模型时，全部确定性功能 100% 离线可用（无假数据/Mock 降级）。
 - **面向生态的开放协议**：标准 OpenAPI 3.1（`/api/v1/*`）、RFC 7807 错误码、乐观锁 `ETag`/`If-Match`、`Idempotency-Key`、支持 `Last-Event-ID` 断点续传的 SSE、HMAC 签名 Outbound Webhooks、iCalendar (`.ics`)、6 大 Python 插件 SPI 与内置 MCP Server。
 
 ---
@@ -67,7 +67,7 @@ npm --prefix clients/web run build
 .\.venv\Scripts\python.exe -m oncue serve
 ```
 
-浏览器访问 `http://127.0.0.1:8000` 即可使用（默认 `local_single` 模式免登录直进；如需多用户协作，设置环境变量 `ONCUE_AUTH_MODE=multi_user`）。
+浏览器访问 `http://127.0.0.1:8000` 即可使用（首次访问自动引导创建首个账号即可开始使用；需要多人协作时在「设置 → 空间成员」生成邀请链接发送给队友）。
 
 *可选：如需在开发时启用前端热更新，可额外运行 `npm --prefix clients/web run dev` 并访问 `http://127.0.0.1:5173`。*
 

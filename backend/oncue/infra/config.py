@@ -13,8 +13,6 @@ from zoneinfo import ZoneInfo
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from oncue.domain.models import AuthMode
-
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -24,7 +22,6 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    auth_mode: AuthMode = AuthMode.LOCAL_SINGLE
     data_dir: Path = Path(".data")
     sqlite_filename: str = "oncue.db"
     checkpoints_filename: str = "langgraph_checkpoints.db"

@@ -1,4 +1,4 @@
-"""L2 API + SQLite WAL integration tests (no mock LLM; verifies real HTTP/SSE/MCP contracts)."""
+"""L2 API + SQLite WAL integration tests (unified auth, HTTP/SSE/MCP contracts, zero Mock LLM)."""
 
 from __future__ import annotations
 
@@ -12,37 +12,79 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from oncue.api.app import create_app
-from oncue.domain.models import AuthMode
 from oncue.infra.config import Settings
 
 
 @pytest.mark.asyncio
-async def test_local_single_lifecycle_idempotency_optimistic_lock_and_no_mock_503(
+async def test_unified_solo_register_login_profile_password_sessions_and_no_mock_503(
     tmp_path: Path,
 ) -> None:
-    settings = Settings(auth_mode=AuthMode.LOCAL_SINGLE, data_dir=tmp_path / "single_data")
+    settings = Settings(data_dir=tmp_path / "solo_data")
     app = create_app(settings)
 
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             assert (await client.get("/healthz")).status_code == 200
-            assert (await client.get("/readyz")).status_code == 200
+            assert (await client.get("/readyz")).json()["initialized"] is False
 
-            caps = (await client.get("/api/v1/capabilities")).json()
-            assert caps["auth_mode"] == "local_single"
-            assert caps["llm_configured"] is False
+            caps_before = (await client.get("/api/v1/capabilities")).json()
+            assert caps_before["initialized"] is False
+            assert caps_before["registration_open"] is True
+            assert caps_before["llm_configured"] is False
 
-            me = (await client.get("/api/v1/auth/me")).json()
-            uid = me["user"]["user_id"]
+            # Unified auth requires sign-in before accessing workspace routes
+            assert (await client.get("/api/v1/auth/me")).status_code == 401
+
+            # Password mismatch rejected on registration
+            bad_reg = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "linxi",
+                    "display_name": "林希",
+                    "password": "password123",
+                    "confirm_password": "mismatch",
+                    "email": "linxi@example.com",
+                },
+            )
+            assert bad_reg.status_code == 422
+
+            # First user registers -> automatically provisions personal scope & `default` workspace
+            reg = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "linxi",
+                    "display_name": "林希",
+                    "password": "password123",
+                    "confirm_password": "password123",
+                    "email": "linxi@example.com",
+                },
+            )
+            assert reg.status_code == 200
+            tok1 = reg.json()["session_token"]
+            uid = reg.json()["user"]["user_id"]
+            hdr1 = {"Authorization": f"Bearer {tok1}"}
+
+            caps_after = (await client.get("/api/v1/capabilities")).json()
+            assert caps_after["initialized"] is True
 
             # Unconfigured LLM must return 503 LLM_NOT_CONFIGURED (never mock!)
             ing = await client.post(
                 "/api/v1/scopes/default/ingest",
                 json={"raw_text": "明天测投影仪", "mode": "auto"},
+                headers=hdr1,
             )
             assert ing.status_code == 503
             assert ing.json()["code"] == "LLM_NOT_CONFIGURED"
+
+            # Solo user can assign tasks to themselves AND also to an unlinked SHADOW collaborator
+            sh = await client.post(
+                "/api/v1/scopes/default/members",
+                json={"display_name": "外部摄影师"},
+                headers=hdr1,
+            )
+            assert sh.status_code == 201
+            assert sh.json()["member"]["status"] == "SHADOW"
 
             # Deterministic task creation + Idempotency-Key replay & conflict
             due = datetime(2026, 12, 3, 14, 0, tzinfo=ZoneInfo("Asia/Shanghai")).isoformat()
@@ -56,7 +98,7 @@ async def test_local_single_lifecycle_idempotency_optimistic_lock_and_no_mock_50
             r1 = await client.post(
                 "/api/v1/scopes/default/tasks",
                 json=payload,
-                headers={"Idempotency-Key": "idem-create-1"},
+                headers={**hdr1, "Idempotency-Key": "idem-create-1"},
             )
             assert r1.status_code == 201
             task_id = r1.json()["task"]["task_id"]
@@ -65,7 +107,7 @@ async def test_local_single_lifecycle_idempotency_optimistic_lock_and_no_mock_50
             r2 = await client.post(
                 "/api/v1/scopes/default/tasks",
                 json=payload,
-                headers={"Idempotency-Key": "idem-create-1"},
+                headers={**hdr1, "Idempotency-Key": "idem-create-1"},
             )
             assert r2.status_code == 201
             assert r2.headers.get("Idempotent-Replayed") == "true"
@@ -74,7 +116,7 @@ async def test_local_single_lifecycle_idempotency_optimistic_lock_and_no_mock_50
             r3 = await client.post(
                 "/api/v1/scopes/default/tasks",
                 json={**payload, "title": "修改后冲突体"},
-                headers={"Idempotency-Key": "idem-create-1"},
+                headers={**hdr1, "Idempotency-Key": "idem-create-1"},
             )
             assert r3.status_code == 409
             assert r3.json()["code"] == "IDEMPOTENCY_CONFLICT"
@@ -83,7 +125,7 @@ async def test_local_single_lifecycle_idempotency_optimistic_lock_and_no_mock_50
             p_ok = await client.patch(
                 f"/api/v1/tasks/{task_id}",
                 json={"title": "测场馆投影仪"},
-                headers={"If-Match": '"v1"'},
+                headers={**hdr1, "If-Match": '"v1"'},
             )
             assert p_ok.status_code == 200
             assert p_ok.headers["ETag"] == '"v2"'
@@ -91,51 +133,129 @@ async def test_local_single_lifecycle_idempotency_optimistic_lock_and_no_mock_50
             p_stale = await client.patch(
                 f"/api/v1/tasks/{task_id}",
                 json={"title": "过期修改"},
-                headers={"If-Match": '"v1"'},
+                headers={**hdr1, "If-Match": '"v1"'},
             )
             assert p_stale.status_code == 409
             assert p_stale.json()["code"] == "VERSION_CONFLICT"
 
             # Complete + undo_complete
-            comp = await client.post(f"/api/v1/tasks/{task_id}/actions", json={"action": "complete"})
+            comp = await client.post(
+                f"/api/v1/tasks/{task_id}/actions",
+                json={"action": "complete"},
+                headers=hdr1,
+            )
             assert comp.status_code == 200
             assert comp.json()["task"]["state"] == "DONE"
 
-            undo = await client.post(f"/api/v1/tasks/{task_id}/actions", json={"action": "undo_complete"})
+            undo = await client.post(
+                f"/api/v1/tasks/{task_id}/actions",
+                json={"action": "undo_complete"},
+                headers=hdr1,
+            )
             assert undo.status_code == 200
             assert undo.json()["task"]["state"] == "READY"
 
             # ICS calendar feed & MCP JSON-RPC tools
-            ics = await client.get("/api/v1/me/calendar.ics?privacy=busy_only")
+            ics = await client.get("/api/v1/me/calendar.ics?privacy=busy_only", headers=hdr1)
             assert ics.status_code == 200
             assert "SUMMARY:BUSY" in ics.text
 
             mcp_resp = await client.post(
                 "/api/v1/mcp",
                 json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                headers=hdr1,
             )
             assert mcp_resp.status_code == 200
             tool_names = [t["name"] for t in mcp_resp.json()["result"]["tools"]]
             assert "create_task_deterministic" in tool_names
             assert "preview_ripple" in tool_names
 
+            # Profile update, email login, change password, multi-session revocation
+            prof = await client.patch(
+                "/api/v1/auth/profile",
+                json={"display_name": "林希-Admin", "email": "linxi-new@example.com"},
+                headers=hdr1,
+            )
+            assert prof.status_code == 200
+            assert prof.json()["user"]["display_name"] == "林希-Admin"
+            assert prof.json()["user"]["email"] == "linxi-new@example.com"
+
+            # Login via updated email -> creates session #2
+            bad_login = await client.post(
+                "/api/v1/auth/login",
+                json={"username_or_email": "linxi-new@example.com", "password": "wrong-password"},
+            )
+            assert bad_login.status_code == 401
+
+            login2 = await client.post(
+                "/api/v1/auth/login",
+                json={"username_or_email": "linxi-new@example.com", "password": "password123"},
+            )
+            assert login2.status_code == 200
+            tok2 = login2.json()["session_token"]
+            hdr2 = {"Authorization": f"Bearer {tok2}"}
+
+            sess_list = await client.get("/api/v1/auth/sessions", headers=hdr2)
+            assert sess_list.status_code == 200
+            assert len(sess_list.json()["items"]) == 2
+            assert sum(1 for s in sess_list.json()["items"] if s["is_current"]) == 1
+
+            # Change password using hdr2 (with revoke_other_sessions=True -> revokes hdr1!)
+            chg = await client.post(
+                "/api/v1/auth/change-password",
+                json={
+                    "current_password": "password123",
+                    "new_password": "new_strong_password_456",
+                    "revoke_other_sessions": True,
+                },
+                headers=hdr2,
+            )
+            assert chg.status_code == 200
+            assert chg.json()["revoked_other_sessions"] == 1
+
+            # Session #1 was revoked; session #2 remains valid
+            assert (await client.get("/api/v1/auth/me", headers=hdr1)).status_code == 401
+            assert (await client.get("/api/v1/auth/me", headers=hdr2)).status_code == 200
+
+            # Old password rejected, new password succeeds
+            assert (
+                await client.post(
+                    "/api/v1/auth/login",
+                    json={"username_or_email": "linxi", "password": "password123"},
+                )
+            ).status_code == 401
+            login3 = await client.post(
+                "/api/v1/auth/login",
+                json={"username_or_email": "linxi", "password": "new_strong_password_456"},
+            )
+            assert login3.status_code == 200
+
+            # Logout-all without keeping current revokes remaining sessions
+            out_all = await client.post(
+                "/api/v1/auth/logout-all",
+                json={"keep_current": False},
+                headers=hdr2,
+            )
+            assert out_all.status_code == 200
+            assert (await client.get("/api/v1/auth/me", headers=hdr2)).status_code == 401
+
 
 @pytest.mark.asyncio
 async def test_multi_user_auth_tokens_shadow_claim_bridge_and_sse_replay(
     tmp_path: Path,
 ) -> None:
-    settings = Settings(auth_mode=AuthMode.MULTI_USER, data_dir=tmp_path / "multi_data")
+    settings = Settings(data_dir=tmp_path / "multi_data")
     app = create_app(settings)
 
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            # Unauthenticated request in multi_user returns 401
+            # Unauthenticated request returns 401
             unauth = await client.get("/api/v1/me/schedule")
             assert unauth.status_code == 401
             assert unauth.json()["code"] == "UNAUTHORIZED"
 
-            # Register Chen (creator) & Ajie (joining later via shadow invite)
+            # Register Chen (creator) & Zhang (independent user)
             reg_c = await client.post(
                 "/api/v1/auth/register",
                 json={"username": "chen", "display_name": "老陈", "password": "secret123"},
@@ -172,7 +292,39 @@ async def test_multi_user_auth_tokens_shadow_claim_bridge_and_sse_replay(
             )
             invite_code = inv.json()["invite_code"]
 
-            # Register Ajie with invite_code -> atomic claim!
+            # Public invite preview endpoint shows scope, inviter, and shadow task count
+            preview = await client.get(f"/api/v1/invites/{invite_code}")
+            assert preview.status_code == 200
+            p_json = preview.json()
+            assert p_json["scope_id"] == "projx"
+            assert p_json["scope_name"] == "Project-X"
+            assert p_json["inviter_name"] == "老陈"
+            assert p_json["shadow_display_name"] == "阿杰"
+            assert p_json["shadow_task_count"] == 1
+
+            # Registering with an invalid invite fails cleanly BEFORE creating an orphan user
+            bad_reg = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "orphan_guard",
+                    "display_name": "幽灵防重",
+                    "password": "secret123",
+                    "invite_code": "oc_inv_invalid_code_xyz",
+                },
+            )
+            assert bad_reg.status_code == 404
+            # Confirm username remained uncreated so same username can register cleanly afterward
+            clean_reg = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "orphan_guard",
+                    "display_name": "现有成员",
+                    "password": "secret123",
+                },
+            )
+            assert clean_reg.status_code == 200
+
+            # Register Ajie with valid invite_code -> atomic claim!
             reg_a = await client.post(
                 "/api/v1/auth/register",
                 json={
@@ -186,6 +338,26 @@ async def test_multi_user_auth_tokens_shadow_claim_bridge_and_sse_replay(
             assert reg_a.json()["invite_claimed"]["reclaimed_tasks"] == 1
             tok_ajie = reg_a.json()["session_token"]
             hdr_ajie = {"Authorization": f"Bearer {tok_ajie}"}
+
+            # Invite cannot be reused after claim
+            assert (await client.get(f"/api/v1/invites/{invite_code}")).status_code == 404
+
+            # Second invite can be claimed via login endpoint for existing user `orphan_guard`
+            inv2 = await client.post(
+                "/api/v1/scopes/projx/invites",
+                json={},
+                headers=hdr_chen,
+            )
+            login_claim = await client.post(
+                "/api/v1/auth/login",
+                json={
+                    "username_or_email": "orphan_guard",
+                    "password": "secret123",
+                    "invite_code": inv2.json()["invite_code"],
+                },
+            )
+            assert login_claim.status_code == 200
+            assert login_claim.json()["invite_claimed"]["scope_id"] == "projx"
 
             # Bot token scoped to projx cannot touch Ajie's personal scope
             bot = await client.post(

@@ -1,6 +1,8 @@
 import type {
+  AuthSessionInfo,
   CanonicalFact,
   Capabilities,
+  InvitePreview,
   RadarSnapshot,
   RebalanceItem,
   RippleImpact,
@@ -80,25 +82,60 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   capabilities: () => request<Capabilities>("/api/v1/capabilities"),
-  me: () =>
-    request<{ auth_mode: "local_single" | "multi_user"; user: User }>("/api/v1/auth/me"),
-  login: (username_or_email: string, password: string) =>
-    request<{ user: User; session_token: string }>("/api/v1/auth/login", {
+  me: () => request<{ principal_type: string; user: User }>("/api/v1/auth/me"),
+  login: (username_or_email: string, password: string, invite_code?: string) =>
+    request<{
+      user: User;
+      session_token: string;
+      invite_claimed?: { scope_id: string; reclaimed_tasks: number } | null;
+    }>("/api/v1/auth/login", {
       method: "POST",
-      body: JSON.stringify({ username_or_email, password }),
+      body: JSON.stringify({
+        username_or_email,
+        password,
+        invite_code: invite_code || undefined,
+      }),
     }),
   register: (payload: {
     username: string;
     display_name: string;
     password: string;
+    confirm_password?: string;
     email?: string;
     invite_code?: string;
   }) =>
-    request<{ user: User; session_token: string; invite_claimed?: { scope_id: string; reclaimed_tasks: number } | null }>(
-      "/api/v1/auth/register",
-      { method: "POST", body: JSON.stringify(payload) }
-    ),
+    request<{
+      user: User;
+      session_token: string;
+      invite_claimed?: { scope_id: string; reclaimed_tasks: number } | null;
+    }>("/api/v1/auth/register", { method: "POST", body: JSON.stringify(payload) }),
   logout: () => request<{ status: string }>("/api/v1/auth/logout", { method: "POST" }),
+  logoutAll: (keepCurrent = true) =>
+    request<{ revoked_sessions: number; kept_current: boolean }>("/api/v1/auth/logout-all", {
+      method: "POST",
+      body: JSON.stringify({ keep_current: keepCurrent }),
+    }),
+  updateProfile: (payload: { display_name?: string; email?: string; clear_email?: boolean }) =>
+    request<{ user: User }>("/api/v1/auth/profile", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  changePassword: (payload: {
+    current_password: string;
+    new_password: string;
+    revoke_other_sessions?: boolean;
+  }) =>
+    request<{ status: string; revoked_other_sessions: number }>("/api/v1/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listSessions: () => request<{ items: AuthSessionInfo[] }>("/api/v1/auth/sessions"),
+  revokeSession: (sessionId: string) =>
+    request<{ status: string }>(`/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+    }),
+  previewInvite: (code: string) =>
+    request<InvitePreview>(`/api/v1/invites/${encodeURIComponent(code)}`),
   patchPreferences: (payload: Record<string, unknown>) =>
     request<{ user: User }>("/api/v1/me/preferences", {
       method: "PATCH",

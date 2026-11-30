@@ -1,46 +1,125 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Eye, EyeOff, Link2, Sparkles, UserCheck } from "lucide-react";
 import { api, ApiProblemError, setStoredToken } from "../lib/api";
+import type { InvitePreview } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 
 interface AuthScreenProps {
+  initialized: boolean;
   onAuthenticated: () => void;
 }
 
-export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
+const USERNAME_RE = /^[a-zA-Z0-9_.-]{2,32}$/;
+
+function getPasswordStrength(pw: string): { label: string; color: string; pct: number } {
+  if (pw.length === 0) return { label: "", color: "bg-[#EAEAEF]", pct: 0 };
+  let score = 0;
+  if (pw.length >= 6) score += 1;
+  if (pw.length >= 10) score += 1;
+  if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score += 1;
+  if (/\d/.test(pw)) score += 1;
+  if (/[^a-zA-Z0-9]/.test(pw)) score += 1;
+  if (score <= 2) return { label: "弱", color: "bg-[#F59E0B]", pct: 33 };
+  if (score <= 3) return { label: "中", color: "bg-[#4F46E5]", pct: 66 };
+  return { label: "强", color: "bg-[#10B981]", pct: 100 };
+}
+
+export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
   const { pushToast } = useUIStore();
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const initialUrlInvite =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("invite") || "" : "";
+
+  const [mode, setMode] = useState<"login" | "register">(
+    !initialized || initialUrlInvite ? "register" : "login"
+  );
+  const [userEditedMode, setUserEditedMode] = useState(false);
+
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [inviteCode, setInviteCode] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [inviteCode, setInviteCode] = useState(initialUrlInvite);
+  const [invitePreview, setInvitePreview] = useState<InvitePreview | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get("invite");
-    if (code) {
-      setInviteCode(code);
+    if (!userEditedMode && !initialized) {
       setMode("register");
     }
-  }, []);
+  }, [initialized, userEditedMode]);
+
+  useEffect(() => {
+    const code = inviteCode.trim();
+    if (!code || code.length < 6) {
+      setInvitePreview(null);
+      setInviteError(null);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const info = await api.previewInvite(code);
+        setInvitePreview(info);
+        setInviteError(null);
+        if (info.shadow_display_name) {
+          setDisplayName((prev) => (prev.trim() ? prev : info.shadow_display_name || ""));
+        }
+      } catch (err) {
+        setInvitePreview(null);
+        setInviteError(err instanceof ApiProblemError ? err.detail : "邀请码无效或已过期");
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [inviteCode]);
+
+  const strength = getPasswordStrength(password);
+  const passwordMismatch =
+    mode === "register" && confirmPassword.length > 0 && confirmPassword !== password;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (mode === "register") {
+      if (!USERNAME_RE.test(username.trim())) {
+        setError("用户名需为 2–32 位字母、数字、下划线、点或连字符。");
+        return;
+      }
+      if (password.length < 6) {
+        setError("密码至少需要 6 位。");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("两次输入的密码不一致。");
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
+      const cleanInvite = inviteCode.trim() || undefined;
       if (mode === "login") {
-        const res = await api.login(username.trim(), password);
+        const res = await api.login(username.trim(), password, cleanInvite);
         setStoredToken(res.session_token);
+        if (res.invite_claimed) {
+          pushToast({
+            message: `已接受邀请加入团队，并自动认领 ${res.invite_claimed.reclaimed_tasks} 条待认领任务`,
+            tone: "success",
+          });
+        }
       } else {
         const res = await api.register({
           username: username.trim(),
           display_name: displayName.trim() || username.trim(),
           password,
+          confirm_password: confirmPassword,
           email: email.trim() || undefined,
-          invite_code: inviteCode.trim() || undefined,
+          invite_code: cleanInvite,
         });
         setStoredToken(res.session_token);
         if (res.invite_claimed) {
@@ -49,6 +128,9 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             tone: "success",
           });
         }
+      }
+      if (window.location.search.includes("invite=")) {
+        window.history.replaceState({}, "", window.location.pathname);
       }
       onAuthenticated();
     } catch (err) {
@@ -63,18 +145,56 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#F7F7F8] px-4">
-      <div className="w-full max-w-sm rounded-2xl border border-[#EAEAEF] bg-white p-6 shadow-sm">
-        <div className="mb-5 flex items-center gap-2.5">
+    <div className="flex min-h-screen items-center justify-center bg-[#F7F7F8] px-4 py-8">
+      <div className="w-full max-w-md rounded-2xl border border-[#EAEAEF] bg-white p-6 shadow-sm">
+        <div className="mb-4 flex items-center gap-2.5">
           <span className="h-3.5 w-3.5 rounded-full bg-[#4F46E5]" />
           <span className="text-base font-semibold tracking-tight text-[#18181B]">OnCue</span>
-          <span className="ml-auto text-xs text-[#71717A]">排期与协作工作台</span>
+          <span className="ml-auto text-xs text-[#71717A]">单人 / 团队统一排期工作台</span>
         </div>
+
+        {!initialized && (
+          <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/60 p-3 text-xs text-[#312E81]">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#4F46E5]" />
+            <div>
+              <div className="font-semibold">首次使用，创建你的首个账号</div>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-[#4338CA]">
+                个人可直接独立排期；随时可添加未关联协作者席位，后续通过邀请链接无缝切换为多人协作。
+              </p>
+            </div>
+          </div>
+        )}
+
+        {invitePreview && (
+          <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5]/80 p-3 text-xs text-[#065F46]">
+            <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
+            <div>
+              <div className="font-semibold">
+                {invitePreview.inviter_name} 邀请你加入「{invitePreview.scope_name}」
+              </div>
+              {invitePreview.shadow_display_name && (
+                <div className="mt-0.5 flex items-center gap-1 text-[11px]">
+                  <UserCheck className="h-3.5 w-3.5" />
+                  <span>
+                    将认领席位「{invitePreview.shadow_display_name}」及其 {invitePreview.shadow_task_count} 项待办任务
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {inviteError && (
+          <div className="mb-4 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
+            {inviteError}
+          </div>
+        )}
 
         <div className="mb-4 flex rounded-xl bg-[#F4F4F5] p-1 text-xs font-medium">
           <button
             type="button"
             onClick={() => {
+              setUserEditedMode(true);
               setMode("login");
               setError(null);
             }}
@@ -87,6 +207,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           <button
             type="button"
             onClick={() => {
+              setUserEditedMode(true);
               setMode("register");
               setError(null);
             }}
@@ -100,13 +221,18 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3 text-xs">
           <label className="text-[#52525B]">
-            {mode === "login" ? "用户名或邮箱" : "用户名"}
+            <div className="flex items-center justify-between">
+              <span>{mode === "login" ? "用户名或邮箱" : "用户名"}</span>
+              {mode === "register" && (
+                <span className="text-[11px] text-[#A1A1AA]">2–32 位字母/数字/_.-</span>
+              )}
+            </div>
             <input
               required
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="例如 linxi"
+              placeholder={mode === "login" ? "linxi 或 you@company.com" : "例如 linxi"}
               className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
             />
           </label>
@@ -125,7 +251,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 />
               </label>
               <label className="text-[#52525B]">
-                邮箱（选填）
+                邮箱（选填，用于登录）
                 <input
                   type="email"
                   value={email}
@@ -138,40 +264,102 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           )}
 
           <label className="text-[#52525B]">
-            密码
-            <input
-              required
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="至少 6 位"
-              className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
-            />
+            <div className="flex items-center justify-between">
+              <span>密码</span>
+              {mode === "register" && strength.label && (
+                <span className="text-[11px] text-[#71717A]">强度：{strength.label}</span>
+              )}
+            </div>
+            <div className="relative mt-1">
+              <input
+                required
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="至少 6 位"
+                className="w-full rounded-lg border border-[#EAEAEF] py-2 pl-3 pr-9 text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#A1A1AA] hover:text-[#18181B]"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+            {mode === "register" && password.length > 0 && (
+              <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#F4F4F5]">
+                <div
+                  className={`h-full transition-all ${strength.color}`}
+                  style={{ width: `${strength.pct}%` }}
+                />
+              </div>
+            )}
           </label>
 
           {mode === "register" && (
             <label className="text-[#52525B]">
-              团队邀请码（选填）
-              <input
-                type="text"
-                value={inviteCode}
-                onChange={(e) => setInviteCode(e.target.value)}
-                placeholder="如收到认领链接或邀请码请填写"
-                className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-xs text-[#18181B] outline-none focus:border-[#4F46E5]"
-              />
+              确认密码
+              <div className="relative mt-1">
+                <input
+                  required
+                  type={showConfirm ? "text" : "password"}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="再次输入密码"
+                  className={`w-full rounded-lg border py-2 pl-3 pr-9 text-sm text-[#18181B] outline-none ${
+                    passwordMismatch
+                      ? "border-[#DC2626] focus:border-[#DC2626]"
+                      : "border-[#EAEAEF] focus:border-[#4F46E5]"
+                  }`}
+                />
+                <button
+                  type="button"
+                  aria-label={showConfirm ? "隐藏确认密码" : "显示确认密码"}
+                  onClick={() => setShowConfirm((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#A1A1AA] hover:text-[#18181B]"
+                >
+                  {showConfirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+              {passwordMismatch && (
+                <div className="mt-1 text-[11px] text-[#DC2626]">两次输入的密码不一致</div>
+              )}
             </label>
           )}
 
+          <label className="text-[#52525B]">
+            团队邀请码（选填）
+            <input
+              type="text"
+              value={inviteCode}
+              onChange={(e) => setInviteCode(e.target.value)}
+              placeholder="如收到邀请或认领链接请填写"
+              className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-xs text-[#18181B] outline-none focus:border-[#4F46E5]"
+            />
+          </label>
+
           {error && (
-            <div className="rounded-lg bg-[#FEF2F2] px-3 py-2 text-xs text-[#DC2626]">{error}</div>
+            <div role="alert" className="rounded-lg bg-[#FEF2F2] px-3 py-2 text-xs text-[#DC2626]">
+              {error}
+            </div>
           )}
 
           <button
             type="submit"
-            disabled={submitting}
-            className="mt-1 rounded-lg bg-[#18181B] py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+            disabled={submitting || passwordMismatch}
+            className="mt-1 rounded-lg bg-[#18181B] py-2.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
           >
-            {submitting ? "处理中…" : mode === "login" ? "进入工作台" : "创建账号并进入"}
+            {submitting
+              ? "处理中…"
+              : mode === "login"
+                ? invitePreview
+                  ? `登录并加入「${invitePreview.scope_name}」`
+                  : "登录进入工作台"
+                : invitePreview
+                  ? `注册并加入「${invitePreview.scope_name}」`
+                  : "创建账号并进入"}
           </button>
         </form>
       </div>

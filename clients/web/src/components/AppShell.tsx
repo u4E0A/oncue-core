@@ -223,7 +223,7 @@ export function AppShell({
       <div className="border-t border-[#EAEAEF] p-3">
         <button
           type="button"
-          onClick={() => openSettings("prefs")}
+          onClick={() => openSettings("account")}
           className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[#E4E4E7]/60"
         >
           <div className="flex min-w-0 items-center gap-2.5">
@@ -235,7 +235,7 @@ export function AppShell({
                 {user.display_name}
               </div>
               <div className="truncate text-[11px] text-[#71717A]">
-                {String(Math.floor(user.preferences.work_start_min / 60)).padStart(2, "0")}:00–
+                @{user.username} · {String(Math.floor(user.preferences.work_start_min / 60)).padStart(2, "0")}:00–
                 {String(Math.floor(user.preferences.work_end_min / 60)).padStart(2, "0")}:00
               </div>
             </div>

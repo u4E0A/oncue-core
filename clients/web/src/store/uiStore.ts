@@ -26,7 +26,7 @@ interface UIState {
   commandOpen: boolean;
   shortcutsOpen: boolean;
   settingsOpen: boolean;
-  settingsTab: "prefs" | "llm" | "scopes" | "dev";
+  settingsTab: "account" | "prefs" | "llm" | "scopes" | "dev";
   mobileSidebarOpen: boolean;
   composerPrefill: string;
   toasts: ToastItem[];
@@ -46,7 +46,7 @@ interface UIState {
   setActiveRun: (run: RunRecord | null) => void;
   setCommandOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
-  openSettings: (tab?: "prefs" | "llm" | "scopes" | "dev") => void;
+  openSettings: (tab?: "account" | "prefs" | "llm" | "scopes" | "dev") => void;
   closeSettings: () => void;
   setMobileSidebarOpen: (open: boolean) => void;
   setComposerPrefill: (text: string) => void;

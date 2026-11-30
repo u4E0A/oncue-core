@@ -42,7 +42,6 @@ export interface User {
   email: string | null;
   display_name: string;
   personal_scope_id: string;
-  is_local_owner: boolean;
   preferences: UserPreferences;
 }
 
@@ -207,10 +206,28 @@ export interface RippleImpact {
 export interface Capabilities {
   api_version: string;
   server_version: string;
-  auth_mode: "local_single" | "multi_user";
+  initialized: boolean;
+  registration_open: boolean;
   storage_backend: string;
   llm_configured: boolean;
   llm_roles: Record<string, boolean>;
+}
+
+export interface InvitePreview {
+  scope_id: string;
+  scope_name: string;
+  inviter_name: string;
+  shadow_user_id: string | null;
+  shadow_display_name: string | null;
+  shadow_task_count: number;
+  expires_at: string;
+}
+
+export interface AuthSessionInfo {
+  session_id: string;
+  created_at: string;
+  expires_at: string;
+  is_current: boolean;
 }
 
 export interface DraftProposal {

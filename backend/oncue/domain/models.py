@@ -75,11 +75,6 @@ class RebalanceStatus(StrEnum):
     WITHDRAWN = "WITHDRAWN"
 
 
-class AuthMode(StrEnum):
-    LOCAL_SINGLE = "local_single"
-    MULTI_USER = "multi_user"
-
-
 SUBSTANTIVE_FIELDS: frozenset[str] = frozenset({"title", "checklist", "deliverable", "due_at", "depends_on"})
 
 MAX_TITLE_CHARS = 15
@@ -112,13 +107,20 @@ class User:
     email: str | None
     display_name: str
     password_hash: str | None
-    is_local_owner: bool
     platform_uids: dict[str, str] = field(default_factory=dict)
     created_at: datetime | None = None
 
     @property
     def personal_scope_id(self) -> str:
         return f"personal/{self.user_id}"
+
+
+@dataclass(slots=True)
+class AuthSession:
+    session_id: str
+    user_id: str
+    created_at: datetime
+    expires_at: datetime
 
 
 @dataclass(slots=True)

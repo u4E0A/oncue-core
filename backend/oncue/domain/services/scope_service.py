@@ -206,6 +206,52 @@ class ScopeService:
             uow.commit()
             return inv, raw_code
 
+    def preview_invite(self, raw_code: str) -> dict[str, object]:
+        """Public read-only validation of an invite link before consuming it."""
+        code_hash = hash_token_sha256(raw_code.strip())
+        now = self._clock.now()
+        with self._uow() as uow:
+            inv = uow.scopes.get_invite(code_hash)
+            if inv is None or inv.accepted_at is not None or inv.expires_at <= now:
+                raise NotFoundError("邀请链接无效或已过期。")
+            scope = uow.scopes.get_scope(inv.scope_id)
+            if scope is None:
+                raise NotFoundError("邀请指向的空间已不存在。")
+            inviter = uow.users.get_by_id(inv.created_by)
+            shadow_m = (
+                uow.scopes.get_member(inv.scope_id, inv.shadow_user_id)
+                if inv.shadow_user_id
+                else None
+            )
+            shadow_tasks = (
+                [
+                    t
+                    for t in uow.tasks.list_tasks_in_scope(inv.scope_id, include_done=False)
+                    if shadow_m is not None
+                    and shadow_m.status == MemberStatus.SHADOW
+                    and t.assignee_id == shadow_m.user_id
+                ]
+                if shadow_m is not None
+                else []
+            )
+            return {
+                "scope_id": scope.scope_id,
+                "scope_name": scope.name,
+                "inviter_name": inviter.display_name if inviter else "团队成员",
+                "shadow_user_id": (
+                    shadow_m.user_id
+                    if shadow_m is not None and shadow_m.status == MemberStatus.SHADOW
+                    else None
+                ),
+                "shadow_display_name": (
+                    shadow_m.display_name
+                    if shadow_m is not None and shadow_m.status == MemberStatus.SHADOW
+                    else None
+                ),
+                "shadow_task_count": len(shadow_tasks),
+                "expires_at": inv.expires_at.isoformat(),
+            }
+
     def accept_invite(self, principal: Principal, raw_code: str) -> dict[str, object]:
         if not principal.user_id:
             raise ValidationError("需要已登录用户接受邀请。")

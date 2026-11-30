@@ -156,6 +156,14 @@ async def create_invite(
     }
 
 
+@router.get("/invites/{code}")
+async def preview_invite(
+    code: str,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    return container.scope_service.preview_invite(code)
+
+
 @router.post("/invites/{code}/accept")
 async def accept_invite(
     code: str,

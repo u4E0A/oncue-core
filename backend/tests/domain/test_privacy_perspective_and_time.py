@@ -9,7 +9,6 @@ import pytest
 from oncue.domain.context_builder import ContextBuilder
 from oncue.domain.errors import ForbiddenScopeError
 from oncue.domain.models import (
-    AuthMode,
     DraftTaskProposal,
     MemberStatus,
     PerspectiveMeta,
@@ -163,7 +162,7 @@ def test_time_anchor_resolution_and_reconcile_clamps_llm_drift(fixed_clock: Fixe
 def test_sanitized_radar_bot_personal_ban_and_three_tier_context_builder(
     sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
 ) -> None:
-    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher, AuthMode.MULTI_USER)
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
     scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
     task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
     fact_svc = FactService(sqlite_uow_factory, fixed_clock, id_gen)

@@ -6,7 +6,6 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from oncue.domain.models import (
-    AuthMode,
     Principal,
     RebalanceStatus,
     Rigidity,
@@ -29,7 +28,7 @@ from tests.conftest import FixedClock
 def test_two_phase_rebalance_reject_rollback_withdraw_and_approve(
     sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
 ) -> None:
-    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher, AuthMode.MULTI_USER)
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
     scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
     task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
     reb_svc = RebalanceService(sqlite_uow_factory, fixed_clock, id_gen)
@@ -107,7 +106,7 @@ def test_two_phase_rebalance_reject_rollback_withdraw_and_approve(
 def test_shadow_atomic_claim_and_fact_sync_vs_semantic_alert(
     sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
 ) -> None:
-    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher, AuthMode.MULTI_USER)
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
     scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
     task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
     fact_svc = FactService(sqlite_uow_factory, fixed_clock, id_gen)

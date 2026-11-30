@@ -31,7 +31,7 @@ async def readyz(container: AppContainer = Depends(get_container)) -> dict[str, 
     return {
         "status": "ready",
         "storage_backend": "sqlite",
-        "auth_mode": container.settings.auth_mode.value,
+        "initialized": container.auth_service.has_any_users(),
     }
 
 
@@ -53,7 +53,8 @@ async def capabilities(
     return {
         "api_version": "v1",
         "server_version": __version__,
-        "auth_mode": container.settings.auth_mode.value,
+        "initialized": container.auth_service.has_any_users(),
+        "registration_open": True,
         "storage_backend": "sqlite",
         "llm_configured": llm.is_configured("extraction"),
         "llm_roles": {
@@ -62,6 +63,7 @@ async def capabilities(
             "negotiation": llm.is_configured("negotiation"),
         },
         "features": {
+            "unified_accounts": True,
             "multi_user": True,
             "federation_bridges": True,
             "webhooks": True,

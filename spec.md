@@ -11,7 +11,7 @@
 | **总规格说明书（本文件）** | 产品定位、非目标、四层解耦架构、领域实体模型、状态机、确定性核心规则与三图总览 | [`spec.md`](spec.md) |
 | **第三方开发接口与插件扩展标准** | REST `/api/v1/*` 完整契约、RFC 7807 错误码、乐观锁与幂等性、SSE/Webhook 协议、6 大 Python SPI、MCP Server 与 `FederationBridge` 协议 | [`docs/specs/extensibility-and-api.md`](docs/specs/extensibility-and-api.md) |
 | **人机交互（HCI）与前端工程规范** | 6 条核心体验红线、React/Motion 技术栈、Composer 与 CJK IME 保护、7 日周网格拖拽与涟漪预览、Inspector/Inbox 微交互与 `oncue_ref.html` 差异修正 | [`docs/specs/hci-and-frontend.md`](docs/specs/hci-and-frontend.md) |
-| **首期工程约束与无 Mock 测试标准** | 首期范围（`local_single` + `multi_user` 同构、仅 SQLite、项目内 `venv`、生产零 Mock）、AST 边界门禁、SQLite 表清单、L0–L4 测试门禁与二期演进路线 | [`docs/specs/engineering-and-testing.md`](docs/specs/engineering-and-testing.md) |
+| **首期工程约束与无 Mock 测试标准** | 首期范围（统一账号单人/多人同构、仅 SQLite、项目内 `venv`、生产零 Mock）、AST 边界门禁、SQLite 表清单、L0–L4 测试门禁与二期演进路线 | [`docs/specs/engineering-and-testing.md`](docs/specs/engineering-and-testing.md) |
 
 ---
 
@@ -50,12 +50,12 @@
 
 ## 3. 核心领域数据模型（Canonical Schemas）
 
-**关键模型解耦**：`User`（全局人、个人私有空间、全局忙闲总线）与 `Scope`（团队/项目空间）相互独立，一人可加入多个独立团队，但时间线全局唯一（无分身）。**同一模型同时原生支撑首期单用户（`local_single`）与多用户（`multi_user`）两种模式。**
+**关键模型解耦**：`User`（全局人、个人私有空间、全局忙闲总线）与 `Scope`（团队/项目空间）相互独立，一人可加入多个独立团队，但时间线全局唯一（无分身）。**单人与多用户共享同一套完整账号体系与核心模型：1 个注册账号搭配未关联的 `SHADOW` 虚拟席位即为平滑个人使用，N 个注册账号通过邀请链接一键认领即演进为完整多人协作。**
 
 ### 3.1 全局用户、偏好与忙闲总线（`User`, `UserPreference`, `UserAvailability`）
 
 * `user_id: str`：全局唯一主键。
-* `auth_identity`: `local_single` 模式下自动挂载本机主用户；`multi_user` 模式下关联登录凭证（邮箱/密码哈希或 Magic Link）。
+* `auth_identity`: 统一的账密/邮箱身份凭证（`scrypt` 密码哈希与多端会话 `AuthSession`管理），首名注册用户自动初始化 `default` 工作空间与 `personal/{user_id}`；后续新成员支持独立注册或携带 `invite_code` 直接绑定团队并认领历史任务。
 * `personal_scope_id: str`：每人天生自带的私有空间 `personal/{user_id}`，用于记录私事备忘，**100% 仅本人会话或本人的 PAT 可见（Bot 不可读）**。
 * `work_preset: WorkPreset`、`work_start_min` / `work_end_min`：个人显式作息档位（如 `STANDARD_9_18`、`DEV_10_20` 或自定义起止），全局生效。
 * `timezone: str`：IANA 时区（如 `Asia/Shanghai`），时间确定性换算必读。
@@ -241,8 +241,8 @@
 
 ### 8.2 分阶段实施路线（首期约束与二期工程化）
 
-1. **首期版本（Phase 1：单用户 + 多用户同构，SQLite 单栈先行）**：
-   * 同一份后端与前端同时完整支持 **本地单用户模式（`local_single`，零登录直进）** 与 **团队多用户模式（`multi_user`，支持账号注册、邀请链接与 `SHADOW → ACTIVE` 原子认领）**；
+1. **首期版本（Phase 1：统一账号单人/多人同构，SQLite 单栈先行）**：
+   * 同一套后端与前端采用**统一的账号与会话模型**：完整覆盖账号注册、登录、资料维护、改密、多会话管理、邀请预览以及 `SHADOW → ACTIVE` 原子认领；单人使用时只需一个账号，对外部协作者使用未关联 `SHADOW` 席位即可，无需切换运行模式；
    * 持久化限定采用 **SQLite（WAL + 外键强约束 + FTS5 + `SqliteSaver`）**，通过 `infra/sqlite/` 实现 `domain/` 仓储协议，确保核心零 SQLite 耦合；
    * 开发与依赖严格遵循项目内 **`venv`（`.venv/`）** 与 `clients/web/node_modules` 隔离；
    * **不提供 Mock，只提供测试**：严禁生产代码内置 Mock 数据或假模型；通过 L0（AST 架构边界 + `ruff` + `mypy --strict`）、L1（`domain/` ≥ 90% 纯单测）、L2（FastAPI + 真实 SQLite 集成测）、L3（`tests/orchestrator/` 受控测试及 `@pytest.mark.live_llm` 真模型验收）与 L4（Vitest + Playwright E2E）保障高质量交付。

@@ -30,9 +30,10 @@ from oncue.orchestrator.runner import RunRecord
 
 
 class RegisterRequest(BaseModel):
-    username: str = Field(min_length=2, max_length=40)
+    username: str = Field(min_length=2, max_length=32)
     display_name: str = Field(min_length=1, max_length=40)
     password: str = Field(min_length=6, max_length=128)
+    confirm_password: str | None = None
     email: str | None = None
     timezone: str = "Asia/Shanghai"
     invite_code: str | None = None
@@ -41,6 +42,23 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     username_or_email: str
     password: str
+    invite_code: str | None = None
+
+
+class ProfileUpdateRequest(BaseModel):
+    display_name: str | None = None
+    email: str | None = None
+    clear_email: bool = False
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=6, max_length=128)
+    revoke_other_sessions: bool = True
+
+
+class LogoutAllRequest(BaseModel):
+    keep_current: bool = True
 
 
 class PreferencesPatchRequest(BaseModel):
@@ -235,7 +253,6 @@ def user_to_dto(user: User, prefs: UserPreferences) -> dict[str, Any]:
         "email": user.email,
         "display_name": user.display_name,
         "personal_scope_id": user.personal_scope_id,
-        "is_local_owner": user.is_local_owner,
         "preferences": {
             "work_preset": prefs.work_preset.value,
             "work_start_min": prefs.work_start_min,

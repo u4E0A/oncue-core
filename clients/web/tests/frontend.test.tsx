@@ -1,9 +1,11 @@
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AuthScreen } from "../src/components/AuthScreen";
 import { Composer } from "../src/components/Composer";
 import { ToastStack } from "../src/components/ToastStack";
 import { useKeyboardShortcuts } from "../src/hooks/useKeyboardShortcuts";
+import { api } from "../src/lib/api";
 import { useUIStore } from "../src/store/uiStore";
 import type { Scope, ScopeMember } from "../src/lib/types";
 
@@ -64,6 +66,7 @@ function ShortcutHarness({
 }
 
 beforeEach(() => {
+  window.history.replaceState({}, "", "/");
   useUIStore.setState({
     activeNav: "me",
     calMode: "timeline",
@@ -87,6 +90,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
 });
 
@@ -100,7 +104,8 @@ describe("OnCue Web HCI behaviors", () => {
         capabilities={{
           api_version: "1",
           server_version: "0.1.0",
-          auth_mode: "local_single",
+          initialized: true,
+          registration_open: true,
           storage_backend: "sqlite",
           llm_configured: false,
           llm_roles: {},
@@ -226,5 +231,54 @@ describe("OnCue Web HCI behaviors", () => {
 
     fireEvent.keyDown(document.body, { key: "c" });
     expect(onFocusComposer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Unified AuthScreen registration, validation & invite preview", () => {
+  it("defaults to registration with first-run banner when instance is uninitialized and blocks password mismatch", () => {
+    render(<AuthScreen initialized={false} onAuthenticated={vi.fn()} />);
+
+    expect(screen.getByText("首次使用，创建你的首个账号")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("再次输入密码")).toBeInTheDocument();
+
+    const pwInput = screen.getByPlaceholderText("至少 6 位");
+    const confirmInput = screen.getByPlaceholderText("再次输入密码");
+    fireEvent.change(pwInput, { target: { value: "secret123" } });
+    fireEvent.change(confirmInput, { target: { value: "different456" } });
+
+    expect(screen.getByText("两次输入的密码不一致")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "创建账号并进入" })).toBeDisabled();
+  });
+
+  it("switches cleanly between login and register when initialized=true", () => {
+    render(<AuthScreen initialized={true} onAuthenticated={vi.fn()} />);
+
+    expect(screen.queryByPlaceholderText("再次输入密码")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "登录进入工作台" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "注册新成员" }));
+    expect(screen.getByPlaceholderText("再次输入密码")).toBeInTheDocument();
+  });
+
+  it("previews invite code from URL and pre-fills shadow display name", async () => {
+    window.history.replaceState({}, "", "/?invite=oc_inv_demo123456");
+    vi.spyOn(api, "previewInvite").mockResolvedValue({
+      scope_id: "projx",
+      scope_name: "Project-X",
+      inviter_name: "老陈",
+      shadow_user_id: "u_shd_1",
+      shadow_display_name: "阿杰",
+      shadow_task_count: 2,
+      expires_at: "2026-12-10T00:00:00Z",
+    });
+
+    render(<AuthScreen initialized={true} onAuthenticated={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/老陈 邀请你加入「Project-X」/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/将认领席位「阿杰」及其 2 项待办任务/)).toBeInTheDocument();
+    const displayInput = screen.getByPlaceholderText("例如 林希") as HTMLInputElement;
+    expect(displayInput.value).toBe("阿杰");
   });
 });

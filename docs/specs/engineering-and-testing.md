@@ -2,22 +2,22 @@
 
 > **文档状态**：权威规范（与 [`spec.md`](../../spec.md) 同效）  
 > **适用对象**：核心开发工程师、测试工程师、编程 Agent 与运维贡献者  
-> **核心目标**：锁定首期“**单用户 + 多用户同构、仅 SQLite 存储、标准 `venv` 隔离、零 Mock 生产代码、完整分层测试体系**”的工程约束，并为二期高并发工程化部署预留零侵入演进通道。
+> **核心目标**：锁定首期“**统一账号单人/多人同构、仅 SQLite 存储、标准 `venv` 隔离、零 Mock 生产代码、完整分层测试体系**”的工程约束，并为二期高并发工程化部署预留零侵入演进通道。
 
 ---
 
 ## 1. 首期工程范围锁定（Phase 1 Scope）
 
-### 1.1 运行模式同构（单用户 + 多用户原生一体）
+### 1.1 运行模式同构（统一账号无缝演进）
 
-首期交付即采用同一套核心代码与数据表同时原生支持以下两种运行模式（通过配置 `ONCUE_AUTH_MODE` 切换）：
+系统采用单一统一的账号与成员模型，无需区分切换 `local_single` / `multi_user` 两种模式：
 
-| 维度 | `local_single`（本地单用户模式） | `multi_user`（团队多用户模式） |
+| 维度 | 个人使用场景（1 个账号） | 团队协作场景（N 个账号） |
 | ----- | ----- | ----- |
-| **启动体验** | 零登录拦截直进工作台，自动初始化本机用户及 `personal/{uid}`、`default` 空间 | 标准注册 / 登录 / Magic Link / 邀请链接入驻 |
-| **底层数据模型** | **完全复用**全局 `User`、`Scope`、`ScopeMember` 与 `ScopeLink` 表结构 | 同一套表结构与隔离规则 |
-| **影子成员（`SHADOW`）** | 可在本机为协作对象建 `SHADOW` 影子占位卡并代管流转 | 一旦生成邀请链接并由真实用户接受，**零迁移原地转为 `ACTIVE`** |
-| **平滑升级** | 将同一 SQLite 文件保留，切换为 `multi_user` 并绑定账号密码/邮箱即可自然演进为多人实例 | — |
+| **启动与认证** | 首次访问经 `/api/v1/auth/register` 创建首个账号（自动初始化 `personal/{uid}` 与 `default` 工作区），后续标准登录与会话续期 | 队友独立注册或携带邀请链接直达，系统自动完成账号创建/登录与入组 |
+| **底层数据模型** | **完全复用**同一套全局 `User`、`AuthSession`、`Scope`、`ScopeMember` 与 `ScopeLink` 表结构 | 同一套表结构与隔离规则 |
+| **影子成员（`SHADOW`）** | 个人可将任务指派给尚未注册关联的 `SHADOW` 虚拟席位（UI 清晰标识为「未关联账号」） | 生成邀请链接预览待认领信息；成员注册或登录后**零迁移原地转为 `ACTIVE`** 并自动接管全部任务 |
+| **平滑演进** | 同一数据库零迁移、零重启配置即可随时邀请多人加入协作 | — |
 
 ### 1.2 存储后端限定（首期仅 SQLite，业务零耦合）
 
@@ -126,9 +126,9 @@ CI 与本地测试必须自动扫描 Python AST 强制校验以下硬约束，�
 
 | 表名 | 核心职责与关键约束 |
 | ----- | ----- |
-| `users` | `user_id` PK、`username`/`email`（多用户唯一索引）、`password_hash`、`display_name`、`is_local_owner` |
+| `users` | `user_id` PK、`username`/`email`（唯一索引）、`password_hash`、`display_name`、`created_at` |
 | `user_preferences` | `user_id` PK/FK、`work_preset`、`work_start_min`、`work_end_min`、`timezone`、`quiet_start_min`、`quiet_end_min`、`cooldown_minutes`（默认 240）、`llm_config_encrypted` |
-| `auth_sessions` | `session_id` PK、`user_id` FK、`token_hash` 唯一索引、`expires_at` |
+| `auth_sessions` | `session_id` PK、`user_id` FK、`token_hash` 唯一索引、`created_at`、`expires_at` |
 | `api_tokens` | `token_id` PK、`token_type`（`pat`/`bot`）、`user_id`、`token_prefix`、`token_hash` 唯一索引、`permissions_json`、`allowed_scope_ids_json`、`revoked_at`、`last_used_at` |
 | `scopes` | `scope_id` PK、`parent_scope_id`、`name`、`accent_color`、`liaison_user_id`、`default_work_preset`、`version`、`extensions_json` |
 | `scope_members` | `(scope_id, user_id)` PK、`display_name`、`unique_aliases_json`、`status`（`ACTIVE`/`SHADOW`）、`role` |
@@ -167,7 +167,7 @@ CI 与本地测试必须自动扫描 Python AST 强制校验以下硬约束，�
 | ----- | ----- | ----- | ----- |
 | **L0 静态边界与类型门禁** | `ruff` + `mypy --strict` + `test_architecture_boundaries.py` | 无 | AST 依赖方向检查、生产代码无 Mock 类检查、严格类型注解 |
 | **L1 领域确定性单元测试** | `backend/tests/domain/`（`pytest`，覆盖率目标 **≥ 90%**） | 注入测试专用的 `FixedClock` 与内存/临时 SQLite `UnitOfWork` | • 全部 6 状态与 11 动作合法/非法跃迁<br>• DAG 有向环拦截（`CYCLE_DETECTED`）与多对一硬 AND 汇聚<br>• `READY` 实质字段修改退回 `PENDING_CONFIRM` 与 Diff 生成；`locked_fields` 锁定保护<br>• 4 场景视角对齐规则矩阵<br>• 时间锚点（`WORK_START`/`NOON`/`WORK_END`/`EVENING`）跨时区与个人作息优先查表换算<br>• 全局忙闲雷达脱敏红线断言（零任务名/来源团队泄漏）<br>• 三档空间隔离（`SHARED`/`SCOPED`/`FEDERATED`）投影裁剪<br>• 跨团两阶段腾挪提交、团队 A 拒绝回滚与本人撤回<br>• 涟漪余量计算（有余量不顺延 vs 无余量顺延）<br>• 4 小时冷却 + 免打扰次日唤醒 + 5 秒撤销防抖窗取消通知<br>• 事实改 `value` 零 LLM 同步 vs 改 `definition` 精确标红未确认卡 |
-| **L2 API 与 SQLite 集成测试** | `backend/tests/api/`（`httpx.AsyncClient` + 每用例独立临时 SQLite） | 仅使用真实临时 SQLite 文件；无 LLM | • `local_single` 免登录直通与 `multi_user` 注册/邀请/`SHADOW → ACTIVE` 原子认领<br>• `oc_pat_*` / `oc_bot_*` / `oc_brg_*` 权限点越权返回 `403 FORBIDDEN_SCOPE`，Bot 永不可读私事<br>• `ETag` / `If-Match` 碰撞返回 `409 VERSION_CONFLICT`<br>• `Idempotency-Key` 相同请求重放与冲突请求返回 `409 IDEMPOTENCY_CONFLICT`<br>• 未配 LLM 调用 `/ingest` 确定性返回 `503 LLM_NOT_CONFIGURED`<br>• SSE 连接、`Last-Event-ID` 断线重放与按用户权限过滤<br>• Outbound Webhook HMAC-SHA256 签名正确性、超时重试与死信重放<br>• `FederationBridge` 单卡同步与错误签名拦截（`401 BRIDGE_SIGNATURE_INVALID`） |
+| **L2 API 与 SQLite 集成测试** | `backend/tests/api/`（`httpx.AsyncClient` + 每用例独立临时 SQLite） | 仅使用真实临时 SQLite 文件；无 LLM | • 统一账号注册/登录/资料/改密/多端会话注销、`GET /invites/{code}` 预览与 `SHADOW → ACTIVE` 原子认领<br>• `oc_pat_*` / `oc_bot_*` / `oc_brg_*` 权限点越权返回 `403 FORBIDDEN_SCOPE`，Bot 永不可读私事<br>• `ETag` / `If-Match` 碰撞返回 `409 VERSION_CONFLICT`<br>• `Idempotency-Key` 相同请求重放与冲突请求返回 `409 IDEMPOTENCY_CONFLICT`<br>• 未配 LLM 调用 `/ingest` 确定性返回 `503 LLM_NOT_CONFIGURED`<br>• SSE 连接、`Last-Event-ID` 断线重放与按用户权限过滤<br>• Outbound Webhook HMAC-SHA256 签名正确性、超时重试与死信重放<br>• `FederationBridge` 单卡同步与错误签名拦截（`401 BRIDGE_SIGNATURE_INVALID`） |
 | **L3 LangGraph 编排测试** | `backend/tests/orchestrator/`（`pytest` + 测试目录内专用的可控 ChatModel） | **测试目录内**使用 LangChain 结构化序列 ChatModel 驱动节点逻辑（严格禁用在 `oncue/` 内）；**另设 `@pytest.mark.live_llm` 真实模型验收组** | • `IngestGraph`：单段拆解、多段 Map-Reduce 去重、触发冷库检索 Tool-Use Loop、输出 `source_spans` 与 `domain.reconcile()` 二次兜底校验（验证 LLM 即使给出非法越权人或自己瞎算的时间也会被确定性规则拦截/标为 `UNASSIGNED` 或 `TBD`）<br>• `PlannerGraph`：初始方案撞上 `HARD_LOCK` 触发 `Verify → Fix` 重排直至零硬冲突并调用 `interrupt()`<br>• `NegotiationGraph`：团队 A 拒绝后重新试算备选方案并通过 `SqliteSaver` 持久化跨轮 `Command(resume=...)` 恢复<br>• **Live LLM Smoke**（手动/夜间 CI 传入真实 Key 运行）：验证真实 OpenAI-compatible / Ollama 端到端契约 |
 | **L4 前端与 E2E 测试** | `clients/web/`（Vitest + Testing Library + Playwright） | API/SSE 测试对接本地真实 FastAPI + SQLite 测试服务器 | • Vitest：Composer 中文 IME 组合输入保护、`/` `@` 键盘导航、150ms 雷达防抖替换、5s 撤销 Toast 与乐观回滚<br>• Playwright：单用户开箱即用全链路；双浏览器多用户跨团两阶段腾挪（B 发起 → 本人选顺延 → A 拒绝回滚 → A 同意生效）；7 日周网格拖拽改期与涟漪预览；原文↔卡片双向高亮与空槽位回填沉淀公共事实；`prefers-reduced-motion` 与全键盘无障碍通测 |
 

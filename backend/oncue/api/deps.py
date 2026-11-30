@@ -73,7 +73,7 @@ class AppContainer:
         event_bus = HybridEventBus(uow_factory=uow_factory, clock=clock, id_gen=id_gen)
         llm_provider = OpenAICompatibleLLMProvider(settings=cfg, uow_factory=uow_factory, cipher=cipher)
 
-        auth_service = AuthService(uow_factory, clock, id_gen, hasher, cipher, cfg.auth_mode)
+        auth_service = AuthService(uow_factory, clock, id_gen, hasher, cipher)
         scope_service = ScopeService(uow_factory, clock, id_gen)
         fact_service = FactService(uow_factory, clock, id_gen)
         task_service = TaskService(uow_factory, clock, id_gen)
@@ -117,8 +117,6 @@ class AppContainer:
         )
 
     async def startup(self) -> None:
-        if self.settings.auth_mode.value == "local_single":
-            self.auth_service.ensure_local_single_owner()
         saver = await self.checkpointer_mgr.open()
         self.graph_runner = GraphRunner(
             uow_factory=self.uow_factory,

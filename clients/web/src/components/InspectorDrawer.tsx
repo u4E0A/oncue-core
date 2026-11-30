@@ -200,6 +200,45 @@ export function InspectorDrawer({
                     {title.length}/15
                   </span>
                 </div>
+                {members.length > 0 && !isPersonal && (
+                  (() => {
+                    const m = members.find((x) => x.user_id === task.assignee_id);
+                    if (!m) return null;
+                    return (
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#52525B]">
+                        <span>负责人：{m.display_name}</span>
+                        {m.status === "SHADOW" && (
+                          <>
+                            <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] text-[#92400E]">
+                              未关联账号
+                            </span>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const inv = await api.createInvite(task.scope_id, m.user_id);
+                                  const url = `${window.location.origin}/?invite=${inv.invite_code}`;
+                                  await navigator.clipboard?.writeText(url).catch(() => {});
+                                  pushToast({
+                                    message: `已复制「${m.display_name}」专属认领链接：${url}`,
+                                    tone: "success",
+                                  });
+                                } catch (err) {
+                                  const msg = err instanceof ApiProblemError ? err.detail : "生成邀请失败";
+                                  pushToast({ message: msg, tone: "warn" });
+                                }
+                              }}
+                              className="text-[11px] font-medium text-[#4F46E5] hover:underline"
+                            >
+                              生成认领邀请链接
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()
+                )}
+
                 {task.locked_fields.length > 0 && (
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-[#A1A1AA]">
                     <span>已人工锁定：{task.locked_fields.join("、")}</span>

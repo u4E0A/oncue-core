@@ -12,7 +12,6 @@ from oncue.domain.errors import (
     VersionConflictError,
 )
 from oncue.domain.models import (
-    AuthMode,
     Principal,
     Rigidity,
     TaskAction,
@@ -24,7 +23,7 @@ from tests.conftest import FixedClock
 
 
 def _setup_team(sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher):
-    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher, AuthMode.MULTI_USER)
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
     scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
     task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
 

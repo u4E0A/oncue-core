@@ -102,6 +102,11 @@ export function TaskCardRow({
                   <>
                     <span>·</span>
                     <strong className="text-[#18181B]">{getUserLabel(task.assignee_id)}</strong>
+                    {membersMap[task.assignee_id]?.status === "SHADOW" && (
+                      <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] text-[#92400E]">
+                        未关联账号
+                      </span>
+                    )}
                   </>
                 )}
                 {task.pending_handoff_to && (
