@@ -501,7 +501,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     });
   });
 
-  it("unlocks AdminConsole via Step-up auth and toggles optional email verification", async () => {
+  it("unlocks AdminConsole via Step-up, gates email switch on SMTP, and manages users in slide-over drawer", async () => {
     const baseSettings = {
       registration_mode: "open" as const,
       email_verification_required: false,
@@ -514,6 +514,12 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       smtp_use_tls: true,
       public_base_url: "",
       updated_at: null,
+    };
+    const configuredSettings = {
+      ...baseSettings,
+      smtp_configured: true,
+      smtp_host: "smtp.example.com",
+      smtp_from: "noreply@oncue.dev",
     };
     const baseStats = {
       total_users: 2,
@@ -543,10 +549,15 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     const overviewSpy = vi
       .spyOn(adminApi, "overview")
       .mockRejectedValueOnce(new ApiProblemError(401, "ADMIN_STEP_UP_REQUIRED", "请先验证密码"))
-      .mockResolvedValue({
+      .mockResolvedValueOnce({
         admin: adminUserObj,
         stats: baseStats,
         settings: baseSettings,
+      })
+      .mockResolvedValue({
+        admin: adminUserObj,
+        stats: baseStats,
+        settings: configuredSettings,
       });
     const stepUpSpy = vi.spyOn(adminApi, "stepUp").mockResolvedValue({
       admin: adminUserObj,
@@ -556,7 +567,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     vi.spyOn(adminApi, "listUsers").mockResolvedValue({ items: [adminUserObj], total: 1 });
     vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
     const patchSettingsSpy = vi.spyOn(adminApi, "patchSettings").mockResolvedValue({
-      settings: { ...baseSettings, email_verification_required: true },
+      settings: { ...configuredSettings, email_verification_required: true },
     });
 
     render(
@@ -587,34 +598,55 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("系统管理后台 · 二次验证")).toBeInTheDocument();
+      expect(screen.getByText("确认管理员身份")).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByPlaceholderText("输入当前账号登录密码"), {
+    fireEvent.change(screen.getByPlaceholderText("输入密码"), {
       target: { value: "password123" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "验证并进入系统后台" }));
+    fireEvent.click(screen.getByRole("button", { name: "继续" }));
 
     await waitFor(() => {
       expect(stepUpSpy).toHaveBeenCalledWith("password123");
       expect(overviewSpy).toHaveBeenCalledTimes(2);
-      expect(screen.getByText("OnCue 系统管理后台")).toBeInTheDocument();
+      expect(screen.getByText("OnCue")).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /注册与邮箱验证开关/ }));
-    const toggle = screen.getByRole("switch", { name: "开启注册邮箱验证" });
-    expect(toggle).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(screen.getByRole("button", { name: "保存系统配置" }));
+    // Without SMTP configured, email verification switch stays disabled with link to mail settings
+    fireEvent.click(screen.getByRole("button", { name: "注册与认证" }));
+    const disabledSwitch = screen.getByRole("switch", { name: "开启注册邮箱验证" });
+    expect(disabledSwitch).toBeDisabled();
+    expect(screen.getByText("需先配置 SMTP 发信服务后开启")).toBeInTheDocument();
+
+    // Open Users view and slide-over drawer -> zero non-standard verification-link buttons
+    fireEvent.click(screen.getByRole("button", { name: /用户/ }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "管理" })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "管理" }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("用户管理抽屉：林希")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: /验证链接/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭用户抽屉" }));
+
+    // Refresh loads SMTP-configured state, enabling email verification toggle
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    fireEvent.click(screen.getByRole("button", { name: "注册与认证" }));
+    const enabledSwitch = await waitFor(() => {
+      const sw = screen.getByRole("switch", { name: "开启注册邮箱验证" });
+      expect(sw).not.toBeDisabled();
+      return sw;
+    });
+    fireEvent.click(enabledSwitch);
+    expect(enabledSwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("button", { name: "保存更改" }));
 
     await waitFor(() => {
-      expect(patchSettingsSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          email_verification_required: true,
-          registration_mode: "open",
-        })
-      );
+      expect(patchSettingsSpy).toHaveBeenCalledWith({
+        registration_mode: "open",
+        email_verification_required: true,
+      });
     });
   });
 });

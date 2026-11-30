@@ -92,14 +92,6 @@ export const adminApi = {
       `/users/${encodeURIComponent(userId)}/revoke-sessions`,
       { method: "POST" }
     ),
-  issueVerificationLink: (userId: string) =>
-    adminRequest<{
-      username: string;
-      email: string;
-      token: string;
-      verification_url: string;
-      expires_at: string;
-    }>(`/users/${encodeURIComponent(userId)}/verification-link`, { method: "POST" }),
   getSettings: () => adminRequest<{ settings: AdminSettings }>("/settings"),
   patchSettings: (payload: {
     registration_mode?: "open" | "invite_only" | "closed";
@@ -122,6 +114,9 @@ export const adminApi = {
       method: "POST",
       body: JSON.stringify({ to_email }),
     }),
-  auditLogs: (limit = 50) =>
-    adminRequest<{ items: AdminAuditLogItem[] }>(`/audit-logs?limit=${limit}`),
+  auditLogs: (limit = 50, action?: string) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (action) qs.set("action", action);
+    return adminRequest<{ items: AdminAuditLogItem[] }>(`/audit-logs?${qs}`);
+  },
 };

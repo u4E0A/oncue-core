@@ -310,10 +310,10 @@ class AuthService:
                 )
             if sent:
                 delivery = "smtp"
-                message = f"验证邮件已发送至 {user.email}，请查收邮件并完成验证后登录。"
+                message = f"验证邮件已发送至 {user.email}，请前往邮箱点击验证链接激活账号。"
             else:
                 delivery = "manual_required"
-                message = "账号已创建。当前未配置 SMTP 发信服务，请联系管理员在系统后台生成一次性验证链接或设为已验证。"
+                message = "验证邮件暂未发出，请稍后重试或联系管理员核实邮箱状态。"
 
         return RegisterOutcome(
             user=user,
@@ -568,12 +568,12 @@ class AuthService:
             return {
                 "delivery": "manual_required",
                 "sent": False,
-                "message": f"SMTP 发信失败（{err or '未知错误'}），请联系管理员在后台生成一次性验证链接。",
+                "message": f"验证邮件暂未发出（{err or '未知错误'}），请稍后重试或联系管理员核实邮箱状态。",
             }
         return {
             "delivery": "manual_required",
             "sent": False,
-            "message": "当前实例未配置 SMTP 发信服务，请联系管理员在后台生成一次性验证链接或设为已验证。",
+            "message": "验证邮件暂未发出，请稍后重试或联系管理员核实邮箱状态。",
         }
 
     def change_password(

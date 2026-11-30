@@ -44,7 +44,7 @@ export function SettingsDialog({
   user,
   scopes,
   membersByScope,
-  capabilities: _capabilities,
+  capabilities,
   onChanged,
 }: SettingsDialogProps) {
   const { settingsTab, openSettings, pushToast } = useUIStore();
@@ -54,9 +54,7 @@ export function SettingsDialog({
   const [profileDisplayName, setProfileDisplayName] = useState(user.display_name);
   const [profileEmail, setProfileEmail] = useState(user.email || "");
   const [savingProfile, setSavingProfile] = useState(false);
-  const [verifCode, setVerifCode] = useState("");
   const [resendingVerif, setResendingVerif] = useState(false);
-  const [verifyingCode, setVerifyingCode] = useState(false);
   const [currentPw, setCurrentPw] = useState("");
   const [newPw, setNewPw] = useState("");
   const [confirmNewPw, setConfirmNewPw] = useState("");
@@ -230,15 +228,38 @@ export function SettingsDialog({
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-[#18181B]">基本资料与账号标识</span>
                     {user.email && (
-                      <span
-                        className={`rounded px-2 py-0.5 text-[10px] font-medium ${
-                          user.email_verified
-                            ? "bg-[#ECFDF5] text-[#047857]"
-                            : "bg-[#FFFBEB] text-[#B45309]"
-                        }`}
-                      >
-                        {user.email_verified ? "邮箱已验证" : "邮箱未验证"}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-medium ${
+                            user.email_verified
+                              ? "bg-[#ECFDF5] text-[#047857]"
+                              : "bg-[#F4F4F5] text-[#71717A]"
+                          }`}
+                        >
+                          {user.email_verified ? "邮箱已验证" : "邮箱未验证"}
+                        </span>
+                        {!user.email_verified && capabilities?.smtp_configured && (
+                          <button
+                            type="button"
+                            disabled={resendingVerif}
+                            onClick={async () => {
+                              setResendingVerif(true);
+                              try {
+                                const res = await api.resendVerification(user.username);
+                                pushToast({ message: res.message, tone: res.sent ? "success" : "info" });
+                              } catch (err) {
+                                const msg = err instanceof ApiProblemError ? err.detail : "发送失败";
+                                pushToast({ message: msg, tone: "warn" });
+                              } finally {
+                                setResendingVerif(false);
+                              }
+                            }}
+                            className="text-[11px] font-medium text-[#4F46E5] hover:underline disabled:opacity-50"
+                          >
+                            {resendingVerif ? "发送中…" : "重发验证邮件"}
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -303,62 +324,6 @@ export function SettingsDialog({
                       保存资料
                     </button>
                   </div>
-                  {user.email && !user.email_verified && (
-                    <div className="mt-3 rounded-lg border border-[#FDE68A] bg-[#FFFBEB]/70 p-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#92400E]">
-                        <span>绑定邮箱「{user.email}」尚未验证。</span>
-                        <button
-                          type="button"
-                          disabled={resendingVerif}
-                          onClick={async () => {
-                            setResendingVerif(true);
-                            try {
-                              const res = await api.resendVerification(user.username);
-                              pushToast({ message: res.message, tone: res.sent ? "success" : "info" });
-                            } catch (err) {
-                              const msg = err instanceof ApiProblemError ? err.detail : "发送失败";
-                              pushToast({ message: msg, tone: "warn" });
-                            } finally {
-                              setResendingVerif(false);
-                            }
-                          }}
-                          className="rounded-md bg-white px-2.5 py-1 font-medium text-[#92400E] shadow-2xs hover:bg-[#FEF3C7] disabled:opacity-50"
-                        >
-                          {resendingVerif ? "处理中…" : "发送验证邮件"}
-                        </button>
-                      </div>
-                      <div className="mt-2 flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={verifCode}
-                          onChange={(e) => setVerifCode(e.target.value)}
-                          placeholder="或粘贴验证令牌（oc_evf_...）"
-                          className="min-w-0 flex-1 rounded-md border border-[#FCD34D] bg-white px-2.5 py-1 font-mono-num text-[11px] text-[#18181B]"
-                        />
-                        <button
-                          type="button"
-                          disabled={verifyingCode || !verifCode.trim()}
-                          onClick={async () => {
-                            setVerifyingCode(true);
-                            try {
-                              await api.verifyEmail(verifCode.trim());
-                              setVerifCode("");
-                              pushToast({ message: "绑定邮箱验证成功", tone: "success" });
-                              onChanged();
-                            } catch (err) {
-                              const msg = err instanceof ApiProblemError ? err.detail : "验证失败";
-                              pushToast({ message: msg, tone: "warn" });
-                            } finally {
-                              setVerifyingCode(false);
-                            }
-                          }}
-                          className="rounded-md bg-[#18181B] px-3 py-1 text-[11px] font-medium text-white disabled:opacity-40"
-                        >
-                          {verifyingCode ? "验证中…" : "验证"}
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 <div className="rounded-xl border border-[#EAEAEF] p-4">

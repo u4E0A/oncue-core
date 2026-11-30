@@ -1997,11 +1997,25 @@ class SQLiteAdminRepository(_BaseRepo):
             ),
         )
 
-    def list_audit_logs(self, *, limit: int = 50) -> list[AdminAuditLog]:
-        rows = self._conn.execute(
-            "SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
+    def list_audit_logs(self, *, action: str | None = None, limit: int = 50) -> list[AdminAuditLog]:
+        clean = (action or "").strip()
+        if clean.endswith("."):
+            escaped = clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            rows = self._conn.execute(
+                "SELECT * FROM admin_audit_logs WHERE action LIKE ? ESCAPE '\\' "
+                "ORDER BY created_at DESC LIMIT ?",
+                (f"{escaped}%", limit),
+            ).fetchall()
+        elif clean:
+            rows = self._conn.execute(
+                "SELECT * FROM admin_audit_logs WHERE action = ? ORDER BY created_at DESC LIMIT ?",
+                (clean, limit),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
         return [
             AdminAuditLog(
                 log_id=str(r["log_id"]),

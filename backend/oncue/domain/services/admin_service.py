@@ -10,7 +10,6 @@ from typing import Any, Literal
 from oncue.domain.errors import ForbiddenScopeError, NotFoundError, UnauthorizedError, ValidationError
 from oncue.domain.models import (
     AdminAuditLog,
-    EmailVerificationTokenRecord,
     InstanceSettings,
     InstanceStats,
     RegistrationMode,
@@ -172,61 +171,96 @@ class AdminService:
         smtp_use_tls: bool | None = None,
         public_base_url: str | None = None,
     ) -> tuple[InstanceSettings, bool]:
-        changed: list[str] = []
+        changed_fields: list[str] = []
+        summary_parts: list[str] = []
+        smtp_changed = False
         now = self._clock.now()
+        reg_labels = {"open": "开放注册", "invite_only": "仅限邀请", "closed": "关闭注册"}
+
         with self._uow() as uow:
             settings = uow.admin.get_settings()
             if registration_mode is not None and registration_mode != settings.registration_mode:
                 settings.registration_mode = registration_mode
-                changed.append(f"registration_mode={registration_mode}")
+                changed_fields.append("registration_mode")
+                summary_parts.append(f"注册策略改为「{reg_labels.get(registration_mode, registration_mode)}」")
             if (
                 email_verification_required is not None
                 and email_verification_required != settings.email_verification_required
             ):
                 settings.email_verification_required = email_verification_required
-                changed.append(f"email_verification={'on' if email_verification_required else 'off'}")
+                changed_fields.append("email_verification_required")
+                summary_parts.append("开启注册邮箱验证" if email_verification_required else "关闭注册邮箱验证")
             if smtp_host is not None:
-                settings.smtp_host = smtp_host.strip()
-                changed.append("smtp_host")
+                clean_host = smtp_host.strip()
+                if clean_host != settings.smtp_host:
+                    settings.smtp_host = clean_host
+                    changed_fields.append("smtp_host")
+                    smtp_changed = True
             if smtp_port is not None:
                 if not (1 <= smtp_port <= 65535):
                     raise ValidationError("SMTP 端口需在 1–65535 之间。")
-                settings.smtp_port = smtp_port
-                changed.append("smtp_port")
+                if smtp_port != settings.smtp_port:
+                    settings.smtp_port = smtp_port
+                    changed_fields.append("smtp_port")
+                    smtp_changed = True
             if smtp_username is not None:
-                settings.smtp_username = smtp_username.strip()
-                changed.append("smtp_username")
+                clean_user = smtp_username.strip()
+                if clean_user != settings.smtp_username:
+                    settings.smtp_username = clean_user
+                    changed_fields.append("smtp_username")
+                    smtp_changed = True
             if clear_smtp_password:
-                settings.smtp_password_encrypted = ""
-                changed.append("smtp_password_cleared")
+                if settings.smtp_password_encrypted:
+                    settings.smtp_password_encrypted = ""
+                    changed_fields.append("smtp_password")
+                    smtp_changed = True
             elif smtp_password is not None and smtp_password.strip():
                 settings.smtp_password_encrypted = self._cipher.encrypt(smtp_password.strip())
-                changed.append("smtp_password_updated")
+                changed_fields.append("smtp_password")
+                smtp_changed = True
             if smtp_from is not None:
-                settings.smtp_from = smtp_from.strip()
-                changed.append("smtp_from")
-            if smtp_use_tls is not None:
+                clean_from = smtp_from.strip()
+                if clean_from != settings.smtp_from:
+                    settings.smtp_from = clean_from
+                    changed_fields.append("smtp_from")
+                    smtp_changed = True
+            if smtp_use_tls is not None and smtp_use_tls != settings.smtp_use_tls:
                 settings.smtp_use_tls = smtp_use_tls
-                changed.append("smtp_use_tls")
+                changed_fields.append("smtp_use_tls")
+                smtp_changed = True
             if public_base_url is not None:
-                settings.public_base_url = public_base_url.strip().rstrip("/")
-                changed.append("public_base_url")
+                clean_url = public_base_url.strip().rstrip("/")
+                if clean_url != settings.public_base_url:
+                    settings.public_base_url = clean_url
+                    changed_fields.append("public_base_url")
+                    summary_parts.append("更新站点外部地址")
 
-            settings.updated_at = now
-            uow.admin.save_settings(settings)
-            self._log(
-                uow,
-                actor_user_id=actor.user_id,
-                actor_label=f"@{actor.username}",
-                action="settings.updated",
-                target_type="instance_settings",
-                target_id="singleton",
-                summary=f"更新系统策略与邮件配置 ({', '.join(changed) or '无字段变化'})",
-                meta={"changed_fields": changed},
-                now=now,
-            )
-            uow.commit()
-            return settings, self._mailer.is_configured(settings)
+            if smtp_changed:
+                summary_parts.append("更新 SMTP 发信配置")
+
+            smtp_configured = self._mailer.is_configured(settings)
+            if settings.email_verification_required and not smtp_configured:
+                raise ValidationError(
+                    "开启注册邮箱验证前，请先完成 SMTP 邮件服务配置。",
+                    code="SMTP_REQUIRED",
+                )
+
+            if changed_fields:
+                settings.updated_at = now
+                uow.admin.save_settings(settings)
+                self._log(
+                    uow,
+                    actor_user_id=actor.user_id,
+                    actor_label=f"@{actor.username}",
+                    action="settings.updated",
+                    target_type="instance_settings",
+                    target_id="singleton",
+                    summary="、".join(summary_parts),
+                    meta={"changed_fields": changed_fields},
+                    now=now,
+                )
+                uow.commit()
+            return settings, smtp_configured
 
     def test_smtp(self, actor: User, *, to_email: str) -> dict[str, Any]:
         clean_to = to_email.strip().lower()
@@ -376,58 +410,9 @@ class AdminService:
             uow.commit()
             return revoked
 
-    def issue_verification_link(
-        self,
-        actor: User,
-        target_user_id: str,
-        *,
-        base_url_fallback: str = "",
-    ) -> dict[str, Any]:
-        now = self._clock.now()
-        expires_at = now + timedelta(hours=24)
+    def list_audit_logs(self, *, action: str | None = None, limit: int = 50) -> list[AdminAuditLog]:
         with self._uow() as uow:
-            target = uow.users.get_by_id(target_user_id)
-            if target is None:
-                raise NotFoundError("目标用户不存在。")
-            if not target.email:
-                raise ValidationError("目标用户尚未绑定邮箱，无法生成验证链接。")
-            settings = uow.admin.get_settings()
-            uow.admin.invalidate_pending_email_tokens(target.user_id, now)
-            raw_token = generate_raw_token("oc_evf_")
-            uow.admin.create_email_verification_token(
-                EmailVerificationTokenRecord(
-                    token_id=self._id_gen.new_id("evf"),
-                    user_id=target.user_id,
-                    email=target.email,
-                    token_hash=hash_token_sha256(raw_token),
-                    created_at=now,
-                    expires_at=expires_at,
-                )
-            )
-            base = (settings.public_base_url or base_url_fallback).strip().rstrip("/")
-            url = f"{base}/verify-email?token={raw_token}" if base else f"/verify-email?token={raw_token}"
-            self._log(
-                uow,
-                actor_user_id=actor.user_id,
-                actor_label=f"@{actor.username}",
-                action="user.verification_link_issued",
-                target_type="user",
-                target_id=target.user_id,
-                summary=f"为 @{target.username} 生成一次性邮箱验证链接",
-                now=now,
-            )
-            uow.commit()
-            return {
-                "username": target.username,
-                "email": target.email,
-                "token": raw_token,
-                "verification_url": url,
-                "expires_at": expires_at.isoformat(),
-            }
-
-    def list_audit_logs(self, *, limit: int = 50) -> list[AdminAuditLog]:
-        with self._uow() as uow:
-            return uow.admin.list_audit_logs(limit=limit)
+            return uow.admin.list_audit_logs(action=action, limit=limit)
 
     # ------------------------------------------------------------------
     # Local CLI rescue commands (`oncue admin ...`)

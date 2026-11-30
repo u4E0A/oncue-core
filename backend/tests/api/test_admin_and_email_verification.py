@@ -1,15 +1,62 @@
-"""Tests for Scheme C isolated Admin Console, optional email verification toggle, and CLI rescue."""
+"""Tests for Scheme C isolated Admin Console, SMTP precondition on email verification toggle, & CLI rescue."""
 
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 import pytest
 from oncue.api.app import create_app
 from oncue.cli import _handle_admin_command
+from oncue.domain.models import InstanceSettings
 from oncue.infra.config import Settings
+
+
+@dataclass(slots=True)
+class _SentVerificationMail:
+    to_email: str
+    verification_url: str
+    raw_token: str
+
+
+class _CapturingTestMailer:
+    """In-test SMTP sink implementing EmailSender for deterministic verification flow testing."""
+
+    def __init__(self) -> None:
+        self.sent: list[_SentVerificationMail] = []
+        self.test_emails: list[str] = []
+
+    @staticmethod
+    def is_configured(settings: InstanceSettings) -> bool:
+        return bool(settings.smtp_host.strip() and settings.smtp_from.strip())
+
+    def send_verification_email(
+        self,
+        settings: InstanceSettings,
+        *,
+        to_email: str,
+        display_name: str,
+        verification_url: str,
+        raw_token: str,
+    ) -> tuple[bool, str | None]:
+        del display_name
+        if not self.is_configured(settings):
+            return False, "smtp_not_configured"
+        self.sent.append(
+            _SentVerificationMail(
+                to_email=to_email,
+                verification_url=verification_url,
+                raw_token=raw_token,
+            )
+        )
+        return True, None
+
+    def send_test_email(self, settings: InstanceSettings, *, to_email: str) -> int:
+        del settings
+        self.test_emails.append(to_email)
+        return 12
 
 
 @pytest.mark.asyncio
@@ -18,8 +65,13 @@ async def test_admin_step_up_isolation_user_lifecycle_and_email_verification_swi
 ) -> None:
     settings = Settings(data_dir=tmp_path / "admin_data")
     app = create_app(settings)
+    mailer = _CapturingTestMailer()
 
     async with app.router.lifespan_context(app):
+        container = app.state.container
+        container.auth_service._mailer = mailer  # type: ignore[assignment]
+        container.admin_service._mailer = mailer  # type: ignore[assignment]
+
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             # 1. First registered user automatically receives instance admin role
@@ -93,11 +145,19 @@ async def test_admin_step_up_isolation_user_lifecycle_and_email_verification_swi
             assert "oncue_admin_session" in good_stepup.headers.get("set-cookie", "")
             admin_hdr = {**hdr1, "X-Admin-Token": admin_tok}
 
+            # Verification-link custom endpoint has been removed cleanly (404 without SPA, 405 with GET SPA catchall)
+            removed_link_ep = await client.post(
+                f"/api/v1/admin/users/{uid2}/verification-link",
+                headers=admin_hdr,
+            )
+            assert removed_link_ep.status_code in {404, 405}
+
             # Overview & user listing work
             ov = await client.get("/api/v1/admin/overview", headers=admin_hdr)
             assert ov.status_code == 200
             assert ov.json()["stats"]["total_users"] == 2
             assert ov.json()["settings"]["email_verification_required"] is False
+            assert ov.json()["settings"]["smtp_configured"] is False
 
             # Last-admin guardrail blocks disabling self or revoking own admin
             self_disable = await client.patch(
@@ -107,22 +167,61 @@ async def test_admin_step_up_isolation_user_lifecycle_and_email_verification_swi
             )
             assert self_disable.status_code == 422
 
-            # 4. Toggle email verification switch ON + registration invite_only test
+            # 4. Enabling email_verification_required without SMTP is rejected cleanly
+            no_smtp = await client.patch(
+                "/api/v1/admin/settings",
+                json={"email_verification_required": True},
+                headers=admin_hdr,
+            )
+            assert no_smtp.status_code == 422
+            assert no_smtp.json()["code"] == "SMTP_REQUIRED"
+
+            # Configure SMTP + enable email verification switch ON together
             patched = await client.patch(
                 "/api/v1/admin/settings",
-                json={"email_verification_required": True, "registration_mode": "open"},
+                json={
+                    "smtp_host": "smtp.example.com",
+                    "smtp_port": 587,
+                    "smtp_from": "noreply@oncue.dev",
+                    "email_verification_required": True,
+                    "registration_mode": "open",
+                },
                 headers=admin_hdr,
             )
             assert patched.status_code == 200
             assert patched.json()["settings"]["email_verification_required"] is True
+            assert patched.json()["settings"]["smtp_configured"] is True
+
+            # Saving identical values records zero duplicate audit log entries
+            logs_before_noop = await client.get(
+                "/api/v1/admin/audit-logs?action=settings.", headers=admin_hdr
+            )
+            assert len(logs_before_noop.json()["items"]) == 1
+            assert "开启注册邮箱验证" in logs_before_noop.json()["items"][0]["summary"]
+            assert "smtp_host" not in logs_before_noop.json()["items"][0]["summary"]
+            await client.patch(
+                "/api/v1/admin/settings",
+                json={
+                    "smtp_host": "smtp.example.com",
+                    "smtp_port": 587,
+                    "smtp_from": "noreply@oncue.dev",
+                    "email_verification_required": True,
+                },
+                headers=admin_hdr,
+            )
+            logs_after_noop = await client.get(
+                "/api/v1/admin/audit-logs?action=settings.", headers=admin_hdr
+            )
+            assert len(logs_after_noop.json()["items"]) == 1
 
             caps = await client.get("/api/v1/capabilities")
             assert caps.status_code == 200
             assert caps.json()["email_verification_required"] is True
+            assert caps.json()["smtp_configured"] is True
             assert caps.json()["registration_mode"] == "open"
             assert caps.json()["admin_enabled"] is True
 
-            # 5. User 3 registers with email verification switch ON -> no active session until verified
+            # 5. User 3 registers with SMTP + verification switch ON -> email delivered, login blocked until verified
             r3 = await client.post(
                 "/api/v1/auth/register",
                 json={
@@ -135,9 +234,12 @@ async def test_admin_step_up_isolation_user_lifecycle_and_email_verification_swi
             )
             assert r3.status_code == 200
             assert r3.json()["verification_required"] is True
-            assert r3.json()["verification_delivery"] == "manual_required"
+            assert r3.json()["verification_delivery"] == "smtp"
             assert r3.json()["session_token"] is None
-            uid3 = r3.json()["user"]["user_id"]
+            assert len(mailer.sent) == 1
+            assert mailer.sent[0].to_email == "minghe@oncue.dev"
+            evf_token = mailer.sent[0].raw_token
+            assert evf_token.startswith("oc_evf_")
 
             # Pre-verification login is blocked clearly
             blocked_login = await client.post(
@@ -146,16 +248,6 @@ async def test_admin_step_up_isolation_user_lifecycle_and_email_verification_swi
             )
             assert blocked_login.status_code == 403
             assert blocked_login.json()["code"] == "EMAIL_NOT_VERIFIED"
-
-            # Admin issues one-time verification link & token for User 3
-            link_res = await client.post(
-                f"/api/v1/admin/users/{uid3}/verification-link",
-                headers=admin_hdr,
-            )
-            assert link_res.status_code == 200
-            evf_token = link_res.json()["token"]
-            assert evf_token.startswith("oc_evf_")
-            assert f"/verify-email?token={evf_token}" in link_res.json()["verification_url"]
 
             # Verify email token -> succeeds once and rejects replay
             verif = await client.post("/api/v1/auth/verify-email", json={"token": evf_token})
@@ -173,6 +265,15 @@ async def test_admin_step_up_isolation_user_lifecycle_and_email_verification_swi
             )
             assert ok_login3.status_code == 200
             assert ok_login3.json()["session_token"] is not None
+
+            # Admin manual override marks User 2's email verified directly
+            manual_ok = await client.patch(
+                f"/api/v1/admin/users/{uid2}",
+                json={"email_verified": True},
+                headers=admin_hdr,
+            )
+            assert manual_ok.status_code == 200
+            assert manual_ok.json()["user"]["email_verified"] is True
 
             # 6. Admin disables User 2 -> revokes session, blocks login, and hides from directory search
             dis = await client.patch(
@@ -217,14 +318,10 @@ async def test_admin_step_up_isolation_user_lifecycle_and_email_verification_swi
             assert closed_reg.status_code == 403
             assert closed_reg.json()["code"] == "REGISTRATION_CLOSED"
 
-            # 8. Audit logs record admin actions
-            logs = await client.get("/api/v1/admin/audit-logs", headers=admin_hdr)
-            assert logs.status_code == 200
-            actions = {item["action"] for item in logs.json()["items"]}
-            assert "admin.step_up_login" in actions
-            assert "settings.updated" in actions
-            assert "user.verification_link_issued" in actions
-            assert "user.updated" in actions
+            # 8. Audit logs filter cleanly
+            logs_user = await client.get("/api/v1/admin/audit-logs?action=user.", headers=admin_hdr)
+            assert logs_user.status_code == 200
+            assert all(item["action"].startswith("user.") for item in logs_user.json()["items"])
 
             # 9. Admin logout revokes admin session token cleanly
             out = await client.post("/api/v1/admin/auth/logout", headers=admin_hdr)

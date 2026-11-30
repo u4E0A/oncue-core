@@ -209,27 +209,13 @@ async def admin_revoke_user_sessions(
     return {"revoked_sessions": revoked}
 
 
-@router.post("/users/{user_id}/verification-link")
-async def admin_issue_verification_link(
-    user_id: str,
-    request: Request,
-    admin_user: User = Depends(require_admin_session),
-    container: AppContainer = Depends(get_container),
-) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
-    return container.admin_service.issue_verification_link(
-        admin_user,
-        user_id,
-        base_url_fallback=str(request.base_url).rstrip("/"),
-    )
-
-
 @router.get("/audit-logs")
 async def admin_list_audit_logs(
+    action: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     _admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     _ensure_admin_enabled(container)
-    logs = container.admin_service.list_audit_logs(limit=limit)
+    logs = container.admin_service.list_audit_logs(action=action, limit=limit)
     return {"items": [admin_audit_to_dto(item) for item in logs]}

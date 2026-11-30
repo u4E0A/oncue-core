@@ -66,8 +66,7 @@ export function AuthScreen({
     email: string;
     message: string;
   } | null>(null);
-  const [manualVerifyToken, setManualVerifyToken] = useState("");
-  const [verifyingToken, setVerifyingToken] = useState(false);
+  const [verifyingUrlToken, setVerifyingUrlToken] = useState(false);
   const [resendingVerif, setResendingVerif] = useState(false);
   const [verifyBanner, setVerifyBanner] = useState<string | null>(null);
 
@@ -84,7 +83,7 @@ export function AuthScreen({
     const cleanTok = initialVerifyToken.trim();
     if (!cleanTok) return;
     let cancelled = false;
-    setVerifyingToken(true);
+    setVerifyingUrlToken(true);
     setError(null);
     api
       .verifyEmail(cleanTok)
@@ -103,7 +102,7 @@ export function AuthScreen({
         setError(err instanceof ApiProblemError ? err.detail : "邮箱验证链接无效或已过期");
       })
       .finally(() => {
-        if (!cancelled) setVerifyingToken(false);
+        if (!cancelled) setVerifyingUrlToken(false);
       });
     return () => {
       cancelled = true;
@@ -143,28 +142,6 @@ export function AuthScreen({
   const strength = getPasswordStrength(password);
   const passwordMismatch =
     mode === "register" && confirmPassword.length > 0 && confirmPassword !== password;
-
-  const verifyManualToken = async () => {
-    const tok = manualVerifyToken.trim();
-    if (!tok) return;
-    setVerifyingToken(true);
-    setError(null);
-    try {
-      const res = await api.verifyEmail(tok);
-      setPendingVerify(null);
-      setManualVerifyToken("");
-      setUserEditedMode(true);
-      setMode("login");
-      setUsername(res.username);
-      setVerifyBanner(`账号 @${res.username} 的邮箱已完成验证，请输入密码登录。`);
-      pushToast({ message: "邮箱验证成功，现在可以登录", tone: "success" });
-      onVerifyHandled?.();
-    } catch (err) {
-      setError(err instanceof ApiProblemError ? err.detail : "邮箱验证失败");
-    } finally {
-      setVerifyingToken(false);
-    }
-  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -274,6 +251,12 @@ export function AuthScreen({
           </div>
         )}
 
+        {verifyingUrlToken && (
+          <div className="mb-4 rounded-xl border border-[#EAEAEF] bg-[#F7F7F8] p-3 text-xs text-[#52525B]">
+            正在验证绑定邮箱，请稍候…
+          </div>
+        )}
+
         {verifyBanner && (
           <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-3 text-xs text-[#065F46]">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
@@ -288,24 +271,7 @@ export function AuthScreen({
               <div className="min-w-0 flex-1">
                 <div className="font-semibold">等待完成邮箱验证</div>
                 <p className="mt-1 text-[11px] leading-relaxed">{pendingVerify.message}</p>
-                <div className="mt-2.5 flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={manualVerifyToken}
-                    onChange={(e) => setManualVerifyToken(e.target.value)}
-                    placeholder="输入验证令牌（oc_evf_...）"
-                    className="min-w-0 flex-1 rounded-md border border-[#FCD34D] bg-white px-2.5 py-1.5 font-mono-num text-[11px] text-[#18181B]"
-                  />
-                  <button
-                    type="button"
-                    disabled={verifyingToken || !manualVerifyToken.trim()}
-                    onClick={() => void verifyManualToken()}
-                    className="rounded-md bg-[#18181B] px-2.5 py-1.5 text-[11px] font-medium text-white disabled:opacity-40"
-                  >
-                    {verifyingToken ? "验证中…" : "验证"}
-                  </button>
-                </div>
-                <div className="mt-2 flex items-center justify-between text-[11px]">
+                <div className="mt-2.5 flex items-center justify-between text-[11px]">
                   <button
                     type="button"
                     disabled={resendingVerif}
@@ -329,7 +295,7 @@ export function AuthScreen({
                     onClick={() => setPendingVerify(null)}
                     className="text-[#B45309] hover:text-[#78350F]"
                   >
-                    收起
+                    返回登录
                   </button>
                 </div>
               </div>
