@@ -1,0 +1,1939 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OnCue — 个人与团队排期工作台</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    :root {
+      --sidebar: #F7F7F8;
+      --canvas: #FFFFFF;
+      --hair: #EAEAEF;
+      --ink: #18181B;
+      --ink-sec: #52525B;
+      --ink-muted: #71717A;
+      --ink-faint: #A1A1AA;
+      --brand: #4F46E5;
+      --brand-hover: #4338CA;
+      --brand-soft: #EEF2FF;
+      --brand-border: #C7D2FE;
+      --sans: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+      --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; font-family: var(--sans); background: var(--canvas); color: var(--ink); -webkit-font-smoothing: antialiased; font-size: 14px; line-height: 1.5; }
+    button, input, textarea, select { font-family: inherit; }
+    button { cursor: pointer; border: none; background: transparent; color: inherit; }
+    .hidden { display: none !important; }
+    .mono { font-family: var(--mono); }
+
+    /* Layout Shell */
+    .app-shell { min-height: 100vh; display: flex; flex-direction: row; }
+    .sidebar { width: 228px; flex-shrink: 0; background: var(--sidebar); border-right: 1px solid var(--hair); display: flex; flex-direction: column; justify-content: space-between; }
+    .sidebar-top { padding: 14px; display: flex; flex-direction: column; gap: 20px; }
+    .brand-row { display: flex; align-items: center; justify-content: space-between; padding: 2px 6px; }
+    .brand-left { display: flex; align-items: center; gap: 8px; }
+    .brand-mark { width: 24px; height: 24px; border-radius: 6px; background: var(--ink); display: flex; align-items: center; justify-content: center; }
+    .brand-dot { width: 8px; height: 8px; border-radius: 999px; background: #818CF8; }
+    .brand-name { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; color: var(--ink); }
+    .help-btn { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); padding: 2px 6px; border-radius: 6px; }
+    .help-btn:hover { background: #E4E4E7; color: var(--ink); }
+
+    /* Nav */
+    .nav-group { display: flex; flex-direction: column; gap: 2px; }
+    .nav-label { padding: 0 10px 4px; font-size: 11px; font-weight: 500; color: var(--ink-faint); }
+    .nav-item { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: var(--ink-sec); transition: background 0.14s, color 0.14s; text-align: left; }
+    .nav-item:hover { background: rgba(228, 228, 231, 0.55); color: var(--ink); }
+    .nav-item.active { background: rgba(228, 228, 231, 0.85); color: var(--ink); font-weight: 600; }
+    .nav-item-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .nav-count { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); }
+    .nav-badge { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--brand); color: #fff; }
+    .perm-tag { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: #E4E4E7; color: var(--ink-muted); flex-shrink: 0; }
+    .perm-tag.ext { background: #FEF3C7; color: #92400E; }
+    .dot-sm { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; display: inline-block; }
+
+    /* User Footer */
+    .sidebar-foot { padding: 12px; border-top: 1px solid var(--hair); position: relative; }
+    .user-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; text-align: left; }
+    .user-btn:hover { background: rgba(228, 228, 231, 0.6); }
+    .avatar { width: 28px; height: 28px; border-radius: 999px; background: var(--ink); color: #fff; font-size: 12px; font-weight: 500; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .user-popover { position: absolute; bottom: 56px; left: 12px; right: 12px; background: #fff; border: 1px solid var(--hair); border-radius: 12px; box-shadow: 0 10px 28px rgba(24,24,27,0.12); padding: 6px; z-index: 40; font-size: 12px; }
+    .popover-item { width: 100%; text-align: left; padding: 6px 10px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; color: var(--ink); }
+    .popover-item:hover { background: var(--sidebar); }
+
+    /* Main Area */
+    .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--canvas); }
+    .topbar { position: sticky; top: 0; z-index: 20; background: rgba(255,255,255,0.94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--hair); padding: 0 28px; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .view-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+    .view-sub { font-size: 12px; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+
+    /* Search */
+    .search-wrap { position: relative; width: 240px; }
+    .search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--ink-faint); pointer-events: none; width: 14px; height: 14px; }
+    .search-input { width: 100%; padding: 6px 28px 6px 30px; font-size: 12px; background: var(--sidebar); border: 1px solid var(--hair); border-radius: 8px; color: var(--ink); outline: none; transition: all 0.15s; }
+    .search-input:focus { background: #fff; border-color: var(--brand); }
+    .search-clear { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); color: var(--ink-faint); padding: 2px; }
+    .search-drop { position: absolute; right: 0; top: 40px; width: 320px; max-width: 90vw; background: #fff; border: 1px solid var(--hair); border-radius: 12px; box-shadow: 0 12px 30px rgba(24,24,27,0.12); overflow: hidden; z-index: 40; }
+
+    /* Workspace Container */
+    .workspace { flex: 1; padding: 20px 28px 48px; max-width: 980px; width: 100%; display: flex; flex-direction: column; gap: 20px; }
+
+    /* Composer */
+    .composer-wrap { position: relative; }
+    .composer-box { background: #fff; border: 1px solid #DFDFE6; border-radius: 16px; box-shadow: 0 2px 10px rgba(24,24,27,0.04); transition: border-color 0.15s, box-shadow 0.15s; position: relative; }
+    .composer-box:focus-within { border-color: #6366F1; box-shadow: 0 4px 16px rgba(79,70,229,0.08); }
+    .persp-bar { padding: 8px 16px; background: var(--brand-soft); border-bottom: 1px solid var(--brand-border); border-radius: 15px 15px 0 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #312E81; }
+    .composer-inner { padding: 14px 16px 12px; }
+    .composer-textarea { width: 100%; resize: none; border: none; outline: none; font-size: 14px; line-height: 1.6; color: var(--ink); background: transparent; }
+    .composer-textarea::placeholder { color: var(--ink-faint); }
+    .composer-foot { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hair); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .scope-select { font-size: 12px; font-weight: 500; background: var(--sidebar); border: 1px solid var(--hair); border-radius: 8px; padding: 5px 10px; color: var(--ink); outline: none; cursor: pointer; }
+    .hint-text { font-size: 11px; color: var(--ink-faint); }
+    .btn-primary { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; padding: 7px 14px; border-radius: 8px; background: var(--brand); color: #fff; transition: background 0.14s; }
+    .btn-primary:hover { background: var(--brand-hover); }
+    .btn-dark { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; padding: 6px 12px; border-radius: 8px; background: var(--ink); color: #fff; }
+    .btn-dark:hover { background: #27272A; }
+    .btn-soft { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; padding: 5px 10px; border-radius: 7px; background: var(--sidebar); color: var(--ink); border: 1px solid transparent; transition: all 0.14s; }
+    .btn-soft:hover { background: #E4E4E7; }
+    .btn-outline { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 5px 10px; border-radius: 8px; background: #fff; border: 1px solid var(--hair); color: var(--ink-sec); }
+    .btn-outline:hover { background: var(--sidebar); color: var(--ink); }
+
+    /* Intent Chips */
+    .intent-row { margin-top: 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+    .intent-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; background: var(--sidebar); border: 1px solid var(--hair); color: var(--ink-sec); font-size: 12px; transition: all 0.14s; }
+    .intent-chip:hover { background: #ECECEF; color: var(--ink); }
+
+    /* Autocomplete & Radar */
+    .ac-popover { position: absolute; left: 16px; top: 68px; width: 320px; max-width: calc(100% - 32px); background: #fff; border: 1px solid var(--hair); border-radius: 12px; box-shadow: 0 12px 30px rgba(24,24,27,0.14); padding: 6px; z-index: 40; font-size: 12px; }
+    .ac-item { width: 100%; text-align: left; padding: 7px 10px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .ac-item:hover, .ac-item.selected { background: var(--brand-soft); color: #312E81; }
+    .radar-box { margin-top: 8px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--hair); font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .radar-hard { background: #FFFBEB; border-color: #FCD34D; color: #78350F; }
+    .radar-neg { background: var(--brand-soft); border-color: var(--brand-border); color: #312E81; }
+    .radar-info { background: var(--sidebar); color: var(--ink-sec); }
+
+    /* Multi-View Calendar Toolbar */
+    .cal-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 2px; }
+    .seg-group { display: inline-flex; align-items: center; background: var(--sidebar); padding: 3px; border-radius: 9px; border: 1px solid var(--hair); gap: 2px; }
+    .seg-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--ink-muted); transition: all 0.14s; }
+    .seg-btn:hover { color: var(--ink); }
+    .seg-btn.active { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+    .filter-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .pill-filter { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 7px; border: 1px solid var(--hair); background: #fff; font-size: 11px; color: var(--ink-muted); }
+    .pill-filter.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .pill-filter.brand-on { background: var(--brand-soft); color: var(--brand); border-color: var(--brand-border); font-weight: 500; }
+
+    /* Inbox Banner */
+    .inbox-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-radius: 12px; background: rgba(238,242,255,0.75); border: 1px solid var(--brand-border); font-size: 12px; color: #312E81; }
+
+    /* Timeline View */
+    .day-section { display: flex; flex-direction: column; gap: 10px; }
+    .day-head { display: flex; align-items: center; gap: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--hair); }
+    .day-title { margin: 0; font-size: 12px; font-weight: 600; color: var(--ink); }
+    .day-row { display: flex; align-items: stretch; gap: 16px; }
+    .time-col { width: 104px; flex-shrink: 0; padding-top: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+    .time-btn { font-family: var(--mono); font-size: 12px; font-weight: 500; color: var(--ink-sec); }
+    .time-btn:hover { color: var(--brand); }
+    .state-lbl { font-size: 11px; font-weight: 500; }
+    .cal-block { flex: 1; min-width: 0; border-radius: 12px; border: 1px solid var(--hair); background: #fff; overflow: hidden; display: flex; transition: box-shadow 0.14s, border-color 0.14s; }
+    .cal-block:hover { box-shadow: 0 2px 10px rgba(24,24,27,0.05); border-color: #D4D4D8; }
+    .cal-block.waiting { opacity: 0.68; background: #FAFAFB; }
+    .accent-bar { width: 4px; flex-shrink: 0; }
+    .block-body { flex: 1; min-width: 0; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+    .block-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .block-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--ink-muted); margin-bottom: 2px; }
+    .block-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); cursor: pointer; }
+    .block-title:hover { color: var(--brand); }
+    .checklist { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--ink-sec); }
+    .checklist li { display: flex; align-items: center; gap: 6px; }
+    .checklist li::before { content: ""; width: 4px; height: 4px; border-radius: 999px; background: #D4D4D8; display: inline-block; }
+    .meta-anchors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+    .fact-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 6px; background: var(--sidebar); color: var(--ink-sec); font-size: 11px; }
+    .ghost-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; border: 1px dashed #D4D4D8; background: #FAFAFA; color: var(--ink-sec); font-size: 11px; }
+    .ghost-chip:hover { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-hover); }
+    .lock-btn { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 5px; font-size: 11px; color: var(--ink-faint); }
+    .lock-btn:hover { background: var(--sidebar); color: var(--ink); }
+    .lock-btn.locked { background: #F4F4F5; color: var(--ink); font-weight: 500; }
+
+    /* Week Grid View */
+    .week-wrap { border: 1px solid var(--hair); border-radius: 12px; background: #fff; overflow-x: auto; }
+    .week-inner { min-width: 640px; }
+    .week-head { display: grid; grid-template-columns: 56px repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--hair); background: var(--sidebar); font-size: 12px; }
+    .week-head-cell { padding: 10px 12px; border-left: 1px solid var(--hair); display: flex; align-items: center; justify-content: space-between; }
+    .week-grid { display: grid; grid-template-columns: 56px repeat(4, minmax(0, 1fr)); position: relative; }
+    .week-day-col { position: relative; border-left: 1px solid var(--hair); }
+    .week-hour-slot { width: 100%; display: block; border-bottom: 1px solid rgba(234,234,239,0.65); }
+    .week-hour-slot:hover { background: rgba(238,242,255,0.45); }
+    .week-event { position: absolute; left: 6px; right: 6px; border-radius: 8px; border: 1px solid var(--hair); background: #fff; padding: 6px 10px; text-align: left; box-shadow: 0 1px 3px rgba(0,0,0,0.04); overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; }
+    .week-event:hover { box-shadow: 0 4px 12px rgba(0,0,0,0.09); }
+
+    /* Status Board View */
+    .board-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .board-col { background: rgba(247,247,248,0.8); border: 1px solid var(--hair); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .board-card { background: #fff; border: 1px solid var(--hair); border-radius: 9px; padding: 12px; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+    .board-card:hover { border-color: #D4D4D8; }
+
+    /* Review Panel */
+    .review-panel { background: #fff; border: 1px solid var(--brand-border); border-radius: 12px; overflow: hidden; }
+    .review-head { padding: 10px 16px; background: rgba(238,242,255,0.65); border-bottom: 1px solid var(--brand-border); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .review-grid { display: grid; grid-template-columns: 1fr 1fr; }
+    .review-pane { padding: 16px; }
+    .review-pane + .review-pane { border-left: 1px solid var(--hair); background: #FAFAFB; }
+    .source-span { border-radius: 4px; padding: 1px 4px; cursor: pointer; transition: background 0.14s; }
+    .source-span.active-highlight { background: #E0E7FF !important; color: var(--ink) !important; }
+    .review-card { background: #fff; border: 1px solid var(--hair); border-radius: 8px; padding: 12px; margin-bottom: 10px; transition: all 0.14s; }
+    .review-card.active-highlight { border-color: var(--brand); background: #F5F7FF; }
+
+    /* Slide-over Inspector & Modals */
+    .backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(24,24,27,0.28); backdrop-filter: blur(2px); }
+    .inspector { position: fixed; top: 0; right: 0; bottom: 0; z-index: 50; width: 100%; max-width: 420px; background: #fff; border-left: 1px solid var(--hair); box-shadow: -8px 0 30px rgba(0,0,0,0.1); display: flex; flex-direction: column; }
+    .modal-wrap { position: fixed; inset: 0; z-index: 50; background: rgba(24,24,27,0.35); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .modal-box { background: #fff; border-radius: 16px; border: 1px solid var(--hair); box-shadow: 0 20px 50px rgba(0,0,0,0.16); width: 100%; max-width: 560px; max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; }
+    .modal-box.sm { max-width: 430px; }
+    .modal-head { padding: 14px 20px; border-bottom: 1px solid var(--hair); display: flex; align-items: center; justify-content: space-between; }
+    .modal-body { padding: 18px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    .modal-foot { padding: 12px 20px; background: var(--sidebar); border-top: 1px solid var(--hair); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+    /* Toast */
+    .toast-wrap { position: fixed; bottom: 20px; right: 20px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
+    .toast { background: var(--ink); color: #fff; font-size: 12px; padding: 10px 14px; border-radius: 10px; box-shadow: 0 10px 25px rgba(0,0,0,0.2); display: flex; align-items: center; justify-content: space-between; gap: 12px; transition: opacity 0.2s; }
+
+    /* Status text colors */
+    .st-ready { color: #047857; }
+    .st-pending { color: var(--brand); }
+    .st-waiting { color: var(--ink-faint); }
+    .st-conflict { color: #B45309; }
+    .st-done { color: var(--ink-faint); text-decoration: line-through; }
+
+    /* Responsive */
+    @media (max-width: 780px) {
+      .app-shell { flex-direction: column; }
+      .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--hair); }
+      .topbar { padding: 0 16px; }
+      .workspace { padding: 16px; }
+      .day-row { flex-direction: column; gap: 6px; }
+      .time-col { width: auto; flex-direction: row; align-items: center; justify-content: space-between; padding-top: 0; }
+      .board-grid, .review-grid { grid-template-columns: 1fr; }
+      .review-pane + .review-pane { border-left: none; border-top: 1px solid var(--hair); }
+      .search-wrap { width: 160px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-row">
+          <div class="brand-left">
+            <div class="brand-mark"><span class="brand-dot"></span></div>
+            <span class="brand-name">OnCue</span>
+          </div>
+          <button type="button" id="shortcuts-help-btn" title="键盘快捷键" class="help-btn">?</button>
+        </div>
+
+        <nav class="nav-group" aria-label="主导航">
+          <button type="button" data-nav="me" class="nav-item">
+            <span class="nav-item-left"><i data-lucide="calendar-days" style="width:15px;height:15px;"></i><span>我的排期</span></span>
+            <span id="nav-me-count" class="nav-count">0</span>
+          </button>
+          <button type="button" data-nav="inbox" class="nav-item">
+            <span class="nav-item-left"><i data-lucide="inbox" style="width:15px;height:15px;"></i><span>待处理</span></span>
+            <span id="nav-inbox-badge" class="nav-badge hidden">0</span>
+          </button>
+          <button type="button" data-nav="facts" class="nav-item">
+            <span class="nav-item-left"><i data-lucide="book-marked" style="width:15px;height:15px;"></i><span>项目资料</span></span>
+            <span id="nav-facts-count" class="nav-count">0</span>
+          </button>
+        </nav>
+
+        <div class="nav-group">
+          <div class="nav-label">我的团队</div>
+          <button type="button" data-nav="team:scope_salon" title="组内共享" class="nav-item">
+            <span class="nav-item-left"><span class="dot-sm" style="background:#4F46E5;"></span><span>开源沙龙</span></span>
+            <span class="perm-tag">共享</span>
+          </button>
+          <button type="button" data-nav="team:scope_projx" title="组间隔离" class="nav-item">
+            <span class="nav-item-left"><span class="dot-sm" style="background:#059669;"></span><span>Project-X</span></span>
+            <span class="perm-tag">隔离</span>
+          </button>
+          <button type="button" data-nav="team:scope_vendor" title="外部合作" class="nav-item">
+            <span class="nav-item-left"><span class="dot-sm" style="background:#D97706;"></span><span>外部设计组</span></span>
+            <span class="perm-tag ext">外部</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Subtle User Switcher -->
+      <div class="sidebar-foot">
+        <button type="button" id="user-menu-btn" class="user-btn">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            <div id="user-avatar" class="avatar">王</div>
+            <div style="min-width:0;">
+              <div id="user-name-label" style="font-size:12px;font-weight:600;color:var(--ink);">小王</div>
+              <div id="user-role-label" style="font-size:11px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">研发 · 10:00–20:00</div>
+            </div>
+          </div>
+          <i data-lucide="chevrons-up-down" style="width:14px;height:14px;color:var(--ink-faint);flex-shrink:0;"></i>
+        </button>
+
+        <div id="user-popover" class="user-popover hidden">
+          <div style="padding:4px 8px;font-size:10px;color:var(--ink-faint);font-weight:500;">切换账号</div>
+          <button type="button" data-switch-user="u_wang" class="popover-item"><span>小王</span><span style="font-size:10px;color:var(--ink-faint);">本人</span></button>
+          <button type="button" data-switch-user="u_chen" class="popover-item"><span>老陈</span></button>
+          <button type="button" data-switch-user="u_li" class="popover-item"><span>小李</span></button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="view-title" class="view-title">我的排期</h1>
+          <span id="view-subtitle" class="view-sub"></span>
+        </div>
+
+        <div class="topbar-right">
+          <div id="team-member-filter" class="seg-group hidden"></div>
+
+          <div class="search-wrap">
+            <i data-lucide="search" class="search-icon"></i>
+            <input id="global-search-input" type="text" placeholder="搜索…" class="search-input" />
+            <button type="button" id="clear-search-btn" class="search-clear hidden"><i data-lucide="x" style="width:12px;height:12px;"></i></button>
+            <div id="search-results-dropdown" class="search-drop hidden">
+              <div id="search-results-body" style="max-height:320px;overflow-y:auto;"></div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div class="workspace">
+        <!-- Core Command Composer -->
+        <section id="core-composer" class="composer-wrap">
+          <div class="composer-box">
+            <div id="perspective-bar" class="persp-bar hidden">
+              <span style="font-weight:500;">这条消息是谁发给谁的？</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" data-persp="to_me" class="persp-btn">别人发给我</button>
+                <button type="button" data-persp="from_me" class="persp-btn">我发给他人</button>
+                <button type="button" data-persp="group" class="persp-btn">多人混聊</button>
+              </div>
+            </div>
+
+            <div class="composer-inner">
+              <textarea id="ingest-input" rows="2" placeholder="输入安排，或直接粘贴聊天记录与会议纪要…" class="composer-textarea"></textarea>
+
+              <div id="autocomplete-popover" class="ac-popover hidden"></div>
+              <div id="mention-radar" class="radar-box hidden"></div>
+
+              <div class="composer-foot">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <select id="target-scope-select" aria-label="目标空间" class="scope-select">
+                    <option value="scope_salon">开源沙龙</option>
+                    <option value="scope_projx">Project-X</option>
+                    <option value="personal">私事</option>
+                  </select>
+                  <button type="button" id="attach-file-btn" title="导入文本或会议纪要文件" class="btn-outline" style="padding:4px 8px;border-color:transparent;background:transparent;">
+                    <i data-lucide="paperclip" style="width:14px;height:14px;"></i>
+                    <span>导入文件</span>
+                  </button>
+                  <span class="hint-text"><code class="mono">/</code> 命令 · <code class="mono">@</code> 成员</span>
+                </div>
+
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button type="button" id="clear-input-btn" class="hidden" style="font-size:12px;color:var(--ink-faint);padding:4px 8px;">清空</button>
+                  <button type="button" id="submit-ingest-btn" class="btn-primary">
+                    <i data-lucide="sparkles" style="width:14px;height:14px;"></i>
+                    <span>添加</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+
+        </section>
+
+        <!-- Bidirectional Review Panel -->
+        <section id="review-panel" class="review-panel hidden">
+          <div class="review-head">
+            <div style="display:flex;align-items:center;gap:8px;font-size:12px;">
+              <strong style="color:#1E1B4B;">核对拆解结果</strong>
+              <span style="color:var(--ink-muted);">悬停可对照原文，点击灰色句子可补充</span>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button type="button" id="cancel-review-btn" class="btn-outline">放弃</button>
+              <button type="button" id="confirm-review-btn" class="btn-primary">确认添加</button>
+            </div>
+          </div>
+          <div class="review-grid">
+            <div class="review-pane">
+              <div style="font-size:11px;color:var(--ink-faint);margin-bottom:8px;">原文</div>
+              <div id="review-source-box" style="font-size:14px;line-height:1.9;"></div>
+            </div>
+            <div class="review-pane">
+              <div id="review-card-count" style="font-size:11px;color:var(--ink-faint);margin-bottom:8px;">拆出 0 张微卡片</div>
+              <div id="review-cards-box"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Multi-View Calendar Toolbar -->
+        <div id="calendar-view-toolbar" class="cal-toolbar hidden">
+          <div class="seg-group">
+            <button type="button" data-cal-mode="timeline" class="seg-btn cal-mode-btn"><i data-lucide="list-ordered" style="width:14px;height:14px;"></i><span>时间轴</span></button>
+            <button type="button" data-cal-mode="week" class="seg-btn cal-mode-btn"><i data-lucide="calendar-range" style="width:14px;height:14px;"></i><span>周网格</span></button>
+            <button type="button" data-cal-mode="board" class="seg-btn cal-mode-btn"><i data-lucide="columns-3" style="width:14px;height:14px;"></i><span>状态看板</span></button>
+          </div>
+
+          <div class="filter-row">
+            <div id="personal-scope-legend" class="filter-row hidden"></div>
+            <button type="button" id="toggle-hide-waiting-btn" class="pill-filter">
+              <i data-lucide="eye-off" style="width:13px;height:13px;"></i>
+              <span>仅看可执行</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Main View Content -->
+        <div id="main-view-root" style="display:flex;flex-direction:column;gap:22px;"></div>
+      </div>
+    </main>
+
+    <!-- Right Slide-Over Task Inspector Drawer -->
+    <div id="inspector-backdrop" class="backdrop hidden"></div>
+    <aside id="inspector-drawer" class="inspector hidden">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-muted);">
+          <i data-lucide="sliders-horizontal" style="width:14px;height:14px;"></i>
+          <span>详情</span>
+        </div>
+        <button type="button" id="close-inspector-btn" style="padding:4px;border-radius:6px;color:var(--ink-faint);"><i data-lucide="x" style="width:16px;height:16px;"></i></button>
+      </div>
+      <div id="inspector-body" class="modal-body" style="flex:1;"></div>
+    </aside>
+
+    <!-- Batch Staging Inbox Modal -->
+    <div id="batch-modal" class="modal-wrap hidden">
+      <div class="modal-box">
+        <div class="modal-head">
+          <div>
+            <div style="font-size:14px;font-weight:600;">批量导入确认</div>
+            <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">已识别 12 份会议纪要，并自动合并重复与过时项</div>
+          </div>
+          <button type="button" id="close-batch-modal" style="padding:4px;color:var(--ink-faint);"><i data-lucide="x" style="width:16px;height:16px;"></i></button>
+        </div>
+        <div id="batch-modal-body" class="modal-body"></div>
+        <div class="modal-foot">
+          <span id="batch-selected-summary" style="font-size:12px;color:var(--ink-muted);">已勾选 3 项</span>
+          <div style="display:flex;gap:8px;">
+            <button type="button" id="cancel-batch-btn" class="btn-outline">取消</button>
+            <button type="button" id="commit-batch-btn" class="btn-dark">确认导入</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Action Modal -->
+    <div id="action-modal" class="modal-wrap hidden">
+      <div class="modal-box sm">
+        <div class="modal-head">
+          <h3 id="action-modal-title" style="margin:0;font-size:14px;font-weight:600;">操作</h3>
+          <button type="button" id="close-action-modal" style="padding:4px;color:var(--ink-faint);"><i data-lucide="x" style="width:16px;height:16px;"></i></button>
+        </div>
+        <div id="action-modal-body" class="modal-body"></div>
+      </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div id="toast-container" class="toast-wrap"></div>
+  </div>
+
+  <script>
+    function refreshIcons() {
+      if (typeof lucide !== 'undefined' && lucide.createIcons) {
+        lucide.createIcons();
+      }
+    }
+
+    const SLASH_COMMANDS = [
+      { id: 'assign', en: '/assign', zh: '/安排', label: '安排任务', desc: '指派给成员并检查时间' },
+      { id: 'private', en: '/private', zh: '/私事', label: '记录私事', desc: '仅自己可见' },
+      { id: 'notes', en: '/notes', zh: '/纪要', label: '导入纪要', desc: '从长文本中提取安排' },
+      { id: 'batch', en: '/batch', zh: '/批量', label: '批量导入', desc: '一次处理多份会议纪要' }
+    ];
+
+    const WEEK_DAYS = [
+      { key: '周四 · 12月3日', short: '周四', date: '12/03', isToday: true },
+      { key: '周五 · 12月4日', short: '周五', date: '12/04', isToday: false },
+      { key: '周六 · 12月5日', short: '周六', date: '12/05', isToday: false },
+      { key: '周日 · 12月6日', short: '周日', date: '12/06', isToday: false }
+    ];
+
+    const state = {
+      activeNav: 'me',
+      calMode: 'timeline',
+      hideWaiting: false,
+      scopeFilter: 'ALL',
+      currentUser: 'u_wang',
+      teamFilterMember: 'ALL',
+      targetScope: 'scope_salon',
+      perspective: 'to_me',
+      showFlexPool: false,
+      inspectedTaskId: null,
+      reviewDraft: null,
+      batchItems: [],
+      acItems: [],
+      acIndex: 0,
+
+      users: {
+        u_wang: {
+          id: 'u_wang', name: '小王', short: '王', role: '研发 · 10:00–20:00', workPreset: '研发 10:00–20:00', status: 'ACTIVE',
+          globalBlocks: [
+            { id: 'gb_1', label: '周四 15:00–18:00', rigidity: 'HARD_LOCK' },
+            { id: 'gb_2', label: '周四 19:00–21:00', rigidity: 'NEGOTIABLE' }
+          ]
+        },
+        u_chen: {
+          id: 'u_chen', name: '老陈', short: '陈', role: '沙龙发起人 · 09:00–18:00', workPreset: '标准 09:00–18:00', status: 'ACTIVE',
+          globalBlocks: [{ id: 'gb_3', label: '周五 14:00–16:00', rigidity: 'NEGOTIABLE' }]
+        },
+        u_li: { id: 'u_li', name: '小李', short: '李', role: '设计宣发 · 09:00–18:00', workPreset: '标准 09:00–18:00', status: 'ACTIVE', globalBlocks: [] },
+        u_ajie: { id: 'u_ajie', name: '阿杰', short: '杰', role: '后端协作', workPreset: '研发 10:00–20:00', status: 'SHADOW', globalBlocks: [] }
+      },
+
+      scopes: {
+        personal: { id: 'personal', name: '私事', accent: '#7C3AED', tierLabel: '仅自己', desc: '仅本人可见，占用全局时间线且对外严格脱敏' },
+        scope_salon: { id: 'scope_salon', name: '开源沙龙', accent: '#4F46E5', tierLabel: '组内共享', desc: '组内共享：全员排期互相可见，可直接 @ 协作并按人筛选' },
+        scope_projx: { id: 'scope_projx', name: 'Project-X', accent: '#059669', tierLabel: '组间隔离', desc: '组间隔离：共享项目级公共事实，各工作小组内部排期对外黑盒' },
+        scope_vendor: { id: 'scope_vendor', name: '外部设计组', accent: '#D97706', tierLabel: '外部合作', desc: '外部合作（甲乙方）：零信任隔离，不可见对方成员，仅同步对外契约卡' }
+      },
+
+      facts: [
+        { id: 'fact_repo_backend', scopeId: 'scope_projx', label: '后端主仓库', definition: 'Project-X 后端 API 代码 Git 仓库，用于接口开发与联调', value: 'https://github.com/oncue-demo/projx-api-v2', version: 2, recentlyUpdated: false, semanticChanged: false },
+        { id: 'fact_salon_venue', scopeId: 'scope_salon', label: '沙龙场地地址', definition: '周五晚开源沙龙线下举办地点及楼层指引', value: '海淀区中关村创业大街 3F 极客空间', version: 1, recentlyUpdated: false, semanticChanged: false },
+        { id: 'fact_poster_link', scopeId: 'scope_salon', label: '终版海报源文件', definition: '用于群发与朋友圈宣传的沙龙活动海报高清图链接', value: 'https://figma.com/file/oncue-salon-poster', version: 1, recentlyUpdated: false, semanticChanged: false }
+      ],
+
+      rebalanceRequests: [
+        {
+          id: 'rb_1', userId: 'u_wang', status: 'PENDING_USER', teamATaskId: 't_salon_venue',
+          teamBScope: 'scope_projx', teamBTitle: '紧急修复线上支付回调超时',
+          teamBDay: '周四 · 12月3日', teamBTime: '19:00',
+          proposedNewDay: '周五 · 12月4日', proposedNewTime: '10:00',
+          slackNote: '不影响下游「发布终版海报」进度',
+          requestedBy: 'Project-X 负责人'
+        }
+      ],
+
+      tasks: [
+        {
+          id: 't_private_dentist', scopeId: 'personal', creatorId: 'u_wang', assigneeId: 'u_wang',
+          state: 'READY', title: '医院复查', checklist: ['带医保卡与上次检查报告'],
+          dayGroup: '周四 · 12月3日', dayOrder: 1, timeSlot: '15:00–18:00', startHour: 15, durationHours: 3, timeSort: 1500,
+          timeMode: 'EXACT', rigidity: 'HARD_LOCK', dependsOn: [], factRefs: [], missingSlots: [], lockedFields: ['timeSlot'],
+          sourceText: '周四下午 3 点到 6 点要去医院复查，千万别排工作。'
+        },
+        {
+          id: 't_salon_venue', scopeId: 'scope_salon', creatorId: 'u_chen', assigneeId: 'u_wang',
+          state: 'READY', title: '去场地测投影仪并贴签到码', checklist: ['测老接口转接头（不行就买新的）', '门口张贴签到二维码'],
+          dayGroup: '周四 · 12月3日', dayOrder: 1, timeSlot: '19:00', startHour: 19, durationHours: 1.5, timeSort: 1900,
+          timeMode: 'EXACT', rigidity: 'NEGOTIABLE', dependsOn: [], factRefs: ['fact_salon_venue'],
+          missingSlots: [{ id: 'ms_1', label: '物业联系人电话', requested: false }], lockedFields: [],
+          sourceText: '场地那边说投影仪接口有点老，小王你周四下班前最好去测一下转接头，不行就赶紧买个新的，顺便把签到二维码贴门口。'
+        },
+        {
+          id: 't_salon_poster', scopeId: 'scope_salon', creatorId: 'u_chen', assigneeId: 'u_li',
+          state: 'WAITING', title: '发布沙龙终版海报', checklist: ['发送到活动微信群', '同步发团队朋友圈'],
+          dayGroup: '周四 · 12月3日', dayOrder: 1, timeSlot: '21:00', startHour: 21, durationHours: 1, timeSort: 2100,
+          timeMode: 'EXACT', rigidity: 'NEGOTIABLE', dependsOn: ['t_salon_venue'], factRefs: ['fact_poster_link'], missingSlots: [], lockedFields: [],
+          sourceText: '小李要等小王确认二维码贴好了，再把活动终版海报发到群里和朋友圈，最好周四晚上 9 点前发出去。'
+        },
+        {
+          id: 't_salon_drinks', scopeId: 'scope_salon', creatorId: 'u_chen', assigneeId: 'u_chen',
+          state: 'READY', title: '采购沙龙零食与饮品', checklist: ['准备 50 人份饮用水与点心'],
+          dayGroup: '周五 · 12月4日', dayOrder: 2, timeSlot: '15:00', startHour: 15, durationHours: 1.5, timeSort: 1500,
+          timeMode: 'EXACT', rigidity: 'NEGOTIABLE', dependsOn: [], factRefs: ['fact_salon_venue'], missingSlots: [], lockedFields: [],
+          sourceText: '我周五下午去买零食饮料。'
+        },
+        {
+          id: 't_projx_auth', scopeId: 'scope_projx', creatorId: 'u_chen', assigneeId: 'u_wang',
+          state: 'PENDING_CONFIRM', title: '补充支付回调接口文档', checklist: ['更新错误码枚举表', '提交至主仓库 docs/'],
+          dayGroup: '周五 · 12月4日', dayOrder: 2, timeSlot: '18:00', startHour: 18, durationHours: 1.5, timeSort: 1800,
+          timeMode: 'EXACT', rigidity: 'NEGOTIABLE', dependsOn: [], factRefs: ['fact_repo_backend'], missingSlots: [], lockedFields: [],
+          sourceText: '下周发 v2.0，小王周五下班前把支付回调接口文档补齐提交到后端主仓库。'
+        },
+        {
+          id: 't_salon_rehearsal', scopeId: 'scope_salon', creatorId: 'u_chen', assigneeId: 'u_wang',
+          state: 'READY', title: '沙龙开场设备联调', checklist: ['检查麦克风与录屏推流'],
+          dayGroup: '周六 · 12月5日', dayOrder: 3, timeSlot: '14:00', startHour: 14, durationHours: 1.5, timeSort: 1400,
+          timeMode: 'EXACT', rigidity: 'NEGOTIABLE', dependsOn: [], factRefs: ['fact_salon_venue'], missingSlots: [], lockedFields: [],
+          sourceText: '周六下午 2 点提前到场做一下开场设备联调。'
+        },
+        {
+          id: 't_shadow_script', scopeId: 'scope_projx', creatorId: 'u_wang', assigneeId: 'u_ajie',
+          state: 'READY', title: '编写 v2.0 压测脚本', checklist: ['覆盖支付回调高并发场景'],
+          dayGroup: '弹性待办', dayOrder: 9, timeSlot: '本周内', startHour: 10, durationHours: 1, timeSort: 9999,
+          timeMode: 'FLEXIBLE', rigidity: 'NEGOTIABLE', dependsOn: [], factRefs: ['fact_repo_backend'], missingSlots: [], lockedFields: [],
+          sourceText: '阿杰这周抽空把 v2.0 压测脚本补一下。'
+        },
+        {
+          id: 't_flex_wang', scopeId: 'scope_projx', creatorId: 'u_wang', assigneeId: 'u_wang',
+          state: 'READY', title: '整理旧版接口废弃清单', checklist: ['列出待下线 v1 路由'],
+          dayGroup: '弹性待办', dayOrder: 9, timeSlot: '本周内', startHour: 10, durationHours: 1, timeSort: 9999,
+          timeMode: 'FLEXIBLE', rigidity: 'NEGOTIABLE', dependsOn: [], factRefs: ['fact_repo_backend'], missingSlots: [], lockedFields: [],
+          sourceText: '这周有空把 v1 废弃路由列个清单。'
+        },
+        {
+          id: 't_vendor_bridge', scopeId: 'scope_vendor', creatorId: 'u_chen', assigneeId: 'external_liaison',
+          state: 'READY', title: '交付沙龙主视觉与易拉宝源文件', checklist: ['含印刷出血位 PDF', '同步更新至共享下载链接'],
+          dayGroup: '周四 · 12月3日', dayOrder: 1, timeSlot: '18:00', startHour: 18, durationHours: 1, timeSort: 1800,
+          timeMode: 'EXACT', rigidity: 'NEGOTIABLE', dependsOn: [], factRefs: ['fact_poster_link'], missingSlots: [], lockedFields: [],
+          isContract: true, sourceText: '来自外部设计组同步。'
+        }
+      ]
+    };
+
+    function escapeHtml(str) {
+      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function showToast(msg, type = 'info', undoFn = null) {
+      const container = document.getElementById('toast-container');
+      const dotColor = { info: '#818CF8', success: '#34D399', warn: '#FBBF24' }[type] || '#818CF8';
+      const el = document.createElement('div');
+      el.className = 'toast';
+      el.innerHTML = `<div style="display:flex;align-items:center;gap:8px;"><span style="width:6px;height:6px;border-radius:999px;background:${dotColor};flex-shrink:0;"></span><span>${escapeHtml(msg)}</span></div>`;
+      if (undoFn) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.style.cssText = 'color:#A5B4FC;font-weight:600;text-decoration:underline;flex-shrink:0;';
+        btn.textContent = '撤销';
+        btn.addEventListener('click', () => { undoFn(); el.remove(); });
+        el.appendChild(btn);
+      }
+      container.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 220); }, undoFn ? 5000 : 3200);
+    }
+
+    function getUserName(uid) {
+      if (uid === 'UNASSIGNED') return '待指定';
+      if (uid === 'external_liaison') return '乙方接口人';
+      return state.users[uid] ? state.users[uid].name : uid;
+    }
+
+    function getStateMeta(st) {
+      const map = {
+        PENDING_CONFIRM: { text: '待确认', cls: 'st-pending' },
+        WAITING: { text: '等待前置', cls: 'st-waiting' },
+        READY: { text: '可执行', cls: 'st-ready' },
+        CONFLICT: { text: '排期冲突', cls: 'st-conflict' },
+        DONE: { text: '已完成', cls: 'st-done' },
+        CANCELLED_NOTICE: { text: '已取消', cls: 'st-conflict' }
+      };
+      return map[st] || { text: st, cls: '' };
+    }
+
+    function getWaitingProgress(task) {
+      if (!task.dependsOn || !task.dependsOn.length) return null;
+      const deps = task.dependsOn.map(id => state.tasks.find(t => t.id === id)).filter(Boolean);
+      const doneCount = deps.filter(t => t.state === 'DONE').length;
+      const pendingNames = deps.filter(t => t.state !== 'DONE').map(t => getUserName(t.assigneeId));
+      return { doneCount, total: deps.length, pendingNames };
+    }
+
+    function getDownstreamTasks(taskId) {
+      return state.tasks.filter(t => t.dependsOn && t.dependsOn.includes(taskId) && t.state !== 'DONE');
+    }
+
+    function getInboxCount(uid) {
+      const myReb = state.rebalanceRequests.filter(r => r.userId === uid && r.status === 'PENDING_USER').length;
+      const teamADef = state.rebalanceRequests.filter(r => {
+        const tA = state.tasks.find(t => t.id === r.teamATaskId);
+        return r.status === 'AWAITING_TEAM_A' && tA && tA.creatorId === uid;
+      }).length;
+      const urg = state.tasks.filter(t => t.assigneeId === uid && ['PENDING_CONFIRM', 'CONFLICT', 'CANCELLED_NOTICE'].includes(t.state)).length;
+      return myReb + teamADef + urg;
+    }
+
+    function hideAutocomplete() {
+      state.acItems = [];
+      state.acIndex = 0;
+      document.getElementById('autocomplete-popover').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // Live Global Search
+    // =========================================================================
+    function updateGlobalSearch() {
+      const q = document.getElementById('global-search-input').value.trim().toLowerCase();
+      const clearBtn = document.getElementById('clear-search-btn');
+      const drop = document.getElementById('search-results-dropdown');
+      const body = document.getElementById('search-results-body');
+
+      clearBtn.classList.toggle('hidden', q.length === 0);
+      if (!q) { drop.classList.add('hidden'); return; }
+
+      const matchedTasks = state.tasks.filter(t => {
+        if (t.scopeId === 'personal' && t.assigneeId !== state.currentUser) return false;
+        const hay = `${t.title} ${getUserName(t.assigneeId)} ${t.checklist.join(' ')} ${t.sourceText || ''}`.toLowerCase();
+        return hay.includes(q);
+      });
+      const matchedFacts = state.facts.filter(f => `${f.label} ${f.definition} ${f.value}`.toLowerCase().includes(q));
+
+      drop.classList.remove('hidden');
+      if (!matchedTasks.length && !matchedFacts.length) {
+        body.innerHTML = `<div style="padding:16px;text-align:center;color:var(--ink-faint);font-size:12px;">未找到包含“${escapeHtml(q)}”的排期或公共事实</div>`;
+        return;
+      }
+
+      let html = '';
+      if (matchedTasks.length) {
+        html += `<div style="padding:6px 12px;background:var(--sidebar);font-size:10px;font-weight:600;color:var(--ink-faint);">排期任务 (${matchedTasks.length})</div>`;
+        html += matchedTasks.slice(0, 6).map(t => `
+          <button type="button" data-search-task="${t.id}" class="popover-item" style="border-radius:0;padding:10px 12px;border-bottom:1px solid var(--hair);">
+            <div style="min-width:0;">
+              <div style="font-weight:500;color:var(--ink);">${escapeHtml(t.title)}</div>
+              <div style="font-size:11px;color:var(--ink-muted);margin-top:2px;">${state.scopes[t.scopeId].name} · ${getUserName(t.assigneeId)} · ${escapeHtml(t.dayGroup)} ${escapeHtml(t.timeSlot)}</div>
+            </div>
+            <span class="${getStateMeta(t.state).cls}" style="font-size:10px;flex-shrink:0;">${getStateMeta(t.state).text}</span>
+          </button>
+        `).join('');
+      }
+      if (matchedFacts.length) {
+        html += `<div style="padding:6px 12px;background:var(--sidebar);font-size:10px;font-weight:600;color:var(--ink-faint);">公共事实 (${matchedFacts.length})</div>`;
+        html += matchedFacts.slice(0, 4).map(f => `
+          <button type="button" data-search-fact="${f.id}" class="popover-item" style="border-radius:0;padding:10px 12px;border-bottom:1px solid var(--hair);flex-direction:column;align-items:flex-start;">
+            <div style="font-weight:500;color:var(--ink);">${escapeHtml(f.label)}</div>
+            <div class="mono" style="font-size:11px;color:var(--ink-muted);margin-top:2px;word-break:break-all;">${escapeHtml(f.value)}</div>
+          </button>
+        `).join('');
+      }
+      body.innerHTML = html;
+
+      body.querySelectorAll('[data-search-task]').forEach(btn => {
+        btn.addEventListener('click', () => { drop.classList.add('hidden'); openInspector(btn.dataset.searchTask); });
+      });
+      body.querySelectorAll('[data-search-fact]').forEach(btn => {
+        btn.addEventListener('click', () => { drop.classList.add('hidden'); state.activeNav = 'facts'; renderAll(); });
+      });
+    }
+
+    // =========================================================================
+    // Autocomplete & Radar
+    // =========================================================================
+    function renderAutocompletePopover() {
+      const pop = document.getElementById('autocomplete-popover');
+      if (!state.acItems.length) { pop.classList.add('hidden'); return; }
+      pop.classList.remove('hidden');
+      const isSlash = state.acItems[0].kind === 'slash';
+      pop.innerHTML = `
+        <div style="padding:4px 8px;font-size:10px;font-weight:500;color:var(--ink-faint);display:flex;justify-content:space-between;">
+          <span>${isSlash ? '命令' : '成员'}</span>
+          <span class="mono">↑↓ ↵</span>
+        </div>
+        ${state.acItems.map((it, idx) => `
+          <button type="button" data-ac-idx="${idx}" class="ac-item ${idx === state.acIndex ? 'selected' : ''}">
+            ${isSlash ? `
+              <div>
+                <div style="font-weight:500;"><span class="mono" style="color:var(--brand);">${it.en}</span> <span style="color:var(--ink-muted);font-weight:400;">· ${it.zh}</span></div>
+                <div style="font-size:11px;color:var(--ink-muted);">${it.desc}</div>
+              </div>
+            ` : `
+              <span style="font-weight:500;">@${it.name}</span>
+              <span style="font-size:11px;color:var(--ink-muted);">${it.meta}</span>
+            `}
+          </button>
+        `).join('')}
+      `;
+      pop.querySelectorAll('[data-ac-idx]').forEach(btn => {
+        btn.addEventListener('click', () => selectAutocompleteItem(Number(btn.dataset.acIdx)));
+      });
+    }
+
+    function selectAutocompleteItem(idx) {
+      const item = state.acItems[idx];
+      if (!item) return;
+      const inp = document.getElementById('ingest-input');
+      if (item.kind === 'slash') {
+        applySlashCommand(item.id);
+      } else {
+        inp.value = inp.value.replace(/@[^\s@]*$/, `@${item.name} `);
+        hideAutocomplete();
+        inp.focus();
+        updateInputSignals();
+      }
+    }
+
+    function updateInputSignals() {
+      const inp = document.getElementById('ingest-input');
+      const val = inp.value;
+      document.getElementById('clear-input-btn').classList.toggle('hidden', val.trim().length === 0);
+
+      const slashMatch = val.match(/^\/([^\s]*)$/);
+      const atMatch = val.match(/@([^\s@]*)$/);
+
+      if (slashMatch) {
+        const q = slashMatch[1].toLowerCase();
+        state.acItems = SLASH_COMMANDS
+          .filter(c => c.en.slice(1).includes(q) || c.zh.slice(1).includes(q) || c.label.includes(q))
+          .map(c => ({ ...c, kind: 'slash' }));
+        state.acIndex = 0;
+        renderAutocompletePopover();
+      } else if (atMatch) {
+        const q = atMatch[1].toLowerCase();
+        state.acItems = Object.values(state.users)
+          .filter(u => u.name.includes(q) || u.role.includes(q))
+          .map(u => ({ kind: 'member', name: u.name, meta: u.status === 'SHADOW' ? '影子成员' : u.workPreset }));
+        state.acIndex = 0;
+        renderAutocompletePopover();
+      } else {
+        hideAutocomplete();
+      }
+
+      const perspBar = document.getElementById('perspective-bar');
+      const hasYou = /你/.test(val) && !/@/.test(val) && val.length < 300;
+      perspBar.classList.toggle('hidden', !hasYou);
+      document.querySelectorAll('.persp-btn').forEach(btn => {
+        const active = btn.dataset.persp === state.perspective;
+        btn.style.cssText = active
+          ? 'padding:3px 10px;border-radius:6px;font-size:12px;font-weight:500;background:var(--brand);color:#fff;'
+          : 'padding:3px 10px;border-radius:6px;font-size:12px;font-weight:500;background:#fff;color:var(--brand);border:1px solid var(--brand-border);';
+      });
+
+      const radar = document.getElementById('mention-radar');
+      const mentionMatch = val.match(/@(小王|老陈|小李|阿杰)/);
+      if (!mentionMatch) { radar.classList.add('hidden'); return; }
+
+      const nameToId = { '小王': 'u_wang', '老陈': 'u_chen', '小李': 'u_li', '阿杰': 'u_ajie' };
+      const uid = nameToId[mentionMatch[1]];
+      const user = state.users[uid];
+      const activeCount = state.tasks.filter(t => t.assigneeId === uid && t.state === 'READY' && t.scopeId !== 'personal').length;
+
+      const dentistTask = state.tasks.find(t => t.id === 't_private_dentist');
+      const venueTask = state.tasks.find(t => t.id === 't_salon_venue');
+      const hitsSlot1 = uid === 'u_wang' && /(周四.*(15|16|17|下午\s*[345])|16:00|15:30)/.test(val);
+      const hitsSlot2 = uid === 'u_wang' && /(周四.*(19|20|晚上\s*[78])|19:00|19:30)/.test(val);
+      const hitsHard = (hitsSlot1 && dentistTask && dentistTask.rigidity === 'HARD_LOCK') || (hitsSlot2 && venueTask && venueTask.rigidity === 'HARD_LOCK');
+      const hitsNeg = (hitsSlot1 && dentistTask && dentistTask.rigidity !== 'HARD_LOCK') || (hitsSlot2 && venueTask && venueTask.rigidity !== 'HARD_LOCK');
+
+      radar.classList.remove('hidden');
+      if (hitsHard) {
+        radar.className = 'radar-box radar-hard';
+        radar.innerHTML = `
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="dot-sm" style="background:#D97706;"></span>
+            <strong>${user.name} 该时段已有安排（不可调整）</strong>
+          </div>
+          <button type="button" id="radar-fix-time" style="padding:4px 10px;border-radius:6px;background:#D97706;color:#fff;font-size:12px;font-weight:500;">改为周五 10:00</button>
+        `;
+        document.getElementById('radar-fix-time').addEventListener('click', () => {
+          inp.value = inp.value.replace(/周四[^，,。\s]*/, '周五 10:00');
+          updateInputSignals();
+          showToast('已避开刚性锁定时间，调整为周五 10:00', 'success');
+        });
+      } else if (hitsNeg) {
+        radar.className = 'radar-box radar-neg';
+        radar.innerHTML = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span class="dot-sm" style="background:var(--brand);"></span><strong>${user.name} 该时段已有安排</strong><span>可协商调整</span></div>`;
+      } else {
+        const blocksHtml = user.globalBlocks.length
+          ? user.globalBlocks.map(b => `<span class="mono" style="font-size:11px;color:var(--ink-muted);">${b.label} (${b.rigidity === 'HARD_LOCK' ? '刚性' : '可协商'})</span>`).join(' · ')
+          : '<span style="color:#047857;">近期空闲</span>';
+        radar.className = 'radar-box radar-info';
+        radar.innerHTML = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong style="color:var(--ink);">${user.name}</strong><span>进行中 ${activeCount} 项</span>· ${blocksHtml}</div>`;
+      }
+    }
+
+    function applySlashCommand(mode) {
+      const inp = document.getElementById('ingest-input');
+      hideAutocomplete();
+      if (mode === 'assign') {
+        state.targetScope = 'scope_salon';
+        document.getElementById('target-scope-select').value = 'scope_salon';
+        inp.value = '/assign @小王 周四 16:00 前搭好测试环境';
+        inp.focus(); updateInputSignals();
+      } else if (mode === 'private') {
+        state.targetScope = 'personal';
+        document.getElementById('target-scope-select').value = 'personal';
+        inp.value = '/private 周五 19:00 去健身房';
+        inp.focus(); updateInputSignals();
+      } else if (mode === 'notes') {
+        inp.value = '“哎对了这周五晚上 7 点那个沙龙，场地投影仪接口有点老，小王周四下班前去测转接头并贴签到码。小李等小王确认贴好后再发终版海报，周四晚 9 点前发出。对了明晚咱去吃火锅不？好像新开了家店”';
+        updateInputSignals(); handleIngestSubmit();
+      } else if (mode === 'batch') {
+        inp.value = '[已拖入 12 篇腾讯会议文字纪要 · 2026-11-15 至 2026-11-29 · 共 64,200 字]';
+        updateInputSignals(); handleIngestSubmit();
+      }
+    }
+
+    function handleIngestSubmit() {
+      hideAutocomplete();
+      const raw = document.getElementById('ingest-input').value.trim();
+      const text = raw.replace(/^\/(assign|private|notes|batch|安排|私事|纪要|批量)\s*/i, '');
+      if (!text) { showToast('请输入内容，或键入 / 查看命令', 'warn'); return; }
+      if (text.length > 260 || text.includes('12 篇腾讯会议')) { openBatchStagingModal(); return; }
+      if (text.includes('投影仪') && text.includes('火锅')) {
+        state.reviewDraft = {
+          scopeId: state.targetScope,
+          segments: [
+            { id: 'seg_0', text: '“哎对了这周五晚上 7 点那个沙龙，', cardId: null },
+            { id: 'seg_1', text: '场地投影仪接口有点老，小王周四下班前去测转接头并贴签到码。', cardId: 'draft_1' },
+            { id: 'seg_2', text: '小李等小王确认贴好后再发终版海报，周四晚 9 点前发出。', cardId: 'draft_2' },
+            { id: 'seg_3', text: '对了明晚咱去吃火锅不？好像新开了家店”', cardId: null }
+          ],
+          cards: [
+            { id: 'draft_1', segmentId: 'seg_1', title: '测投影仪转接头并贴签到码', assigneeId: 'u_wang', dayGroup: '周四 · 12月3日', timeSlot: '20:00', startHour: 20, checklist: ['测老接口转接头', '门口贴签到二维码'], missingSlot: '场地物业联系人' },
+            { id: 'draft_2', segmentId: 'seg_2', title: '发布活动终版海报', assigneeId: 'u_li', dayGroup: '周四 · 12月3日', timeSlot: '21:00', startHour: 21, checklist: ['发活动群与朋友圈'], dependsOnDraft: 'draft_1' }
+          ]
+        };
+        renderReviewPanel();
+        return;
+      }
+
+      let assigneeId = state.currentUser;
+      if (text.includes('@小王')) assigneeId = 'u_wang';
+      else if (text.includes('@老陈')) assigneeId = 'u_chen';
+      else if (text.includes('@小李')) assigneeId = 'u_li';
+      else if (text.includes('@阿杰')) assigneeId = 'u_ajie';
+      else if (/你/.test(text)) assigneeId = state.perspective === 'to_me' ? state.currentUser : 'UNASSIGNED';
+
+      const cleanTitle = text.replace(/@(小王|老陈|小李|阿杰)/g, '').replace(/^(你|我)/, '').trim().slice(0, 16) || '新协作任务';
+      const dentistTask = state.tasks.find(t => t.id === 't_private_dentist');
+      const isConflict = assigneeId === 'u_wang' && dentistTask && dentistTask.rigidity === 'HARD_LOCK' && /(周四.*(15|16|17|下午\s*[345])|16:00)/.test(text);
+      const dayIdx = /周日/.test(text) ? 3 : /周六/.test(text) ? 2 : /周五/.test(text) ? 1 : 0;
+      const timeMatch = text.match(/(\d{1,2}):(\d{2})/);
+      const startHour = timeMatch ? Math.min(21, Math.max(9, parseInt(timeMatch[1], 10))) : 11;
+
+      state.tasks.unshift({
+        id: 't_' + Date.now(), scopeId: state.targetScope, creatorId: state.currentUser, assigneeId,
+        state: isConflict ? 'CONFLICT' : (assigneeId === state.currentUser || state.targetScope === 'personal' ? 'READY' : 'PENDING_CONFIRM'),
+        title: cleanTitle, checklist: ['快速添加'],
+        dayGroup: WEEK_DAYS[dayIdx].key, dayOrder: dayIdx + 1,
+        timeSlot: timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : '11:00',
+        startHour, durationHours: 1, timeSort: startHour * 100,
+        timeMode: 'EXACT', rigidity: 'NEGOTIABLE', dependsOn: [],
+        factRefs: text.includes('#后端仓库') ? ['fact_repo_backend'] : [],
+        missingSlots: [], lockedFields: [], sourceText: text
+      });
+
+      document.getElementById('ingest-input').value = '';
+      updateInputSignals();
+      if (isConflict) state.activeNav = 'inbox';
+      renderAll();
+      showToast(isConflict ? '时间冲突，已移至待处理' : `已添加至排期`, isConflict ? 'warn' : 'success');
+    }
+
+    // =========================================================================
+    // Three Calendar Views
+    // =========================================================================
+    function renderSelectedCalendarView(tasksList, showAssignee = false) {
+      if (state.calMode === 'week') return renderWeekGridView(tasksList, showAssignee);
+      if (state.calMode === 'board') return renderStatusBoardView(tasksList, showAssignee);
+      return renderTimelineView(tasksList, showAssignee);
+    }
+
+    function renderTimelineView(tasksList, showAssignee) {
+      if (!tasksList.length) return `<div style="padding:48px 0;text-align:center;color:var(--ink-faint);">当前筛选条件下暂无排期</div>`;
+      const groups = [], byDay = {};
+      tasksList.slice().sort((a, b) => (a.dayOrder - b.dayOrder) || (a.timeSort - b.timeSort)).forEach(t => {
+        if (!byDay[t.dayGroup]) { byDay[t.dayGroup] = []; groups.push(t.dayGroup); }
+        byDay[t.dayGroup].push(t);
+      });
+      return groups.map(day => `
+        <section class="day-section">
+          <div class="day-head">
+            <h2 class="day-title">${escapeHtml(day)}</h2>
+            <span class="mono" style="font-size:11px;color:var(--ink-faint);">${byDay[day].length} 项</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${byDay[day].map(t => renderCalendarBlockRow(t, showAssignee)).join('')}
+          </div>
+        </section>
+      `).join('');
+    }
+
+    function renderWeekGridView(tasksList, showAssignee) {
+      const hours = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+      const pxPerHour = 48;
+      const totalH = hours.length * pxPerHour;
+      return `
+        <div class="week-wrap">
+          <div class="week-inner">
+            <div class="week-head">
+              <div style="padding:10px 8px;font-size:10px;color:var(--ink-faint);text-align:right;" class="mono">时间</div>
+              ${WEEK_DAYS.map(d => `
+                <div class="week-head-cell">
+                  <strong style="color:${d.isToday ? 'var(--brand)' : 'var(--ink)'};">${d.short}</strong>
+                  <span class="mono" style="font-size:11px;${d.isToday ? 'background:var(--brand);color:#fff;padding:1px 6px;border-radius:6px;' : 'color:var(--ink-faint);'}">${d.date}</span>
+                </div>
+              `).join('')}
+            </div>
+            <div class="week-grid" style="height:${totalH}px;">
+              <div style="position:relative;background:#fff;">
+                ${hours.map((h, i) => `<div class="mono" style="position:absolute;right:8px;top:${i * pxPerHour - 7}px;font-size:10px;color:var(--ink-faint);">${String(h).padStart(2, '0')}:00</div>`).join('')}
+              </div>
+              ${WEEK_DAYS.map(d => {
+                const dayTasks = tasksList.filter(t => t.dayGroup === d.key && t.timeMode !== 'FLEXIBLE');
+                return `
+                  <div class="week-day-col">
+                    ${hours.map(h => `<button type="button" data-quick-slot-day="${d.short}" data-quick-slot-hour="${h}" title="点击快速在此时间段录入排期" class="week-hour-slot" style="height:${pxPerHour}px;"></button>`).join('')}
+                    ${dayTasks.map(t => {
+                      const sc = state.scopes[t.scopeId] || state.scopes.scope_salon;
+                      const top = Math.max(0, ((t.startHour || 10) - 9) * pxPerHour + 2);
+                      const height = Math.max(40, (t.durationHours || 1) * pxPerHour - 4);
+                      return `
+                        <button type="button" data-open-inspector="${t.id}" class="week-event" style="top:${top}px;height:${height}px;border-left:3px solid ${sc.accent};${t.state === 'WAITING' ? 'opacity:0.65;background:var(--sidebar);' : ''}">
+                          <div>
+                            <div style="display:flex;justify-content:space-between;font-size:10px;color:${sc.accent};font-weight:500;">
+                              <span>${sc.name}${showAssignee ? ' · ' + getUserName(t.assigneeId) : ''}</span>
+                              ${t.rigidity === 'HARD_LOCK' ? '<span>🔒</span>' : ''}
+                            </div>
+                            <div style="font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;">${escapeHtml(t.title)}</div>
+                          </div>
+                          <div class="mono" style="font-size:10px;color:var(--ink-faint);display:flex;justify-content:space-between;">
+                            <span>${escapeHtml(t.timeSlot)}</span>
+                            <span class="${getStateMeta(t.state).cls}">${getStateMeta(t.state).text}</span>
+                          </div>
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+        
+      `;
+    }
+
+    function renderStatusBoardView(tasksList, showAssignee) {
+      const cols = [
+        { key: 'PENDING_CONFIRM', title: '待确认', dot: '#4F46E5' },
+        { key: 'WAITING', title: '等待前置', dot: '#A1A1AA' },
+        { key: 'READY', title: '可执行', dot: '#10B981' }
+      ];
+      return `
+        <div class="board-grid">
+          ${cols.map(col => {
+            const colTasks = tasksList.filter(t => t.state === col.key);
+            return `
+              <div class="board-col">
+                <div style="display:flex;justify-content:space-between;align-items:center;padding:0 4px;">
+                  <span style="font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px;"><span class="dot-sm" style="background:${col.dot};"></span>${col.title}</span>
+                  <span class="mono" style="font-size:11px;color:var(--ink-faint);">${colTasks.length}</span>
+                </div>
+                ${colTasks.length ? colTasks.map(t => {
+                  const sc = state.scopes[t.scopeId] || state.scopes.scope_salon;
+                  return `
+                    <div data-open-inspector="${t.id}" class="board-card" style="border-left:3px solid ${sc.accent};">
+                      <div style="display:flex;justify-content:space-between;font-size:11px;">
+                        <span style="color:${sc.accent};font-weight:500;">${sc.name}${showAssignee ? ' · ' + getUserName(t.assigneeId) : ''}</span>
+                        <span class="mono" style="color:var(--ink-faint);">${escapeHtml(t.timeSlot)}</span>
+                      </div>
+                      <div style="font-size:13px;font-weight:600;color:var(--ink);">${escapeHtml(t.title)}</div>
+                      <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink-muted);">
+                        <span>${escapeHtml(t.dayGroup)}</span>
+                        <span>${t.rigidity === 'HARD_LOCK' ? '🔒 刚性' : '可协商'}</span>
+                      </div>
+                    </div>
+                  `;
+                }).join('') : '<div style="padding:24px 0;text-align:center;font-size:12px;color:var(--ink-faint);">空</div>'}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    function renderCalendarBlockRow(t, showAssignee = false) {
+      const scope = state.scopes[t.scopeId] || state.scopes.scope_salon;
+      const stMeta = getStateMeta(t.state);
+      const isWaiting = t.state === 'WAITING';
+      const waitInfo = getWaitingProgress(t);
+      const downstreams = getDownstreamTasks(t.id);
+      const linkedFacts = (t.factRefs || []).map(fid => state.facts.find(f => f.id === fid)).filter(Boolean);
+
+      return `
+        <div class="day-row">
+          <div class="time-col">
+            <button type="button" data-open-inspector="${t.id}" class="time-btn">${escapeHtml(t.timeSlot)}</button>
+            <span class="state-lbl ${stMeta.cls}">${stMeta.text}${isWaiting && waitInfo ? ` ${waitInfo.doneCount}/${waitInfo.total}` : ''}</span>
+          </div>
+
+          <article class="cal-block ${isWaiting ? 'waiting' : ''}">
+            <div class="accent-bar" style="background:${scope.accent};"></div>
+            <div class="block-body">
+              <div class="block-top">
+                <div style="min-width:0;flex:1;" data-open-inspector="${t.id}">
+                  <div class="block-meta">
+                    <span style="font-weight:600;color:${scope.accent};">${scope.name}</span>
+                    ${showAssignee ? `<span>·</span><strong style="color:var(--ink);">${getUserName(t.assigneeId)}</strong>` : ''}
+                    <button type="button" data-task-action="toggle_lock" data-task-id="${t.id}" title="${t.rigidity === 'HARD_LOCK' ? '已锁定时间（点击解锁）' : '锁定时间'}" class="lock-btn ${t.rigidity === 'HARD_LOCK' ? 'locked' : ''}">
+                      <i data-lucide="${t.rigidity === 'HARD_LOCK' ? 'lock' : 'unlock'}" style="width:12px;height:12px;"></i>
+                    </button>
+                  </div>
+                  <h3 class="block-title">${escapeHtml(t.title)}</h3>
+                </div>
+
+                <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                  ${t.state === 'PENDING_CONFIRM' ? `<button type="button" data-task-action="accept" data-task-id="${t.id}" class="btn-dark">接受</button>` : ''}
+                  ${t.state === 'READY' ? `<button type="button" data-task-action="complete" data-task-id="${t.id}" class="btn-soft"><i data-lucide="check" style="width:13px;height:13px;"></i>完成</button>` : ''}
+                  <button type="button" data-open-inspector="${t.id}" title="展开右侧详情抽屉" style="padding:5px;border-radius:6px;color:var(--ink-faint);"><i data-lucide="panel-right-open" style="width:14px;height:14px;"></i></button>
+                </div>
+              </div>
+
+              ${t.checklist && t.checklist.length ? `<ul class="checklist">${t.checklist.map(c => `<li>${escapeHtml(c)}</li>`).join('')}</ul>` : ''}
+
+              ${(isWaiting && waitInfo) || downstreams.length || linkedFacts.length || (t.missingSlots && t.missingSlots.length) ? `
+                <div class="meta-anchors">
+                  ${isWaiting && waitInfo ? `<span style="color:var(--ink-muted);">等待 ${waitInfo.pendingNames.join('、')} 完成前置</span>` : ''}
+                  ${downstreams.length ? `<span style="color:var(--ink-muted);">下游：${downstreams.map(d => getUserName(d.assigneeId)).join('、')}</span>` : ''}
+                  ${linkedFacts.map(f => `
+                    <span class="fact-pill" title="${escapeHtml(f.definition)}">
+                      <i data-lucide="link-2" style="width:12px;height:12px;color:var(--ink-faint);"></i>
+                      <span>${escapeHtml(f.label)}</span>
+                      ${f.recentlyUpdated ? '<span style="color:#047857;font-weight:600;">· 已更新</span>' : ''}
+                      ${f.semanticChanged ? '<span style="color:#B45309;font-weight:600;">· 说明已变更</span>' : ''}
+                    </span>
+                  `).join('')}
+                  ${(t.missingSlots || []).map(slot => `
+                    <button type="button" data-task-action="fill_slot" data-task-id="${t.id}" data-slot-id="${slot.id}" class="ghost-chip">
+                      <span>+ 补${escapeHtml(slot.label)}</span>
+                      ${slot.requested ? '<span style="color:var(--brand);font-size:10px;">· 已请求</span>' : ''}
+                    </button>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+          </article>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // Right Slide-Over Task Inspector
+    // =========================================================================
+    function openInspector(taskId) {
+      if (!state.tasks.find(x => x.id === taskId)) return;
+      state.inspectedTaskId = taskId;
+      document.getElementById('inspector-backdrop').classList.remove('hidden');
+      document.getElementById('inspector-drawer').classList.remove('hidden');
+      renderInspectorBody();
+    }
+
+    function closeInspector() {
+      state.inspectedTaskId = null;
+      document.getElementById('inspector-backdrop').classList.add('hidden');
+      document.getElementById('inspector-drawer').classList.add('hidden');
+    }
+
+    function renderInspectorBody() {
+      const t = state.tasks.find(x => x.id === state.inspectedTaskId);
+      if (!t) { closeInspector(); return; }
+      const sc = state.scopes[t.scopeId] || state.scopes.scope_salon;
+      const down = getDownstreamTasks(t.id);
+      const linkedFacts = (t.factRefs || []).map(fid => state.facts.find(f => f.id === fid)).filter(Boolean);
+
+      const body = document.getElementById('inspector-body');
+      body.innerHTML = `
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:6px;">
+            <span class="dot-sm" style="background:${sc.accent};"></span>
+            <span style="color:${sc.accent};font-weight:500;">${sc.name} · ${sc.tierLabel}</span>
+            <span style="color:var(--ink-faint);">·</span>
+            <span class="${getStateMeta(t.state).cls}" style="font-weight:500;">${getStateMeta(t.state).text}</span>
+          </div>
+          <h2 style="margin:0;font-size:18px;font-weight:600;">${escapeHtml(t.title)}</h2>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${t.state === 'READY' ? `<button type="button" id="insp-complete" style="padding:7px 14px;border-radius:8px;background:#059669;color:#fff;font-size:12px;font-weight:500;">标记完成</button>` : ''}
+          ${t.state === 'PENDING_CONFIRM' ? `<button type="button" id="insp-accept" class="btn-dark">接受安排</button>` : ''}
+          <button type="button" id="insp-toggle-lock" class="btn-outline">
+            <i data-lucide="${t.rigidity === 'HARD_LOCK' ? 'lock' : 'unlock'}" style="width:13px;height:13px;"></i>
+            <span>${t.rigidity === 'HARD_LOCK' ? '已锁定时间' : '锁定时间'}</span>
+          </button>
+        </div>
+
+        <div style="padding-top:14px;border-top:1px solid var(--hair);display:flex;flex-direction:column;gap:8px;">
+          <label style="font-size:12px;font-weight:500;color:var(--ink-muted);">时间</label>
+          <div style="display:flex;gap:8px;">
+            <select id="insp-time-select" class="scope-select" style="flex:1;background:#fff;">
+              <option value="周四 · 12月3日|15:00–18:00|1|15|1500" ${t.dayGroup.includes('周四') && t.startHour === 15 ? 'selected' : ''}>周四 15:00–18:00</option>
+              <option value="周四 · 12月3日|19:00|1|19|1900" ${t.dayGroup.includes('周四') && t.startHour === 19 ? 'selected' : ''}>周四 19:00</option>
+              <option value="周五 · 12月4日|10:00|2|10|1000" ${t.dayGroup.includes('周五') && t.startHour === 10 ? 'selected' : ''}>周五 10:00</option>
+              <option value="周五 · 12月4日|15:00|2|15|1500" ${t.dayGroup.includes('周五') && t.startHour === 15 ? 'selected' : ''}>周五 15:00</option>
+              <option value="周六 · 12月5日|14:00|3|14|1400" ${t.dayGroup.includes('周六') ? 'selected' : ''}>周六 14:00</option>
+            </select>
+            <button type="button" id="insp-save-time" class="btn-dark">保存</button>
+          </div>
+          <div id="ripple-preview-box" style="padding:10px 12px;border-radius:8px;border:1px dashed #FCD34D;background:#FFFBEB;font-size:12px;color:#78350F;">
+            ${down.length ? `调整后将同步影响下游「${escapeHtml(down[0].title)}」（原定 ${escapeHtml(down[0].timeSlot)}）。` : '无关联下游任务。'}
+          </div>
+        </div>
+
+        ${t.scopeId !== 'personal' && !t.isContract ? `
+          <div style="padding-top:14px;border-top:1px solid var(--hair);display:flex;flex-direction:column;gap:8px;">
+            <label style="font-size:12px;font-weight:500;color:var(--ink-muted);">负责人</label>
+            <div style="display:flex;gap:8px;">
+              <select id="insp-handoff-select" class="scope-select" style="flex:1;background:#fff;">
+                <option value="u_wang" ${t.assigneeId === 'u_wang' ? 'selected' : ''}>小王</option>
+                <option value="u_chen" ${t.assigneeId === 'u_chen' ? 'selected' : ''}>老陈</option>
+                <option value="u_li" ${t.assigneeId === 'u_li' ? 'selected' : ''}>小李</option>
+                <option value="u_ajie" ${t.assigneeId === 'u_ajie' ? 'selected' : ''}>阿杰（未加入）</option>
+              </select>
+              <button type="button" id="insp-save-handoff" class="btn-outline">转派</button>
+            </div>
+          </div>
+        ` : ''}
+
+        ${linkedFacts.length ? `
+          <div style="padding-top:14px;border-top:1px solid var(--hair);display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:12px;font-weight:500;color:var(--ink-muted);">关联资料</div>
+            ${linkedFacts.map(f => `
+              <div style="padding:10px;border-radius:8px;background:var(--sidebar);border:1px solid var(--hair);font-size:12px;">
+                <div style="font-weight:500;">${escapeHtml(f.label)} <span class="mono" style="font-size:10px;color:var(--ink-faint);">v${f.version}</span></div>
+                <div class="mono" style="font-size:11px;color:var(--ink-sec);word-break:break-all;margin-top:2px;">${escapeHtml(f.value)}</div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <div style="padding-top:14px;border-top:1px solid var(--hair);display:flex;flex-direction:column;gap:6px;">
+          <div style="font-size:12px;font-weight:500;color:var(--ink-muted);">原始记录</div>
+          <blockquote style="margin:0;padding:10px 12px;border-radius:8px;background:var(--sidebar);border-left:2px solid var(--brand);font-size:12px;color:var(--ink-sec);line-height:1.6;">${escapeHtml(t.sourceText || '直接创建')}</blockquote>
+        </div>
+      `;
+
+      refreshIcons();
+      const compBtn = body.querySelector('#insp-complete');
+      if (compBtn) compBtn.addEventListener('click', () => { completeTaskWithUndo(t); closeInspector(); });
+      const accBtn = body.querySelector('#insp-accept');
+      if (accBtn) accBtn.addEventListener('click', () => { acceptTask(t); renderInspectorBody(); });
+      body.querySelector('#insp-toggle-lock').addEventListener('click', () => { toggleTaskLock(t); renderInspectorBody(); });
+      body.querySelector('#insp-save-time').addEventListener('click', () => {
+        const [dg, ts, dord, sh, tsort] = body.querySelector('#insp-time-select').value.split('|');
+        t.dayGroup = dg; t.timeSlot = ts; t.dayOrder = Number(dord); t.startHour = Number(sh); t.timeSort = Number(tsort);
+        if (!t.lockedFields.includes('timeSlot')) t.lockedFields.push('timeSlot');
+        if (t.state === 'CONFLICT') t.state = 'READY';
+        renderAll(); renderInspectorBody();
+        showToast('已调整时间并锁定', 'success');
+      });
+      const hoBtn = body.querySelector('#insp-save-handoff');
+      if (hoBtn) hoBtn.addEventListener('click', () => {
+        const target = body.querySelector('#insp-handoff-select').value;
+        t.assigneeId = target;
+        t.state = state.users[target].status === 'SHADOW' ? 'READY' : 'PENDING_CONFIRM';
+        renderAll(); renderInspectorBody();
+        showToast(`已转派给 ${getUserName(target)}`, 'info');
+      });
+    }
+
+    function toggleTaskLock(task) {
+      task.rigidity = task.rigidity === 'HARD_LOCK' ? 'NEGOTIABLE' : 'HARD_LOCK';
+      const owner = state.users[task.assigneeId];
+      if (owner && owner.globalBlocks) {
+        const blk = owner.globalBlocks.find(b => b.label.includes(task.timeSlot));
+        if (blk) blk.rigidity = task.rigidity;
+      }
+      renderAll(); updateInputSignals();
+      showToast(task.rigidity === 'HARD_LOCK' ? '已锁定时间' : '已解锁时间', 'info');
+    }
+
+    function acceptTask(task) {
+      const waitInfo = getWaitingProgress(task);
+      task.state = (waitInfo && waitInfo.doneCount < waitInfo.total) ? 'WAITING' : 'READY';
+      renderAll();
+      showToast(`已接受「${task.title}」`, 'success');
+    }
+
+    function completeTaskWithUndo(task) {
+      const prevState = task.state;
+      const unlockedPrev = [];
+      task.state = 'DONE';
+      state.tasks.forEach(dt => {
+        if (dt.state === 'WAITING' && dt.dependsOn.includes(task.id)) {
+          const info = getWaitingProgress(dt);
+          if (info && info.doneCount === info.total) {
+            unlockedPrev.push({ task: dt, prev: dt.state });
+            dt.state = 'READY';
+          }
+        }
+      });
+      renderAll();
+      const msg = unlockedPrev.length ? `已完成，并自动解锁下游「${unlockedPrev[0].task.title}」` : `已完成「${task.title}」`;
+      showToast(msg, 'success', () => {
+        task.state = prevState;
+        unlockedPrev.forEach(u => { u.task.state = u.prev; });
+        renderAll();
+        showToast('已撤销完成操作', 'info');
+      });
+    }
+
+    // =========================================================================
+    // Review Panel & Batch Staging
+    // =========================================================================
+    function renderReviewPanel() {
+      const panel = document.getElementById('review-panel');
+      if (!state.reviewDraft) { panel.classList.add('hidden'); return; }
+      panel.classList.remove('hidden');
+
+      document.getElementById('review-source-box').innerHTML = state.reviewDraft.segments.map(seg =>
+        seg.cardId
+          ? `<span data-seg-card="${seg.cardId}" class="source-span" style="background:var(--brand-soft);color:var(--ink);">${escapeHtml(seg.text)}</span>`
+          : `<span data-chatter-seg="${seg.id}" title="点击补录为卡片" class="source-span" style="color:var(--ink-faint);">${escapeHtml(seg.text)}</span>`
+      ).join('');
+
+      document.getElementById('review-card-count').textContent = `拆出 ${state.reviewDraft.cards.length} 张微卡片`;
+      document.getElementById('review-cards-box').innerHTML = state.reviewDraft.cards.map(c => `
+        <div data-review-card="${c.id}" class="review-card">
+          <div style="display:flex;justify-content:space-between;gap:8px;">
+            <div>
+              <div style="font-size:13px;font-weight:600;">${escapeHtml(c.title)}</div>
+              <div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">${getUserName(c.assigneeId)} · <span class="mono">${escapeHtml(c.dayGroup)} ${escapeHtml(c.timeSlot)}</span>${c.dependsOnDraft ? ' · <span style="color:#047857;">依赖前卡</span>' : ''}</div>
+            </div>
+            <button type="button" data-remove-draft="${c.id}" style="font-size:12px;color:var(--ink-faint);">撤销</button>
+          </div>
+          ${c.missingSlot ? `<div style="margin-top:8px;"><span class="ghost-chip">+ 补${escapeHtml(c.missingSlot)}</span></div>` : ''}
+        </div>
+      `).join('');
+
+      panel.querySelectorAll('[data-review-card]').forEach(el => {
+        const cid = el.dataset.reviewCard;
+        el.addEventListener('mouseenter', () => toggleHighlight(cid, true));
+        el.addEventListener('mouseleave', () => toggleHighlight(cid, false));
+      });
+      panel.querySelectorAll('[data-seg-card]').forEach(el => {
+        const cid = el.dataset.segCard;
+        el.addEventListener('mouseenter', () => toggleHighlight(cid, true));
+        el.addEventListener('mouseleave', () => toggleHighlight(cid, false));
+      });
+      panel.querySelectorAll('[data-chatter-seg]').forEach(el => {
+        el.addEventListener('click', () => {
+          const seg = state.reviewDraft.segments.find(s => s.id === el.dataset.chatterSeg);
+          if (!seg || seg.cardId) return;
+          const nid = 'draft_' + Date.now();
+          seg.cardId = nid;
+          state.reviewDraft.cards.push({ id: nid, segmentId: seg.id, title: seg.text.replace(/[“”？?]/g, '').slice(0, 14), assigneeId: 'UNASSIGNED', dayGroup: '周五 · 12月4日', timeSlot: '11:00', startHour: 11, checklist: ['从原文补录'] });
+          renderReviewPanel();
+        });
+      });
+      panel.querySelectorAll('[data-remove-draft]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const cid = btn.dataset.removeDraft;
+          state.reviewDraft.cards = state.reviewDraft.cards.filter(c => c.id !== cid);
+          state.reviewDraft.segments.forEach(s => { if (s.cardId === cid) s.cardId = null; });
+          renderReviewPanel();
+        });
+      });
+    }
+
+    function toggleHighlight(cid, on) {
+      document.querySelectorAll(`[data-seg-card="${cid}"]`).forEach(el => el.classList.toggle('active-highlight', on));
+      document.querySelectorAll(`[data-review-card="${cid}"]`).forEach(el => el.classList.toggle('active-highlight', on));
+    }
+
+    function openBatchStagingModal() {
+      state.batchItems = [
+        { id: 'b_1', group: 'active', checked: true, title: '迁移支付回调至 v2.0 签名算法', assignee: 'u_wang', dayGroup: '周五 · 12月4日', timeSlot: '20:00', startHour: 20, note: '来自 11/28 评审纪要' },
+        { id: 'b_2', group: 'active', checked: true, title: '同步更新前端报错弹窗文案', assignee: 'u_li', dayGroup: '周五 · 12月4日', timeSlot: '18:00', startHour: 18, note: '来自 11/28 评审纪要' },
+        { id: 'b_3', group: 'fact', checked: true, title: '新增公共事实：预发环境测试域名', assignee: 'u_chen', dayGroup: '公共事实', timeSlot: '', note: 'staging.oncue.dev（11/29 纪要）' },
+        { id: 'b_4', group: 'obsolete', checked: false, title: '接入旧版短信验证码通道（方案 A）', assignee: 'u_wang', dayGroup: '已作废', timeSlot: '', note: '已被 11/28 纪要覆盖' },
+        { id: 'b_5', group: 'obsolete', checked: false, title: '周三下午临时评审会', assignee: 'u_chen', dayGroup: '已过期', timeSlot: '', note: '来自 11/16 历史纪要' }
+      ];
+      renderBatchModal();
+      document.getElementById('batch-modal').classList.remove('hidden');
+      refreshIcons();
+    }
+
+    function renderBatchModal() {
+      const body = document.getElementById('batch-modal-body');
+      const groups = [
+        { key: 'active', label: '待导入任务' },
+        { key: 'fact', label: '项目资料' },
+        { key: 'obsolete', label: '已过时或被覆盖（默认跳过）' }
+      ];
+      body.innerHTML = groups.map(g => `
+        <div>
+          <div style="font-size:12px;font-weight:500;color:var(--ink-muted);margin-bottom:8px;">${g.label}</div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            ${state.batchItems.filter(i => i.group === g.key).map(it => `
+              <label style="display:flex;align-items:flex-start;gap:10px;padding:10px;border-radius:8px;border:1px solid ${it.checked ? '#D4D4D8' : 'transparent'};background:${it.checked ? '#fff' : 'var(--sidebar)'};opacity:${it.checked ? '1' : '0.65'};cursor:pointer;">
+                <input type="checkbox" data-batch-check="${it.id}" ${it.checked ? 'checked' : ''} style="margin-top:3px;accent-color:var(--brand);" />
+                <div>
+                  <div style="font-weight:500;color:var(--ink);font-size:13px;">${escapeHtml(it.title)}</div>
+                  <div style="font-size:11px;color:var(--ink-muted);margin-top:2px;">${getUserName(it.assignee)} · ${escapeHtml(it.dayGroup)} ${escapeHtml(it.timeSlot)} · ${escapeHtml(it.note)}</div>
+                </div>
+              </label>
+            `).join('')}
+          </div>
+        </div>
+      `).join('');
+      document.getElementById('batch-selected-summary').textContent = `已勾选 ${state.batchItems.filter(i => i.checked).length} 项`;
+      body.querySelectorAll('[data-batch-check]').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const item = state.batchItems.find(i => i.id === chk.dataset.batchCheck);
+          if (item) item.checked = chk.checked;
+          renderBatchModal();
+        });
+      });
+    }
+
+    // =========================================================================
+    // Main Views
+    // =========================================================================
+    function renderAll() {
+      const uid = state.currentUser;
+      const u = state.users[uid];
+      document.getElementById('user-avatar').textContent = u.short;
+      document.getElementById('user-name-label').textContent = u.name;
+      document.getElementById('user-role-label').textContent = u.role;
+
+      const myConfirmedCount = state.tasks.filter(t => t.assigneeId === uid && ['READY', 'WAITING'].includes(t.state) && t.timeMode !== 'FLEXIBLE').length;
+      document.getElementById('nav-me-count').textContent = myConfirmedCount;
+      document.getElementById('nav-facts-count').textContent = state.facts.length;
+
+      const inboxCount = getInboxCount(uid);
+      const badge = document.getElementById('nav-inbox-badge');
+      badge.textContent = inboxCount;
+      badge.classList.toggle('hidden', inboxCount === 0);
+
+      document.querySelectorAll('.nav-item').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.nav === state.activeNav);
+      });
+
+      document.getElementById('core-composer').classList.toggle('hidden', state.activeNav === 'facts');
+      document.getElementById('target-scope-select').value = state.targetScope;
+
+      const showCalBar = state.activeNav === 'me' || state.activeNav.startsWith('team:');
+      document.getElementById('calendar-view-toolbar').classList.toggle('hidden', !showCalBar);
+
+      document.querySelectorAll('.cal-mode-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.calMode === state.calMode);
+      });
+
+      const hideBtn = document.getElementById('toggle-hide-waiting-btn');
+      hideBtn.classList.toggle('brand-on', state.hideWaiting);
+
+      renderMain();
+      refreshIcons();
+    }
+
+    function renderMain() {
+      const root = document.getElementById('main-view-root');
+      const titleEl = document.getElementById('view-title');
+      const subEl = document.getElementById('view-subtitle');
+      const memberFilter = document.getElementById('team-member-filter');
+      const scopeLegend = document.getElementById('personal-scope-legend');
+
+      memberFilter.classList.add('hidden');
+      scopeLegend.classList.add('hidden');
+
+      if (state.activeNav === 'me') {
+        const uid = state.currentUser;
+        titleEl.textContent = '我的排期';
+        subEl.textContent = '';
+
+        scopeLegend.classList.remove('hidden');
+        const legendScopes = [
+          { id: 'ALL', name: '全部', dot: '#18181B' },
+          { id: 'personal', name: '私事', dot: '#7C3AED' },
+          { id: 'scope_salon', name: '开源沙龙', dot: '#4F46E5' },
+          { id: 'scope_projx', name: 'Project-X', dot: '#059669' }
+        ];
+        scopeLegend.innerHTML = legendScopes.map(s => `
+          <button type="button" data-scope-filter="${s.id}" class="pill-filter ${state.scopeFilter === s.id ? 'active' : ''}">
+            <span class="dot-sm" style="width:6px;height:6px;background:${state.scopeFilter === s.id ? '#fff' : s.dot};"></span>${s.name}
+          </button>
+        `).join('');
+        scopeLegend.querySelectorAll('[data-scope-filter]').forEach(btn => {
+          btn.addEventListener('click', () => { state.scopeFilter = btn.dataset.scopeFilter; renderMain(); });
+        });
+
+        const inboxCount = getInboxCount(uid);
+        let scheduled = state.tasks.filter(t => t.assigneeId === uid && ['READY', 'WAITING', 'PENDING_CONFIRM'].includes(t.state) && t.timeMode !== 'FLEXIBLE');
+        if (state.calMode !== 'board') scheduled = scheduled.filter(t => ['READY', 'WAITING'].includes(t.state));
+        if (state.hideWaiting) scheduled = scheduled.filter(t => t.state !== 'WAITING');
+        if (state.scopeFilter !== 'ALL') scheduled = scheduled.filter(t => t.scopeId === state.scopeFilter);
+
+        const flex = state.tasks.filter(t => t.assigneeId === uid && ['READY', 'WAITING'].includes(t.state) && t.timeMode === 'FLEXIBLE');
+
+        let html = '';
+        if (inboxCount > 0) {
+          html += `
+            <div class="inbox-banner">
+              <div style="display:flex;align-items:center;gap:8px;"><span class="dot-sm" style="width:6px;height:6px;background:var(--brand);"></span><span>有 <strong>${inboxCount} 项</strong>待处理</span></div>
+              <button type="button" id="jump-inbox-btn" style="color:var(--brand);font-weight:600;">查看</button>
+            </div>
+          `;
+        }
+
+        html += renderSelectedCalendarView(scheduled, false);
+
+        html += `
+          <section style="padding-top:12px;border-top:1px solid var(--hair);">
+            <button type="button" id="toggle-flex-btn" style="width:100%;display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--ink-muted);padding:4px 0;">
+              <span style="display:flex;align-items:center;gap:6px;"><i data-lucide="${state.showFlexPool ? 'chevron-down' : 'chevron-right'}" style="width:14px;height:14px;"></i>待定排期</span>
+              <span class="mono">${flex.length}</span>
+            </button>
+            ${state.showFlexPool ? `<div style="margin-top:12px;display:flex;flex-direction:column;gap:8px;">${flex.map(t => renderCalendarBlockRow(t, false)).join('')}</div>` : ''}
+          </section>
+        `;
+
+        root.innerHTML = html;
+        const jumpBtn = root.querySelector('#jump-inbox-btn');
+        if (jumpBtn) jumpBtn.addEventListener('click', () => { state.activeNav = 'inbox'; renderAll(); });
+        const flexBtn = root.querySelector('#toggle-flex-btn');
+        if (flexBtn) flexBtn.addEventListener('click', () => { state.showFlexPool = !state.showFlexPool; renderMain(); });
+        bindCardActions(root);
+
+      } else if (state.activeNav === 'inbox') {
+        const uid = state.currentUser;
+        titleEl.textContent = '待处理';
+        subEl.textContent = '';
+
+        const myReb = state.rebalanceRequests.filter(r => r.userId === uid && r.status === 'PENDING_USER');
+        const teamADef = state.rebalanceRequests.filter(r => {
+          const tA = state.tasks.find(t => t.id === r.teamATaskId);
+          return r.status === 'AWAITING_TEAM_A' && tA && tA.creatorId === uid;
+        });
+        const urg = state.tasks.filter(t => t.assigneeId === uid && ['PENDING_CONFIRM', 'CONFLICT', 'CANCELLED_NOTICE'].includes(t.state));
+
+        let html = '';
+        if (!myReb.length && !teamADef.length && !urg.length) {
+          html = `<div style="padding:48px 0;text-align:center;color:var(--ink-faint);">全部处理完毕，暂无待决策事项</div>`;
+        } else {
+          myReb.forEach(rb => {
+            const taskA = state.tasks.find(t => t.id === rb.teamATaskId);
+            const scopeA = state.scopes[taskA.scopeId];
+            const scopeB = state.scopes[rb.teamBScope];
+            html += `
+              <div style="border:1px solid var(--hair);border-radius:12px;background:#FAFAFB;padding:18px;display:flex;flex-direction:column;gap:14px;">
+                <div style="display:flex;justify-content:space-between;font-size:12px;">
+                  <strong style="display:flex;align-items:center;gap:8px;"><span class="dot-sm" style="background:#F59E0B;"></span>排期冲突</strong>
+                  
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
+                  <div style="background:#fff;border:1px solid var(--hair);border-radius:8px;padding:12px;">
+                    <div style="font-size:11px;font-weight:600;color:${scopeA.accent};">${scopeA.name} · 原定（可协商）</div>
+                    <div style="font-size:14px;font-weight:600;margin-top:4px;">${escapeHtml(taskA.title)}</div>
+                    <div class="mono" style="font-size:12px;color:var(--ink-muted);margin-top:2px;">${escapeHtml(taskA.dayGroup)} ${escapeHtml(taskA.timeSlot)}</div>
+                    <div style="font-size:11px;color:#047857;margin-top:4px;">${escapeHtml(rb.slackNote)}</div>
+                  </div>
+                  <div style="background:#fff;border:1px solid #FDE68A;border-radius:8px;padding:12px;">
+                    <div style="font-size:11px;font-weight:600;color:${scopeB.accent};">${scopeB.name} · 紧急协调</div>
+                    <div style="font-size:14px;font-weight:600;margin-top:4px;">${escapeHtml(rb.teamBTitle)}</div>
+                    <div class="mono" style="font-size:12px;color:var(--ink-muted);margin-top:2px;">${escapeHtml(rb.teamBDay)} ${escapeHtml(rb.teamBTime)} · ${escapeHtml(rb.requestedBy)}</div>
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" data-rb-action="defer" data-rb-id="${rb.id}" class="btn-dark">接受 ${scopeB.name}，向 ${scopeA.name} 申请顺延至 ${rb.proposedNewDay} ${rb.proposedNewTime}</button>
+                  <button type="button" data-rb-action="decline" data-rb-id="${rb.id}" class="btn-outline">婉拒</button>
+                </div>
+              </div>
+            `;
+          });
+
+          teamADef.forEach(rb => {
+            const taskA = state.tasks.find(t => t.id === rb.teamATaskId);
+            html += `
+              <div style="border:1px solid var(--brand-border);border-radius:12px;background:rgba(238,242,255,0.45);padding:18px;display:flex;flex-direction:column;gap:10px;">
+                <div style="font-size:12px;font-weight:600;color:#312E81;">顺延申请</div>
+                <div style="font-size:14px;"><strong>${getUserName(rb.userId)}</strong> 因突发高优排期冲突，申请将「${escapeHtml(taskA.title)}」顺延至 <strong>${escapeHtml(rb.proposedNewDay)} ${escapeHtml(rb.proposedNewTime)}</strong>。</div>
+                <div style="font-size:12px;color:#047857;">${escapeHtml(rb.slackNote)}</div>
+                <div style="display:flex;gap:8px;">
+                  <button type="button" data-rb-approve="${rb.id}" class="btn-primary">同意顺延</button>
+                  <button type="button" data-rb-reject="${rb.id}" class="btn-outline">维持原时间</button>
+                </div>
+              </div>
+            `;
+          });
+
+          if (urg.length) html += renderTimelineView(urg, false);
+        }
+
+        root.innerHTML = html;
+        bindCardActions(root);
+
+      } else if (state.activeNav.startsWith('team:')) {
+        const sid = state.activeNav.split(':')[1];
+        const scope = state.scopes[sid];
+        titleEl.textContent = scope.name;
+        subEl.textContent = '';
+
+        let scopeTasks = state.tasks.filter(t => t.scopeId === sid && t.state !== 'DONE');
+        if (state.hideWaiting) scopeTasks = scopeTasks.filter(t => t.state !== 'WAITING');
+
+        if (sid !== 'scope_vendor') {
+          const memberIds = Array.from(new Set(state.tasks.filter(t => t.scopeId === sid && t.state !== 'DONE').map(t => t.assigneeId)));
+          memberFilter.classList.remove('hidden');
+          const pills = [{ id: 'ALL', name: '全员' }, ...memberIds.map(id => ({ id, name: getUserName(id) }))];
+          memberFilter.innerHTML = pills.map(p => `<button type="button" data-member-filter="${p.id}" class="seg-btn ${state.teamFilterMember === p.id ? 'active' : ''}">${escapeHtml(p.name)}</button>`).join('');
+          memberFilter.querySelectorAll('[data-member-filter]').forEach(btn => {
+            btn.addEventListener('click', () => { state.teamFilterMember = btn.dataset.memberFilter; renderMain(); });
+          });
+          if (state.teamFilterMember !== 'ALL') scopeTasks = scopeTasks.filter(t => t.assigneeId === state.teamFilterMember);
+        }
+
+        let html = '';
+        if (sid === 'scope_projx') {
+          const ajie = state.users.u_ajie;
+          html += `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:10px;background:var(--sidebar);border:1px solid var(--hair);font-size:12px;flex-wrap:wrap;">
+              <span><strong>阿杰</strong> · ${ajie.status === 'SHADOW' ? '尚未加入空间' : '已加入空间'}</span>
+              ${ajie.status === 'SHADOW' ? '<button type="button" id="promote-shadow-btn" style="color:var(--brand);font-weight:600;">邀请加入</button>' : ''}
+            </div>
+          `;
+        }
+        if (sid === 'scope_vendor') {
+          html += `<div style="padding:10px 14px;border-radius:10px;background:#FFFBEB;border:1px solid #FDE68A;font-size:12px;color:#78350F;">外部协作空间，仅同步以下交付项状态。</div>`;
+        }
+
+        html += renderSelectedCalendarView(scopeTasks, true);
+        root.innerHTML = html;
+
+        const promBtn = root.querySelector('#promote-shadow-btn');
+        if (promBtn) {
+          promBtn.addEventListener('click', () => {
+            state.users.u_ajie.status = 'ACTIVE'; renderMain();
+            showToast('已发送邀请，阿杰已加入', 'success');
+          });
+        }
+        bindCardActions(root);
+
+      } else if (state.activeNav === 'facts') {
+        titleEl.textContent = '项目资料';
+        subEl.textContent = '';
+
+        root.innerHTML = `
+          <div style="border:1px solid var(--hair);border-radius:12px;overflow:hidden;">
+            ${state.facts.map((f, idx) => {
+              const refCount = state.tasks.filter(t => t.factRefs && t.factRefs.includes(f.id) && t.state !== 'DONE').length;
+              const scope = state.scopes[f.scopeId];
+              return `
+                <div style="padding:16px 20px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;background:#fff;${idx > 0 ? 'border-top:1px solid var(--hair);' : ''}">
+                  <div style="flex:1;min-width:240px;display:flex;flex-direction:column;gap:6px;">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <span class="dot-sm" style="background:${scope.accent};"></span>
+                      <strong>${escapeHtml(f.label)}</strong>
+                      
+                      <span style="font-size:12px;color:var(--ink-muted);">· ${refCount} 项关联</span>
+                    </div>
+                    <div style="font-size:12px;color:var(--ink-muted);">${escapeHtml(f.definition)}</div>
+                    <div class="mono" style="font-size:12px;background:var(--sidebar);padding:6px 10px;border-radius:8px;border:1px solid var(--hair);word-break:break-all;">${escapeHtml(f.value)}</div>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:6px;flex-shrink:0;">
+                    <button type="button" data-fact-edit-val="${f.id}" class="btn-outline">更新内容</button>
+                    <button type="button" data-fact-edit-def="${f.id}" class="btn-outline" style="color:#B45309;border-color:#FDE68A;">修改语义</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+        bindFactsActions(root);
+      }
+
+      refreshIcons();
+    }
+
+    function bindCardActions(root) {
+      root.querySelectorAll('[data-open-inspector]').forEach(el => {
+        el.addEventListener('click', e => {
+          if (e.target.closest('[data-task-action]')) return;
+          openInspector(el.dataset.openInspector);
+        });
+      });
+
+      root.querySelectorAll('[data-quick-slot-day]').forEach(cell => {
+        cell.addEventListener('click', () => {
+          const day = cell.dataset.quickSlotDay;
+          const hr = String(cell.dataset.quickSlotHour).padStart(2, '0') + ':00';
+          const inp = document.getElementById('ingest-input');
+          inp.value = `${day} ${hr} `;
+          inp.focus(); updateInputSignals();
+          showToast(`已选择 ${day} ${hr}`, 'info');
+        });
+      });
+
+      root.querySelectorAll('[data-rb-action]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const rb = state.rebalanceRequests.find(r => r.id === btn.dataset.rbId);
+          if (!rb) return;
+          if (btn.dataset.rbAction === 'defer') {
+            rb.status = 'AWAITING_TEAM_A'; renderAll();
+            showToast('已发送顺延申请', 'info');
+          } else {
+            rb.status = 'RESOLVED'; renderAll();
+            showToast('已婉拒插队请求，保留原排期', 'info');
+          }
+        });
+      });
+
+      root.querySelectorAll('[data-rb-approve]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const rb = state.rebalanceRequests.find(r => r.id === btn.dataset.rbApprove);
+          if (!rb) return;
+          rb.status = 'RESOLVED';
+          const taskA = state.tasks.find(t => t.id === rb.teamATaskId);
+          if (taskA) { taskA.dayGroup = rb.proposedNewDay; taskA.dayOrder = 2; taskA.timeSlot = rb.proposedNewTime; taskA.startHour = 10; taskA.timeSort = 1000; }
+          state.tasks.unshift({
+            id: 't_urgent_b_' + Date.now(), scopeId: rb.teamBScope, creatorId: 'u_chen', assigneeId: rb.userId,
+            state: 'READY', title: rb.teamBTitle, checklist: ['由顺延协调自动排入'],
+            dayGroup: rb.teamBDay, dayOrder: 1, timeSlot: rb.teamBTime, startHour: 19, durationHours: 1.5, timeSort: 1900,
+            timeMode: 'EXACT', rigidity: 'HARD_LOCK', dependsOn: [], factRefs: ['fact_repo_backend'], missingSlots: [], lockedFields: [],
+            sourceText: '紧急排期调整。'
+          });
+          renderAll();
+          showToast('已同意顺延', 'success');
+        });
+      });
+
+      root.querySelectorAll('[data-rb-reject]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const rb = state.rebalanceRequests.find(r => r.id === btn.dataset.rbReject);
+          if (!rb) return;
+          rb.status = 'PENDING_USER'; renderAll();
+          showToast('已维持原时间，事务回滚至小王重新决策', 'warn');
+        });
+      });
+
+      root.querySelectorAll('[data-task-action]').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const act = btn.dataset.taskAction;
+          const task = state.tasks.find(t => t.id === btn.dataset.taskId);
+          if (!task) return;
+          if (act === 'toggle_lock') toggleTaskLock(task);
+          else if (act === 'accept') acceptTask(task);
+          else if (act === 'complete') completeTaskWithUndo(task);
+          else if (act === 'fill_slot') {
+            const slot = task.missingSlots.find(s => s.id === btn.dataset.slotId);
+            if (!slot) return;
+            openActionModal(`补全信息：${slot.label}`, `
+              <div style="font-size:12px;color:var(--ink-muted);">可直接填入，或向发起人（${getUserName(task.creatorId)}）发送定向补充请求。</div>
+              <input id="slot-val-input" type="text" placeholder="例如：张经理 138-0013-8000" style="width:100%;padding:8px 10px;border:1px solid var(--hair);border-radius:8px;font-size:13px;" />
+              <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-sec);cursor:pointer;">
+                <input id="slot-save-fact" type="checkbox" checked style="accent-color:var(--brand);" />
+                <span>保存到「${state.scopes[task.scopeId].name}」项目资料</span>
+              </label>
+              <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px;">
+                <button type="button" id="slot-req-btn" class="btn-outline">请求补充</button>
+                <button type="button" id="slot-save-btn" class="btn-dark">填入卡片</button>
+              </div>
+            `);
+            document.getElementById('slot-req-btn').addEventListener('click', () => {
+              slot.requested = true; closeActionModal(); renderMain();
+              showToast(`已向 ${getUserName(task.creatorId)} 发送定向补充请求`, 'info');
+            });
+            document.getElementById('slot-save-btn').addEventListener('click', () => {
+              const v = document.getElementById('slot-val-input').value.trim();
+              if (!v) return;
+              const saveFact = document.getElementById('slot-save-fact').checked;
+              task.missingSlots = task.missingSlots.filter(s => s.id !== slot.id);
+              if (saveFact) {
+                const fid = 'fact_' + Date.now();
+                state.facts.push({ id: fid, scopeId: task.scopeId, label: slot.label, definition: `${state.scopes[task.scopeId].name} 关联的${slot.label}`, value: v, version: 1, recentlyUpdated: true, semanticChanged: false });
+                task.factRefs.push(fid);
+              } else {
+                task.checklist.push(`${slot.label}：${v}`);
+              }
+              closeActionModal(); renderAll();
+              showToast(saveFact ? '已回填并沉淀为规范化公共事实' : '已回填至卡片', 'success');
+            });
+          }
+        });
+      });
+    }
+
+    function bindFactsActions(root) {
+      root.querySelectorAll('[data-fact-edit-val]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const f = state.facts.find(x => x.id === btn.dataset.factEditVal);
+          if (!f) return;
+          openActionModal(`更新内容：${f.label}`, `
+            <div style="font-size:12px;color:var(--ink-muted);">保存后将自动同步到所有关联任务。</div>
+            <input id="fact-val-inp" type="text" value="${escapeHtml(f.value)}" class="mono" style="width:100%;padding:8px 10px;border:1px solid var(--hair);border-radius:8px;font-size:12px;" />
+            <div style="display:flex;justify-content:flex-end;padding-top:6px;"><button type="button" id="fact-val-save" class="btn-dark">保存并同步</button></div>
+          `);
+          document.getElementById('fact-val-save').addEventListener('click', () => {
+            f.value = document.getElementById('fact-val-inp').value.trim() || f.value;
+            f.version += 1; f.recentlyUpdated = true;
+            closeActionModal(); renderMain();
+            showToast(`已更新至 v${f.version}，所有引用卡片已自动同步`, 'success');
+          });
+        });
+      });
+
+      root.querySelectorAll('[data-fact-edit-def]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const f = state.facts.find(x => x.id === btn.dataset.factEditDef);
+          if (!f) return;
+          openActionModal(`修改语义说明：${f.label}`, `
+            <div style="font-size:12px;color:#B45309;">修改说明后，将提醒相关任务负责人核对。</div>
+            <textarea id="fact-def-inp" rows="3" style="width:100%;padding:8px 10px;border:1px solid var(--hair);border-radius:8px;font-size:12px;">${escapeHtml(f.definition)}</textarea>
+            <div style="display:flex;justify-content:flex-end;padding-top:6px;"><button type="button" id="fact-def-save" style="padding:6px 14px;border-radius:8px;background:#D97706;color:#fff;font-size:12px;font-weight:500;">保存并提醒核对</button></div>
+          `);
+          document.getElementById('fact-def-save').addEventListener('click', () => {
+            f.definition = document.getElementById('fact-def-inp').value.trim() || f.definition;
+            f.version += 1; f.semanticChanged = true;
+            closeActionModal(); renderMain();
+            showToast('语义说明已更新，已在受影响卡片旁标出提示', 'warn');
+          });
+        });
+      });
+    }
+
+    function openActionModal(title, bodyHtml) {
+      document.getElementById('action-modal-title').textContent = title;
+      document.getElementById('action-modal-body').innerHTML = bodyHtml;
+      document.getElementById('action-modal').classList.remove('hidden');
+      refreshIcons();
+    }
+
+    function closeActionModal() {
+      document.getElementById('action-modal').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // Global Event Wiring
+    // =========================================================================
+    document.querySelectorAll('.nav-item').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.activeNav = btn.dataset.nav;
+        state.teamFilterMember = 'ALL';
+        if (state.activeNav.startsWith('team:')) {
+          const sid = state.activeNav.split(':')[1];
+          if (sid !== 'scope_vendor') state.targetScope = sid;
+        }
+        renderAll();
+      });
+    });
+
+    document.querySelectorAll('.cal-mode-btn').forEach(btn => {
+      btn.addEventListener('click', () => { state.calMode = btn.dataset.calMode; renderAll(); });
+    });
+
+    document.getElementById('toggle-hide-waiting-btn').addEventListener('click', () => {
+      state.hideWaiting = !state.hideWaiting; renderAll();
+    });
+
+    document.getElementById('shortcuts-help-btn').addEventListener('click', () => {
+      openActionModal('键盘快捷键', `
+        <div style="display:flex;flex-direction:column;gap:8px;font-size:12px;color:var(--ink-sec);">
+          <div style="display:flex;justify-content:space-between;padding-bottom:6px;border-bottom:1px solid var(--hair);"><span>切换时间轴 / 周网格 / 看板</span><span class="mono" style="color:var(--ink);">1 / 2 / 3</span></div>
+          <div style="display:flex;justify-content:space-between;padding-bottom:6px;border-bottom:1px solid var(--hair);"><span>聚焦顶部输入条</span><span class="mono" style="color:var(--ink);">C</span></div>
+          <div style="display:flex;justify-content:space-between;padding-bottom:6px;border-bottom:1px solid var(--hair);"><span>在输入框内提交解析</span><span class="mono" style="color:var(--ink);">⌘/Ctrl + ↵</span></div>
+          <div style="display:flex;justify-content:space-between;padding-bottom:6px;border-bottom:1px solid var(--hair);"><span>选择 / 或 @ 补全项</span><span class="mono" style="color:var(--ink);">↑ / ↓ + ↵</span></div>
+          <div style="display:flex;justify-content:space-between;"><span>关闭抽屉或弹窗</span><span class="mono" style="color:var(--ink);">Esc</span></div>
+        </div>
+      `);
+    });
+
+    document.getElementById('user-menu-btn').addEventListener('click', () => document.getElementById('user-popover').classList.toggle('hidden'));
+    document.querySelectorAll('[data-switch-user]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.currentUser = btn.dataset.switchUser;
+        document.getElementById('user-popover').classList.add('hidden');
+        renderAll();
+        showToast(`已切换登录账号为「${getUserName(state.currentUser)}」`, 'info');
+      });
+    });
+
+    document.getElementById('global-search-input').addEventListener('input', updateGlobalSearch);
+    document.getElementById('clear-search-btn').addEventListener('click', () => {
+      document.getElementById('global-search-input').value = ''; updateGlobalSearch();
+    });
+    document.getElementById('target-scope-select').addEventListener('change', e => { state.targetScope = e.target.value; });
+
+    const ingestEl = document.getElementById('ingest-input');
+    ingestEl.addEventListener('input', updateInputSignals);
+    ingestEl.addEventListener('keydown', e => {
+      if (state.acItems.length) {
+        if (e.key === 'ArrowDown') { e.preventDefault(); state.acIndex = (state.acIndex + 1) % state.acItems.length; renderAutocompletePopover(); return; }
+        if (e.key === 'ArrowUp') { e.preventDefault(); state.acIndex = (state.acIndex - 1 + state.acItems.length) % state.acItems.length; renderAutocompletePopover(); return; }
+        if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); selectAutocompleteItem(state.acIndex); return; }
+      }
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); handleIngestSubmit(); }
+    });
+
+    document.getElementById('submit-ingest-btn').addEventListener('click', handleIngestSubmit);
+    document.getElementById('clear-input-btn').addEventListener('click', () => {
+      ingestEl.value = ''; hideAutocomplete(); updateInputSignals();
+    });
+
+    document.querySelectorAll('.persp-btn').forEach(btn => {
+      btn.addEventListener('click', () => { state.perspective = btn.dataset.persp; updateInputSignals(); });
+    });
+
+    document.getElementById('attach-file-btn').addEventListener('click', () => applySlashCommand('batch'));
+
+    document.getElementById('cancel-review-btn').addEventListener('click', () => { state.reviewDraft = null; renderReviewPanel(); });
+    document.getElementById('confirm-review-btn').addEventListener('click', () => {
+      if (!state.reviewDraft) return;
+      const idMap = {};
+      state.reviewDraft.cards.forEach(c => { idMap[c.id] = 't_rev_' + Math.random().toString(36).slice(2, 7); });
+      state.reviewDraft.cards.forEach(c => {
+        const deps = c.dependsOnDraft && idMap[c.dependsOnDraft] ? [idMap[c.dependsOnDraft]] : [];
+        state.tasks.unshift({
+          id: idMap[c.id], scopeId: state.reviewDraft.scopeId, creatorId: state.currentUser, assigneeId: c.assigneeId,
+          state: deps.length ? 'WAITING' : 'PENDING_CONFIRM', title: c.title, checklist: c.checklist || [],
+          dayGroup: c.dayGroup, dayOrder: 1, timeSlot: c.timeSlot, startHour: c.startHour || 20, durationHours: 1, timeSort: (c.startHour || 20) * 100,
+          timeMode: 'EXACT', rigidity: 'NEGOTIABLE', dependsOn: deps, factRefs: [],
+          missingSlots: c.missingSlot ? [{ id: 'ms_' + Date.now(), label: c.missingSlot, requested: false }] : [],
+          lockedFields: [], sourceText: state.reviewDraft.segments.find(s => s.id === c.segmentId)?.text || ''
+        });
+      });
+      const count = state.reviewDraft.cards.length;
+      state.reviewDraft = null; ingestEl.value = ''; updateInputSignals(); renderReviewPanel(); renderAll();
+      showToast(`已确认添加 ${count} 张微卡片`, 'success');
+    });
+
+    document.getElementById('close-batch-modal').addEventListener('click', () => document.getElementById('batch-modal').classList.add('hidden'));
+    document.getElementById('cancel-batch-btn').addEventListener('click', () => document.getElementById('batch-modal').classList.add('hidden'));
+    document.getElementById('commit-batch-btn').addEventListener('click', () => {
+      const selected = state.batchItems.filter(i => i.checked);
+      selected.forEach(it => {
+        if (it.group === 'fact') {
+          state.facts.push({ id: 'fact_staging_' + Date.now(), scopeId: 'scope_projx', label: '预发环境测试域名', definition: 'Project-X v2.0 联调测试环境入口地址', value: 'https://staging.oncue.dev', version: 1, recentlyUpdated: true, semanticChanged: false });
+        } else {
+          state.tasks.unshift({ id: 't_batch_' + Math.random().toString(36).slice(2, 7), scopeId: 'scope_projx', creatorId: state.currentUser, assigneeId: it.assignee, state: 'PENDING_CONFIRM', title: it.title, checklist: [it.note], dayGroup: it.dayGroup, dayOrder: 2, timeSlot: it.timeSlot || '18:00', startHour: it.startHour || 18, durationHours: 1, timeSort: (it.startHour || 18) * 100, timeMode: 'EXACT', rigidity: 'NEGOTIABLE', dependsOn: [], factRefs: [], missingSlots: [], lockedFields: [], sourceText: it.note });
+        }
+      });
+      document.getElementById('batch-modal').classList.add('hidden');
+      ingestEl.value = ''; updateInputSignals(); renderAll();
+      showToast(`已从暂存盒入库 ${selected.length} 项`, 'success');
+    });
+
+    document.getElementById('close-inspector-btn').addEventListener('click', closeInspector);
+    document.getElementById('inspector-backdrop').addEventListener('click', closeInspector);
+    document.getElementById('close-action-modal').addEventListener('click', closeActionModal);
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        hideAutocomplete(); closeInspector(); closeActionModal();
+        document.getElementById('batch-modal').classList.add('hidden');
+        document.getElementById('search-results-dropdown').classList.add('hidden');
+        return;
+      }
+      const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
+      if (inInput) return;
+      if (e.key === '1') { state.calMode = 'timeline'; renderAll(); }
+      else if (e.key === '2') { state.calMode = 'week'; renderAll(); }
+      else if (e.key === '3') { state.calMode = 'board'; renderAll(); }
+      else if (e.key.toLowerCase() === 'c') { e.preventDefault(); ingestEl.focus(); }
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

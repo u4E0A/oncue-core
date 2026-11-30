@@ -1,0 +1,46 @@
+# Python virtual environments & caches (project-local isolation)
+.venv/
+venv/
+.conda/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.installed.cfg
+*.egg
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local SQLite & runtime state
+.data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Frontend dependencies & build outputs
+clients/web/node_modules/
+clients/web/dist/
+clients/web/.vite/
+clients/web/coverage/
+clients/web/playwright-report/
+clients/web/test-results/
+
+# OS & IDE artifacts
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
