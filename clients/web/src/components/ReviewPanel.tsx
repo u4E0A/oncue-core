@@ -1,8 +1,10 @@
 import { useRef, useState } from "react";
 import { motion } from "motion/react";
 import { Plus } from "lucide-react";
+import { useGestureCoach } from "../lib/gestureCoach";
 import { SPRING_GENTLE } from "../lib/motion";
 import type { DraftProposal, RunRecord, ScopeMember } from "../lib/types";
+import { CoachReplayButton, GestureCoachPopover } from "./GestureCoach";
 
 interface ReviewPanelProps {
   run: RunRecord;
@@ -17,6 +19,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [committing, setCommitting] = useState(false);
   const spanRefs = useRef<Record<string, HTMLSpanElement | null>>({});
+  const reviewCoach = useGestureCoach("review_bidirectional_link");
 
   if (!payload) return null;
 
@@ -25,6 +28,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
   const handleHoverCard = (draftId: string | null) => {
     setHoveredId(draftId);
     if (draftId) {
+      reviewCoach.recordSuccess();
       const span = spans.find((s) => s.draft_id === draftId);
       if (span && spanRefs.current[span.span_id]) {
         spanRefs.current[span.span_id]?.scrollIntoView({
@@ -37,6 +41,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
 
   const addDraftFromExcerpt = (excerpt: string) => {
     const newId = `manual_${Date.now()}`;
+    reviewCoach.recordSuccess();
     setDrafts((prev) => [
       ...prev,
       {
@@ -60,13 +65,15 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
   };
 
   const updateDraft = (draftId: string, patch: Partial<DraftProposal>) => {
+    reviewCoach.recordSuccess();
     setDrafts((prev) => prev.map((d) => (d.draft_id === draftId ? { ...d, ...patch } : d)));
   };
 
-  const getMemberName = (uid: string) =>
-    uid === "UNASSIGNED"
-      ? "待指定"
-      : members.find((m) => m.user_id === uid)?.display_name || uid;
+  const formatMemberOption = (m: ScopeMember) => {
+    const aliasText = m.unique_aliases.length > 0 ? `（${m.unique_aliases[0]}）` : "";
+    const shadowText = m.status === "SHADOW" ? " · 未关联账号" : "";
+    return `${m.display_name}${aliasText}${shadowText}`;
+  };
 
   return (
     <motion.section
@@ -74,12 +81,15 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -8 }}
       transition={SPRING_GENTLE}
-      className="overflow-hidden rounded-xl border border-[#C7D2FE] bg-white"
+      className="relative rounded-xl border border-[#C7D2FE] bg-white"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#C7D2FE] bg-[#EEF2FF]/65 px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-[#C7D2FE] bg-[#EEF2FF]/65 px-4 py-2.5">
         <div className="flex items-center gap-2 text-xs">
           <strong className="text-[#1E1B4B]">核对拆解结果</strong>
-          <span className="text-[#71717A]">悬停双向对照原文，可原地修改负责人与时间</span>
+          <CoachReplayButton
+            active={reviewCoach.open}
+            onClick={() => reviewCoach.replay("manual")}
+          />
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -107,6 +117,11 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
         </div>
       </div>
 
+      <GestureCoachPopover
+        coach={reviewCoach}
+        className="absolute right-3 top-12 z-40"
+      />
+
       <div className="grid grid-cols-1 md:grid-cols-2">
         <div className="max-h-96 overflow-y-auto p-4">
           <div className="mb-2 text-[11px] font-medium text-[#A1A1AA]">原文分段</div>
@@ -122,6 +137,11 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                   }}
                   onMouseEnter={() => linked && setHoveredId(linked.draft_id)}
                   onMouseLeave={() => setHoveredId(null)}
+                  onClick={() => {
+                    if (!linked) {
+                      reviewCoach.recordFailure();
+                    }
+                  }}
                   className={`rounded px-1.5 py-1 transition-colors duration-150 ${
                     linked
                       ? active
@@ -134,7 +154,10 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                   {!linked && (
                     <button
                       type="button"
-                      onClick={() => addDraftFromExcerpt(sp.excerpt)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        addDraftFromExcerpt(sp.excerpt);
+                      }}
                       className="ml-2 inline-flex items-center gap-0.5 text-[11px] text-[#4F46E5]"
                     >
                       <Plus className="h-3 w-3" />
@@ -198,7 +221,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                       <option value="UNASSIGNED">待指定 ▾</option>
                       {members.map((m) => (
                         <option key={m.user_id} value={m.user_id}>
-                          {getMemberName(m.user_id)}
+                          {formatMemberOption(m)}
                         </option>
                       ))}
                     </select>

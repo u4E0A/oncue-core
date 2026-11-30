@@ -476,7 +476,7 @@ export function Composer({
               composingRef.current = false;
             }}
             onKeyDown={handleKeyDown}
-            placeholder="输入安排，或直接粘贴聊天记录与会议纪要…（支持拖拽 .txt / .md 文件）"
+            placeholder="输入安排，或直接粘贴聊天与纪要…"
             className="w-full resize-none border-none bg-transparent text-sm leading-relaxed text-[#18181B] outline-none placeholder:text-[#A1A1AA]"
           />
 

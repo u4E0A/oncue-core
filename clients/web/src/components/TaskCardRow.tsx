@@ -3,9 +3,11 @@ import { motion } from "motion/react";
 import * as Popover from "@radix-ui/react-popover";
 import { Check, FileCheck2, Link2, Lock, PanelRightOpen, Unlock } from "lucide-react";
 import { formatTimeRange, STATE_META } from "../lib/dateUtils";
+import { useGestureCoach } from "../lib/gestureCoach";
 import { SPRING_SNAPPY } from "../lib/motion";
 import type { Scope, ScopeMember, TaskAction, TaskCard } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
+import { GestureCoachPopover } from "./GestureCoach";
 
 interface TaskCardRowProps {
   task: TaskCard;
@@ -31,6 +33,7 @@ export function TaskCardRow({
   const [slotValue, setSlotValue] = useState("");
   const [saveAsFact, setSaveAsFact] = useState(true);
   const [lockPulse, setLockPulse] = useState(0);
+  const lockCoach = useGestureCoach("task_lock_guard", { autoShow: false });
 
   const meta = STATE_META[task.state] || STATE_META.READY;
   const accent = scope?.accent_color || "#4F46E5";
@@ -126,7 +129,7 @@ export function TaskCardRow({
                     转派待 {getUserLabel(task.pending_handoff_to)} 确认
                   </span>
                 )}
-                {canToggleLock && (
+                {canToggleLock ? (
                   <motion.button
                     type="button"
                     key={lockPulse}
@@ -136,6 +139,7 @@ export function TaskCardRow({
                     onClick={(e) => {
                       e.stopPropagation();
                       setLockPulse((n) => n + 1);
+                      lockCoach.recordSuccess();
                       void onAction(task, "toggle_rigidity");
                     }}
                     className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors ${
@@ -150,8 +154,32 @@ export function TaskCardRow({
                       <Unlock className="h-3 w-3" />
                     )}
                   </motion.button>
+                ) : (
+                  task.state !== "DONE" &&
+                  task.state !== "CANCELLED_NOTICE" && (
+                    <button
+                      type="button"
+                      aria-label="成员锁定说明"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        lockCoach.recordFailure();
+                      }}
+                      className="inline-flex items-center rounded px-1 py-0.5 text-[11px] text-[#D4D4D8] transition-colors hover:text-[#A1A1AA]"
+                    >
+                      {task.rigidity === "HARD_LOCK" ? (
+                        <Lock className="h-3 w-3" />
+                      ) : (
+                        <Unlock className="h-3 w-3" />
+                      )}
+                    </button>
+                  )
                 )}
               </div>
+              {lockCoach.open && (
+                <div onClick={(e) => e.stopPropagation()} className="relative z-40 mt-1">
+                  <GestureCoachPopover coach={lockCoach} />
+                </div>
+              )}
               <h3 className="m-0 text-sm font-semibold text-[#18181B] hover:text-[#4F46E5]">
                 {task.title}
               </h3>

@@ -52,7 +52,7 @@ export function TimelineView({
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#EAEAEF] bg-white px-6 py-14 text-center">
           <p className="text-sm font-medium text-[#18181B]">当前筛选条件下暂无排期</p>
           <p className="mt-1 text-xs text-[#71717A]">
-            可在顶部输入自然语言或聊天片段，也可免模型直接建立四要素卡片
+            输入一条安排，或点击下方快速新建
           </p>
           <button
             type="button"

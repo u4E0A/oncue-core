@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "motion/react";
 import { ChevronLeft, ChevronRight, Lock } from "lucide-react";
 import { api } from "../lib/api";
 import {
@@ -8,8 +9,10 @@ import {
   STATE_META,
   toLocalDateKey,
 } from "../lib/dateUtils";
+import { useGestureCoach } from "../lib/gestureCoach";
 import type { RippleImpact, Scope, ScopeMember, TaskCard } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
+import { CoachReplayButton, GestureCoachPopover } from "./GestureCoach";
 
 interface WeekGridViewProps {
   tasks: TaskCard[];
@@ -61,12 +64,26 @@ export function WeekGridView({
   const days = useMemo(() => getWeekDays(weekOffset), [weekOffset]);
   const [drag, setDrag] = useState<DragSession | null>(null);
   const [ripple, setRipple] = useState<RippleImpact | null>(null);
+  const [shakeTaskId, setShakeTaskId] = useState<string | null>(null);
+  const [activeCoachKind, setActiveCoachKind] = useState<"move" | "resize">("move");
   const [nowMinutes, setNowMinutes] = useState(() => {
     const n = new Date();
     return n.getHours() * 60 + n.getMinutes();
   });
 
   const gridColsRef = useRef<HTMLDivElement | null>(null);
+  const dragMetaRef = useRef<{ downAt: number; maxDist: number }>({ downAt: 0, maxDist: 0 });
+  const suppressClickTaskRef = useRef<string | null>(null);
+  const dragCoach = useGestureCoach("week_drag_reschedule");
+  const resizeCoach = useGestureCoach("week_resize_duration", { autoShow: false });
+
+  useEffect(() => {
+    if (resizeCoach.open) {
+      setActiveCoachKind("resize");
+    } else if (dragCoach.open) {
+      setActiveCoachKind("move");
+    }
+  }, [dragCoach.open, resizeCoach.open]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -113,7 +130,9 @@ export function WeekGridView({
     const onPointerMove = (e: PointerEvent) => {
       const dx = e.clientX - drag.originClientX;
       const dy = e.clientY - drag.originClientY;
-      const moved = drag.moved || Math.hypot(dx, dy) > 5;
+      const dist = Math.hypot(dx, dy);
+      dragMetaRef.current.maxDist = Math.max(dragMetaRef.current.maxDist, dist);
+      const moved = drag.moved || dist > 5;
       const deltaMinRaw = (dy / PX_PER_HOUR) * 60;
       const deltaMinSnap = Math.round(deltaMinRaw / SNAP_MINUTES) * SNAP_MINUTES;
 
@@ -151,17 +170,49 @@ export function WeekGridView({
 
     const onPointerUp = async () => {
       const active = drag;
+      const elapsed = Date.now() - dragMetaRef.current.downAt;
+      const maxDist = dragMetaRef.current.maxDist;
       setDrag(null);
       const activeRipple = ripple;
       setRipple(null);
 
       if (!active.moved) {
+        if (elapsed >= 320 && maxDist >= 3) {
+          if (active.mode === "resize") {
+            setActiveCoachKind("resize");
+            resizeCoach.recordFailure();
+          } else {
+            setActiveCoachKind("move");
+            dragCoach.recordFailure();
+          }
+          return;
+        }
         openInspector(active.task.task_id);
         return;
       }
 
       if (activeRipple?.has_hard_conflict) {
         pushToast({ message: "目标时段撞上刚性锁定安排，已恢复原位", tone: "warn" });
+        setActiveCoachKind("move");
+        dragCoach.recordFailure();
+        return;
+      }
+
+      if (
+        active.mode === "move" &&
+        active.currentDayIdx === active.initialDayIdx &&
+        active.currentStartMin === active.initialStartMin
+      ) {
+        setActiveCoachKind("move");
+        dragCoach.recordFailure();
+        return;
+      }
+      if (
+        active.mode === "resize" &&
+        active.currentDurationMin === active.initialDurationMin
+      ) {
+        setActiveCoachKind("resize");
+        resizeCoach.recordFailure();
         return;
       }
 
@@ -170,6 +221,11 @@ export function WeekGridView({
       const d = new Date(dayInfo.dateObj);
       d.setHours(Math.floor(active.currentStartMin / 60), active.currentStartMin % 60, 0, 0);
       await onReschedule(active.task, d.toISOString(), active.currentDurationMin);
+      if (active.mode === "resize") {
+        resizeCoach.recordSuccess();
+      } else {
+        dragCoach.recordSuccess();
+      }
     };
 
     window.addEventListener("pointermove", onPointerMove);
@@ -178,7 +234,7 @@ export function WeekGridView({
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
     };
-  }, [drag, ripple, days, openInspector, onReschedule, pushToast]);
+  }, [drag, ripple, days, openInspector, onReschedule, pushToast, dragCoach, resizeCoach]);
 
   const totalH = HOURS.length * PX_PER_HOUR;
   const weekRangeLabel = `${days[0].dateLabel} – ${days[6].dateLabel}`;
@@ -194,6 +250,7 @@ export function WeekGridView({
     if (task.state === "DONE" || task.state === "CANCELLED_NOTICE") return;
     if (task.assignee_id !== currentUserId && !task.scope_id.startsWith("personal/")) return;
     e.stopPropagation();
+    dragMetaRef.current = { downAt: Date.now(), maxDist: 0 };
     setDrag({
       task,
       mode,
@@ -209,8 +266,39 @@ export function WeekGridView({
     });
   };
 
+  const probeBlockedDrag = (e: React.PointerEvent, task: TaskCard) => {
+    e.stopPropagation();
+    const ox = e.clientX;
+    const oy = e.clientY;
+    let triedDrag = false;
+    const onMove = (mv: PointerEvent) => {
+      if (Math.hypot(mv.clientX - ox, mv.clientY - oy) > 8) {
+        triedDrag = true;
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      if (triedDrag) {
+        suppressClickTaskRef.current = task.task_id;
+        window.setTimeout(() => {
+          if (suppressClickTaskRef.current === task.task_id) {
+            suppressClickTaskRef.current = null;
+          }
+        }, 250);
+        setShakeTaskId(task.task_id);
+        window.setTimeout(() => setShakeTaskId((cur) => (cur === task.task_id ? null : cur)), 380);
+        setActiveCoachKind("move");
+        dragCoach.recordFailure();
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp, { once: true });
+  };
+
+  const shownCoach = activeCoachKind === "resize" && resizeCoach.open ? resizeCoach : dragCoach;
+
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="relative flex flex-col gap-2.5">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">
           <button
@@ -238,10 +326,21 @@ export function WeekGridView({
           </button>
           <span className="font-mono-num ml-2 text-xs text-[#71717A]">{weekRangeLabel}</span>
         </div>
-        <span className="hidden text-[11px] text-[#A1A1AA] md:inline">
-          拖拽卡片可改期（15 分钟吸附）· 停顿可预览下游涟漪
-        </span>
+        <div className="flex items-center gap-1.5">
+          <CoachReplayButton
+            active={shownCoach.open}
+            onClick={() => {
+              setActiveCoachKind("move");
+              dragCoach.replay("manual");
+            }}
+          />
+        </div>
       </div>
+
+      <GestureCoachPopover
+        coach={shownCoach}
+        className="absolute right-0 top-9 z-40"
+      />
 
       <div className="overflow-x-auto rounded-xl border border-[#EAEAEF] bg-white">
         <div className="min-w-[680px]">
@@ -362,14 +461,23 @@ export function WeekGridView({
 
                       return (
                         <div key={t.task_id}>
-                          <div
+                          <motion.div
+                            animate={
+                              shakeTaskId === t.task_id
+                                ? { x: [0, -5, 5, -3, 0] }
+                                : undefined
+                            }
+                            transition={{ duration: 0.32 }}
                             onPointerDown={
-                              canDrag ? (e) => startDrag(e, t, "move", dayIdx, startMin) : undefined
+                              canDrag
+                                ? (e) => startDrag(e, t, "move", dayIdx, startMin)
+                                : (e) => probeBlockedDrag(e, t)
                             }
                             onClick={
                               !canDrag
                                 ? (e) => {
                                     e.stopPropagation();
+                                    if (suppressClickTaskRef.current === t.task_id) return;
                                     openInspector(t.task_id);
                                   }
                                 : undefined
@@ -421,11 +529,11 @@ export function WeekGridView({
                             {canDrag && (
                               <div
                                 onPointerDown={(e) => startDrag(e, t, "resize", dayIdx, startMin)}
-                                title="拖拽调整预估时长"
+                                title="调整预估时长"
                                 className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize opacity-0 transition-opacity group-hover:opacity-100"
                               />
                             )}
-                          </div>
+                          </motion.div>
 
                           {/* Ripple Downstream Shift Dashed Preview */}
                           {rippleImpact?.projected_due_at && (
