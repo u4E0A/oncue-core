@@ -1,0 +1,455 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Lock } from "lucide-react";
+import { api } from "../lib/api";
+import { formatTimeRange, getWeekDays, STATE_META, toLocalDateKey } from "../lib/dateUtils";
+import type { RippleImpact, Scope, ScopeMember, TaskCard } from "../lib/types";
+import { useUIStore } from "../store/uiStore";
+
+interface WeekGridViewProps {
+  tasks: TaskCard[];
+  scopesById: Record<string, Scope>;
+  membersMap: Record<string, ScopeMember>;
+  currentUserId: string;
+  showAssignee: boolean;
+  onReschedule: (task: TaskCard, newDueIso: string, newDurationMin: number) => Promise<void>;
+}
+
+const HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
+const START_HOUR = 8;
+const PX_PER_HOUR = 48;
+const SNAP_MINUTES = 15;
+
+interface DragSession {
+  task: TaskCard;
+  mode: "move" | "resize";
+  originClientX: number;
+  originClientY: number;
+  initialStartMin: number;
+  initialDurationMin: number;
+  initialDayIdx: number;
+  currentStartMin: number;
+  currentDurationMin: number;
+  currentDayIdx: number;
+  moved: boolean;
+}
+
+export function WeekGridView({
+  tasks,
+  scopesById,
+  membersMap,
+  currentUserId,
+  showAssignee,
+  onReschedule,
+}: WeekGridViewProps) {
+  const { weekOffset, shiftWeek, resetWeek, openInspector, setComposerPrefill, pushToast } =
+    useUIStore();
+  const days = useMemo(() => getWeekDays(weekOffset), [weekOffset]);
+  const [drag, setDrag] = useState<DragSession | null>(null);
+  const [ripple, setRipple] = useState<RippleImpact | null>(null);
+  const [nowMinutes, setNowMinutes] = useState(() => {
+    const n = new Date();
+    return n.getHours() * 60 + n.getMinutes();
+  });
+
+  const gridColsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const n = new Date();
+      setNowMinutes(n.getHours() * 60 + n.getMinutes());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Build proposed ISO from current drag session
+  const dragProposedIso = useMemo(() => {
+    if (!drag || !drag.moved) return null;
+    const dayInfo = days[drag.currentDayIdx];
+    if (!dayInfo) return null;
+    const d = new Date(dayInfo.dateObj);
+    d.setHours(Math.floor(drag.currentStartMin / 60), drag.currentStartMin % 60, 0, 0);
+    return d.toISOString();
+  }, [drag, days]);
+
+  // 200ms debounced ripple preview while dragging
+  useEffect(() => {
+    if (!drag || !drag.moved || !dragProposedIso) {
+      setRipple(null);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.ripplePreview(
+          drag.task.task_id,
+          dragProposedIso,
+          drag.currentDurationMin
+        );
+        setRipple(res);
+      } catch {
+        setRipple(null);
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [drag, dragProposedIso]);
+
+  useEffect(() => {
+    if (!drag) return;
+
+    const onPointerMove = (e: PointerEvent) => {
+      const dx = e.clientX - drag.originClientX;
+      const dy = e.clientY - drag.originClientY;
+      const moved = drag.moved || Math.hypot(dx, dy) > 5;
+      const deltaMinRaw = (dy / PX_PER_HOUR) * 60;
+      const deltaMinSnap = Math.round(deltaMinRaw / SNAP_MINUTES) * SNAP_MINUTES;
+
+      if (drag.mode === "move") {
+        const colWidth = gridColsRef.current
+          ? gridColsRef.current.getBoundingClientRect().width / 7
+          : 150;
+        const colDelta = Math.round(dx / colWidth);
+        const nextDayIdx = Math.max(0, Math.min(6, drag.initialDayIdx + colDelta));
+        const maxStart = (HOURS[HOURS.length - 1] + 1) * 60 - drag.initialDurationMin;
+        const nextStart = Math.max(
+          START_HOUR * 60,
+          Math.min(maxStart, drag.initialStartMin + deltaMinSnap)
+        );
+        setDrag((prev) =>
+          prev
+            ? {
+                ...prev,
+                moved,
+                currentDayIdx: nextDayIdx,
+                currentStartMin: nextStart,
+              }
+            : null
+        );
+      } else {
+        const nextDur = Math.max(
+          15,
+          Math.min(8 * 60, drag.initialDurationMin + deltaMinSnap)
+        );
+        setDrag((prev) =>
+          prev ? { ...prev, moved, currentDurationMin: nextDur } : null
+        );
+      }
+    };
+
+    const onPointerUp = async () => {
+      const active = drag;
+      setDrag(null);
+      const activeRipple = ripple;
+      setRipple(null);
+
+      if (!active.moved) {
+        openInspector(active.task.task_id);
+        return;
+      }
+
+      if (activeRipple?.has_hard_conflict) {
+        pushToast({ message: "目标时段撞上刚性锁定安排，已恢复原位", tone: "warn" });
+        return;
+      }
+
+      const dayInfo = days[active.currentDayIdx];
+      if (!dayInfo) return;
+      const d = new Date(dayInfo.dateObj);
+      d.setHours(Math.floor(active.currentStartMin / 60), active.currentStartMin % 60, 0, 0);
+      await onReschedule(active.task, d.toISOString(), active.currentDurationMin);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp, { once: true });
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+  }, [drag, ripple, days, openInspector, onReschedule, pushToast]);
+
+  const totalH = HOURS.length * PX_PER_HOUR;
+  const weekRangeLabel = `${days[0].dateLabel} – ${days[6].dateLabel}`;
+  const currentLineTop = ((nowMinutes - START_HOUR * 60) / 60) * PX_PER_HOUR;
+
+  const startDrag = (
+    e: React.PointerEvent,
+    task: TaskCard,
+    mode: "move" | "resize",
+    dayIdx: number,
+    startMin: number
+  ) => {
+    if (task.state === "DONE" || task.state === "CANCELLED_NOTICE") return;
+    if (task.assignee_id !== currentUserId && !task.scope_id.startsWith("personal/")) return;
+    e.stopPropagation();
+    setDrag({
+      task,
+      mode,
+      originClientX: e.clientX,
+      originClientY: e.clientY,
+      initialStartMin: startMin,
+      initialDurationMin: task.duration_minutes,
+      initialDayIdx: dayIdx,
+      currentStartMin: startMin,
+      currentDurationMin: task.duration_minutes,
+      currentDayIdx: dayIdx,
+      moved: false,
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="上一周"
+            onClick={() => shiftWeek(-1)}
+            className="rounded-lg border border-[#EAEAEF] bg-white p-1.5 text-[#52525B] hover:bg-[#F7F7F8]"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={resetWeek}
+            className="rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1 text-xs font-medium text-[#18181B] hover:bg-[#F7F7F8]"
+          >
+            本周
+          </button>
+          <button
+            type="button"
+            aria-label="下一周"
+            onClick={() => shiftWeek(1)}
+            className="rounded-lg border border-[#EAEAEF] bg-white p-1.5 text-[#52525B] hover:bg-[#F7F7F8]"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+          <span className="font-mono-num ml-2 text-xs text-[#71717A]">{weekRangeLabel}</span>
+        </div>
+        <span className="hidden text-[11px] text-[#A1A1AA] md:inline">
+          拖拽卡片可改期（15 分钟吸附）· 停顿可预览下游涟漪
+        </span>
+      </div>
+
+      <div className="overflow-x-auto rounded-xl border border-[#EAEAEF] bg-white">
+        <div className="min-w-[840px]">
+          {/* 7-Day Column Header */}
+          <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-[#EAEAEF] bg-[#F7F7F8] text-xs">
+            <div className="font-mono-num px-2 py-2.5 text-right text-[10px] text-[#A1A1AA]">
+              时间
+            </div>
+            {days.map((d) => (
+              <div
+                key={d.isoDate}
+                className="flex items-center justify-between border-l border-[#EAEAEF] px-2.5 py-2.5"
+              >
+                <strong className={d.isToday ? "text-[#4F46E5]" : "text-[#18181B]"}>
+                  {d.shortLabel}
+                </strong>
+                <span
+                  className={`font-mono-num text-[11px] ${
+                    d.isToday
+                      ? "rounded-md bg-[#4F46E5] px-1.5 py-0.5 text-white"
+                      : "text-[#A1A1AA]"
+                  }`}
+                >
+                  {d.dateLabel}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {/* 7-Day Time Canvas */}
+          <div className="relative grid grid-cols-[56px_1fr]" style={{ height: totalH }}>
+            <div className="relative bg-white">
+              {HOURS.map((h, i) => (
+                <div
+                  key={h}
+                  className="font-mono-num absolute right-2 text-[10px] text-[#A1A1AA]"
+                  style={{ top: Math.max(2, i * PX_PER_HOUR - 7) }}
+                >
+                  {String(h).padStart(2, "0")}:00
+                </div>
+              ))}
+            </div>
+
+            <div ref={gridColsRef} className="relative grid grid-cols-7">
+              {days.map((d, dayIdx) => {
+                const dayTasks = tasks.filter(
+                  (t) =>
+                    t.due_at &&
+                    t.time_mode !== "FLEXIBLE" &&
+                    toLocalDateKey(new Date(t.due_at)) === d.isoDate
+                );
+
+                return (
+                  <div key={d.isoDate} className="relative border-l border-[#EAEAEF]">
+                    {HOURS.map((h) => (
+                      <button
+                        key={h}
+                        type="button"
+                        title={`点击在此时间段录入 (${d.fullLabel} ${String(h).padStart(2, "0")}:00)`}
+                        onClick={() => {
+                          setComposerPrefill(`${d.shortLabel} ${String(h).padStart(2, "0")}:00 `);
+                          pushToast({
+                            message: `已预填 ${d.fullLabel} ${String(h).padStart(2, "0")}:00`,
+                            tone: "info",
+                          });
+                        }}
+                        className="block w-full border-b border-[#EAEAEF]/65 transition-colors hover:bg-[#EEF2FF]/45"
+                        style={{ height: PX_PER_HOUR }}
+                      />
+                    ))}
+
+                    {/* Live Current Time Line on Today */}
+                    {d.isToday && currentLineTop >= 0 && currentLineTop <= totalH && (
+                      <div
+                        className="pointer-events-none absolute left-0 right-0 z-10 flex items-center"
+                        style={{ top: currentLineTop }}
+                      >
+                        <span className="-ml-1 h-2 w-2 rounded-full bg-[#4F46E5]" />
+                        <div className="h-[1.5px] flex-1 bg-[#4F46E5]" />
+                      </div>
+                    )}
+
+                    {/* Actual Scheduled Task Blocks */}
+                    {dayTasks.map((t) => {
+                      const dt = new Date(t.due_at!);
+                      const startMin = dt.getHours() * 60 + dt.getMinutes();
+                      const top = Math.max(0, ((startMin - START_HOUR * 60) / 60) * PX_PER_HOUR + 2);
+                      const height = Math.max(38, (t.duration_minutes / 60) * PX_PER_HOUR - 4);
+                      const sc = scopesById[t.scope_id];
+                      const accent = sc?.accent_color || "#4F46E5";
+                      const isBeingDragged = drag?.moved && drag.task.task_id === t.task_id;
+                      const rippleImpact = ripple?.downstream_impacts.find(
+                        (imp) => imp.task_id === t.task_id && imp.requires_shift
+                      );
+
+                      return (
+                        <div key={t.task_id}>
+                          <div
+                            onPointerDown={(e) => startDrag(e, t, "move", dayIdx, startMin)}
+                            style={{
+                              top,
+                              height,
+                              borderLeftWidth: 3,
+                              borderLeftColor: accent,
+                            }}
+                            className={`group absolute left-1 right-1 z-10 flex cursor-grab select-none flex-col justify-between overflow-hidden rounded-lg border border-[#EAEAEF] px-2 py-1.5 text-left shadow-2xs transition-shadow hover:shadow-md active:cursor-grabbing ${
+                              isBeingDragged
+                                ? "border-dashed border-[#A1A1AA] bg-[#F7F7F8]/60 opacity-45"
+                                : t.state === "WAITING"
+                                  ? "bg-[#F7F7F8] opacity-75"
+                                  : "bg-white"
+                            }`}
+                          >
+                            <div>
+                              <div
+                                className="flex items-center justify-between text-[10px] font-medium"
+                                style={{ color: accent }}
+                              >
+                                <span className="truncate">
+                                  {sc?.effective_tier === "PERSONAL" ? "私事" : sc?.name || ""}
+                                  {showAssignee
+                                    ? ` · ${membersMap[t.assignee_id]?.display_name || t.assignee_id}`
+                                    : ""}
+                                </span>
+                                {t.rigidity === "HARD_LOCK" && <Lock className="h-2.5 w-2.5 shrink-0" />}
+                              </div>
+                              <div className="mt-0.5 truncate text-[11px] font-semibold text-[#18181B]">
+                                {t.title}
+                              </div>
+                            </div>
+
+                            <div className="font-mono-num flex items-center justify-between text-[10px] text-[#A1A1AA]">
+                              <span>{formatTimeRange(t.due_at, t.duration_minutes, t.time_mode)}</span>
+                              <span className={STATE_META[t.state]?.textClass}>
+                                {STATE_META[t.state]?.label}
+                              </span>
+                            </div>
+
+                            {/* Bottom Resize Handle */}
+                            <div
+                              onPointerDown={(e) => startDrag(e, t, "resize", dayIdx, startMin)}
+                              title="拖拽调整预估时长"
+                              className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize opacity-0 transition-opacity group-hover:opacity-100"
+                            />
+                          </div>
+
+                          {/* Ripple Downstream Shift Dashed Preview */}
+                          {rippleImpact?.projected_due_at && (
+                            <div
+                              style={{
+                                top: Math.max(
+                                  0,
+                                  ((new Date(rippleImpact.projected_due_at).getHours() * 60 +
+                                    new Date(rippleImpact.projected_due_at).getMinutes() -
+                                    START_HOUR * 60) /
+                                    60) *
+                                    PX_PER_HOUR +
+                                    2
+                                ),
+                                height,
+                              }}
+                              className="pointer-events-none absolute left-1 right-1 z-20 flex flex-col justify-between rounded-lg border border-dashed border-[#D97706] bg-[#FFFBEB]/90 px-2 py-1 text-[10px] text-[#92400E]"
+                            >
+                              <span className="font-semibold">顺延预览：{t.title}</span>
+                              <span className="font-mono-num">
+                                →{" "}
+                                {String(new Date(rippleImpact.projected_due_at).getHours()).padStart(
+                                  2,
+                                  "0"
+                                )}
+                                :
+                                {String(
+                                  new Date(rippleImpact.projected_due_at).getMinutes()
+                                ).padStart(2, "0")}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {/* Floating Drag Preview Ghost */}
+                    {drag?.moved && drag.currentDayIdx === dayIdx && (
+                      <div
+                        style={{
+                          top: Math.max(
+                            0,
+                            ((drag.currentStartMin - START_HOUR * 60) / 60) * PX_PER_HOUR + 2
+                          ),
+                          height: Math.max(38, (drag.currentDurationMin / 60) * PX_PER_HOUR - 4),
+                        }}
+                        className={`pointer-events-none absolute left-1 right-1 z-30 flex flex-col justify-between rounded-lg border-2 px-2 py-1.5 text-left shadow-lg ${
+                          ripple?.has_hard_conflict
+                            ? "border-[#D97706] bg-[#FFFBEB] text-[#92400E]"
+                            : "border-[#4F46E5] bg-[#EEF2FF] text-[#1E1B4B]"
+                        }`}
+                      >
+                        <div className="truncate text-[11px] font-semibold">
+                          {drag.task.title}
+                        </div>
+                        <div className="font-mono-num flex items-center justify-between text-[10px]">
+                          <span>
+                            {String(Math.floor(drag.currentStartMin / 60)).padStart(2, "0")}:
+                            {String(drag.currentStartMin % 60).padStart(2, "0")} (
+                            {drag.currentDurationMin}m)
+                          </span>
+                          <span>
+                            {ripple?.has_hard_conflict
+                              ? "撞上刚性锁"
+                              : ripple?.causes_cascade
+                                ? "将顺延下游"
+                                : ""}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

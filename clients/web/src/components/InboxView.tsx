@@ -1,0 +1,507 @@
+import { useState } from "react";
+import { motion } from "motion/react";
+import { AlertTriangle, Check, Clock, ShieldCheck, Undo2, UserCheck, XCircle } from "lucide-react";
+import { formatShortDateTime } from "../lib/dateUtils";
+import { SPRING_SNAPPY } from "../lib/motion";
+import type { RebalanceItem, Scope, ScopeMember, TaskAction, TaskCard } from "../lib/types";
+import { useUIStore } from "../store/uiStore";
+
+interface InboxViewProps {
+  cancelledNotices: TaskCard[];
+  conflicts: TaskCard[];
+  pendingConfirm: TaskCard[];
+  slotRequests: TaskCard[];
+  myRebalances: RebalanceItem[];
+  teamAApprovals: RebalanceItem[];
+  scopesById: Record<string, Scope>;
+  membersMap: Record<string, ScopeMember>;
+  membersByScope: Record<string, ScopeMember[]>;
+  currentUserId: string;
+  onTaskAction: (task: TaskCard, action: TaskAction, payload?: Record<string, unknown>) => Promise<void>;
+  onRebalanceDecide: (
+    rebalanceId: string,
+    payload: { decision: "defer" | "handoff" | "decline"; handoff_to_user_id?: string; reason?: string }
+  ) => Promise<void>;
+  onRebalanceTeamARespond: (rebalanceId: string, decision: "approve" | "reject") => Promise<void>;
+  onRebalanceWithdraw: (rebalanceId: string) => Promise<void>;
+}
+
+const FIELD_LABEL: Record<string, string> = {
+  title: "任务名称",
+  due_at: "交付时间",
+  duration_minutes: "预计耗时",
+  deliverable: "交付物",
+  checklist: "执行清单",
+  assignee_id: "负责人",
+};
+
+export function InboxView({
+  cancelledNotices,
+  conflicts,
+  pendingConfirm,
+  slotRequests,
+  myRebalances,
+  teamAApprovals,
+  scopesById,
+  membersMap,
+  membersByScope,
+  currentUserId,
+  onTaskAction,
+  onRebalanceDecide,
+  onRebalanceTeamARespond,
+  onRebalanceWithdraw,
+}: InboxViewProps) {
+  const { openInspector } = useUIStore();
+  const [slotDrafts, setSlotDrafts] = useState<Record<string, Record<string, string>>>({});
+  const [handoffTargets, setHandoffTargets] = useState<Record<string, string>>({});
+  const [declineReasons, setDeclineReasons] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const totalCount =
+    cancelledNotices.length +
+    conflicts.length +
+    pendingConfirm.length +
+    slotRequests.length +
+    myRebalances.length +
+    teamAApprovals.length;
+
+  const getMemberName = (uid: string) =>
+    uid === currentUserId ? "我" : membersMap[uid]?.display_name || uid;
+
+  if (totalCount === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#EAEAEF] bg-white px-6 py-16 text-center">
+        <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-[#ECFDF5] text-[#047857]">
+          <Check className="h-5 w-5" />
+        </div>
+        <h3 className="text-sm font-semibold text-[#18181B]">收件箱已清空</h3>
+        <p className="mt-1 text-xs text-[#71717A]">所有待确认、时间冲突与协作请求都已妥善处理。</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* 1. 重要取消通知 */}
+      {cancelledNotices.length > 0 && (
+        <section className="flex flex-col gap-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#B91C1C]">
+            <XCircle className="h-4 w-4" />
+            <span>重要通知 · 前置任务已取消 ({cancelledNotices.length})</span>
+          </div>
+          {cancelledNotices.map((task) => (
+            <motion.div
+              key={task.task_id}
+              layout
+              transition={SPRING_SNAPPY}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2]/70 px-4 py-3"
+            >
+              <div>
+                <div className="text-sm font-medium text-[#18181B]">{task.title}</div>
+                <div className="mt-0.5 text-xs text-[#991B1B]">
+                  {task.upstream_cancelled
+                    ? "上游依赖任务已取消，请确认是否一并关闭或前往详情调整。"
+                    : "该任务已通知取消。"}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openInspector(task.task_id)}
+                  className="rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1 text-xs text-[#52525B]"
+                >
+                  查看详情
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onTaskAction(task, "ack_cancel")}
+                  className="rounded-lg bg-[#DC2626] px-3 py-1 text-xs font-medium text-white hover:bg-red-700"
+                >
+                  收到并移出日程
+                </button>
+              </div>
+            </motion.div>
+          ))}
+        </section>
+      )}
+
+      {/* 2. 跨团队顺延协调 & 排期冲突 */}
+      {(myRebalances.length > 0 || conflicts.length > 0) && (
+        <section className="flex flex-col gap-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#B45309]">
+            <AlertTriangle className="h-4 w-4" />
+            <span>冲突与日程协调 ({myRebalances.length + conflicts.length})</span>
+          </div>
+
+          {myRebalances.map((rb) => {
+            const bMembers = (rb.team_b_scope_id && membersByScope[rb.team_b_scope_id]) || [];
+            const candidates = bMembers.filter((m) => m.user_id !== currentUserId);
+            const selectedHandoff = handoffTargets[rb.rebalance_id] || candidates[0]?.user_id || "";
+            const awaitingTeamA = rb.status === "AWAITING_TEAM_A";
+
+            return (
+              <div
+                key={rb.rebalance_id}
+                className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB]/60 p-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-medium text-[#92400E]">
+                        高优先级插入协调
+                      </span>
+                      <span className="font-mono-num text-[11px] text-[#71717A]">
+                        第 {rb.attempt_count} 轮
+                      </span>
+                    </div>
+                    <h4 className="mt-1.5 text-sm font-semibold text-[#18181B]">
+                      {rb.team_b_title || "跨组临时协作事项"}
+                    </h4>
+                    <p className="mt-1 text-xs text-[#52525B]">
+                      建议受影响原任务 <span className="font-medium">{rb.team_a_task_title}</span>{" "}
+                      顺延至{" "}
+                      <span className="font-mono-num font-medium text-[#18181B]">
+                        {formatShortDateTime(rb.proposed_new_start_at)}
+                      </span>
+                      （{rb.slack_summary}）
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#EAEAEF] bg-white px-2.5 py-0.5 text-[11px] text-[#52525B]">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#10B981]" />
+                    仅交换空闲窗口，对方不可见您的原任务详情
+                  </span>
+                </div>
+
+                {rb.last_rejection_reason && (
+                  <div className="mt-2 rounded-lg bg-white/80 px-3 py-1.5 text-xs text-[#B45309]">
+                    上游反馈：{rb.last_rejection_reason}
+                  </div>
+                )}
+
+                {awaitingTeamA ? (
+                  <div className="mt-3 flex items-center justify-between border-t border-[#FDE68A]/70 pt-2.5">
+                    <span className="text-xs text-[#71717A]">
+                      已提出顺延建议，等待发起团队确认…
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busyId === rb.rebalance_id}
+                      onClick={async () => {
+                        setBusyId(rb.rebalance_id);
+                        try {
+                          await onRebalanceWithdraw(rb.rebalance_id);
+                        } finally {
+                          setBusyId(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1 text-xs text-[#52525B] hover:border-[#18181B]"
+                    >
+                      <Undo2 className="h-3 w-3" />
+                      撤回决定
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#FDE68A]/70 pt-3">
+                    <button
+                      type="button"
+                      disabled={busyId === rb.rebalance_id}
+                      onClick={async () => {
+                        setBusyId(rb.rebalance_id);
+                        try {
+                          await onRebalanceDecide(rb.rebalance_id, { decision: "defer" });
+                        } finally {
+                          setBusyId(null);
+                        }
+                      }}
+                      className="rounded-lg bg-[#18181B] px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+                    >
+                      仅顺延原任务并请上游确认
+                    </button>
+
+                    {candidates.length > 0 && (
+                      <div className="flex items-center gap-1 rounded-lg border border-[#EAEAEF] bg-white px-2 py-1">
+                        <select
+                          aria-label="选择转交同事"
+                          value={selectedHandoff}
+                          onChange={(e) =>
+                            setHandoffTargets((p) => ({ ...p, [rb.rebalance_id]: e.target.value }))
+                          }
+                          className="bg-transparent text-xs text-[#18181B] outline-none"
+                        >
+                          {candidates.map((c) => (
+                            <option key={c.user_id} value={c.user_id}>
+                              {c.display_name}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!selectedHandoff || busyId === rb.rebalance_id}
+                          onClick={async () => {
+                            setBusyId(rb.rebalance_id);
+                            try {
+                              await onRebalanceDecide(rb.rebalance_id, {
+                                decision: "handoff",
+                                handoff_to_user_id: selectedHandoff,
+                              });
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="rounded bg-[#F4F4F5] px-2 py-0.5 text-xs font-medium text-[#18181B] hover:bg-[#E4E4E7]"
+                        >
+                          转交同事
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="ml-auto flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={declineReasons[rb.rebalance_id] || ""}
+                        onChange={(e) =>
+                          setDeclineReasons((p) => ({ ...p, [rb.rebalance_id]: e.target.value }))
+                        }
+                        placeholder="说明原因（选填）"
+                        className="w-32 rounded-lg border border-[#EAEAEF] bg-white px-2 py-1 text-xs outline-none focus:border-[#4F46E5]"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyId === rb.rebalance_id}
+                        onClick={async () => {
+                          setBusyId(rb.rebalance_id);
+                          try {
+                            await onRebalanceDecide(rb.rebalance_id, {
+                              decision: "decline",
+                              reason: declineReasons[rb.rebalance_id] || undefined,
+                            });
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1 text-xs text-[#71717A] hover:text-[#DC2626]"
+                      >
+                        无法调整
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {conflicts.map((task) => {
+            const scope = scopesById[task.scope_id];
+            return (
+              <div
+                key={task.task_id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#FDE68A] bg-white px-4 py-3"
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-[#FFFBEB] px-1.5 py-0.5 text-[11px] font-medium text-[#B45309]">
+                      时间重叠
+                    </span>
+                    <span className="text-[11px] text-[#71717A]">{scope?.name}</span>
+                  </div>
+                  <div className="mt-1 text-sm font-medium text-[#18181B]">{task.title}</div>
+                  <div className="mt-0.5 font-mono-num text-xs text-[#71717A]">
+                    {formatShortDateTime(task.due_at)} · {task.duration_minutes} 分钟
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openInspector(task.task_id)}
+                    className="rounded-lg bg-[#18181B] px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+                  >
+                    打开改期 / 雷达
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {/* 3. 待确认任务 & Team A 审批 */}
+      {(teamAApprovals.length > 0 || pendingConfirm.length > 0) && (
+        <section className="flex flex-col gap-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#4F46E5]">
+            <UserCheck className="h-4 w-4" />
+            <span>待确认事项 ({teamAApprovals.length + pendingConfirm.length})</span>
+          </div>
+
+          {teamAApprovals.map((rb) => (
+            <div
+              key={rb.rebalance_id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/50 px-4 py-3"
+            >
+              <div>
+                <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#4F46E5]">
+                  下游顺延申请
+                </span>
+                <div className="mt-1 text-sm font-medium text-[#18181B]">
+                  {rb.team_a_task_title || "下游任务"} → 申请改为{" "}
+                  <span className="font-mono-num">
+                    {formatShortDateTime(rb.proposed_new_start_at)}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-xs text-[#52525B]">
+                  {rb.sanitized_reason || "协调成员存在高优先级日程冲突"}（{rb.slack_summary}）
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void onRebalanceTeamARespond(rb.rebalance_id, "reject")}
+                  className="rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1.5 text-xs text-[#52525B] hover:text-[#DC2626]"
+                >
+                  不同意（退回协调）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onRebalanceTeamARespond(rb.rebalance_id, "approve")}
+                  className="rounded-lg bg-[#4F46E5] px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+                >
+                  同意新时间
+                </button>
+              </div>
+            </div>
+          ))}
+
+          {pendingConfirm.map((task) => {
+            const scope = scopesById[task.scope_id];
+            return (
+              <div
+                key={task.task_id}
+                className="flex flex-col gap-2 rounded-xl border border-[#EAEAEF] bg-white px-4 py-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-medium text-[#4F46E5]">
+                        {scope?.name || "工作区"}
+                      </span>
+                      <span className="text-[11px] text-[#71717A]">
+                        负责人：{getMemberName(task.assignee_id)}
+                      </span>
+                    </div>
+                    <h4
+                      onClick={() => openInspector(task.task_id)}
+                      className="mt-0.5 cursor-pointer text-sm font-medium text-[#18181B] hover:text-[#4F46E5]"
+                    >
+                      {task.title}
+                    </h4>
+                    <div className="mt-0.5 font-mono-num text-xs text-[#71717A]">
+                      {formatShortDateTime(task.due_at)} · {task.duration_minutes} 分钟
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openInspector(task.task_id)}
+                      className="rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1 text-xs text-[#52525B]"
+                    >
+                      调整 / 详查
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onTaskAction(task, "accept")}
+                      className="rounded-lg bg-[#18181B] px-3 py-1 text-xs font-medium text-white hover:bg-zinc-800"
+                    >
+                      ✓ 确认排期
+                    </button>
+                  </div>
+                </div>
+
+                {task.pending_diff.length > 0 && (
+                  <div className="flex flex-wrap gap-2 rounded-lg bg-[#F7F7F8] px-3 py-2 text-[11px]">
+                    <span className="font-medium text-[#52525B]">本次变更对比：</span>
+                    {task.pending_diff.map((d, idx) => (
+                      <span key={idx} className="text-[#71717A]">
+                        <strong className="text-[#18181B]">
+                          {FIELD_LABEL[d.field_name] || d.field_name}
+                        </strong>
+                        ：{String(d.before ?? "空")} →{" "}
+                        <span className="text-[#4F46E5]">{String(d.after ?? "空")}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {/* 4. 待补全字段请求 */}
+      {slotRequests.length > 0 && (
+        <section className="flex flex-col gap-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#52525B]">
+            <Clock className="h-4 w-4" />
+            <span>待补充信息 ({slotRequests.length})</span>
+          </div>
+          {slotRequests.map((task) => {
+            const drafts = slotDrafts[task.task_id] || {};
+            const requestedSlots = task.missing_slots.filter((s) => s.requested);
+            return (
+              <div
+                key={task.task_id}
+                className="flex flex-col gap-2.5 rounded-xl border border-[#EAEAEF] bg-white px-4 py-3"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="text-sm font-medium text-[#18181B]">{task.title}</div>
+                  <button
+                    type="button"
+                    onClick={() => openInspector(task.task_id)}
+                    className="text-xs text-[#4F46E5] hover:underline"
+                  >
+                    打开详情
+                  </button>
+                </div>
+                <div className="flex flex-col gap-2">
+                  {requestedSlots.map((slot) => (
+                    <div key={slot.slot_id} className="flex items-center gap-2">
+                      <span className="min-w-[84px] text-xs text-[#71717A]">{slot.label}</span>
+                      <input
+                        type="text"
+                        value={drafts[slot.slot_id] || ""}
+                        onChange={(e) =>
+                          setSlotDrafts((prev) => ({
+                            ...prev,
+                            [task.task_id]: {
+                              ...(prev[task.task_id] || {}),
+                              [slot.slot_id]: e.target.value,
+                            },
+                          }))
+                        }
+                        placeholder={`请输入${slot.label}`}
+                        className="flex-1 rounded-lg border border-[#EAEAEF] bg-[#F7F7F8] px-2.5 py-1 text-xs text-[#18181B] outline-none focus:border-[#4F46E5] focus:bg-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={!drafts[slot.slot_id]?.trim()}
+                        onClick={async () => {
+                          const val = drafts[slot.slot_id]?.trim();
+                          if (!val) return;
+                          await onTaskAction(task, "fill_slot", {
+                            slot_id: slot.slot_id,
+                            value: val,
+                          });
+                        }}
+                        className="rounded-lg bg-[#18181B] px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
+                      >
+                        提交
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,166 @@
+import type { TaskCard } from "./types";
+
+const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+export interface WeekDayInfo {
+  isoDate: string;
+  shortLabel: string;
+  dateLabel: string;
+  fullLabel: string;
+  isToday: boolean;
+  dateObj: Date;
+}
+
+export function toLocalDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function getMondayOfWeek(ref: Date, weekOffset: number): Date {
+  const copy = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate());
+  const jsDay = copy.getDay(); // 0=Sun..6=Sat
+  const diffToMon = jsDay === 0 ? -6 : 1 - jsDay;
+  copy.setDate(copy.getDate() + diffToMon + weekOffset * 7);
+  return copy;
+}
+
+export function getWeekDays(weekOffset: number): WeekDayInfo[] {
+  const now = new Date();
+  const todayKey = toLocalDateKey(now);
+  const monday = getMondayOfWeek(now, weekOffset);
+  const out: WeekDayInfo[] = [];
+  for (let i = 0; i < 7; i += 1) {
+    const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
+    const isoDate = toLocalDateKey(d);
+    const shortLabel = WEEKDAY_LABELS[d.getDay()];
+    const dateLabel = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+    const fullLabel = `${shortLabel} · ${d.getMonth() + 1}月${d.getDate()}日`;
+    out.push({
+      isoDate,
+      shortLabel,
+      dateLabel,
+      fullLabel,
+      isToday: isoDate === todayKey,
+      dateObj: d,
+    });
+  }
+  return out;
+}
+
+export function formatDayHeading(isoDateKey: string): { title: string; isToday: boolean } {
+  if (isoDateKey === "TBD") return { title: "待定时间", isToday: false };
+  const now = new Date();
+  const todayKey = toLocalDateKey(now);
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrowKey = toLocalDateKey(tomorrow);
+
+  const [y, m, d] = isoDateKey.split("-").map(Number);
+  const dateObj = new Date(y, m - 1, d);
+  const weekday = WEEKDAY_LABELS[dateObj.getDay()];
+  if (isoDateKey === todayKey) {
+    return { title: `今天 · ${weekday} · ${m}月${d}日`, isToday: true };
+  }
+  if (isoDateKey === tomorrowKey) {
+    return { title: `明天 · ${weekday} · ${m}月${d}日`, isToday: false };
+  }
+  return { title: `${weekday} · ${m}月${d}日`, isToday: false };
+}
+
+export function formatTimeRange(dueAt: string | null, durationMin: number, timeMode: string): string {
+  if (timeMode === "FLEXIBLE") return "本周弹性";
+  if (!dueAt || timeMode === "TBD") return "待定";
+  const start = new Date(dueAt);
+  const sh = String(start.getHours()).padStart(2, "0");
+  const sm = String(start.getMinutes()).padStart(2, "0");
+  if (durationMin <= 60) return `${sh}:${sm}`;
+  const end = new Date(start.getTime() + durationMin * 60000);
+  const eh = String(end.getHours()).padStart(2, "0");
+  const em = String(end.getMinutes()).padStart(2, "0");
+  return `${sh}:${sm}–${eh}:${em}`;
+}
+
+export function formatShortDateTime(iso: string | null): string {
+  if (!iso) return "待定";
+  const d = new Date(iso);
+  const wd = WEEKDAY_LABELS[d.getDay()];
+  return `${d.getMonth() + 1}/${d.getDate()} ${wd} ${String(d.getHours()).padStart(2, "0")}:${String(
+    d.getMinutes()
+  ).padStart(2, "0")}`;
+}
+
+export function toDatetimeLocalValue(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(
+    d.getMinutes()
+  )}`;
+}
+
+export function fromDatetimeLocalValue(val: string): string | null {
+  if (!val) return null;
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
+
+export function groupTasksByDay(tasks: TaskCard[]): Array<{ dayKey: string; items: TaskCard[] }> {
+  const sorted = [...tasks].sort((a, b) => {
+    const ta = a.due_at ? new Date(a.due_at).getTime() : Number.MAX_SAFE_INTEGER;
+    const tb = b.due_at ? new Date(b.due_at).getTime() : Number.MAX_SAFE_INTEGER;
+    return ta - tb;
+  });
+
+  const groups: Map<string, TaskCard[]> = new Map();
+  for (const t of sorted) {
+    const key = t.due_at && t.time_mode !== "TBD" ? toLocalDateKey(new Date(t.due_at)) : "TBD";
+    const list = groups.get(key) ?? [];
+    list.push(t);
+    groups.set(key, list);
+  }
+  return Array.from(groups.entries()).map(([dayKey, items]) => ({ dayKey, items }));
+}
+
+export const STATE_META: Record<
+  string,
+  { label: string; textClass: string; badgeBg: string; dot: string }
+> = {
+  PENDING_CONFIRM: {
+    label: "待确认",
+    textClass: "text-[#4F46E5]",
+    badgeBg: "bg-[#EEF2FF] text-[#4F46E5]",
+    dot: "#4F46E5",
+  },
+  WAITING: {
+    label: "等待前置",
+    textClass: "text-[#A1A1AA]",
+    badgeBg: "bg-[#F4F4F5] text-[#71717A]",
+    dot: "#A1A1AA",
+  },
+  READY: {
+    label: "可执行",
+    textClass: "text-[#047857]",
+    badgeBg: "bg-[#ECFDF5] text-[#047857]",
+    dot: "#10B981",
+  },
+  CONFLICT: {
+    label: "排期冲突",
+    textClass: "text-[#B45309]",
+    badgeBg: "bg-[#FFFBEB] text-[#B45309]",
+    dot: "#F59E0B",
+  },
+  DONE: {
+    label: "已完成",
+    textClass: "text-[#A1A1AA] line-through",
+    badgeBg: "bg-[#F4F4F5] text-[#A1A1AA]",
+    dot: "#D4D4D8",
+  },
+  CANCELLED_NOTICE: {
+    label: "已取消",
+    textClass: "text-[#B45309]",
+    badgeBg: "bg-[#FEF2F2] text-[#B91C1C]",
+    dot: "#EF4444",
+  },
+};

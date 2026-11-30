@@ -1,0 +1,260 @@
+export type TaskState =
+  | "PENDING_CONFIRM"
+  | "WAITING"
+  | "READY"
+  | "CONFLICT"
+  | "DONE"
+  | "CANCELLED_NOTICE";
+
+export type TaskAction =
+  | "accept"
+  | "request_reschedule"
+  | "complete"
+  | "undo_complete"
+  | "handoff"
+  | "complete_and_relay"
+  | "toggle_rigidity"
+  | "cancel"
+  | "ack_cancel"
+  | "fill_slot"
+  | "request_slot_fill";
+
+export type Rigidity = "HARD_LOCK" | "NEGOTIABLE";
+export type TimeMode = "EXACT" | "FLEXIBLE" | "TBD";
+export type ScopeTier = "SHARED" | "SCOPED" | "FEDERATED";
+export type CalMode = "timeline" | "week" | "board";
+export type NavTarget = "me" | "inbox" | "facts" | `team:${string}`;
+
+export interface UserPreferences {
+  work_preset: "STANDARD_9_18" | "DEV_10_20" | "CUSTOM";
+  work_start_min: number;
+  work_end_min: number;
+  timezone: string;
+  quiet_start_min: number | null;
+  quiet_end_min: number | null;
+  cooldown_minutes: number;
+  due_soon_minutes: number;
+}
+
+export interface User {
+  user_id: string;
+  username: string;
+  email: string | null;
+  display_name: string;
+  personal_scope_id: string;
+  is_local_owner: boolean;
+  preferences: UserPreferences;
+}
+
+export interface Scope {
+  scope_id: string;
+  name: string;
+  parent_scope_id: string | null;
+  liaison_user_id: string;
+  accent_color: string;
+  default_work_preset: string;
+  default_work_start_min: number;
+  default_work_end_min: number;
+  effective_tier: "PERSONAL" | ScopeTier | null;
+  version: number;
+}
+
+export interface ScopeMember {
+  scope_id: string;
+  user_id: string;
+  display_name: string;
+  unique_aliases: string[];
+  status: "ACTIVE" | "SHADOW";
+  role: "OWNER" | "ADMIN" | "MEMBER";
+}
+
+export interface LinkedFactSnapshot {
+  fact_id: string;
+  label: string;
+  definition: string;
+  value: string;
+  version: number;
+  semantic_version: number;
+  recently_updated: boolean;
+  semantic_change_pending: boolean;
+}
+
+export interface CanonicalFact {
+  fact_id: string;
+  scope_id: string;
+  label: string;
+  definition: string;
+  value: string;
+  version: number;
+  semantic_version: number;
+  updated_at: string | null;
+  reference_count?: number;
+}
+
+export interface MissingSlot {
+  slot_id: string;
+  label: string;
+  requested: boolean;
+  requested_at: string | null;
+}
+
+export interface SubstantiveDiff {
+  field_name: string;
+  before: unknown;
+  after: unknown;
+}
+
+export interface SourceSpan {
+  span_id: string;
+  start_char: number;
+  end_char: number;
+  excerpt: string;
+  speaker: string | null;
+}
+
+export interface TaskCard {
+  task_id: string;
+  scope_id: string;
+  creator_id: string;
+  assignee_id: string;
+  pending_handoff_to: string | null;
+  state: TaskState;
+  title: string;
+  checklist: string[];
+  deliverable: string | null;
+  due_at: string | null;
+  duration_minutes: number;
+  time_mode: TimeMode;
+  flex_window_end: string | null;
+  rigidity: Rigidity;
+  depends_on: string[];
+  fact_refs: string[];
+  fact_ack_versions: Record<string, number>;
+  linked_facts: LinkedFactSnapshot[];
+  missing_slots: MissingSlot[];
+  locked_fields: string[];
+  pending_diff: SubstantiveDiff[];
+  source_spans: SourceSpan[];
+  source_text: string | null;
+  contract_bridge_id: string | null;
+  upstream_cancelled: boolean;
+  external_refs: Record<string, string>;
+  version: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface RebalanceItem {
+  rebalance_id: string;
+  viewer_role: "mediator" | "team_a_creator";
+  user_id: string;
+  team_a_task_id: string;
+  team_a_task_title: string | null;
+  team_a_scope_id?: string | null;
+  team_a_due_at?: string | null;
+  team_b_scope_id?: string;
+  team_b_title?: string;
+  team_b_checklist?: string[];
+  team_b_start_at?: string;
+  team_b_duration_minutes?: number;
+  proposed_new_start_at: string;
+  proposed_new_end_at: string;
+  slack_summary: string;
+  sanitized_reason?: string;
+  status: string;
+  attempt_count: number;
+  last_rejection_reason?: string | null;
+  version: number;
+}
+
+export interface RadarSnapshot {
+  user_id: string;
+  active_task_count: number;
+  blocks: Array<{
+    start_at: string;
+    end_at: string;
+    rigidity: Rigidity;
+  }>;
+  suggested_slots: Array<{
+    start_at: string;
+    end_at: string;
+  }>;
+}
+
+export interface RippleImpact {
+  task_id: string;
+  proposed_due_at: string;
+  proposed_duration_minutes: number;
+  has_hard_conflict: boolean;
+  has_negotiable_conflict: boolean;
+  causes_cascade: boolean;
+  conflicting_blocks: Array<{
+    start_at: string;
+    end_at: string;
+    rigidity: Rigidity;
+  }>;
+  downstream_impacts: Array<{
+    task_id: string;
+    title: string;
+    assignee_id: string;
+    original_due_at: string | null;
+    projected_due_at: string | null;
+    slack_minutes: number | null;
+    requires_shift: boolean;
+  }>;
+}
+
+export interface Capabilities {
+  api_version: string;
+  server_version: string;
+  auth_mode: "local_single" | "multi_user";
+  storage_backend: string;
+  llm_configured: boolean;
+  llm_roles: Record<string, boolean>;
+}
+
+export interface DraftProposal {
+  draft_id: string;
+  title: string;
+  checklist: string[];
+  deliverable: string | null;
+  assignee_id: string;
+  time_mode: TimeMode;
+  exact_datetime: string | null;
+  anchor_date: string | null;
+  anchor: string | null;
+  duration_minutes: number;
+  depends_on_draft_ids: string[];
+  fact_refs: string[];
+  missing_slots: string[];
+  source_span_id: string | null;
+  source_excerpt: string | null;
+}
+
+export interface RunRecord {
+  run_id: string;
+  graph_name: "ingest" | "planner" | "negotiation";
+  scope_id: string | null;
+  status: "RUNNING" | "WAITING_HUMAN" | "COMPLETED" | "FAILED" | "CANCELLED";
+  stage: string;
+  interrupt_payload: {
+    kind: string;
+    drafts?: DraftProposal[];
+    source_spans?: Array<{
+      span_id: string;
+      draft_id: string;
+      start_char: number;
+      end_char: number;
+      excerpt: string;
+    }>;
+    fact_candidates?: Array<{
+      label: string;
+      definition: string;
+      value: string;
+    }>;
+    obsolete_notes?: string[];
+  } | null;
+  result: Record<string, unknown>;
+  error_code: string | null;
+  error_detail: string | null;
+}

@@ -1,0 +1,821 @@
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import * as Popover from "@radix-ui/react-popover";
+import {
+  AlertCircle,
+  Loader2,
+  Paperclip,
+  PlusCircle,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { api, ApiProblemError } from "../lib/api";
+import { formatShortDateTime } from "../lib/dateUtils";
+import { SPRING_GENTLE } from "../lib/motion";
+import type { Capabilities, RadarSnapshot, RunRecord, Scope, ScopeMember } from "../lib/types";
+import { useUIStore } from "../store/uiStore";
+
+interface ComposerProps {
+  scopes: Scope[];
+  membersByScope: Record<string, ScopeMember[]>;
+  capabilities: Capabilities | undefined;
+  currentUserId: string;
+  liveStage: { run_id: string; stage: string } | null;
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  onCreatedTask: () => void;
+  onRunStarted: (run: RunRecord) => void;
+}
+
+const SLASH_COMMANDS = [
+  { id: "assign", en: "/assign", zh: "/安排", label: "安排任务", desc: "指派给成员并检查排期冲突" },
+  { id: "private", en: "/private", zh: "/私事", label: "记录私事", desc: "仅本人可见，对外脱敏" },
+  { id: "notes", en: "/notes", zh: "/纪要", label: "导入纪要", desc: "从聊天或会议记录提取卡片" },
+  { id: "plan", en: "/plan", zh: "/规划", label: "目标规划", desc: "自检零硬冲突分工方案" },
+  { id: "batch", en: "/batch", zh: "/批量", label: "批量导入", desc: "超长文分片与去重暂存" },
+];
+
+const STAGE_LABEL: Record<string, string> = {
+  starting: "准备中…",
+  reading_context: "正在按空间权限梳理上下文…",
+  extracting: "正在拆解四要素微卡片…",
+  planning: "正在推演任务 DAG 草案…",
+  verifying: "正在扫描硬冲突并修正排期…",
+  checking_conflicts: "正在交叉核验成员忙闲雷达…",
+};
+
+const SPEAKER_HEADER_RE = /(^|\n)\s*[\w\u4e00-\u9fff]{1,20}\s*(\d{1,2}:\d{2})?\s*[:：]/m;
+
+export function Composer({
+  scopes,
+  membersByScope,
+  capabilities,
+  currentUserId,
+  liveStage,
+  textareaRef,
+  onCreatedTask,
+  onRunStarted,
+}: ComposerProps) {
+  const {
+    targetScope,
+    setTargetScope,
+    composerPrefill,
+    setComposerPrefill,
+    openSettings,
+    pushToast,
+  } = useUIStore();
+
+  const [text, setText] = useState("");
+  const [perspectiveMode, setPerspectiveMode] = useState<"to_me" | "from_me" | "group">("to_me");
+  const [fromMeTarget, setFromMeTarget] = useState<string>("");
+  const [draggingFile, setDraggingFile] = useState(false);
+  const [acIndex, setAcIndex] = useState(0);
+  const [radarData, setRadarData] = useState<{
+    member: ScopeMember;
+    snapshot: RadarSnapshot;
+  } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const [llmPromptVisible, setLlmPromptVisible] = useState(false);
+
+  // Quick structured deterministic creation Popover (works 100% zero-LLM)
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [qTitle, setQTitle] = useState("");
+  const [qChecklist, setQChecklist] = useState("");
+  const [qDueLocal, setQDueLocal] = useState("");
+  const [qTimeMode, setQTimeMode] = useState<"EXACT" | "FLEXIBLE" | "TBD">("TBD");
+  const [qAssignee, setQAssignee] = useState<string>(currentUserId);
+  const [qDeliverable, setQDeliverable] = useState("");
+
+  const composingRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (composerPrefill) {
+      setText(composerPrefill);
+      setComposerPrefill("");
+      textareaRef.current?.focus();
+    }
+  }, [composerPrefill, setComposerPrefill, textareaRef]);
+
+  // Auto-grow 2..8 lines
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const lineHeight = 22;
+    const clamped = Math.min(8 * lineHeight + 8, Math.max(2 * lineHeight, el.scrollHeight));
+    el.style.height = `${clamped}px`;
+  }, [text, textareaRef]);
+
+  // Ensure targetScope points to a valid existing scope
+  const selectableScopes = useMemo(
+    () =>
+      scopes.map((s) => ({
+        id: s.scope_id,
+        label: s.effective_tier === "PERSONAL" ? "私事（仅自己）" : s.name,
+      })),
+    [scopes]
+  );
+
+  useEffect(() => {
+    if (selectableScopes.length > 0 && !selectableScopes.some((s) => s.id === targetScope)) {
+      const def = selectableScopes.find((s) => s.id === "default") ?? selectableScopes[0];
+      setTargetScope(def.id);
+    }
+  }, [selectableScopes, targetScope, setTargetScope]);
+
+  const scopeMembers = useMemo(() => {
+    const list = membersByScope[targetScope] || [];
+    return targetScope.startsWith("personal/") ? [] : list;
+  }, [membersByScope, targetScope]);
+
+  // Perspective capsule: ONLY when no speaker headers, contains "你/你们", no "@", <=300 chars
+  const showPerspectiveBar = useMemo(() => {
+    if (!text || text.length > 300) return false;
+    if (text.includes("@")) return false;
+    if (SPEAKER_HEADER_RE.test(text)) return false;
+    return /(你|你们)/.test(text);
+  }, [text]);
+
+  // Slash or @ autocomplete items
+  const acItems = useMemo(() => {
+    const slashMatch = text.match(/^\/([^\s]*)$/);
+    if (slashMatch) {
+      const q = slashMatch[1].toLowerCase();
+      return SLASH_COMMANDS.filter(
+        (c) =>
+          c.en.slice(1).includes(q) ||
+          c.zh.slice(1).includes(q) ||
+          c.label.includes(q)
+      ).map((c) => ({ kind: "slash" as const, ...c }));
+    }
+    const atMatch = text.match(/@([^\s@]*)$/);
+    if (atMatch && scopeMembers.length > 0) {
+      const q = atMatch[1].toLowerCase();
+      return scopeMembers
+        .filter(
+          (m) =>
+            m.display_name.toLowerCase().includes(q) ||
+            m.unique_aliases.some((a) => a.toLowerCase().includes(q))
+        )
+        .map((m) => ({
+          kind: "member" as const,
+          user_id: m.user_id,
+          name: m.display_name,
+          meta: m.status === "SHADOW" ? "未入驻" : "成员",
+        }));
+    }
+    return [];
+  }, [text, scopeMembers]);
+
+  useEffect(() => {
+    setAcIndex(0);
+  }, [acItems.length]);
+
+  // 150ms debounced sanitized Radar check when @member appears
+  useEffect(() => {
+    const mentionMatch = text.match(/@([^\s@，。,.:：;；!！?？]+)/);
+    if (!mentionMatch || targetScope.startsWith("personal/")) {
+      setRadarData(null);
+      return;
+    }
+    const token = mentionMatch[1].toLowerCase();
+    const matched = scopeMembers.find(
+      (m) =>
+        m.display_name.toLowerCase() === token ||
+        m.unique_aliases.some((a) => a.toLowerCase() === token)
+    );
+    if (!matched) {
+      setRadarData(null);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const snap = await api.radar(targetScope, matched.user_id);
+        setRadarData({ member: matched, snapshot: snap });
+      } catch {
+        setRadarData(null);
+      }
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [text, targetScope, scopeMembers]);
+
+  const applyAcItem = (idx: number) => {
+    const item = acItems[idx];
+    if (!item) return;
+    if (item.kind === "slash") {
+      if (item.id === "private") {
+        const personal = scopes.find((s) => s.effective_tier === "PERSONAL");
+        if (personal) setTargetScope(personal.scope_id);
+        setText("/private ");
+      } else {
+        setText(`/${item.id} `);
+      }
+    } else {
+      setText((prev) => prev.replace(/@[^\s@]*$/, `@${item.name} `));
+    }
+    textareaRef.current?.focus();
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Strictly protect CJK IME composition!
+    if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+      return;
+    }
+    if (acItems.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setAcIndex((i) => (i + 1) % acItems.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setAcIndex((i) => (i - 1 + acItems.length) % acItems.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        applyAcItem(acIndex);
+        return;
+      }
+    }
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      void handleSubmit();
+    }
+  };
+
+  const handleSubmit = async () => {
+    const raw = text.trim();
+    if (!raw || submitting) return;
+
+    let mode: "auto" | "parse" | "plan" | "batch" = "auto";
+    if (/^\/(plan|规划)\b/i.test(raw)) mode = "plan";
+    else if (/^\/(batch|批量)\b/i.test(raw) || raw.length > 2000) mode = "batch";
+    else if (/^\/(notes|纪要)\b/i.test(raw)) mode = "parse";
+
+    const cleanText = raw.replace(/^\/(assign|private|notes|batch|plan|安排|私事|纪要|批量|规划)\s*/i, "");
+    if (!cleanText) return;
+
+    let effectiveScope = targetScope;
+    if (/^\/(private|私事)\b/i.test(raw)) {
+      const p = scopes.find((s) => s.effective_tier === "PERSONAL");
+      if (p) effectiveScope = p.scope_id;
+    }
+
+    const inputMode = showPerspectiveBar
+      ? perspectiveMode === "to_me"
+        ? "pasted_dm_to_me"
+        : perspectiveMode === "from_me"
+          ? "pasted_dm_from_me"
+          : "group_chat"
+      : SPEAKER_HEADER_RE.test(cleanText)
+        ? "group_chat"
+        : "self_composer";
+
+    setSubmitting(true);
+    setLlmPromptVisible(false);
+    try {
+      const { run } = await api.ingest(effectiveScope, {
+        raw_text: cleanText,
+        mode,
+        perspective_meta: {
+          speaker_id: currentUserId,
+          addressee_id:
+            inputMode === "pasted_dm_from_me" && fromMeTarget ? fromMeTarget : null,
+          input_mode: inputMode,
+        },
+      });
+      setRunningId(run.run_id);
+      onRunStarted(run);
+      if (run.status === "COMPLETED") {
+        setText("");
+        onCreatedTask();
+        pushToast({ message: "已导入并更新排期", tone: "success" });
+      }
+    } catch (err) {
+      if (err instanceof ApiProblemError && err.code === "LLM_NOT_CONFIGURED") {
+        setLlmPromptVisible(true);
+      } else if (err instanceof ApiProblemError) {
+        pushToast({ message: err.detail, tone: "warn" });
+      }
+    } finally {
+      setSubmitting(false);
+      setRunningId(null);
+    }
+  };
+
+  const handleQuickCreate = async () => {
+    const title = qTitle.trim().slice(0, 15);
+    if (!title) return;
+    try {
+      await api.createTask(targetScope, {
+        title,
+        checklist: qChecklist
+          .split("\n")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 3),
+        deliverable: qDeliverable.trim() || null,
+        assignee_id: targetScope.startsWith("personal/") ? currentUserId : qAssignee || currentUserId,
+        due_at: qTimeMode === "EXACT" && qDueLocal ? new Date(qDueLocal).toISOString() : null,
+        time_mode: qTimeMode,
+        source_text: text.trim() || null,
+      });
+      setQuickOpen(false);
+      setQTitle("");
+      setQChecklist("");
+      setQDeliverable("");
+      setLlmPromptVisible(false);
+      if (text.trim()) setText("");
+      onCreatedTask();
+      pushToast({ message: `已创建「${title}」`, tone: "success" });
+    } catch (err) {
+      if (err instanceof ApiProblemError) {
+        pushToast({ message: err.detail, tone: "warn" });
+      }
+    }
+  };
+
+  const handleFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const chunks: string[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        const res = await api.uploadFileForParse(file);
+        chunks.push(res.raw_text);
+      } catch {
+        const fallback = await file.text();
+        chunks.push(fallback);
+      }
+    }
+    const merged = chunks.join("\n\n---\n\n");
+    setText((prev) => (prev ? `${prev}\n\n${merged}` : merged));
+    pushToast({ message: `已载入 ${files.length} 份文件`, tone: "info" });
+  };
+
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDraggingFile(false);
+    void handleFiles(e.dataTransfer.files);
+  };
+
+  const activeStage = liveStage?.stage || (submitting ? "starting" : null);
+  const hardConflict = radarData?.snapshot.blocks.find((b) => b.rigidity === "HARD_LOCK");
+  const nextFreeSlot = radarData?.snapshot.suggested_slots[0];
+
+  return (
+    <section className="relative">
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDraggingFile(true);
+        }}
+        onDragLeave={() => setDraggingFile(false)}
+        onDrop={onDrop}
+        className={`relative rounded-2xl border bg-white transition-all ${
+          draggingFile
+            ? "border-dashed border-[#4F46E5] bg-[#EEF2FF]/40 ring-2 ring-[#4F46E5]/15"
+            : "border-[#DFDFE6] shadow-[0_2px_10px_rgba(24,24,27,0.04)] focus-within:border-[#6366F1] focus-within:shadow-[0_4px_16px_rgba(79,70,229,0.08)]"
+        }`}
+      >
+        {/* Perspective Disambiguation Capsule (Scenario 3) */}
+        <AnimatePresence initial={false}>
+          {showPerspectiveBar && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={SPRING_GENTLE}
+              className="overflow-hidden border-b border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2 text-xs text-[#312E81] first:rounded-t-[15px]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium">这条消息是谁发给谁的？</span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPerspectiveMode("to_me")}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      perspectiveMode === "to_me"
+                        ? "bg-[#4F46E5] text-white"
+                        : "border border-[#C7D2FE] bg-white text-[#4F46E5]"
+                    }`}
+                  >
+                    别人发给我（“你”= 我）
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPerspectiveMode("from_me")}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      perspectiveMode === "from_me"
+                        ? "bg-[#4F46E5] text-white"
+                        : "border border-[#C7D2FE] bg-white text-[#4F46E5]"
+                    }`}
+                  >
+                    我发给他人
+                  </button>
+                  {perspectiveMode === "from_me" && scopeMembers.length > 0 && (
+                    <select
+                      aria-label="选择接收对象"
+                      value={fromMeTarget}
+                      onChange={(e) => setFromMeTarget(e.target.value)}
+                      className="rounded-md border border-[#C7D2FE] bg-white px-2 py-1 text-xs text-[#18181B]"
+                    >
+                      <option value="">选择对象…</option>
+                      {scopeMembers.map((m) => (
+                        <option key={m.user_id} value={m.user_id}>
+                          {m.display_name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setPerspectiveMode("group")}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      perspectiveMode === "group"
+                        ? "bg-[#4F46E5] text-white"
+                        : "border border-[#C7D2FE] bg-white text-[#4F46E5]"
+                    }`}
+                  >
+                    多人混聊
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="px-4 pb-3 pt-3.5">
+          <textarea
+            ref={textareaRef}
+            rows={2}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false;
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder="输入安排，或直接粘贴聊天记录与会议纪要…（支持拖拽 .txt / .md 文件）"
+            className="w-full resize-none border-none bg-transparent text-sm leading-relaxed text-[#18181B] outline-none placeholder:text-[#A1A1AA]"
+          />
+
+          {/* Slash / @ Autocomplete Popover */}
+          <AnimatePresence>
+            {acItems.length > 0 && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.97, y: -4 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.97, y: -4 }}
+                transition={{ duration: 0.13 }}
+                className="absolute left-4 top-[68px] z-40 w-80 max-w-[calc(100%-32px)] rounded-xl border border-[#EAEAEF] bg-white p-1.5 text-xs shadow-[0_12px_30px_rgba(24,24,27,0.14)]"
+              >
+                <div className="flex items-center justify-between px-2 py-1 text-[10px] font-medium text-[#A1A1AA]">
+                  <span>{acItems[0].kind === "slash" ? "命令" : "成员"}</span>
+                  <span className="font-mono-num">↑↓ ↵</span>
+                </div>
+                {acItems.map((it, idx) => (
+                  <button
+                    key={it.kind === "slash" ? it.id : it.user_id}
+                    type="button"
+                    onClick={() => applyAcItem(idx)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
+                      idx === acIndex
+                        ? "bg-[#EEF2FF] text-[#312E81]"
+                        : "hover:bg-[#F7F7F8]"
+                    }`}
+                  >
+                    {it.kind === "slash" ? (
+                      <div>
+                        <div className="font-medium">
+                          <span className="font-mono-num text-[#4F46E5]">{it.en}</span>{" "}
+                          <span className="font-normal text-[#71717A]">· {it.zh}</span>
+                        </div>
+                        <div className="text-[11px] text-[#71717A]">{it.desc}</div>
+                      </div>
+                    ) : (
+                      <>
+                        <span className="font-medium">@{it.name}</span>
+                        <span className="text-[11px] text-[#71717A]">{it.meta}</span>
+                      </>
+                    )}
+                  </button>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Sanitized Live Radar Strip */}
+          <AnimatePresence initial={false}>
+            {radarData && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={SPRING_GENTLE}
+                className="overflow-hidden"
+              >
+                <div
+                  className={`mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                    hardConflict
+                      ? "border-[#FCD34D] bg-[#FFFBEB] text-[#78350F]"
+                      : radarData.snapshot.blocks.length > 0
+                        ? "border-[#C7D2FE] bg-[#EEF2FF] text-[#312E81]"
+                        : "border-[#EAEAEF] bg-[#F7F7F8] text-[#52525B]"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{
+                        backgroundColor: hardConflict
+                          ? "#D97706"
+                          : radarData.snapshot.blocks.length > 0
+                            ? "#4F46E5"
+                            : "#059669",
+                      }}
+                    />
+                    <strong className="text-[#18181B]">{radarData.member.display_name}</strong>
+                    <span>进行中 {radarData.snapshot.active_task_count} 项</span>
+                    {radarData.snapshot.blocks.slice(0, 2).map((b, i) => (
+                      <span key={i} className="font-mono-num text-[11px] opacity-85">
+                        · {formatShortDateTime(b.start_at)}（{b.rigidity === "HARD_LOCK" ? "不可调" : "可协商"}）
+                      </span>
+                    ))}
+                    {radarData.snapshot.blocks.length === 0 && (
+                      <span className="text-[#047857]">· 近期空闲</span>
+                    )}
+                  </div>
+                  {nextFreeSlot && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const label = formatShortDateTime(nextFreeSlot.start_at);
+                        setText((prev) => `${prev.trim()} ${label} `);
+                        pushToast({ message: `已填入最近空闲时段 ${label}`, tone: "success" });
+                      }}
+                      className="rounded-md bg-[#18181B] px-2 py-1 text-[11px] font-medium text-white hover:bg-zinc-800"
+                    >
+                      排到 {formatShortDateTime(nextFreeSlot.start_at)}
+                    </button>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Streaming Stage Indicator */}
+          <AnimatePresence>
+            {activeStage && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF]/70 px-3 py-1.5 text-xs text-[#312E81]"
+              >
+                <span className="flex items-center gap-2">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#4F46E5]" />
+                  <span>{STAGE_LABEL[activeStage] || "正在处理…"}</span>
+                </span>
+                {runningId && (
+                  <button
+                    type="button"
+                    onClick={() => void api.cancelRun(runningId)}
+                    className="text-[11px] text-[#52525B] underline hover:text-[#18181B]"
+                  >
+                    取消
+                  </button>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Unconfigured LLM Honest Guidance (Zero Mock) */}
+          <AnimatePresence>
+            {llmPromptVisible && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#78350F]"
+              >
+                <span className="flex items-center gap-2">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                  <span>尚未配置大模型 Key，自然语言智能拆解暂不可用；确定性排期与快速创建可离线使用。</span>
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQTitle(text.trim().slice(0, 15));
+                      setQuickOpen(true);
+                    }}
+                    className="rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-[#18181B] shadow-xs hover:bg-[#F7F7F8]"
+                  >
+                    直接结构化创建
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openSettings("llm")}
+                    className="rounded-md bg-[#4F46E5] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#4338CA]"
+                  >
+                    去配置模型 Key
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Minimal Footer */}
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#EAEAEF] pt-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                aria-label="目标空间"
+                value={targetScope}
+                onChange={(e) => setTargetScope(e.target.value)}
+                className="rounded-lg border border-[#EAEAEF] bg-[#F7F7F8] px-2.5 py-1 text-xs font-medium text-[#18181B] outline-none"
+              >
+                {selectableScopes.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".txt,.md,.markdown,.vtt,.log"
+                className="hidden"
+                onChange={(e) => {
+                  void handleFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-[#52525B] transition-colors hover:bg-[#F7F7F8] hover:text-[#18181B]"
+              >
+                <Paperclip className="h-3.5 w-3.5" />
+                <span>导入文件</span>
+              </button>
+
+              <span className="hidden text-[11px] text-[#A1A1AA] sm:inline">
+                <code className="font-mono-num">/</code> 命令 ·{" "}
+                <code className="font-mono-num">@</code> 成员
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {text.trim().length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setText("");
+                    setLlmPromptVisible(false);
+                  }}
+                  className="px-2 py-1 text-xs text-[#A1A1AA] hover:text-[#18181B]"
+                >
+                  清空
+                </button>
+              )}
+
+              {/* Zero-LLM Deterministic Quick Create Popover */}
+              <Popover.Root open={quickOpen} onOpenChange={setQuickOpen}>
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    title="无需大模型直接填写四要素创建"
+                    onClick={() => {
+                      if (!qTitle && text.trim()) setQTitle(text.trim().slice(0, 15));
+                      setQAssignee(currentUserId);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1.5 text-xs font-medium text-[#52525B] transition-colors hover:bg-[#F7F7F8] hover:text-[#18181B]"
+                  >
+                    <PlusCircle className="h-3.5 w-3.5" />
+                    <span>快速直建</span>
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    align="end"
+                    sideOffset={8}
+                    className="z-50 w-80 rounded-xl border border-[#EAEAEF] bg-white p-4 shadow-[0_14px_34px_rgba(24,24,27,0.14)]"
+                  >
+                    <div className="mb-3 flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[#18181B]">结构化新建任务</span>
+                      <button
+                        type="button"
+                        onClick={() => setQuickOpen(false)}
+                        className="rounded p-0.5 text-[#A1A1AA] hover:text-[#18181B]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex flex-col gap-2.5 text-xs">
+                      <div>
+                        <div className="mb-1 flex justify-between text-[11px] text-[#71717A]">
+                          <span>做什么（动词开头）</span>
+                          <span className="font-mono-num">{qTitle.length}/15</span>
+                        </div>
+                        <input
+                          type="text"
+                          maxLength={15}
+                          value={qTitle}
+                          onChange={(e) => setQTitle(e.target.value)}
+                          placeholder="例如：测场地投影仪"
+                          className="w-full rounded-lg border border-[#EAEAEF] px-2.5 py-1.5 text-xs outline-none focus:border-[#4F46E5]"
+                        />
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={qChecklist}
+                        onChange={(e) => setQChecklist(e.target.value)}
+                        placeholder="执行清单（最多 3 行，可留空）"
+                        className="w-full resize-none rounded-lg border border-[#EAEAEF] px-2.5 py-1.5 text-xs outline-none focus:border-[#4F46E5]"
+                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <select
+                          aria-label="时间模式"
+                          value={qTimeMode}
+                          onChange={(e) =>
+                            setQTimeMode(e.target.value as "EXACT" | "FLEXIBLE" | "TBD")
+                          }
+                          className="rounded-lg border border-[#EAEAEF] bg-white px-2 py-1.5 text-xs"
+                        >
+                          <option value="EXACT">精确时间</option>
+                          <option value="FLEXIBLE">弹性待办</option>
+                          <option value="TBD">待定时间</option>
+                        </select>
+                        {scopeMembers.length > 0 ? (
+                          <select
+                            aria-label="执行成员"
+                            value={qAssignee}
+                            onChange={(e) => setQAssignee(e.target.value)}
+                            className="rounded-lg border border-[#EAEAEF] bg-white px-2 py-1.5 text-xs"
+                          >
+                            {scopeMembers.map((m) => (
+                              <option key={m.user_id} value={m.user_id}>
+                                {m.display_name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <div className="flex items-center px-2 text-[11px] text-[#71717A]">
+                            指派给自己
+                          </div>
+                        )}
+                      </div>
+                      {qTimeMode === "EXACT" && (
+                        <input
+                          type="datetime-local"
+                          value={qDueLocal}
+                          onChange={(e) => setQDueLocal(e.target.value)}
+                          className="w-full rounded-lg border border-[#EAEAEF] px-2.5 py-1.5 text-xs"
+                        />
+                      )}
+                      <input
+                        type="text"
+                        value={qDeliverable}
+                        onChange={(e) => setQDeliverable(e.target.value)}
+                        placeholder="交付物（可选）"
+                        className="w-full rounded-lg border border-[#EAEAEF] px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleQuickCreate()}
+                        className="mt-1 rounded-lg bg-[#18181B] py-2 text-xs font-medium text-white hover:bg-zinc-800"
+                      >
+                        创建微卡片
+                      </button>
+                    </div>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSubmit()}
+                title={
+                  capabilities?.llm_configured
+                    ? "提交 AI 智能拆解与排期检查 (⌘↵)"
+                    : "提交（未配模型时将引导直建或配置）"
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#4F46E5] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#4338CA] disabled:opacity-60"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>添加</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
