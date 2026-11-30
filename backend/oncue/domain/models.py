@@ -95,6 +95,7 @@ class Principal:
     permissions: frozenset[str]
     allowed_scope_ids: frozenset[str] | None = None
     bridge_id: str | None = None
+    is_instance_admin: bool = False
 
     def has_perm(self, perm: str) -> bool:
         return "*" in self.permissions or perm in self.permissions
@@ -109,6 +110,9 @@ class User:
     password_hash: str | None
     platform_uids: dict[str, str] = field(default_factory=dict)
     created_at: datetime | None = None
+    is_instance_admin: bool = False
+    is_disabled: bool = False
+    email_verified_at: datetime | None = None
 
     @property
     def personal_scope_id(self) -> str:
@@ -474,3 +478,59 @@ class StagedBatchItem:
     fact_label: str | None = None
     fact_definition: str | None = None
     fact_value: str | None = None
+
+
+RegistrationMode = Literal["open", "invite_only", "closed"]
+
+
+@dataclass(slots=True)
+class InstanceSettings:
+    registration_mode: RegistrationMode = "open"
+    email_verification_required: bool = False
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password_encrypted: str = ""
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
+    public_base_url: str = ""
+    updated_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class EmailVerificationTokenRecord:
+    token_id: str
+    user_id: str
+    email: str
+    token_hash: str
+    created_at: datetime
+    expires_at: datetime
+    consumed_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class AdminAuditLog:
+    log_id: str
+    actor_user_id: str
+    actor_label: str
+    action: str
+    target_type: str
+    target_id: str | None
+    summary: str
+    meta: dict[str, Any] = field(default_factory=dict)
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class InstanceStats:
+    total_users: int
+    active_users: int
+    disabled_users: int
+    admin_users: int
+    verified_email_users: int
+    active_sessions: int
+    active_admin_sessions: int
+    total_scopes: int
+    total_tasks: int
+    pending_notifications: int
+    db_size_bytes: int

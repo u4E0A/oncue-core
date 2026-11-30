@@ -41,6 +41,9 @@ export interface User {
   username: string;
   email: string | null;
   display_name: string;
+  is_instance_admin?: boolean;
+  email_verified?: boolean;
+  email_verified_at?: string | null;
   personal_scope_id: string;
   preferences: UserPreferences;
 }
@@ -69,7 +72,6 @@ export interface ScopeMember {
 }
 
 export interface DirectoryUser {
-  user_id: string;
   username: string;
   display_name: string;
   email_masked: string | null;
@@ -217,9 +219,65 @@ export interface Capabilities {
   server_version: string;
   initialized: boolean;
   registration_open: boolean;
+  registration_mode?: "open" | "invite_only" | "closed";
+  email_verification_required?: boolean;
+  smtp_configured?: boolean;
+  admin_enabled?: boolean;
   storage_backend: string;
   llm_configured: boolean;
   llm_roles: Record<string, boolean>;
+}
+
+export interface AdminUser {
+  user_id: string;
+  username: string;
+  display_name: string;
+  email: string | null;
+  is_instance_admin: boolean;
+  is_disabled: boolean;
+  email_verified: boolean;
+  email_verified_at: string | null;
+  created_at: string | null;
+}
+
+export interface AdminSettings {
+  registration_mode: "open" | "invite_only" | "closed";
+  email_verification_required: boolean;
+  smtp_configured: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_username: string;
+  has_smtp_password: boolean;
+  smtp_from: string;
+  smtp_use_tls: boolean;
+  public_base_url: string;
+  updated_at: string | null;
+}
+
+export interface AdminStats {
+  total_users: number;
+  active_users: number;
+  disabled_users: number;
+  admin_users: number;
+  verified_email_users: number;
+  active_sessions: number;
+  active_admin_sessions: number;
+  total_scopes: number;
+  total_tasks: number;
+  pending_notifications: number;
+  db_size_bytes: number;
+}
+
+export interface AdminAuditLogItem {
+  log_id: string;
+  actor_user_id: string;
+  actor_label: string;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  summary: string;
+  meta: Record<string, unknown>;
+  created_at: string | null;
 }
 
 export interface InvitePreview {

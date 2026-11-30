@@ -5,14 +5,19 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal, Protocol, TypeVar
 
 from oncue.domain.models import (
+    AdminAuditLog,
     ApiToken,
     AuthSession,
     CanonicalFact,
     DomainEvent,
+    EmailVerificationTokenRecord,
     FederationBridge,
+    InstanceSettings,
+    InstanceStats,
     LLMConfigRecord,
     PendingNotification,
     RebalanceTransaction,
@@ -54,6 +59,21 @@ class SecretCipher(Protocol):
 
 class EventBus(Protocol):
     async def publish(self, events: list[DomainEvent]) -> None: ...
+
+
+class EmailSender(Protocol):
+    @staticmethod
+    def is_configured(settings: InstanceSettings) -> bool: ...
+    def send_verification_email(
+        self,
+        settings: InstanceSettings,
+        *,
+        to_email: str,
+        display_name: str,
+        verification_url: str,
+        raw_token: str,
+    ) -> tuple[bool, str | None]: ...
+    def send_test_email(self, settings: InstanceSettings, *, to_email: str) -> int: ...
 
 
 # ---------------------------------------------------------------------------
@@ -236,6 +256,38 @@ class IdempotencyRepository(Protocol):
     ) -> None: ...
 
 
+class AdminRepository(Protocol):
+    def get_settings(self) -> InstanceSettings: ...
+    def save_settings(self, settings: InstanceSettings) -> None: ...
+    def create_admin_session(
+        self,
+        admin_session_id: str,
+        user_id: str,
+        token_hash: str,
+        created_at: datetime,
+        expires_at: datetime,
+    ) -> None: ...
+    def get_admin_session_user_id(self, token_hash: str, now: datetime) -> str | None: ...
+    def delete_admin_session(self, token_hash: str) -> None: ...
+    def delete_admin_sessions_for_user(self, user_id: str) -> int: ...
+    def list_users_admin(
+        self,
+        *,
+        query: str = "",
+        status_filter: Literal["all", "active", "disabled", "unverified", "admin"] = "all",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[User], int]: ...
+    def count_active_admins(self) -> int: ...
+    def create_email_verification_token(self, record: EmailVerificationTokenRecord) -> None: ...
+    def get_email_verification_token(self, token_hash: str) -> EmailVerificationTokenRecord | None: ...
+    def mark_email_verification_consumed(self, token_id: str, consumed_at: datetime) -> None: ...
+    def invalidate_pending_email_tokens(self, user_id: str, consumed_at: datetime) -> None: ...
+    def append_audit_log(self, log: AdminAuditLog) -> None: ...
+    def list_audit_logs(self, *, limit: int = 50) -> list[AdminAuditLog]: ...
+    def collect_stats(self, now: datetime, db_path: Path | None = None) -> InstanceStats: ...
+
+
 class UnitOfWork(Protocol):
     @property
     def users(self) -> UserRepository: ...
@@ -261,6 +313,8 @@ class UnitOfWork(Protocol):
     def bridges(self) -> BridgeRepository: ...
     @property
     def idempotency(self) -> IdempotencyRepository: ...
+    @property
+    def admin(self) -> AdminRepository: ...
 
     def __enter__(self) -> UnitOfWork: ...
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None: ...

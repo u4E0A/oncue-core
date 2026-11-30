@@ -1,12 +1,15 @@
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AdminConsole } from "../src/components/AdminConsole";
 import { AuthScreen } from "../src/components/AuthScreen";
 import { Composer } from "../src/components/Composer";
+import { SettingsDialog } from "../src/components/SettingsDialog";
 import { TaskCardRow } from "../src/components/TaskCardRow";
 import { ToastStack } from "../src/components/ToastStack";
 import { useKeyboardShortcuts } from "../src/hooks/useKeyboardShortcuts";
-import { api } from "../src/lib/api";
+import { adminApi } from "../src/lib/adminApi";
+import { api, ApiProblemError } from "../src/lib/api";
 import { computeDayLanes } from "../src/lib/dateUtils";
 import { useUIStore } from "../src/store/uiStore";
 import type { Scope, ScopeMember, TaskCard } from "../src/lib/types";
@@ -240,7 +243,7 @@ describe("Unified AuthScreen registration, validation & invite preview", () => {
   it("defaults to registration with first-run banner when instance is uninitialized and blocks password mismatch", () => {
     render(<AuthScreen initialized={false} onAuthenticated={vi.fn()} />);
 
-    expect(screen.getByText("首次使用，创建你的首个账号")).toBeInTheDocument();
+    expect(screen.getByText("首次使用，创建你的首个系统管理员账号")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("再次输入密码")).toBeInTheDocument();
 
     const pwInput = screen.getByPlaceholderText("至少 6 位");
@@ -416,6 +419,202 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     await waitFor(() => {
       expect(screen.getByText("漕河泾 3F 路演厅")).toBeInTheDocument();
       expect(screen.getByText("路演大厅 3 楼（含舞台侧门入口）")).toBeInTheDocument();
+    });
+  });
+
+  it("hides user_id in SettingsDialog and adds team members via target_username", async () => {
+    const searchSpy = vi.spyOn(api, "searchUsers").mockResolvedValue({
+      items: [
+        {
+          username: "zhouyue",
+          display_name: "周越",
+          email_masked: "zh***@oncue.dev",
+          already_in_scope: false,
+        },
+      ],
+    });
+    const addSpy = vi.spyOn(api, "addRegisteredMember").mockResolvedValue({
+      member: {
+        scope_id: "default",
+        user_id: "u_2",
+        username: "zhouyue",
+        display_name: "周越",
+        unique_aliases: [],
+        status: "ACTIVE",
+        role: "MEMBER",
+      },
+      reclaimed_tasks: 0,
+    });
+    vi.spyOn(api, "listSessions").mockResolvedValue({ items: [] });
+
+    useUIStore.setState({ settingsOpen: true, settingsTab: "account" });
+    render(
+      <SettingsDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        user={{
+          user_id: "u_secret_pk_1",
+          username: "linxi",
+          email: "linxi@oncue.dev",
+          email_verified: true,
+          is_instance_admin: true,
+          display_name: "林希",
+          personal_scope_id: "personal/u_secret_pk_1",
+          preferences: {
+            work_preset: "STANDARD_9_18",
+            work_start_min: 540,
+            work_end_min: 1080,
+            timezone: "Asia/Shanghai",
+            quiet_start_min: 1320,
+            quiet_end_min: 540,
+            cooldown_minutes: 240,
+            due_soon_minutes: 120,
+          },
+        }}
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={undefined}
+        onChanged={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByText(/u_secret_pk_1/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/内部 UID/)).not.toBeInTheDocument();
+    expect(screen.getByText("邮箱已验证")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "空间成员与隐私边界" }));
+    fireEvent.change(screen.getByPlaceholderText("输入 @账号ID、昵称或完整绑定邮箱搜索…"), {
+      target: { value: "zhou" },
+    });
+
+    await waitFor(() => {
+      expect(searchSpy).toHaveBeenCalledWith("zhou", "default");
+      expect(screen.getByText("@zhouyue")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "拉入团队" }));
+    await waitFor(() => {
+      expect(addSpy).toHaveBeenCalledWith("default", {
+        target_username: "zhouyue",
+        claim_shadow_user_id: null,
+      });
+    });
+  });
+
+  it("unlocks AdminConsole via Step-up auth and toggles optional email verification", async () => {
+    const baseSettings = {
+      registration_mode: "open" as const,
+      email_verification_required: false,
+      smtp_configured: false,
+      smtp_host: "",
+      smtp_port: 587,
+      smtp_username: "",
+      has_smtp_password: false,
+      smtp_from: "",
+      smtp_use_tls: true,
+      public_base_url: "",
+      updated_at: null,
+    };
+    const baseStats = {
+      total_users: 2,
+      active_users: 2,
+      disabled_users: 0,
+      admin_users: 1,
+      verified_email_users: 1,
+      active_sessions: 2,
+      active_admin_sessions: 1,
+      total_scopes: 3,
+      total_tasks: 5,
+      pending_notifications: 0,
+      db_size_bytes: 65536,
+    };
+    const adminUserObj = {
+      user_id: "u_admin_1",
+      username: "linxi",
+      display_name: "林希",
+      email: "linxi@oncue.dev",
+      is_instance_admin: true,
+      is_disabled: false,
+      email_verified: true,
+      email_verified_at: null,
+      created_at: null,
+    };
+
+    const overviewSpy = vi
+      .spyOn(adminApi, "overview")
+      .mockRejectedValueOnce(new ApiProblemError(401, "ADMIN_STEP_UP_REQUIRED", "请先验证密码"))
+      .mockResolvedValue({
+        admin: adminUserObj,
+        stats: baseStats,
+        settings: baseSettings,
+      });
+    const stepUpSpy = vi.spyOn(adminApi, "stepUp").mockResolvedValue({
+      admin: adminUserObj,
+      admin_token: "oc_adm_test",
+      expires_at: "2026-12-01T00:00:00Z",
+    });
+    vi.spyOn(adminApi, "listUsers").mockResolvedValue({ items: [adminUserObj], total: 1 });
+    vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
+    const patchSettingsSpy = vi.spyOn(adminApi, "patchSettings").mockResolvedValue({
+      settings: { ...baseSettings, email_verification_required: true },
+    });
+
+    render(
+      <AdminConsole
+        user={{
+          user_id: "u_admin_1",
+          username: "linxi",
+          email: "linxi@oncue.dev",
+          is_instance_admin: true,
+          display_name: "林希",
+          personal_scope_id: "personal/u_admin_1",
+          preferences: {
+            work_preset: "STANDARD_9_18",
+            work_start_min: 540,
+            work_end_min: 1080,
+            timezone: "Asia/Shanghai",
+            quiet_start_min: 1320,
+            quiet_end_min: 540,
+            cooldown_minutes: 240,
+            due_soon_minutes: 120,
+          },
+        }}
+        userLoading={false}
+        adminEnabled={true}
+        onBackWorkspace={vi.fn()}
+        onGoLogin={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("系统管理后台 · 二次验证")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText("输入当前账号登录密码"), {
+      target: { value: "password123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "验证并进入系统后台" }));
+
+    await waitFor(() => {
+      expect(stepUpSpy).toHaveBeenCalledWith("password123");
+      expect(overviewSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("OnCue 系统管理后台")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /注册与邮箱验证开关/ }));
+    const toggle = screen.getByRole("switch", { name: "开启注册邮箱验证" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("button", { name: "保存系统配置" }));
+
+    await waitFor(() => {
+      expect(patchSettingsSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email_verification_required: true,
+          registration_mode: "open",
+        })
+      );
     });
   });
 });

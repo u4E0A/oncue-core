@@ -1,0 +1,94 @@
+"""SMTP outbound email sender for optional account email verification and admin diagnostics."""
+
+from __future__ import annotations
+
+import smtplib
+import time
+from email.message import EmailMessage
+
+from oncue.domain.models import InstanceSettings
+from oncue.infra.security import FernetSecretCipher
+
+
+def _sanitize_header(value: str) -> str:
+    return value.replace("\r", " ").replace("\n", " ").strip()
+
+
+class SmtpEmailSender:
+    """Real stdlib SMTP client with zero mock fallbacks."""
+
+    def __init__(self, cipher: FernetSecretCipher) -> None:
+        self._cipher = cipher
+
+    @staticmethod
+    def is_configured(settings: InstanceSettings) -> bool:
+        return bool(settings.smtp_host.strip() and settings.smtp_from.strip())
+
+    def _deliver(
+        self,
+        settings: InstanceSettings,
+        *,
+        to_email: str,
+        subject: str,
+        body_text: str,
+        timeout_seconds: float = 10.0,
+    ) -> int:
+        host = settings.smtp_host.strip()
+        from_addr = _sanitize_header(settings.smtp_from)
+        to_clean = _sanitize_header(to_email)
+        if not host or not from_addr:
+            raise RuntimeError("SMTP host or sender address is not configured.")
+
+        msg = EmailMessage()
+        msg["Subject"] = _sanitize_header(subject)
+        msg["From"] = from_addr
+        msg["To"] = to_clean
+        msg.set_content(body_text)
+
+        t0 = time.monotonic()
+        with smtplib.SMTP(host=host, port=settings.smtp_port, timeout=timeout_seconds) as client:
+            if settings.smtp_use_tls:
+                client.starttls()
+            username = settings.smtp_username.strip()
+            password = self._cipher.decrypt(settings.smtp_password_encrypted)
+            if username:
+                client.login(username, password)
+            client.send_message(msg)
+        return int((time.monotonic() - t0) * 1000)
+
+    def send_verification_email(
+        self,
+        settings: InstanceSettings,
+        *,
+        to_email: str,
+        display_name: str,
+        verification_url: str,
+        raw_token: str,
+    ) -> tuple[bool, str | None]:
+        if not self.is_configured(settings):
+            return False, "smtp_not_configured"
+        body = (
+            f"你好，{display_name}：\n\n"
+            "请点击以下链接完成 OnCue 账号邮箱绑定验证（24 小时内有效）：\n"
+            f"{verification_url}\n\n"
+            f"如无法直接点击链接，可在验证页输入令牌：\n{raw_token}\n\n"
+            "若非本人操作，请忽略此邮件。\n"
+        )
+        try:
+            self._deliver(
+                settings,
+                to_email=to_email,
+                subject="[OnCue] 请验证你的绑定邮箱",
+                body_text=body,
+            )
+            return True, None
+        except Exception as exc:  # noqa: BLE001
+            return False, str(exc)
+
+    def send_test_email(self, settings: InstanceSettings, *, to_email: str) -> int:
+        return self._deliver(
+            settings,
+            to_email=to_email,
+            subject="[OnCue] SMTP 邮件连通性测试",
+            body_text="如果你收到了这封邮件，说明 OnCue 实例后台的 SMTP 邮件配置工作正常。\n",
+        )

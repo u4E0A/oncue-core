@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from oncue import __version__
 from oncue.api import mcp_server
 from oncue.api.deps import AppContainer, extract_raw_token
-from oncue.api.routes import auth, facts, integrations, orchestration, scopes, system, tasks
+from oncue.api.routes import admin, auth, facts, integrations, orchestration, scopes, system, tasks
 from oncue.domain.errors import DomainError
 from oncue.infra.config import Settings
 
@@ -178,6 +178,7 @@ def create_app(
 
     app.include_router(system.router)
     app.include_router(auth.router)
+    app.include_router(admin.router)
     app.include_router(tasks.router)
     app.include_router(facts.router)
     app.include_router(orchestration.router)

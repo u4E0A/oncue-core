@@ -9,9 +9,10 @@ from fastapi import Header, Request
 
 from oncue.adapters.registry import PluginRegistry, discover_plugins
 from oncue.domain.errors import ValidationError
-from oncue.domain.models import Principal
+from oncue.domain.models import Principal, User
 from oncue.domain.ports import UnitOfWork
 from oncue.domain.services import (
+    AdminService,
     AuthService,
     BridgeService,
     CalendarService,
@@ -25,6 +26,7 @@ from oncue.domain.services import (
 from oncue.infra.config import Settings, SortableIdGenerator, SystemClock
 from oncue.infra.event_bus import HybridEventBus
 from oncue.infra.llm.openai_compatible import OpenAICompatibleLLMProvider
+from oncue.infra.mailer import SmtpEmailSender
 from oncue.infra.security import FernetSecretCipher, ScryptPasswordHasher
 from oncue.infra.sqlite.checkpointer import ManagedSQLiteCheckpointer
 from oncue.infra.sqlite.factory import SQLiteStorageBackendFactory
@@ -43,7 +45,9 @@ class AppContainer:
     plugins: PluginRegistry
     event_bus: HybridEventBus
     llm_provider: OpenAICompatibleLLMProvider
+    mailer: SmtpEmailSender
     auth_service: AuthService
+    admin_service: AdminService
     scope_service: ScopeService
     fact_service: FactService
     task_service: TaskService
@@ -72,8 +76,19 @@ class AppContainer:
         plugins = discover_plugins()
         event_bus = HybridEventBus(uow_factory=uow_factory, clock=clock, id_gen=id_gen)
         llm_provider = OpenAICompatibleLLMProvider(settings=cfg, uow_factory=uow_factory, cipher=cipher)
+        mailer = SmtpEmailSender(cipher)
 
-        auth_service = AuthService(uow_factory, clock, id_gen, hasher, cipher)
+        auth_service = AuthService(uow_factory, clock, id_gen, hasher, cipher, mailer=mailer)
+        admin_service = AdminService(
+            uow_factory,
+            clock,
+            id_gen,
+            hasher,
+            cipher,
+            mailer,
+            db_path=cfg.sqlite_path,
+            session_ttl_minutes=cfg.admin_session_ttl_minutes,
+        )
         scope_service = ScopeService(uow_factory, clock, id_gen)
         fact_service = FactService(uow_factory, clock, id_gen)
         task_service = TaskService(uow_factory, clock, id_gen)
@@ -102,7 +117,9 @@ class AppContainer:
             plugins=plugins,
             event_bus=event_bus,
             llm_provider=llm_provider,
+            mailer=mailer,
             auth_service=auth_service,
+            admin_service=admin_service,
             scope_service=scope_service,
             fact_service=fact_service,
             task_service=task_service,
@@ -160,6 +177,27 @@ def get_principal(
     container = get_container(request)
     raw = extract_raw_token(request, authorization)
     return container.auth_service.authenticate_bearer_or_session(raw)
+
+
+def extract_raw_admin_token(
+    request: Request,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+) -> str | None:
+    if x_admin_token and x_admin_token.strip():
+        return x_admin_token.strip()
+    cookie_tok = request.cookies.get("oncue_admin_session")
+    if cookie_tok and cookie_tok.strip():
+        return cookie_tok.strip()
+    return None
+
+
+def require_admin_session(
+    request: Request,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+) -> User:
+    container = get_container(request)
+    raw = extract_raw_admin_token(request, x_admin_token)
+    return container.admin_service.authenticate_admin_session(raw)
 
 
 def parse_if_match(if_match: str | None = Header(default=None)) -> int | None:

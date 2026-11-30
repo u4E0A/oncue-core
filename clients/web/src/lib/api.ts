@@ -107,9 +107,27 @@ export const api = {
   }) =>
     request<{
       user: User;
-      session_token: string;
+      session_token: string | null;
       invite_claimed?: { scope_id: string; reclaimed_tasks: number } | null;
+      verification_required?: boolean;
+      verification_delivery?: "none" | "smtp" | "manual_required";
+      message?: string | null;
     }>("/api/v1/auth/register", { method: "POST", body: JSON.stringify(payload) }),
+  verifyEmail: (token: string) =>
+    request<{
+      verified: boolean;
+      username: string;
+      email: string | null;
+      email_verified_at: string | null;
+    }>("/api/v1/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }),
+  resendVerification: (username_or_email: string) =>
+    request<{ delivery: string; sent: boolean; message: string }>("/api/v1/auth/resend-verification", {
+      method: "POST",
+      body: JSON.stringify({ username_or_email }),
+    }),
   logout: () => request<{ status: string }>("/api/v1/auth/logout", { method: "POST" }),
   logoutAll: (keepCurrent = true) =>
     request<{ revoked_sessions: number; kept_current: boolean }>("/api/v1/auth/logout-all", {
@@ -196,7 +214,7 @@ export const api = {
   addRegisteredMember: (
     scopeId: string,
     payload: {
-      target_user_id: string;
+      target_username: string;
       unique_aliases?: string[];
       claim_shadow_user_id?: string | null;
     }

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, MotionConfig } from "motion/react";
 import { UserPlus } from "lucide-react";
+import { clearInMemoryAdminToken } from "./lib/adminApi";
 import { api, ApiProblemError, setStoredToken } from "./lib/api";
 import { toLocalDateKey } from "./lib/dateUtils";
 import { FADE_QUICK, SPRING_SNAPPY } from "./lib/motion";
@@ -31,6 +32,10 @@ import { TimelineView } from "./components/TimelineView";
 import { ToastStack } from "./components/ToastStack";
 import { WeekGridView } from "./components/WeekGridView";
 
+const LazyAdminConsole = lazy(() =>
+  import("./components/AdminConsole").then((m) => ({ default: m.AdminConsole }))
+);
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -48,6 +53,29 @@ const queryClient = new QueryClient({
 function Workspace() {
   const qc = useQueryClient();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== "undefined" ? window.location.pathname : "/"
+  );
+  const [initialVerifyToken, setInitialVerifyToken] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    const params = new URLSearchParams(window.location.search);
+    return window.location.pathname === "/verify-email"
+      ? params.get("token") || ""
+      : params.get("verify_token") || "";
+  });
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const navigateTo = (nextPath: string) => {
+    if (typeof window !== "undefined" && window.location.pathname !== nextPath) {
+      window.history.pushState({}, "", nextPath);
+    }
+    setPathname(nextPath);
+  };
   const {
     activeNav,
     setActiveNav,
@@ -375,6 +403,29 @@ function Workspace() {
     orderedTaskIds,
   });
 
+  if (pathname === "/admin") {
+    return (
+      <>
+        <Suspense
+          fallback={
+            <div className="flex min-h-screen items-center justify-center bg-[#F7F7F8] text-xs text-[#71717A]">
+              正在载入系统管理后台…
+            </div>
+          }
+        >
+          <LazyAdminConsole
+            user={user ?? null}
+            userLoading={capQuery.isLoading || (meQuery.isLoading && !meQuery.error)}
+            adminEnabled={capabilities?.admin_enabled !== false}
+            onBackWorkspace={() => navigateTo("/")}
+            onGoLogin={() => navigateTo("/")}
+          />
+        </Suspense>
+        <ToastStack />
+      </>
+    );
+  }
+
   if (capQuery.isLoading || (meQuery.isLoading && !meQuery.error)) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F7F7F8] text-xs text-[#71717A]">
@@ -383,12 +434,22 @@ function Workspace() {
     );
   }
 
-  if (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401) {
+  if (pathname === "/verify-email" || (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401)) {
     return (
       <>
         <AuthScreen
           initialized={capabilities?.initialized ?? true}
+          capabilities={capabilities}
+          initialVerifyToken={initialVerifyToken}
+          onVerifyHandled={() => {
+            setInitialVerifyToken("");
+            if (typeof window !== "undefined" && window.location.pathname === "/verify-email") {
+              window.history.replaceState({}, "", "/");
+              setPathname("/");
+            }
+          }}
           onAuthenticated={() => {
+            navigateTo("/");
             void qc.invalidateQueries();
           }}
         />
@@ -457,9 +518,15 @@ function Workspace() {
         headerSummary={headerSummary}
         onLogout={async () => {
           await api.logout().catch(() => {});
+          clearInMemoryAdminToken();
           setStoredToken(null);
           void qc.resetQueries();
         }}
+        onOpenAdmin={
+          user.is_instance_admin && capabilities?.admin_enabled !== false
+            ? () => navigateTo("/admin")
+            : undefined
+        }
         onCreateScope={async (name) => {
           try {
             const res = await api.createScope({ name });

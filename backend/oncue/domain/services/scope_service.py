@@ -175,7 +175,8 @@ class ScopeService:
         principal: Principal,
         scope_id: str,
         *,
-        target_user_id: str,
+        target_username: str | None = None,
+        target_user_id: str | None = None,
         unique_aliases: list[str] | None = None,
         claim_shadow_user_id: str | None = None,
     ) -> tuple[ScopeMember, int]:
@@ -183,6 +184,10 @@ class ScopeService:
         ensure_permission(principal, "scopes:admin")
         if is_personal_scope(scope_id):
             raise ValidationError("不能向个人私有空间拉入外部成员。")
+        clean_username = (target_username or "").strip().lstrip("@").lower()
+        clean_uid = (target_user_id or "").strip()
+        if not clean_username and not clean_uid:
+            raise ValidationError("请指定目标成员的账号 ID（@handle）。")
 
         with self._uow() as uow:
             if uow.scopes.get_scope(scope_id) is None:
@@ -190,9 +195,13 @@ class ScopeService:
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
 
-            target = uow.users.get_by_id(target_user_id.strip())
-            if target is None:
-                raise NotFoundError("目标注册账号不存在。")
+            target = (
+                uow.users.get_by_username(clean_username)
+                if clean_username
+                else uow.users.get_by_id(clean_uid)
+            )
+            if target is None or target.is_disabled:
+                raise NotFoundError("目标注册账号不存在或已被禁用。")
 
             existing_self = uow.scopes.get_member(scope_id, target.user_id)
             if existing_self is not None and existing_self.status == MemberStatus.ACTIVE:

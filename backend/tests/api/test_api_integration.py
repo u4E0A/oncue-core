@@ -516,15 +516,24 @@ async def test_custom_handle_email_binding_search_and_direct_add_to_team(
                 headers=hdr1,
             )
 
-            # Search directory by @handle and display name (masked email) -> finds User 2
-            s_handle = await client.get("/api/v1/users/search?q=@zhou_pro&scope_id=default", headers=hdr1)
+            # Search directory by @handle prefix & exact match -> hides user_id cleanly
+            s_handle = await client.get("/api/v1/users/search?q=@zhou&scope_id=default", headers=hdr1)
             assert s_handle.status_code == 200
             items = s_handle.json()["items"]
             assert len(items) == 1
-            assert items[0]["user_id"] == uid2
+            assert "user_id" not in items[0]
             assert items[0]["username"] == "zhou_pro"
             assert items[0]["email_masked"] == "zh***@oncue.dev"
             assert items[0]["already_in_scope"] is False
+
+            # Search must NOT match raw internal user_id or email domain substring
+            s_uid = await client.get(f"/api/v1/users/search?q={uid2}&scope_id=default", headers=hdr1)
+            assert s_uid.status_code == 200
+            assert s_uid.json()["items"] == []
+
+            s_domain = await client.get("/api/v1/users/search?q=oncue.dev&scope_id=default", headers=hdr1)
+            assert s_domain.status_code == 200
+            assert s_domain.json()["items"] == []
 
             # Search by exact email returns full email cleanly
             s_mail = await client.get(
@@ -533,10 +542,10 @@ async def test_custom_handle_email_binding_search_and_direct_add_to_team(
             assert s_mail.status_code == 200
             assert s_mail.json()["items"][0]["email_masked"] == "zhouyue.dev@oncue.dev"
 
-            # User 1 pulls User 2 directly into `default` workspace and claims the SHADOW seat
+            # User 1 pulls User 2 directly into `default` workspace by @handle and claims the SHADOW seat
             added = await client.post(
                 "/api/v1/scopes/default/members/add-user",
-                json={"target_user_id": uid2, "claim_shadow_user_id": sh_uid},
+                json={"target_username": "zhou_pro", "claim_shadow_user_id": sh_uid},
                 headers=hdr1,
             )
             assert added.status_code == 201

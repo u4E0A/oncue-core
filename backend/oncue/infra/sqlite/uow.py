@@ -6,23 +6,28 @@ import json
 import re
 import sqlite3
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from oncue.domain.errors import VersionConflictError
 from oncue.domain.models import (
+    AdminAuditLog,
     ApiToken,
     AuthSession,
     CanonicalFact,
     DomainEvent,
+    EmailVerificationTokenRecord,
     FederationBridge,
+    InstanceSettings,
+    InstanceStats,
     LLMConfigRecord,
     MemberStatus,
     MissingSlot,
     PendingNotification,
     RebalanceStatus,
     RebalanceTransaction,
+    RegistrationMode,
     Rigidity,
     Scope,
     ScopeInvite,
@@ -93,30 +98,95 @@ class SQLiteUserRepository(_BaseRepo):
         raw = query.strip()
         if not raw:
             return []
+        starts_at = raw.startswith("@")
         clean = raw.lstrip("@").strip().lower()
         if not clean:
             return []
+        last_ord = ord(clean[-1])
+        prefix_hi = f"{clean[:-1]}{chr(last_ord + 1)}" if last_ord < 0x10FFFF else None
+
+        if starts_at:
+            if prefix_hi is not None:
+                rows = self._conn.execute(
+                    """
+                    WITH hits AS (
+                        SELECT user_id, 0 AS rk FROM users
+                        WHERE is_disabled = 0 AND username = ?
+                        UNION ALL
+                        SELECT user_id, 1 AS rk FROM users
+                        WHERE is_disabled = 0 AND username >= ? AND username < ?
+                    )
+                    SELECT u.* FROM (
+                        SELECT user_id, MIN(rk) AS best_rk FROM hits GROUP BY user_id
+                    ) h
+                    JOIN users u ON u.user_id = h.user_id
+                    ORDER BY h.best_rk ASC, u.username ASC, u.created_at ASC
+                    LIMIT ?
+                    """,
+                    (clean, clean, prefix_hi, limit),
+                ).fetchall()
+            else:
+                escaped = clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM users
+                    WHERE is_disabled = 0 AND username LIKE ? ESCAPE '\\'
+                    ORDER BY CASE WHEN username = ? THEN 0 ELSE 1 END, username ASC
+                    LIMIT ?
+                    """,
+                    (f"{escaped}%", clean, limit),
+                ).fetchall()
+            return [self._to_user(r) for r in rows]
+
         escaped = clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        like = f"%{escaped}%"
-        rows = self._conn.execute(
-            """
-            SELECT * FROM users
-            WHERE LOWER(username) LIKE ? ESCAPE '\\'
-               OR LOWER(display_name) LIKE ? ESCAPE '\\'
-               OR LOWER(COALESCE(email, '')) LIKE ? ESCAPE '\\'
-               OR user_id = ?
-            ORDER BY
-              CASE
-                WHEN LOWER(username) = ? THEN 0
-                WHEN LOWER(COALESCE(email, '')) = ? THEN 1
-                WHEN LOWER(display_name) = ? THEN 2
-                ELSE 3
-              END,
-              created_at ASC
-            LIMIT ?
-            """,
-            (like, like, like, raw, clean, clean, clean, limit),
-        ).fetchall()
+        name_like = f"%{escaped}%"
+        if prefix_hi is not None:
+            rows = self._conn.execute(
+                """
+                WITH hits AS (
+                    SELECT user_id, 0 AS rk FROM users
+                    WHERE is_disabled = 0 AND username = ?
+                    UNION ALL
+                    SELECT user_id, 1 AS rk FROM users
+                    WHERE is_disabled = 0 AND email = ?
+                    UNION ALL
+                    SELECT user_id, 2 AS rk FROM users
+                    WHERE is_disabled = 0 AND username >= ? AND username < ?
+                    UNION ALL
+                    SELECT user_id, 3 AS rk FROM users
+                    WHERE is_disabled = 0 AND LOWER(display_name) LIKE ? ESCAPE '\\'
+                )
+                SELECT u.* FROM (
+                    SELECT user_id, MIN(rk) AS best_rk FROM hits GROUP BY user_id
+                ) h
+                JOIN users u ON u.user_id = h.user_id
+                ORDER BY h.best_rk ASC, u.created_at ASC
+                LIMIT ?
+                """,
+                (clean, clean, clean, prefix_hi, name_like, limit),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                """
+                WITH hits AS (
+                    SELECT user_id, 0 AS rk FROM users
+                    WHERE is_disabled = 0 AND username = ?
+                    UNION ALL
+                    SELECT user_id, 1 AS rk FROM users
+                    WHERE is_disabled = 0 AND email = ?
+                    UNION ALL
+                    SELECT user_id, 3 AS rk FROM users
+                    WHERE is_disabled = 0 AND LOWER(display_name) LIKE ? ESCAPE '\\'
+                )
+                SELECT u.* FROM (
+                    SELECT user_id, MIN(rk) AS best_rk FROM hits GROUP BY user_id
+                ) h
+                JOIN users u ON u.user_id = h.user_id
+                ORDER BY h.best_rk ASC, u.created_at ASC
+                LIMIT ?
+                """,
+                (clean, clean, name_like, limit),
+            ).fetchall()
         return [self._to_user(r) for r in rows]
 
     def save(self, user: User) -> None:
@@ -125,15 +195,18 @@ class SQLiteUserRepository(_BaseRepo):
             """
             INSERT INTO users (
               user_id, username, email, display_name, password_hash,
-              platform_uids_json, created_at
+              platform_uids_json, created_at, is_instance_admin, is_disabled, email_verified_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
               username = excluded.username,
               email = excluded.email,
               display_name = excluded.display_name,
               password_hash = excluded.password_hash,
-              platform_uids_json = excluded.platform_uids_json
+              platform_uids_json = excluded.platform_uids_json,
+              is_instance_admin = excluded.is_instance_admin,
+              is_disabled = excluded.is_disabled,
+              email_verified_at = excluded.email_verified_at
             """,
             (
                 user.user_id,
@@ -143,6 +216,9 @@ class SQLiteUserRepository(_BaseRepo):
                 user.password_hash or "",
                 json.dumps(user.platform_uids, ensure_ascii=False),
                 _dt_to_str(user.created_at) or "",
+                1 if user.is_instance_admin else 0,
+                1 if user.is_disabled else 0,
+                _dt_to_str(user.email_verified_at),
             ),
         )
 
@@ -316,6 +392,7 @@ class SQLiteUserRepository(_BaseRepo):
 
     @staticmethod
     def _to_user(row: sqlite3.Row) -> User:
+        cols = set(row.keys())
         return User(
             user_id=row["user_id"],
             username=row["username"],
@@ -324,6 +401,11 @@ class SQLiteUserRepository(_BaseRepo):
             password_hash=row["password_hash"],
             platform_uids=json.loads(row["platform_uids_json"]),
             created_at=_str_to_dt(row["created_at"]),
+            is_instance_admin=bool(row["is_instance_admin"]) if "is_instance_admin" in cols else False,
+            is_disabled=bool(row["is_disabled"]) if "is_disabled" in cols else False,
+            email_verified_at=(
+                _str_to_dt(row["email_verified_at"]) if "email_verified_at" in cols else None
+            ),
         )
 
 
@@ -1693,6 +1775,298 @@ class SQLiteIdempotencyRepository(_BaseRepo):
         )
 
 
+class SQLiteAdminRepository(_BaseRepo):
+    def get_settings(self) -> InstanceSettings:
+        row = self._conn.execute("SELECT * FROM instance_settings WHERE singleton_id = 1").fetchone()
+        if not row:
+            return InstanceSettings()
+        return InstanceSettings(
+            registration_mode=cast(RegistrationMode, str(row["registration_mode"])),
+            email_verification_required=bool(row["email_verification_required"]),
+            smtp_host=str(row["smtp_host"] or ""),
+            smtp_port=int(row["smtp_port"] or 587),
+            smtp_username=str(row["smtp_username"] or ""),
+            smtp_password_encrypted=str(row["smtp_password_encrypted"] or ""),
+            smtp_from=str(row["smtp_from"] or ""),
+            smtp_use_tls=bool(row["smtp_use_tls"]),
+            public_base_url=str(row["public_base_url"] or ""),
+            updated_at=_str_to_dt(row["updated_at"]),
+        )
+
+    def save_settings(self, settings: InstanceSettings) -> None:
+        self._begin_write()
+        updated = _dt_to_str(settings.updated_at) or datetime.now(UTC).isoformat()
+        self._conn.execute(
+            """
+            INSERT INTO instance_settings (
+              singleton_id, registration_mode, email_verification_required,
+              smtp_host, smtp_port, smtp_username, smtp_password_encrypted,
+              smtp_from, smtp_use_tls, public_base_url, updated_at
+            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(singleton_id) DO UPDATE SET
+              registration_mode = excluded.registration_mode,
+              email_verification_required = excluded.email_verification_required,
+              smtp_host = excluded.smtp_host,
+              smtp_port = excluded.smtp_port,
+              smtp_username = excluded.smtp_username,
+              smtp_password_encrypted = excluded.smtp_password_encrypted,
+              smtp_from = excluded.smtp_from,
+              smtp_use_tls = excluded.smtp_use_tls,
+              public_base_url = excluded.public_base_url,
+              updated_at = excluded.updated_at
+            """,
+            (
+                settings.registration_mode,
+                1 if settings.email_verification_required else 0,
+                settings.smtp_host,
+                settings.smtp_port,
+                settings.smtp_username,
+                settings.smtp_password_encrypted,
+                settings.smtp_from,
+                1 if settings.smtp_use_tls else 0,
+                settings.public_base_url,
+                updated,
+            ),
+        )
+
+    def create_admin_session(
+        self,
+        admin_session_id: str,
+        user_id: str,
+        token_hash: str,
+        created_at: datetime,
+        expires_at: datetime,
+    ) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO admin_sessions (admin_session_id, user_id, token_hash, created_at, expires_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (admin_session_id, user_id, token_hash, created_at.isoformat(), expires_at.isoformat()),
+        )
+
+    def get_admin_session_user_id(self, token_hash: str, now: datetime) -> str | None:
+        row = self._conn.execute(
+            """
+            SELECT a.user_id, a.expires_at, u.is_instance_admin, u.is_disabled
+            FROM admin_sessions a
+            JOIN users u ON u.user_id = a.user_id
+            WHERE a.token_hash = ?
+            """,
+            (token_hash,),
+        ).fetchone()
+        if not row:
+            return None
+        exp = _str_to_dt(row["expires_at"])
+        if exp is None or exp <= now:
+            return None
+        if not bool(row["is_instance_admin"]) or bool(row["is_disabled"]):
+            return None
+        return str(row["user_id"])
+
+    def delete_admin_session(self, token_hash: str) -> None:
+        self._begin_write()
+        self._conn.execute("DELETE FROM admin_sessions WHERE token_hash = ?", (token_hash,))
+
+    def delete_admin_sessions_for_user(self, user_id: str) -> int:
+        self._begin_write()
+        cur = self._conn.execute("DELETE FROM admin_sessions WHERE user_id = ?", (user_id,))
+        return int(cur.rowcount)
+
+    def list_users_admin(
+        self,
+        *,
+        query: str = "",
+        status_filter: Literal["all", "active", "disabled", "unverified", "admin"] = "all",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[User], int]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status_filter == "active":
+            clauses.append("is_disabled = 0")
+        elif status_filter == "disabled":
+            clauses.append("is_disabled = 1")
+        elif status_filter == "unverified":
+            clauses.append("email_verified_at IS NULL")
+        elif status_filter == "admin":
+            clauses.append("is_instance_admin = 1")
+
+        clean = query.strip().lstrip("@").lower()
+        if clean:
+            escaped = clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            like = f"%{escaped}%"
+            clauses.append(
+                "(username LIKE ? ESCAPE '\\' "
+                "OR LOWER(display_name) LIKE ? ESCAPE '\\' "
+                "OR COALESCE(email, '') LIKE ? ESCAPE '\\' "
+                "OR user_id = ?)"
+            )
+            params.extend([like, like, like, query.strip()])
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        cnt_row = self._conn.execute(
+            f"SELECT COUNT(*) AS cnt FROM users {where_sql}",
+            tuple(params),
+        ).fetchone()
+        total = int(cnt_row["cnt"]) if cnt_row else 0
+        rows = self._conn.execute(
+            f"SELECT * FROM users {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            tuple([*params, limit, offset]),
+        ).fetchall()
+        return [SQLiteUserRepository._to_user(r) for r in rows], total
+
+    def count_active_admins(self) -> int:
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS cnt FROM users WHERE is_instance_admin = 1 AND is_disabled = 0"
+        ).fetchone()
+        return int(row["cnt"]) if row else 0
+
+    def create_email_verification_token(self, record: EmailVerificationTokenRecord) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO email_verification_tokens (
+              token_id, user_id, email, token_hash, created_at, expires_at, consumed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record.token_id,
+                record.user_id,
+                record.email,
+                record.token_hash,
+                record.created_at.isoformat(),
+                record.expires_at.isoformat(),
+                _dt_to_str(record.consumed_at),
+            ),
+        )
+
+    def get_email_verification_token(self, token_hash: str) -> EmailVerificationTokenRecord | None:
+        row = self._conn.execute(
+            "SELECT * FROM email_verification_tokens WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if not row:
+            return None
+        return EmailVerificationTokenRecord(
+            token_id=str(row["token_id"]),
+            user_id=str(row["user_id"]),
+            email=str(row["email"]),
+            token_hash=str(row["token_hash"]),
+            created_at=_str_to_dt(row["created_at"]) or datetime.now(UTC),
+            expires_at=_str_to_dt(row["expires_at"]) or datetime.now(UTC),
+            consumed_at=_str_to_dt(row["consumed_at"]),
+        )
+
+    def mark_email_verification_consumed(self, token_id: str, consumed_at: datetime) -> None:
+        self._begin_write()
+        self._conn.execute(
+            "UPDATE email_verification_tokens SET consumed_at = ? WHERE token_id = ?",
+            (consumed_at.isoformat(), token_id),
+        )
+
+    def invalidate_pending_email_tokens(self, user_id: str, consumed_at: datetime) -> None:
+        self._begin_write()
+        self._conn.execute(
+            "UPDATE email_verification_tokens SET consumed_at = ? "
+            "WHERE user_id = ? AND consumed_at IS NULL",
+            (consumed_at.isoformat(), user_id),
+        )
+
+    def append_audit_log(self, log: AdminAuditLog) -> None:
+        self._begin_write()
+        created = _dt_to_str(log.created_at) or datetime.now(UTC).isoformat()
+        self._conn.execute(
+            """
+            INSERT INTO admin_audit_logs (
+              log_id, actor_user_id, actor_label, action, target_type, target_id,
+              summary, meta_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                log.log_id,
+                log.actor_user_id,
+                log.actor_label,
+                log.action,
+                log.target_type,
+                log.target_id,
+                log.summary,
+                json.dumps(log.meta, ensure_ascii=False),
+                created,
+            ),
+        )
+
+    def list_audit_logs(self, *, limit: int = 50) -> list[AdminAuditLog]:
+        rows = self._conn.execute(
+            "SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [
+            AdminAuditLog(
+                log_id=str(r["log_id"]),
+                actor_user_id=str(r["actor_user_id"]),
+                actor_label=str(r["actor_label"]),
+                action=str(r["action"]),
+                target_type=str(r["target_type"]),
+                target_id=str(r["target_id"]) if r["target_id"] is not None else None,
+                summary=str(r["summary"]),
+                meta=json.loads(r["meta_json"] or "{}"),
+                created_at=_str_to_dt(r["created_at"]),
+            )
+            for r in rows
+        ]
+
+    def collect_stats(self, now: datetime, db_path: Path | None = None) -> InstanceStats:
+        now_iso = now.isoformat()
+        u_row = self._conn.execute(
+            """
+            SELECT
+              COUNT(*) AS total_users,
+              COALESCE(SUM(CASE WHEN is_disabled = 0 THEN 1 ELSE 0 END), 0) AS active_users,
+              COALESCE(SUM(CASE WHEN is_disabled = 1 THEN 1 ELSE 0 END), 0) AS disabled_users,
+              COALESCE(SUM(CASE WHEN is_instance_admin = 1 THEN 1 ELSE 0 END), 0) AS admin_users,
+              COALESCE(SUM(CASE WHEN email_verified_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS verified_email_users
+            FROM users
+            """
+        ).fetchone()
+        ses_row = self._conn.execute(
+            "SELECT COUNT(*) AS cnt FROM auth_sessions WHERE expires_at > ?",
+            (now_iso,),
+        ).fetchone()
+        adm_ses_row = self._conn.execute(
+            "SELECT COUNT(*) AS cnt FROM admin_sessions WHERE expires_at > ?",
+            (now_iso,),
+        ).fetchone()
+        sc_row = self._conn.execute("SELECT COUNT(*) AS cnt FROM scopes").fetchone()
+        tsk_row = self._conn.execute("SELECT COUNT(*) AS cnt FROM tasks").fetchone()
+        notif_row = self._conn.execute(
+            "SELECT COUNT(*) AS cnt FROM pending_notifications "
+            "WHERE dispatched_at IS NULL AND cancelled_at IS NULL"
+        ).fetchone()
+
+        size_bytes = 0
+        if db_path is not None and db_path.exists():
+            size_bytes += db_path.stat().st_size
+            wal = db_path.with_name(f"{db_path.name}-wal")
+            if wal.exists():
+                size_bytes += wal.stat().st_size
+
+        return InstanceStats(
+            total_users=int(u_row["total_users"]) if u_row else 0,
+            active_users=int(u_row["active_users"]) if u_row else 0,
+            disabled_users=int(u_row["disabled_users"]) if u_row else 0,
+            admin_users=int(u_row["admin_users"]) if u_row else 0,
+            verified_email_users=int(u_row["verified_email_users"]) if u_row else 0,
+            active_sessions=int(ses_row["cnt"]) if ses_row else 0,
+            active_admin_sessions=int(adm_ses_row["cnt"]) if adm_ses_row else 0,
+            total_scopes=int(sc_row["cnt"]) if sc_row else 0,
+            total_tasks=int(tsk_row["cnt"]) if tsk_row else 0,
+            pending_notifications=int(notif_row["cnt"]) if notif_row else 0,
+            db_size_bytes=size_bytes,
+        )
+
+
 class SQLiteUnitOfWork:
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
@@ -1714,6 +2088,7 @@ class SQLiteUnitOfWork:
         self.webhooks = SQLiteWebhookRepository(self._conn, self._ensure_write_tx)
         self.bridges = SQLiteBridgeRepository(self._conn, self._ensure_write_tx)
         self.idempotency = SQLiteIdempotencyRepository(self._conn, self._ensure_write_tx)
+        self.admin = SQLiteAdminRepository(self._conn, self._ensure_write_tx)
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:

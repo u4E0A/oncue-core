@@ -54,6 +54,9 @@ export function SettingsDialog({
   const [profileDisplayName, setProfileDisplayName] = useState(user.display_name);
   const [profileEmail, setProfileEmail] = useState(user.email || "");
   const [savingProfile, setSavingProfile] = useState(false);
+  const [verifCode, setVerifCode] = useState("");
+  const [resendingVerif, setResendingVerif] = useState(false);
+  const [verifyingCode, setVerifyingCode] = useState(false);
   const [currentPw, setCurrentPw] = useState("");
   const [newPw, setNewPw] = useState("");
   const [confirmNewPw, setConfirmNewPw] = useState("");
@@ -90,7 +93,7 @@ export function SettingsDialog({
   const [memberSearchQ, setMemberSearchQ] = useState("");
   const [memberSearchResults, setMemberSearchResults] = useState<DirectoryUser[]>([]);
   const [searchingUsers, setSearchingUsers] = useState(false);
-  const [addingUserId, setAddingUserId] = useState<string | null>(null);
+  const [addingUsername, setAddingUsername] = useState<string | null>(null);
   const [claimShadowId, setClaimShadowId] = useState("");
   const [shadowName, setShadowName] = useState("");
   const [shadowAliases, setShadowAliases] = useState("");
@@ -226,12 +229,17 @@ export function SettingsDialog({
                 <div className="rounded-xl border border-[#EAEAEF] p-4">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-[#18181B]">基本资料与账号标识</span>
-                    <span
-                      title="内部不可变主键（任务与会话始终锚定此 ID）"
-                      className="rounded bg-[#F4F4F5] px-2 py-0.5 font-mono-num text-[10px] text-[#71717A]"
-                    >
-                      内部 UID: {user.user_id}
-                    </span>
+                    {user.email && (
+                      <span
+                        className={`rounded px-2 py-0.5 text-[10px] font-medium ${
+                          user.email_verified
+                            ? "bg-[#ECFDF5] text-[#047857]"
+                            : "bg-[#FFFBEB] text-[#B45309]"
+                        }`}
+                      >
+                        {user.email_verified ? "邮箱已验证" : "邮箱未验证"}
+                      </span>
+                    )}
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <label className="text-[#52525B]">
@@ -295,6 +303,62 @@ export function SettingsDialog({
                       保存资料
                     </button>
                   </div>
+                  {user.email && !user.email_verified && (
+                    <div className="mt-3 rounded-lg border border-[#FDE68A] bg-[#FFFBEB]/70 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#92400E]">
+                        <span>绑定邮箱「{user.email}」尚未验证。</span>
+                        <button
+                          type="button"
+                          disabled={resendingVerif}
+                          onClick={async () => {
+                            setResendingVerif(true);
+                            try {
+                              const res = await api.resendVerification(user.username);
+                              pushToast({ message: res.message, tone: res.sent ? "success" : "info" });
+                            } catch (err) {
+                              const msg = err instanceof ApiProblemError ? err.detail : "发送失败";
+                              pushToast({ message: msg, tone: "warn" });
+                            } finally {
+                              setResendingVerif(false);
+                            }
+                          }}
+                          className="rounded-md bg-white px-2.5 py-1 font-medium text-[#92400E] shadow-2xs hover:bg-[#FEF3C7] disabled:opacity-50"
+                        >
+                          {resendingVerif ? "处理中…" : "发送验证邮件"}
+                        </button>
+                      </div>
+                      <div className="mt-2 flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={verifCode}
+                          onChange={(e) => setVerifCode(e.target.value)}
+                          placeholder="或粘贴验证令牌（oc_evf_...）"
+                          className="min-w-0 flex-1 rounded-md border border-[#FCD34D] bg-white px-2.5 py-1 font-mono-num text-[11px] text-[#18181B]"
+                        />
+                        <button
+                          type="button"
+                          disabled={verifyingCode || !verifCode.trim()}
+                          onClick={async () => {
+                            setVerifyingCode(true);
+                            try {
+                              await api.verifyEmail(verifCode.trim());
+                              setVerifCode("");
+                              pushToast({ message: "绑定邮箱验证成功", tone: "success" });
+                              onChanged();
+                            } catch (err) {
+                              const msg = err instanceof ApiProblemError ? err.detail : "验证失败";
+                              pushToast({ message: msg, tone: "warn" });
+                            } finally {
+                              setVerifyingCode(false);
+                            }
+                          }}
+                          className="rounded-md bg-[#18181B] px-3 py-1 text-[11px] font-medium text-white disabled:opacity-40"
+                        >
+                          {verifyingCode ? "验证中…" : "验证"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="rounded-xl border border-[#EAEAEF] p-4">
@@ -829,7 +893,7 @@ export function SettingsDialog({
                           type="text"
                           value={memberSearchQ}
                           onChange={(e) => setMemberSearchQ(e.target.value)}
-                          placeholder="输入账号 @ID、昵称或绑定邮箱搜索…"
+                          placeholder="输入 @账号ID、昵称或完整绑定邮箱搜索…"
                           className="w-full rounded-lg border border-[#EAEAEF] bg-white py-1.5 pl-8 pr-3 text-xs text-[#18181B] outline-none focus:border-[#4F46E5]"
                         />
                       </div>
@@ -844,7 +908,7 @@ export function SettingsDialog({
                           ) : (
                             memberSearchResults.map((u) => (
                               <div
-                                key={u.user_id}
+                                key={u.username}
                                 className="flex items-center justify-between gap-2 rounded-lg border border-[#EAEAEF] bg-white px-3 py-2"
                               >
                                 <div className="min-w-0">
@@ -867,12 +931,12 @@ export function SettingsDialog({
                                 ) : (
                                   <button
                                     type="button"
-                                    disabled={addingUserId === u.user_id}
+                                    disabled={addingUsername === u.username}
                                     onClick={async () => {
-                                      setAddingUserId(u.user_id);
+                                      setAddingUsername(u.username);
                                       try {
                                         const res = await api.addRegisteredMember(activeScope.scope_id, {
-                                          target_user_id: u.user_id,
+                                          target_username: u.username,
                                           claim_shadow_user_id: claimShadowId || null,
                                         });
                                         pushToast({
@@ -890,7 +954,7 @@ export function SettingsDialog({
                                         const msg = err instanceof ApiProblemError ? err.detail : "拉入失败";
                                         pushToast({ message: msg, tone: "warn" });
                                       } finally {
-                                        setAddingUserId(null);
+                                        setAddingUsername(null);
                                       }
                                     }}
                                     className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#4F46E5] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#4338CA] disabled:opacity-50"

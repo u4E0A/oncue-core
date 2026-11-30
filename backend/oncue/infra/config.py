@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     # Runtime timezone default
     default_timezone: str = Field(default="Asia/Shanghai")
 
+    # Isolated instance administration console
+    admin_enabled: bool = Field(default=True)
+    admin_session_ttl_minutes: int = Field(default=30, ge=5, le=480)
+
     @property
     def sqlite_path(self) -> Path:
         return self.data_dir / self.sqlite_filename

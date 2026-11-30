@@ -1,11 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Eye, EyeOff, Link2, Sparkles, UserCheck } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, Link2, MailCheck, Sparkles, UserCheck } from "lucide-react";
 import { api, ApiProblemError, setStoredToken } from "../lib/api";
-import type { InvitePreview } from "../lib/types";
+import type { Capabilities, InvitePreview } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 
 interface AuthScreenProps {
   initialized: boolean;
+  capabilities?: Capabilities;
+  initialVerifyToken?: string;
+  onVerifyHandled?: () => void;
   onAuthenticated: () => void;
 }
 
@@ -30,7 +33,13 @@ function getPasswordStrength(pw: string): { label: string; color: string; pct: n
   return { label: "强", color: "bg-[#10B981]", pct: 100 };
 }
 
-export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
+export function AuthScreen({
+  initialized,
+  capabilities,
+  initialVerifyToken = "",
+  onVerifyHandled,
+  onAuthenticated,
+}: AuthScreenProps) {
   const { pushToast } = useUIStore();
   const initialUrlInvite =
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("invite") || "" : "";
@@ -52,14 +61,54 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
   const [invitePreview, setInvitePreview] = useState<InvitePreview | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
 
+  const [pendingVerify, setPendingVerify] = useState<{
+    ident: string;
+    email: string;
+    message: string;
+  } | null>(null);
+  const [manualVerifyToken, setManualVerifyToken] = useState("");
+  const [verifyingToken, setVerifyingToken] = useState(false);
+  const [resendingVerif, setResendingVerif] = useState(false);
+  const [verifyBanner, setVerifyBanner] = useState<string | null>(null);
+
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!userEditedMode && !initialized) {
+    if (!userEditedMode && !initialized && !initialVerifyToken) {
       setMode("register");
     }
-  }, [initialized, userEditedMode]);
+  }, [initialized, userEditedMode, initialVerifyToken]);
+
+  useEffect(() => {
+    const cleanTok = initialVerifyToken.trim();
+    if (!cleanTok) return;
+    let cancelled = false;
+    setVerifyingToken(true);
+    setError(null);
+    api
+      .verifyEmail(cleanTok)
+      .then((res) => {
+        if (cancelled) return;
+        setUserEditedMode(true);
+        setMode("login");
+        setUsername(res.username);
+        setPendingVerify(null);
+        setVerifyBanner(`账号 @${res.username} 的邮箱已完成验证，请输入密码登录。`);
+        pushToast({ message: "绑定邮箱验证成功", tone: "success" });
+        onVerifyHandled?.();
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof ApiProblemError ? err.detail : "邮箱验证链接无效或已过期");
+      })
+      .finally(() => {
+        if (!cancelled) setVerifyingToken(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialVerifyToken, onVerifyHandled, pushToast]);
 
   useEffect(() => {
     const code = inviteCode.trim();
@@ -84,13 +133,43 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
     return () => window.clearTimeout(timer);
   }, [inviteCode]);
 
+  const regMode = capabilities?.registration_mode || "open";
+  const emailVerifOn = Boolean(capabilities?.email_verification_required);
+  const regBlocked =
+    initialized &&
+    mode === "register" &&
+    (regMode === "closed" || (regMode === "invite_only" && !inviteCode.trim()));
+
   const strength = getPasswordStrength(password);
   const passwordMismatch =
     mode === "register" && confirmPassword.length > 0 && confirmPassword !== password;
 
+  const verifyManualToken = async () => {
+    const tok = manualVerifyToken.trim();
+    if (!tok) return;
+    setVerifyingToken(true);
+    setError(null);
+    try {
+      const res = await api.verifyEmail(tok);
+      setPendingVerify(null);
+      setManualVerifyToken("");
+      setUserEditedMode(true);
+      setMode("login");
+      setUsername(res.username);
+      setVerifyBanner(`账号 @${res.username} 的邮箱已完成验证，请输入密码登录。`);
+      pushToast({ message: "邮箱验证成功，现在可以登录", tone: "success" });
+      onVerifyHandled?.();
+    } catch (err) {
+      setError(err instanceof ApiProblemError ? err.detail : "邮箱验证失败");
+    } finally {
+      setVerifyingToken(false);
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setVerifyBanner(null);
 
     if (mode === "register") {
       if (!EMAIL_RE.test(email.trim())) {
@@ -132,13 +211,24 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
           email: email.trim(),
           invite_code: cleanInvite,
         });
-        setStoredToken(res.session_token);
         if (res.invite_claimed) {
           pushToast({
             message: `已接受邀请加入团队，并自动认领 ${res.invite_claimed.reclaimed_tasks} 条待认领任务`,
             tone: "success",
           });
         }
+        if (res.verification_required || !res.session_token) {
+          setPendingVerify({
+            ident: res.user.username,
+            email: res.user.email || email.trim(),
+            message: res.message || "账号已创建，请先完成邮箱验证后再登录。",
+          });
+          setUserEditedMode(true);
+          setMode("login");
+          setUsername(res.user.username);
+          return;
+        }
+        setStoredToken(res.session_token);
       }
       if (window.location.search.includes("invite=")) {
         window.history.replaceState({}, "", window.location.pathname);
@@ -146,7 +236,15 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
       onAuthenticated();
     } catch (err) {
       if (err instanceof ApiProblemError) {
-        setError(err.detail);
+        if (err.code === "EMAIL_NOT_VERIFIED") {
+          setPendingVerify({
+            ident: username.trim(),
+            email: String(err.meta?.email || username.trim()),
+            message: err.detail,
+          });
+        } else {
+          setError(err.detail);
+        }
       } else {
         setError("请求失败，请检查账号信息");
       }
@@ -168,10 +266,73 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
           <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/60 p-3 text-xs text-[#312E81]">
             <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#4F46E5]" />
             <div>
-              <div className="font-semibold">首次使用，创建你的首个账号</div>
+              <div className="font-semibold">首次使用，创建你的首个系统管理员账号</div>
               <p className="mt-0.5 text-[11px] leading-relaxed text-[#4338CA]">
-                个人可直接独立排期；随时可添加未关联协作者席位，后续通过邀请链接无缝切换为多人协作。
+                首位注册成员自动拥有系统后台权限；个人可直接独立排期，随时可通过 @handle 搜索或邀请链接拉入协作者。
               </p>
+            </div>
+          </div>
+        )}
+
+        {verifyBanner && (
+          <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-3 text-xs text-[#065F46]">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
+            <span>{verifyBanner}</span>
+          </div>
+        )}
+
+        {pendingVerify && (
+          <div className="mb-4 rounded-xl border border-[#FCD34D] bg-[#FFFBEB] p-3.5 text-xs text-[#92400E]">
+            <div className="flex items-start gap-2">
+              <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold">等待完成邮箱验证</div>
+                <p className="mt-1 text-[11px] leading-relaxed">{pendingVerify.message}</p>
+                <div className="mt-2.5 flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={manualVerifyToken}
+                    onChange={(e) => setManualVerifyToken(e.target.value)}
+                    placeholder="输入验证令牌（oc_evf_...）"
+                    className="min-w-0 flex-1 rounded-md border border-[#FCD34D] bg-white px-2.5 py-1.5 font-mono-num text-[11px] text-[#18181B]"
+                  />
+                  <button
+                    type="button"
+                    disabled={verifyingToken || !manualVerifyToken.trim()}
+                    onClick={() => void verifyManualToken()}
+                    className="rounded-md bg-[#18181B] px-2.5 py-1.5 text-[11px] font-medium text-white disabled:opacity-40"
+                  >
+                    {verifyingToken ? "验证中…" : "验证"}
+                  </button>
+                </div>
+                <div className="mt-2 flex items-center justify-between text-[11px]">
+                  <button
+                    type="button"
+                    disabled={resendingVerif}
+                    onClick={async () => {
+                      setResendingVerif(true);
+                      try {
+                        const res = await api.resendVerification(pendingVerify.ident);
+                        setPendingVerify((cur) => (cur ? { ...cur, message: res.message } : null));
+                      } catch (err) {
+                        setError(err instanceof ApiProblemError ? err.detail : "重发失败");
+                      } finally {
+                        setResendingVerif(false);
+                      }
+                    }}
+                    className="font-medium text-[#92400E] underline hover:text-[#78350F] disabled:opacity-50"
+                  >
+                    {resendingVerif ? "发送中…" : "重新发送验证邮件"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingVerify(null)}
+                    className="text-[#B45309] hover:text-[#78350F]"
+                  >
+                    收起
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -230,6 +391,24 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
           </button>
         </div>
 
+        {initialized && mode === "register" && regMode === "closed" && (
+          <div className="mb-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
+            当前实例已关闭公开注册，请联系系统管理员创建或开启注册。
+          </div>
+        )}
+
+        {initialized && mode === "register" && regMode === "invite_only" && !inviteCode.trim() && (
+          <div className="mb-3 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
+            当前实例为「仅限邀请注册」，请在下方填写团队邀请码后创建账号。
+          </div>
+        )}
+
+        {initialized && mode === "register" && emailVerifOn && regMode !== "closed" && (
+          <div className="mb-3 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/60 px-3 py-2 text-[11px] text-[#312E81]">
+            当前实例已开启<strong>邮箱验证</strong>：注册后需通过邮件链接或管理员验证令牌激活登录。
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="flex flex-col gap-3 text-xs">
           {mode === "login" ? (
             <label className="text-[#52525B]">
@@ -248,7 +427,7 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
               <label className="text-[#52525B]">
                 <div className="flex items-center justify-between">
                   <span>绑定邮箱</span>
-                  <span className="text-[11px] text-[#A1A1AA]">唯一凭证，用于登录与协作检索</span>
+                  <span className="text-[11px] text-[#A1A1AA]">唯一凭证，用于登录与精准搜索</span>
                 </div>
                 <input
                   required
@@ -370,7 +549,7 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
           )}
 
           <label className="text-[#52525B]">
-            团队邀请码（选填）
+            团队邀请码{regMode === "invite_only" && mode === "register" && initialized ? "（必填）" : "（选填）"}
             <input
               type="text"
               value={inviteCode}
@@ -388,7 +567,7 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
 
           <button
             type="submit"
-            disabled={submitting || passwordMismatch}
+            disabled={submitting || passwordMismatch || regBlocked}
             className="mt-1 rounded-lg bg-[#18181B] py-2.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
           >
             {submitting

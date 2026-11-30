@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import re
-from datetime import timedelta
-from typing import Literal
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from oncue.domain.errors import NotFoundError, UnauthorizedError, ValidationError
+from oncue.domain.errors import ForbiddenScopeError, NotFoundError, UnauthorizedError, ValidationError
 from oncue.domain.models import (
     ApiToken,
+    EmailVerificationTokenRecord,
+    InstanceSettings,
     LLMConfigRecord,
     MemberStatus,
     Principal,
@@ -19,7 +22,14 @@ from oncue.domain.models import (
     UserPreferences,
     WorkPreset,
 )
-from oncue.domain.ports import Clock, IdGenerator, PasswordHasher, SecretCipher, UnitOfWork
+from oncue.domain.ports import (
+    Clock,
+    EmailSender,
+    IdGenerator,
+    PasswordHasher,
+    SecretCipher,
+    UnitOfWork,
+)
 from oncue.domain.rules.time_resolver import preset_bounds
 from oncue.domain.services.common import generate_raw_token, hash_token_sha256
 
@@ -44,6 +54,15 @@ _USERNAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{2,32}$")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
+@dataclass(slots=True)
+class RegisterOutcome:
+    user: User
+    session_token: str | None
+    verification_required: bool
+    verification_delivery: Literal["none", "smtp", "manual_required"] = "none"
+    message: str | None = None
+
+
 class AuthService:
     def __init__(
         self,
@@ -52,12 +71,14 @@ class AuthService:
         id_gen: IdGenerator,
         password_hasher: PasswordHasher,
         cipher: SecretCipher,
+        mailer: EmailSender | None = None,
     ) -> None:
         self._uow_factory = uow_factory  # callable returning UnitOfWork
         self._clock = clock
         self._id_gen = id_gen
         self._hasher = password_hasher
         self._cipher = cipher
+        self._mailer = mailer
 
     def _uow(self) -> UnitOfWork:
         return self._uow_factory()  # type: ignore[operator, no-any-return]
@@ -65,6 +86,39 @@ class AuthService:
     def has_any_users(self) -> bool:
         with self._uow() as uow:
             return uow.users.count_users() > 0
+
+    def get_instance_policy_summary(self) -> tuple[InstanceSettings, bool]:
+        with self._uow() as uow:
+            settings = uow.admin.get_settings()
+        smtp_ok = bool(self._mailer is not None and self._mailer.is_configured(settings))
+        return settings, smtp_ok
+
+    @staticmethod
+    def _build_verification_url(settings: InstanceSettings, raw_token: str, base_url_fallback: str) -> str:
+        base = (settings.public_base_url or base_url_fallback).strip().rstrip("/")
+        return f"{base}/verify-email?token={raw_token}" if base else f"/verify-email?token={raw_token}"
+
+    def _prepare_verification_record(
+        self,
+        uow: UnitOfWork,
+        user: User,
+        now: datetime,
+    ) -> str:
+        if not user.email:
+            raise ValidationError("该账号尚未绑定邮箱，无法发送验证邮件。")
+        uow.admin.invalidate_pending_email_tokens(user.user_id, now)
+        raw_token = generate_raw_token("oc_evf_")
+        uow.admin.create_email_verification_token(
+            EmailVerificationTokenRecord(
+                token_id=self._id_gen.new_id("evf"),
+                user_id=user.user_id,
+                email=user.email,
+                token_hash=hash_token_sha256(raw_token),
+                created_at=now,
+                expires_at=now + timedelta(hours=24),
+            )
+        )
+        return raw_token
 
     def register_user(
         self,
@@ -77,6 +131,35 @@ class AuthService:
         timezone: str = "Asia/Shanghai",
         create_default_workspace: bool = True,
     ) -> tuple[User, str]:
+        outcome = self.register_user_with_policy(
+            username=username,
+            display_name=display_name,
+            password=password,
+            confirm_password=confirm_password,
+            email=email,
+            timezone=timezone,
+            create_default_workspace=create_default_workspace,
+        )
+        if outcome.session_token is None:
+            raise ForbiddenScopeError(
+                outcome.message or "需要完成邮箱验证后才能登录。",
+                code="EMAIL_NOT_VERIFIED",
+            )
+        return outcome.user, outcome.session_token
+
+    def register_user_with_policy(
+        self,
+        *,
+        username: str | None = None,
+        display_name: str,
+        password: str,
+        confirm_password: str | None = None,
+        email: str | None = None,
+        timezone: str = "Asia/Shanghai",
+        create_default_workspace: bool = True,
+        has_valid_invite: bool = False,
+        base_url_fallback: str = "",
+    ) -> RegisterOutcome:
         email_clean = email.strip().lower() if email and email.strip() else None
         if email_clean is not None and not _EMAIL_RE.fullmatch(email_clean):
             raise ValidationError("请输入有效的邮箱地址。")
@@ -97,7 +180,26 @@ class AuthService:
             raise ValidationError("两次输入的密码不一致。")
         self._validate_timezone(timezone)
 
+        settings_snapshot: InstanceSettings
+        pending_verif_token: str | None = None
+        verification_required = False
+        raw_session: str | None = None
+
         with self._uow() as uow:
+            settings_snapshot = uow.admin.get_settings()
+            is_first_user = uow.users.count_users() == 0
+
+            if not is_first_user:
+                if settings_snapshot.registration_mode == "closed":
+                    raise ForbiddenScopeError(
+                        "当前实例已关闭新用户注册，请联系系统管理员。",
+                        code="REGISTRATION_CLOSED",
+                    )
+                if settings_snapshot.registration_mode == "invite_only" and not has_valid_invite:
+                    raise ForbiddenScopeError("当前实例仅允许通过有效邀请链接注册。", code="INVITE_REQUIRED")
+                if settings_snapshot.email_verification_required and email_clean is None:
+                    raise ValidationError("当前实例开启了邮箱验证，注册时必须填写绑定邮箱。")
+
             if not (username or "").strip():
                 candidate = raw_handle
                 suffix = 1
@@ -114,6 +216,7 @@ class AuthService:
 
             now = self._clock.now()
             resolved_display = (display_name.strip() or username_clean)[:30]
+            email_verified_at = now if (is_first_user and email_clean is not None) else None
             user = User(
                 user_id=self._id_gen.new_id("u"),
                 username=username_clean,
@@ -121,6 +224,9 @@ class AuthService:
                 display_name=resolved_display,
                 password_hash=self._hasher.hash_password(password),
                 created_at=now,
+                is_instance_admin=is_first_user,
+                is_disabled=False,
+                email_verified_at=email_verified_at,
             )
             uow.users.save(user)
             uow.users.save_preferences(UserPreferences(user_id=user.user_id, timezone=timezone))
@@ -143,6 +249,7 @@ class AuthService:
                     unique_aliases=["我"],
                     status=MemberStatus.ACTIVE,
                     role="OWNER",
+                    username=username_clean,
                 )
             )
 
@@ -172,25 +279,73 @@ class AuthService:
                     )
                 )
 
-            raw_session = generate_raw_token("oc_ses_")
-            uow.users.create_session(
-                session_id=self._id_gen.new_id("ses"),
-                user_id=user.user_id,
-                token_hash=hash_token_sha256(raw_session),
-                created_at=now,
-                expires_at=now + timedelta(days=30),
-            )
+            if settings_snapshot.email_verification_required and not is_first_user:
+                verification_required = True
+                pending_verif_token = self._prepare_verification_record(uow, user, now)
+            else:
+                raw_session = generate_raw_token("oc_ses_")
+                uow.users.create_session(
+                    session_id=self._id_gen.new_id("ses"),
+                    user_id=user.user_id,
+                    token_hash=hash_token_sha256(raw_session),
+                    created_at=now,
+                    expires_at=now + timedelta(days=30),
+                )
             uow.commit()
-            return user, raw_session
+
+        delivery: Literal["none", "smtp", "manual_required"] = "none"
+        message: str | None = None
+        if verification_required and pending_verif_token and user.email:
+            verif_url = self._build_verification_url(
+                settings_snapshot, pending_verif_token, base_url_fallback
+            )
+            sent = False
+            if self._mailer is not None and self._mailer.is_configured(settings_snapshot):
+                sent, _err = self._mailer.send_verification_email(
+                    settings_snapshot,
+                    to_email=user.email,
+                    display_name=user.display_name,
+                    verification_url=verif_url,
+                    raw_token=pending_verif_token,
+                )
+            if sent:
+                delivery = "smtp"
+                message = f"验证邮件已发送至 {user.email}，请查收邮件并完成验证后登录。"
+            else:
+                delivery = "manual_required"
+                message = "账号已创建。当前未配置 SMTP 发信服务，请联系管理员在系统后台生成一次性验证链接或设为已验证。"
+
+        return RegisterOutcome(
+            user=user,
+            session_token=raw_session,
+            verification_required=verification_required,
+            verification_delivery=delivery,
+            message=message,
+        )
 
     def login(self, *, username_or_email: str, password: str) -> tuple[User, str]:
-        ident = username_or_email.strip().lower()
+        ident = username_or_email.strip().lstrip("@").lower()
         with self._uow() as uow:
             user = uow.users.get_by_username(ident) or uow.users.get_by_email(ident)
             if user is None or not user.password_hash:
                 raise UnauthorizedError("账号或密码错误。")
             if not self._hasher.verify_password(password, user.password_hash):
                 raise UnauthorizedError("账号或密码错误。")
+            if user.is_disabled:
+                raise ForbiddenScopeError("该账号已被管理员禁用，请联系系统管理员。", code="ACCOUNT_DISABLED")
+
+            settings = uow.admin.get_settings()
+            if (
+                settings.email_verification_required
+                and not user.is_instance_admin
+                and user.email_verified_at is None
+            ):
+                smtp_ok = bool(self._mailer is not None and self._mailer.is_configured(settings))
+                raise ForbiddenScopeError(
+                    "当前实例开启了邮箱验证，请先验证绑定邮箱后再登录。",
+                    code="EMAIL_NOT_VERIFIED",
+                    meta={"email": user.email or "", "smtp_configured": smtp_ok},
+                )
 
             now = self._clock.now()
             raw_session = generate_raw_token("oc_ses_")
@@ -230,6 +385,10 @@ class AuthService:
                     raise UnauthorizedError("访问令牌无效或已吊销。")
                 if tok.expires_at is not None and tok.expires_at <= now:
                     raise UnauthorizedError("访问令牌已过期。")
+                if tok.user_id:
+                    owner = uow.users.get_by_id(tok.user_id)
+                    if owner is None or owner.is_disabled:
+                        raise UnauthorizedError("所属账号已被禁用。", code="ACCOUNT_DISABLED")
                 uow.tokens.touch_last_used(tok.token_id, now)
                 uow.commit()
                 return Principal(
@@ -238,17 +397,22 @@ class AuthService:
                     token_id=tok.token_id,
                     permissions=tok.permissions,
                     allowed_scope_ids=tok.allowed_scope_ids,
+                    is_instance_admin=False,
                 )
 
         with self._uow() as uow:
             info = uow.users.get_session_info(token_hash, now)
             if info is not None:
+                user = uow.users.get_by_id(info[1])
+                if user is None or user.is_disabled:
+                    raise UnauthorizedError("该账号已被管理员禁用。", code="ACCOUNT_DISABLED")
                 return Principal(
                     principal_type="user",
                     user_id=info[1],
                     token_id=None,
                     permissions=ALL_USER_PERMISSIONS,
                     allowed_scope_ids=None,
+                    is_instance_admin=user.is_instance_admin,
                 )
         raise UnauthorizedError("会话已失效，请重新登录。")
 
@@ -299,6 +463,7 @@ class AuthService:
 
             if clear_email:
                 user.email = None
+                user.email_verified_at = None
             elif email is not None:
                 cleaned_em = email.strip().lower()
                 if cleaned_em:
@@ -307,14 +472,109 @@ class AuthService:
                     other = uow.users.get_by_email(cleaned_em)
                     if other is not None and other.user_id != user.user_id:
                         raise ValidationError("该邮箱已被其他账号使用。")
-                    user.email = cleaned_em
+                    if cleaned_em != (user.email or ""):
+                        user.email = cleaned_em
+                        user.email_verified_at = None
                 else:
                     user.email = None
+                    user.email_verified_at = None
 
             uow.users.save(user)
             prefs = uow.users.get_preferences(user_id) or UserPreferences(user_id=user_id)
             uow.commit()
             return user, prefs
+
+    def verify_email_token(self, raw_token: str) -> User:
+        token_clean = raw_token.strip()
+        if not token_clean:
+            raise ValidationError("请提供邮箱验证令牌。")
+        now = self._clock.now()
+        token_hash = hash_token_sha256(token_clean)
+        with self._uow() as uow:
+            rec = uow.admin.get_email_verification_token(token_hash)
+            if rec is None:
+                raise NotFoundError("验证链接无效或不存在。")
+            if rec.consumed_at is not None:
+                raise ValidationError("该验证链接已使用，请直接登录或重新发送。")
+            if rec.expires_at <= now:
+                raise ValidationError("该验证链接已过期，请重新获取。")
+            user = uow.users.get_by_id(rec.user_id)
+            if user is None:
+                raise NotFoundError("账号不存在。")
+            if (user.email or "").lower() != rec.email.lower():
+                raise ValidationError("绑定邮箱已变更，该验证链接已失效。")
+            user.email_verified_at = now
+            uow.users.save(user)
+            uow.admin.mark_email_verification_consumed(rec.token_id, now)
+            uow.admin.invalidate_pending_email_tokens(user.user_id, now)
+            uow.commit()
+            return user
+
+    def request_email_verification(
+        self,
+        username_or_email: str,
+        *,
+        base_url_fallback: str = "",
+    ) -> dict[str, Any]:
+        ident = username_or_email.strip().lstrip("@").lower()
+        if not ident:
+            raise ValidationError("请输入账号 ID 或绑定邮箱。")
+        now = self._clock.now()
+        settings_snapshot: InstanceSettings
+        raw_token: str | None = None
+        target_user: User | None = None
+
+        with self._uow() as uow:
+            settings_snapshot = uow.admin.get_settings()
+            target_user = uow.users.get_by_username(ident) or uow.users.get_by_email(ident)
+            if (
+                target_user is not None
+                and not target_user.is_disabled
+                and target_user.email
+                and target_user.email_verified_at is None
+            ):
+                raw_token = self._prepare_verification_record(uow, target_user, now)
+                uow.commit()
+
+        if target_user is None or target_user.is_disabled or not target_user.email:
+            return {
+                "delivery": "ignored",
+                "sent": False,
+                "message": "若该账号存在且已绑定未验证邮箱，将按实例配置处理验证。",
+            }
+        if target_user.email_verified_at is not None:
+            return {
+                "delivery": "already_verified",
+                "sent": False,
+                "message": "该账号邮箱已完成验证，可直接登录。",
+            }
+
+        assert raw_token is not None
+        verif_url = self._build_verification_url(settings_snapshot, raw_token, base_url_fallback)
+        if self._mailer is not None and self._mailer.is_configured(settings_snapshot):
+            sent, err = self._mailer.send_verification_email(
+                settings_snapshot,
+                to_email=target_user.email,
+                display_name=target_user.display_name,
+                verification_url=verif_url,
+                raw_token=raw_token,
+            )
+            if sent:
+                return {
+                    "delivery": "smtp",
+                    "sent": True,
+                    "message": "验证邮件已重新发送，请查收邮箱。",
+                }
+            return {
+                "delivery": "manual_required",
+                "sent": False,
+                "message": f"SMTP 发信失败（{err or '未知错误'}），请联系管理员在后台生成一次性验证链接。",
+            }
+        return {
+            "delivery": "manual_required",
+            "sent": False,
+            "message": "当前实例未配置 SMTP 发信服务，请联系管理员在后台生成一次性验证链接或设为已验证。",
+        }
 
     def change_password(
         self,

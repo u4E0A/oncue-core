@@ -130,6 +130,7 @@ async def add_registered_member(
     member, reclaimed = container.scope_service.add_registered_member(
         principal,
         scope_id,
+        target_username=body.target_username,
         target_user_id=body.target_user_id,
         unique_aliases=body.unique_aliases,
         claim_shadow_user_id=body.claim_shadow_user_id,

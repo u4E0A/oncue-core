@@ -1,0 +1,127 @@
+import { ApiProblemError, getStoredToken } from "./api";
+import type { AdminAuditLogItem, AdminSettings, AdminStats, AdminUser } from "./types";
+
+// Keep short-lived admin Step-up token strictly in JS memory (paired with HttpOnly SameSite=Strict cookie on /api/v1/admin).
+let inMemoryAdminToken: string | null = null;
+
+export function clearInMemoryAdminToken(): void {
+  inMemoryAdminToken = null;
+}
+
+async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (!headers.has("Content-Type") && init.body) {
+    headers.set("Content-Type", "application/json");
+  }
+  const userToken = getStoredToken();
+  if (userToken && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${userToken}`);
+  }
+  if (inMemoryAdminToken && !headers.has("X-Admin-Token")) {
+    headers.set("X-Admin-Token", inMemoryAdminToken);
+  }
+  const resp = await fetch(`/api/v1/admin${path}`, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
+  if (!resp.ok) {
+    let body: Record<string, unknown> = {};
+    try {
+      body = (await resp.json()) as Record<string, unknown>;
+    } catch {
+      body = {};
+    }
+    if (resp.status === 401 || resp.status === 403) {
+      inMemoryAdminToken = null;
+    }
+    throw new ApiProblemError(
+      resp.status,
+      String(body.code || "HTTP_ERROR"),
+      String(body.detail || resp.statusText || "管理请求失败"),
+      (body.meta as Record<string, unknown>) || {}
+    );
+  }
+  return (await resp.json()) as T;
+}
+
+export const adminApi = {
+  stepUp: async (password: string) => {
+    const res = await adminRequest<{ admin: AdminUser; admin_token: string; expires_at: string }>(
+      "/auth/step-up",
+      {
+        method: "POST",
+        body: JSON.stringify({ password }),
+      }
+    );
+    inMemoryAdminToken = res.admin_token;
+    return res;
+  },
+  logout: async () => {
+    try {
+      await adminRequest<{ status: string }>("/auth/logout", { method: "POST" });
+    } finally {
+      inMemoryAdminToken = null;
+    }
+  },
+  overview: () =>
+    adminRequest<{ admin: AdminUser; stats: AdminStats; settings: AdminSettings }>("/overview"),
+  listUsers: (q: string, status: "all" | "active" | "disabled" | "unverified" | "admin") => {
+    const qs = new URLSearchParams({ q, status, limit: "100" });
+    return adminRequest<{ items: AdminUser[]; total: number }>(`/users?${qs}`);
+  },
+  patchUser: (
+    userId: string,
+    payload: {
+      is_disabled?: boolean;
+      is_instance_admin?: boolean;
+      email_verified?: boolean;
+    }
+  ) =>
+    adminRequest<{ user: AdminUser }>(`/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  resetUserPassword: (userId: string, new_password: string) =>
+    adminRequest<{ reset: boolean; revoked_sessions: number }>(
+      `/users/${encodeURIComponent(userId)}/reset-password`,
+      { method: "POST", body: JSON.stringify({ new_password }) }
+    ),
+  revokeUserSessions: (userId: string) =>
+    adminRequest<{ revoked_sessions: number }>(
+      `/users/${encodeURIComponent(userId)}/revoke-sessions`,
+      { method: "POST" }
+    ),
+  issueVerificationLink: (userId: string) =>
+    adminRequest<{
+      username: string;
+      email: string;
+      token: string;
+      verification_url: string;
+      expires_at: string;
+    }>(`/users/${encodeURIComponent(userId)}/verification-link`, { method: "POST" }),
+  getSettings: () => adminRequest<{ settings: AdminSettings }>("/settings"),
+  patchSettings: (payload: {
+    registration_mode?: "open" | "invite_only" | "closed";
+    email_verification_required?: boolean;
+    smtp_host?: string;
+    smtp_port?: number;
+    smtp_username?: string;
+    smtp_password?: string;
+    clear_smtp_password?: boolean;
+    smtp_from?: string;
+    smtp_use_tls?: boolean;
+    public_base_url?: string;
+  }) =>
+    adminRequest<{ settings: AdminSettings }>("/settings", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  testSmtp: (to_email: string) =>
+    adminRequest<{ sent_to: string; latency_ms: number }>("/settings/test-smtp", {
+      method: "POST",
+      body: JSON.stringify({ to_email }),
+    }),
+  auditLogs: (limit = 50) =>
+    adminRequest<{ items: AdminAuditLogItem[] }>(`/audit-logs?limit=${limit}`),
+};

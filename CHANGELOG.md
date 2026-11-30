@@ -13,10 +13,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Multi-user name/alias/same-surname ambiguity guardrails (`_resolve_member_candidate`, `_has_ambiguous_name_reference`, `_resolve_speaker_header_owner`) and 14-day calendar lookup table in `IngestGraph` & `PlannerGraph`.
 - First-class immutable `user_id` identity with editable `@username` handles, mandatory Web UI email binding (`AuthScreen`), masked user directory search (`GET /api/v1/users/search`), and direct team member addition with optional `SHADOW` seat takeover (`POST /api/v1/scopes/{scope_id}/members/add-user`).
 - Targeted `week_other_card_locked` contextual coaching animation (`WeekOtherCardDemo`) for repeated attempts to drag another member's locked task card.
+- Scheme C logically-isolated System Administration console (`/admin` lazy-loaded React chunk, `/api/v1/admin/*` Step-up Auth with HttpOnly `Strict` cookie scoped to `/api/v1/admin`, `ONCUE_ADMIN_ENABLED` toggle, audit log, and `oncue admin` CLI rescue commands).
+- Optional admin-controlled registration email verification switch (`email_verification_required`) with real `smtplib` delivery (`SmtpEmailSender`), `/verify-email` token verification, and admin-issued one-time verification links.
 
 ### Changed
 - Hardened `OpenAICompatibleLLMProvider` for reasoning models such as DeepSeek `deepseek-flash` (60s/30s timeouts, `reasoning_content` connection check handling, automatic `json_schema` structured fallback).
 - Fixed `reconcile_draft_proposals()` to resolve `(anchor_date, anchor)` deterministically regardless of whether an LLM outputs `time_mode="FLEXIBLE"` or `"EXACT"`.
+- Removed internal `user_id` exposure from user Account Settings (`SettingsDialog`) and `GET /api/v1/users/search`, tightened directory search to `UNIQUE`-indexed exact/prefix `@handle` and exact `email` matching (excluding disabled users and email-domain enumeration), and switched team member lookup-add to `target_username`.
 - Removed persistent `演示` canvas buttons from `WeekGridView` and `ReviewPanel`, deferred first-visit `GestureCoach` auto-play until a draggable card exists, auto-retired coaching popovers after completion/timeout, and stripped shared-scope `"我"` static alias leakage across `AuthService` & `ContextBuilder`.
 - Reorganized archived static prototype `oncue_ref.html` into [`docs/prototypes/oncue_ref.html`](docs/prototypes/oncue_ref.html) and root specification into [`docs/specs/spec.md`](docs/specs/spec.md).
 

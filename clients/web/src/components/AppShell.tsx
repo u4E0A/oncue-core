@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
   Settings,
+  Shield,
   WifiOff,
   X,
 } from "lucide-react";
@@ -26,6 +27,7 @@ interface AppShellProps {
   reconnecting: boolean;
   headerSummary?: string;
   onLogout?: () => Promise<void> | void;
+  onOpenAdmin?: () => void;
   onCreateScope: (name: string) => Promise<void>;
   children: ReactNode;
 }
@@ -45,6 +47,7 @@ export function AppShell({
   reconnecting,
   headerSummary,
   onLogout,
+  onOpenAdmin,
   onCreateScope,
   children,
 }: AppShellProps) {
@@ -227,6 +230,16 @@ export function AppShell({
       </div>
 
       <div className="border-t border-[#EAEAEF] p-3">
+        {user.is_instance_admin && onOpenAdmin && (
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            className="mb-1.5 flex w-full items-center gap-2 rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1.5 text-xs font-medium text-[#52525B] transition-colors hover:border-[#4F46E5] hover:text-[#4F46E5]"
+          >
+            <Shield className="h-3.5 w-3.5 text-[#4F46E5]" />
+            <span>系统后台</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => openSettings("account")}

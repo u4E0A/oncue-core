@@ -16,6 +16,8 @@ from oncue.api.schemas import (
     PreferencesPatchRequest,
     ProfileUpdateRequest,
     RegisterRequest,
+    ResendVerificationRequest,
+    VerifyEmailRequest,
     token_to_dto,
     user_to_dto,
 )
@@ -29,6 +31,7 @@ router = APIRouter(prefix="/api/v1")
 @router.post("/auth/register")
 async def register(
     body: RegisterRequest,
+    request: Request,
     response: Response,
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
@@ -37,7 +40,7 @@ async def register(
         # Validate invite before creating any user record so bad/expired invites never orphan an account.
         container.scope_service.preview_invite(invite_code)
 
-    user, raw_session = container.auth_service.register_user(
+    outcome = container.auth_service.register_user_with_policy(
         username=body.username,
         display_name=body.display_name,
         password=body.password,
@@ -45,17 +48,32 @@ async def register(
         email=body.email,
         timezone=body.timezone,
         create_default_workspace=(invite_code is None),
+        has_valid_invite=(invite_code is not None),
+        base_url_fallback=str(request.base_url).rstrip("/"),
     )
+    user = outcome.user
     claimed: dict[str, object] | None = None
     if invite_code:
-        p = Principal("user", user.user_id, None, ALL_USER_PERMISSIONS)
+        p = Principal(
+            "user",
+            user.user_id,
+            None,
+            ALL_USER_PERMISSIONS,
+            is_instance_admin=user.is_instance_admin,
+        )
         claimed = container.scope_service.accept_invite(p, invite_code)
     _, prefs = container.auth_service.get_user_and_prefs(user.user_id)
-    response.set_cookie("oncue_session", raw_session, httponly=True, samesite="lax", max_age=2592000)
+    if outcome.session_token is not None:
+        response.set_cookie(
+            "oncue_session", outcome.session_token, httponly=True, samesite="lax", max_age=2592000
+        )
     return {
         "user": user_to_dto(user, prefs),
-        "session_token": raw_session,
+        "session_token": outcome.session_token,
         "invite_claimed": claimed,
+        "verification_required": outcome.verification_required,
+        "verification_delivery": outcome.verification_delivery,
+        "message": outcome.message,
     }
 
 
@@ -166,7 +184,6 @@ async def search_users_directory(
     return {
         "items": [
             {
-                "user_id": u.user_id,
                 "username": u.username,
                 "display_name": u.display_name,
                 "email_masked": _mask_email(u.email, q),
@@ -175,6 +192,32 @@ async def search_users_directory(
             for u in matches
         ]
     }
+
+
+@router.post("/auth/verify-email")
+async def verify_email(
+    body: VerifyEmailRequest,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    user = container.auth_service.verify_email_token(body.token)
+    return {
+        "verified": True,
+        "username": user.username,
+        "email": user.email,
+        "email_verified_at": user.email_verified_at.isoformat() if user.email_verified_at else None,
+    }
+
+
+@router.post("/auth/resend-verification")
+async def resend_verification(
+    body: ResendVerificationRequest,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    return container.auth_service.request_email_verification(
+        body.username_or_email,
+        base_url_fallback=str(request.base_url).rstrip("/"),
+    )
 
 
 @router.patch("/auth/profile")

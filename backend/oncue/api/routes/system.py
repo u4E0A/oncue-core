@@ -50,11 +50,16 @@ async def capabilities(
         user_id = None
 
     llm = container.llm_provider.for_user(user_id)
+    policy, smtp_configured = container.auth_service.get_instance_policy_summary()
     return {
         "api_version": "v1",
         "server_version": __version__,
         "initialized": container.auth_service.has_any_users(),
-        "registration_open": True,
+        "registration_open": policy.registration_mode != "closed",
+        "registration_mode": policy.registration_mode,
+        "email_verification_required": policy.email_verification_required,
+        "smtp_configured": smtp_configured,
+        "admin_enabled": container.settings.admin_enabled,
         "storage_backend": "sqlite",
         "llm_configured": llm.is_configured("extraction"),
         "llm_roles": {

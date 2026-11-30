@@ -8,10 +8,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from oncue.domain.models import (
+    AdminAuditLog,
     ApiToken,
     CanonicalFact,
     FederationBridge,
+    InstanceSettings,
+    InstanceStats,
     RebalanceTransaction,
+    RegistrationMode,
     Rigidity,
     Scope,
     ScopeLink,
@@ -111,9 +115,49 @@ class CreateShadowMemberRequest(BaseModel):
 
 
 class AddRegisteredMemberRequest(BaseModel):
-    target_user_id: str = Field(min_length=1)
+    target_username: str | None = None
+    target_user_id: str | None = None
     unique_aliases: list[str] = Field(default_factory=list)
     claim_shadow_user_id: str | None = None
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=4, max_length=256)
+
+
+class ResendVerificationRequest(BaseModel):
+    username_or_email: str = Field(min_length=1, max_length=120)
+
+
+class AdminStepUpRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
+class AdminSettingsPatchRequest(BaseModel):
+    registration_mode: RegistrationMode | None = None
+    email_verification_required: bool | None = None
+    smtp_host: str | None = None
+    smtp_port: int | None = None
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    clear_smtp_password: bool = False
+    smtp_from: str | None = None
+    smtp_use_tls: bool | None = None
+    public_base_url: str | None = None
+
+
+class AdminTestSmtpRequest(BaseModel):
+    to_email: str = Field(min_length=3, max_length=160)
+
+
+class AdminUserPatchRequest(BaseModel):
+    is_disabled: bool | None = None
+    is_instance_admin: bool | None = None
+    email_verified: bool | None = None
+
+
+class AdminResetPasswordRequest(BaseModel):
+    new_password: str = Field(min_length=6, max_length=128)
 
 
 class CreateInviteRequest(BaseModel):
@@ -259,6 +303,9 @@ def user_to_dto(user: User, prefs: UserPreferences) -> dict[str, Any]:
         "username": user.username,
         "email": user.email,
         "display_name": user.display_name,
+        "is_instance_admin": user.is_instance_admin,
+        "email_verified": user.email_verified_at is not None,
+        "email_verified_at": user.email_verified_at.isoformat() if user.email_verified_at else None,
         "personal_scope_id": user.personal_scope_id,
         "preferences": {
             "work_preset": prefs.work_preset.value,
@@ -270,6 +317,66 @@ def user_to_dto(user: User, prefs: UserPreferences) -> dict[str, Any]:
             "cooldown_minutes": prefs.cooldown_minutes,
             "due_soon_minutes": prefs.due_soon_minutes,
         },
+    }
+
+
+def admin_settings_to_dto(settings: InstanceSettings, smtp_configured: bool) -> dict[str, Any]:
+    return {
+        "registration_mode": settings.registration_mode,
+        "email_verification_required": settings.email_verification_required,
+        "smtp_configured": smtp_configured,
+        "smtp_host": settings.smtp_host,
+        "smtp_port": settings.smtp_port,
+        "smtp_username": settings.smtp_username,
+        "has_smtp_password": bool(settings.smtp_password_encrypted),
+        "smtp_from": settings.smtp_from,
+        "smtp_use_tls": settings.smtp_use_tls,
+        "public_base_url": settings.public_base_url,
+        "updated_at": settings.updated_at.isoformat() if settings.updated_at else None,
+    }
+
+
+def admin_user_to_dto(user: User) -> dict[str, Any]:
+    return {
+        "user_id": user.user_id,
+        "username": user.username,
+        "display_name": user.display_name,
+        "email": user.email,
+        "is_instance_admin": user.is_instance_admin,
+        "is_disabled": user.is_disabled,
+        "email_verified": user.email_verified_at is not None,
+        "email_verified_at": user.email_verified_at.isoformat() if user.email_verified_at else None,
+        "created_at": user.created_at.isoformat() if user.created_at else None,
+    }
+
+
+def admin_stats_to_dto(stats: InstanceStats) -> dict[str, Any]:
+    return {
+        "total_users": stats.total_users,
+        "active_users": stats.active_users,
+        "disabled_users": stats.disabled_users,
+        "admin_users": stats.admin_users,
+        "verified_email_users": stats.verified_email_users,
+        "active_sessions": stats.active_sessions,
+        "active_admin_sessions": stats.active_admin_sessions,
+        "total_scopes": stats.total_scopes,
+        "total_tasks": stats.total_tasks,
+        "pending_notifications": stats.pending_notifications,
+        "db_size_bytes": stats.db_size_bytes,
+    }
+
+
+def admin_audit_to_dto(log: AdminAuditLog) -> dict[str, Any]:
+    return {
+        "log_id": log.log_id,
+        "actor_user_id": log.actor_user_id,
+        "actor_label": log.actor_label,
+        "action": log.action,
+        "target_type": log.target_type,
+        "target_id": log.target_id,
+        "summary": log.summary,
+        "meta": log.meta,
+        "created_at": log.created_at.isoformat() if log.created_at else None,
     }
 
 
