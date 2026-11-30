@@ -2,6 +2,7 @@ import type {
   AuthSessionInfo,
   CanonicalFact,
   Capabilities,
+  DirectoryUser,
   InvitePreview,
   RadarSnapshot,
   RebalanceItem,
@@ -97,7 +98,7 @@ export const api = {
       }),
     }),
   register: (payload: {
-    username: string;
+    username?: string;
     display_name: string;
     password: string;
     confirm_password?: string;
@@ -115,11 +116,21 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ keep_current: keepCurrent }),
     }),
-  updateProfile: (payload: { display_name?: string; email?: string; clear_email?: boolean }) =>
+  updateProfile: (payload: {
+    username?: string;
+    display_name?: string;
+    email?: string;
+    clear_email?: boolean;
+  }) =>
     request<{ user: User }>("/api/v1/auth/profile", {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+  searchUsers: (q: string, scopeId?: string) => {
+    const qs = new URLSearchParams({ q });
+    if (scopeId) qs.set("scope_id", scopeId);
+    return request<{ items: DirectoryUser[] }>(`/api/v1/users/search?${qs}`);
+  },
   changePassword: (payload: {
     current_password: string;
     new_password: string;
@@ -182,6 +193,21 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  addRegisteredMember: (
+    scopeId: string,
+    payload: {
+      target_user_id: string;
+      unique_aliases?: string[];
+      claim_shadow_user_id?: string | null;
+    }
+  ) =>
+    request<{ member: ScopeMember; reclaimed_tasks: number }>(
+      `/api/v1/scopes/${encodeURI(scopeId)}/members/add-user`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
   createInvite: (scopeId: string, shadow_user_id?: string | null) =>
     request<{ invite_code: string; expires_at: string }>(
       `/api/v1/scopes/${encodeURI(scopeId)}/invites`,

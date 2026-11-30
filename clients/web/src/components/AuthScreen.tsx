@@ -10,6 +10,12 @@ interface AuthScreenProps {
 }
 
 const USERNAME_RE = /^[a-zA-Z0-9_.-]{2,32}$/;
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+function suggestHandleFromEmail(emailValue: string): string {
+  const local = emailValue.split("@")[0] || "";
+  return local.replace(/[^a-zA-Z0-9_.-]+/g, "_").replace(/^[._-]+|[._-]+$/g, "").slice(0, 28);
+}
 
 function getPasswordStrength(pw: string): { label: string; color: string; pct: number } {
   if (pw.length === 0) return { label: "", color: "bg-[#EAEAEF]", pct: 0 };
@@ -35,6 +41,7 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
   const [userEditedMode, setUserEditedMode] = useState(false);
 
   const [username, setUsername] = useState("");
+  const [usernameEdited, setUsernameEdited] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -86,8 +93,12 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
     setError(null);
 
     if (mode === "register") {
-      if (!USERNAME_RE.test(username.trim())) {
-        setError("用户名需为 2–32 位字母、数字、下划线、点或连字符。");
+      if (!EMAIL_RE.test(email.trim())) {
+        setError("请输入有效的绑定邮箱地址。");
+        return;
+      }
+      if (username.trim() && !USERNAME_RE.test(username.trim())) {
+        setError("账号 ID 需为 2–32 位字母、数字、下划线、点或连字符。");
         return;
       }
       if (password.length < 6) {
@@ -114,11 +125,11 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
         }
       } else {
         const res = await api.register({
-          username: username.trim(),
-          display_name: displayName.trim() || username.trim(),
+          username: username.trim() || undefined,
+          display_name: displayName.trim() || username.trim() || email.trim().split("@")[0],
           password,
           confirm_password: confirmPassword,
-          email: email.trim() || undefined,
+          email: email.trim(),
           invite_code: cleanInvite,
         });
         setStoredToken(res.session_token);
@@ -220,46 +231,75 @@ export function AuthScreen({ initialized, onAuthenticated }: AuthScreenProps) {
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3 text-xs">
-          <label className="text-[#52525B]">
-            <div className="flex items-center justify-between">
-              <span>{mode === "login" ? "用户名或邮箱" : "用户名"}</span>
-              {mode === "register" && (
-                <span className="text-[11px] text-[#A1A1AA]">2–32 位字母/数字/_.-</span>
-              )}
-            </div>
-            <input
-              required
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder={mode === "login" ? "linxi 或 you@company.com" : "例如 linxi"}
-              className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
-            />
-          </label>
-
-          {mode === "register" && (
+          {mode === "login" ? (
+            <label className="text-[#52525B]">
+              <span>账号 ID 或绑定邮箱</span>
+              <input
+                required
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="linxi 或 you@company.com"
+                className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
+              />
+            </label>
+          ) : (
             <>
               <label className="text-[#52525B]">
-                显示昵称
+                <div className="flex items-center justify-between">
+                  <span>绑定邮箱</span>
+                  <span className="text-[11px] text-[#A1A1AA]">唯一凭证，用于登录与协作检索</span>
+                </div>
                 <input
                   required
-                  type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="例如 林希"
-                  className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
-                />
-              </label>
-              <label className="text-[#52525B]">
-                邮箱（选填，用于登录）
-                <input
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    const nextEmail = e.target.value;
+                    setEmail(nextEmail);
+                    if (!usernameEdited) {
+                      setUsername(suggestHandleFromEmail(nextEmail));
+                    }
+                  }}
                   placeholder="you@company.com"
                   className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
                 />
               </label>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="text-[#52525B]">
+                  <div className="flex items-center justify-between">
+                    <span>账号 ID（可自定）</span>
+                  </div>
+                  <div className="relative mt-1">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono-num text-xs text-[#A1A1AA]">
+                      @
+                    </span>
+                    <input
+                      type="text"
+                      value={username}
+                      onChange={(e) => {
+                        setUsernameEdited(true);
+                        setUsername(e.target.value);
+                      }}
+                      placeholder="例如 linxi"
+                      className="w-full rounded-lg border border-[#EAEAEF] py-2 pl-7 pr-3 font-mono-num text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
+                    />
+                  </div>
+                </label>
+
+                <label className="text-[#52525B]">
+                  <span>账号昵称</span>
+                  <input
+                    required
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="例如 林希"
+                    className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
+                  />
+                </label>
+              </div>
             </>
           )}
 

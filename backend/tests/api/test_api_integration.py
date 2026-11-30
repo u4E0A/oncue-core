@@ -449,3 +449,108 @@ async def test_multi_user_auth_tokens_shadow_claim_bridge_and_sse_replay(
             )
             assert rip.status_code == 200
             assert rip.json()["causes_cascade"] is False
+
+
+@pytest.mark.asyncio
+async def test_custom_handle_email_binding_search_and_direct_add_to_team(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(data_dir=tmp_path / "directory_data")
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # User 1 registers with email + custom handle
+            r1 = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "linxi",
+                    "display_name": "林希",
+                    "password": "password123",
+                    "confirm_password": "password123",
+                    "email": "linxi@oncue.dev",
+                },
+            )
+            assert r1.status_code == 200
+            uid1 = r1.json()["user"]["user_id"]
+            hdr1 = {"Authorization": f"Bearer {r1.json()['session_token']}"}
+
+            # User 2 registers via email without explicit handle -> derived cleanly from email
+            r2 = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "display_name": "周越",
+                    "password": "password123",
+                    "confirm_password": "password123",
+                    "email": "zhouyue.dev@oncue.dev",
+                },
+            )
+            assert r2.status_code == 200
+            uid2 = r2.json()["user"]["user_id"]
+            assert r2.json()["user"]["username"] == "zhouyue.dev"
+            hdr2 = {"Authorization": f"Bearer {r2.json()['session_token']}"}
+
+            # User 2 customizes @handle & display_name while internal user_id stays invariant
+            p2 = await client.patch(
+                "/api/v1/auth/profile",
+                json={"username": "zhou_pro", "display_name": "周越-Dev"},
+                headers=hdr2,
+            )
+            assert p2.status_code == 200
+            assert p2.json()["user"]["user_id"] == uid2
+            assert p2.json()["user"]["username"] == "zhou_pro"
+            assert p2.json()["user"]["display_name"] == "周越-Dev"
+
+            # User 1 creates a SHADOW seat "待定后端" with 1 task
+            sh = await client.post(
+                "/api/v1/scopes/default/members",
+                json={"display_name": "待定后端", "unique_aliases": ["后端接口"]},
+                headers=hdr1,
+            )
+            assert sh.status_code == 201
+            sh_uid = sh.json()["member"]["user_id"]
+            await client.post(
+                "/api/v1/scopes/default/tasks",
+                json={"title": "联调支付接口", "assignee_id": sh_uid},
+                headers=hdr1,
+            )
+
+            # Search directory by @handle and display name (masked email) -> finds User 2
+            s_handle = await client.get("/api/v1/users/search?q=@zhou_pro&scope_id=default", headers=hdr1)
+            assert s_handle.status_code == 200
+            items = s_handle.json()["items"]
+            assert len(items) == 1
+            assert items[0]["user_id"] == uid2
+            assert items[0]["username"] == "zhou_pro"
+            assert items[0]["email_masked"] == "zh***@oncue.dev"
+            assert items[0]["already_in_scope"] is False
+
+            # Search by exact email returns full email cleanly
+            s_mail = await client.get(
+                "/api/v1/users/search?q=zhouyue.dev@oncue.dev&scope_id=default", headers=hdr1
+            )
+            assert s_mail.status_code == 200
+            assert s_mail.json()["items"][0]["email_masked"] == "zhouyue.dev@oncue.dev"
+
+            # User 1 pulls User 2 directly into `default` workspace and claims the SHADOW seat
+            added = await client.post(
+                "/api/v1/scopes/default/members/add-user",
+                json={"target_user_id": uid2, "claim_shadow_user_id": sh_uid},
+                headers=hdr1,
+            )
+            assert added.status_code == 201
+            assert added.json()["reclaimed_tasks"] == 1
+            assert added.json()["member"]["user_id"] == uid2
+            assert added.json()["member"]["username"] == "zhou_pro"
+            assert added.json()["member"]["status"] == "ACTIVE"
+            assert "后端接口" in added.json()["member"]["unique_aliases"]
+
+            # User 2 now immediately sees `default` scope and the reclaimed task in Inbox/Schedule
+            scopes2 = await client.get("/api/v1/scopes", headers=hdr2)
+            assert any(s["scope_id"] == "default" for s in scopes2.json()["items"])
+            sched2 = await client.get("/api/v1/scopes/default/schedule", headers=hdr2)
+            assert any(
+                t["title"] == "联调支付接口" and t["assignee_id"] == uid2 and t["creator_id"] == uid1
+                for t in sched2.json()["items"]
+            )

@@ -61,10 +61,19 @@ export interface Scope {
 export interface ScopeMember {
   scope_id: string;
   user_id: string;
+  username?: string | null;
   display_name: string;
   unique_aliases: string[];
   status: "ACTIVE" | "SHADOW";
   role: "OWNER" | "ADMIN" | "MEMBER";
+}
+
+export interface DirectoryUser {
+  user_id: string;
+  username: string;
+  display_name: string;
+  email_masked: string | null;
+  already_in_scope: boolean;
 }
 
 export interface LinkedFactSnapshot {

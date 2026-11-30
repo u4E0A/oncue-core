@@ -262,6 +262,21 @@ describe("Unified AuthScreen registration, validation & invite preview", () => {
     expect(screen.getByPlaceholderText("再次输入密码")).toBeInTheDocument();
   });
 
+  it("binds email first-class, auto-suggests @handle cleanly, and allows custom override", () => {
+    render(<AuthScreen initialized={false} onAuthenticated={vi.fn()} />);
+
+    const emailInput = screen.getByPlaceholderText("you@company.com") as HTMLInputElement;
+    const handleInput = screen.getByPlaceholderText("例如 linxi") as HTMLInputElement;
+
+    fireEvent.change(emailInput, { target: { value: "Zhou.Yue@oncue.dev" } });
+    expect(handleInput.value).toBe("Zhou.Yue");
+
+    // Once user customizes handle manually, changing email no longer overwrites it
+    fireEvent.change(handleInput, { target: { value: "zhouyue_custom" } });
+    fireEvent.change(emailInput, { target: { value: "other@oncue.dev" } });
+    expect(handleInput.value).toBe("zhouyue_custom");
+  });
+
   it("previews invite code from URL and pre-fills shadow display name", async () => {
     window.history.replaceState({}, "", "/?invite=oc_inv_demo123456");
     vi.spyOn(api, "previewInvite").mockResolvedValue({

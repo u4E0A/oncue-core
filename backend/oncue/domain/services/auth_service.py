@@ -69,7 +69,7 @@ class AuthService:
     def register_user(
         self,
         *,
-        username: str,
+        username: str | None = None,
         display_name: str,
         password: str,
         confirm_password: str | None = None,
@@ -77,21 +77,38 @@ class AuthService:
         timezone: str = "Asia/Shanghai",
         create_default_workspace: bool = True,
     ) -> tuple[User, str]:
-        username_clean = username.strip().lower()
-        if not _USERNAME_RE.fullmatch(username_clean):
-            raise ValidationError("用户名需为 2–32 位字母、数字、下划线、点或连字符。")
+        email_clean = email.strip().lower() if email and email.strip() else None
+        if email_clean is not None and not _EMAIL_RE.fullmatch(email_clean):
+            raise ValidationError("请输入有效的邮箱地址。")
+
+        raw_handle = (username or "").strip().lstrip("@").lower()
+        if not raw_handle:
+            if email_clean is None:
+                raise ValidationError("请填写用户名或绑定邮箱。")
+            local_part = re.sub(r"[^a-zA-Z0-9_.-]+", "_", email_clean.split("@", 1)[0]).strip("._-")
+            base_handle = (local_part if len(local_part) >= 2 else "member")[:24]
+            raw_handle = base_handle
+        elif not _USERNAME_RE.fullmatch(raw_handle):
+            raise ValidationError("账号 ID 需为 2–32 位字母、数字、下划线、点或连字符。")
+
         if len(password) < 6:
             raise ValidationError("密码至少需要 6 个字符。")
         if confirm_password is not None and confirm_password != password:
             raise ValidationError("两次输入的密码不一致。")
-        email_clean = email.strip().lower() if email and email.strip() else None
-        if email_clean is not None and not _EMAIL_RE.fullmatch(email_clean):
-            raise ValidationError("请输入有效的邮箱地址。")
         self._validate_timezone(timezone)
 
         with self._uow() as uow:
-            if uow.users.get_by_username(username_clean) is not None:
-                raise ValidationError(f"用户名 '{username_clean}' 已被注册。")
+            if not (username or "").strip():
+                candidate = raw_handle
+                suffix = 1
+                while uow.users.get_by_username(candidate) is not None:
+                    suffix += 1
+                    candidate = f"{raw_handle[:26]}_{suffix}"
+                username_clean = candidate
+            else:
+                username_clean = raw_handle
+                if uow.users.get_by_username(username_clean) is not None:
+                    raise ValidationError(f"账号 ID '@{username_clean}' 已被使用。")
             if email_clean is not None and uow.users.get_by_email(email_clean) is not None:
                 raise ValidationError("该邮箱已被注册。")
 
@@ -148,9 +165,10 @@ class AuthService:
                         scope_id=ws.scope_id,
                         user_id=user.user_id,
                         display_name=resolved_display,
-                        unique_aliases=["我"],
+                        unique_aliases=[],
                         status=MemberStatus.ACTIVE,
                         role="OWNER",
+                        username=username_clean,
                     )
                 )
 
@@ -242,10 +260,18 @@ class AuthService:
             prefs = uow.users.get_preferences(user_id) or UserPreferences(user_id=user_id)
             return user, prefs
 
+    def search_directory(self, query: str, *, limit: int = 10) -> list[User]:
+        cleaned = query.strip()
+        if not cleaned:
+            return []
+        with self._uow() as uow:
+            return uow.users.search_users(cleaned, limit=limit)
+
     def update_profile(
         self,
         user_id: str,
         *,
+        username: str | None = None,
         display_name: str | None = None,
         email: str | None = None,
         clear_email: bool = False,
@@ -255,15 +281,21 @@ class AuthService:
             if user is None:
                 raise NotFoundError("用户不存在。")
 
+            if username is not None:
+                cleaned_un = username.strip().lstrip("@").lower()
+                if not _USERNAME_RE.fullmatch(cleaned_un):
+                    raise ValidationError("账号 ID 需为 2–32 位字母、数字、下划线、点或连字符。")
+                other_un = uow.users.get_by_username(cleaned_un)
+                if other_un is not None and other_un.user_id != user.user_id:
+                    raise ValidationError(f"账号 ID '@{cleaned_un}' 已被其他账号占用。")
+                user.username = cleaned_un
+
             if display_name is not None:
                 cleaned_dn = display_name.strip()
                 if not cleaned_dn:
                     raise ValidationError("显示名称不能为空。")
                 user.display_name = cleaned_dn[:30]
-                p_member = uow.scopes.get_member(user.personal_scope_id, user.user_id)
-                if p_member is not None:
-                    p_member.display_name = user.display_name
-                    uow.scopes.save_member(p_member)
+                uow.scopes.update_active_member_display_name(user.user_id, user.display_name)
 
             if clear_email:
                 user.email = None

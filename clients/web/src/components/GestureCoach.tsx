@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { Lock, PlayCircle, RotateCcw, Unlock, X } from "lucide-react";
+import { Lock, RotateCcw, Unlock, X } from "lucide-react";
 import type { CoachId, CoachTriggerReason, GestureCoachHandle } from "../lib/gestureCoach";
 import { SPRING_SNAPPY } from "../lib/motion";
 
@@ -9,11 +9,15 @@ const COACH_META: Record<
 > = {
   week_drag_reschedule: {
     caption: "拖卡片改期 · 停顿显涟漪",
-    retryCaption: "仅本人未完成卡片可拖移",
+    retryCaption: "按住拖到目标时段 · 停顿显涟漪",
   },
   week_resize_duration: {
     caption: "拖底边调整预估时长",
     retryCaption: "贴近卡片下边缘上下拉动",
+  },
+  week_other_card_locked: {
+    caption: "他人任务点开申请改期",
+    retryCaption: "他人任务不可直拖 · 点开申请改期",
   },
   review_bidirectional_link: {
     caption: "悬停对照 · 点胶囊改指派",
@@ -43,9 +47,7 @@ function AnimatedPointerCursor({
       animate={{
         x: animateProps.x,
         y: animateProps.y,
-        scale:
-          animateProps.scale ??
-          (tapAt.length > 0 ? tapAt : [1, 1, 1]),
+        scale: animateProps.scale ?? (tapAt.length > 0 ? tapAt : [1, 1, 1]),
       }}
       transition={{
         duration,
@@ -71,7 +73,6 @@ function AnimatedPointerCursor({
 function WeekDragDemo() {
   return (
     <div className="relative h-[86px] w-full overflow-hidden rounded-lg border border-[#EAEAEF] bg-[#FAFAFB] p-2">
-      {/* 3-day grid columns */}
       <div className="grid h-full grid-cols-3 gap-1.5">
         {["周三", "周四", "周五"].map((label, idx) => (
           <div
@@ -91,7 +92,6 @@ function WeekDragDemo() {
                 <div className="mt-[-16px] h-[18px] rounded border border-[#EAEAEF] border-l-2 border-l-[#A1A1AA] bg-[#F7F7F8] px-1 text-[9px] leading-[16px] text-[#71717A]">
                   下游发布
                 </div>
-                {/* Downstream ripple shadow projected on hold */}
                 <motion.div
                   animate={{
                     opacity: [0, 0, 1, 1, 0],
@@ -113,7 +113,6 @@ function WeekDragDemo() {
         ))}
       </div>
 
-      {/* Moving task block */}
       <motion.div
         animate={{
           x: [0, 0, 72, 72, 0],
@@ -136,7 +135,6 @@ function WeekDragDemo() {
         }}
         className="absolute left-[13px] top-[25px] z-20 flex h-[20px] w-[58px] items-center rounded border border-[#4F46E5] border-l-[3px] bg-white px-1.5 text-[9px] font-semibold text-[#18181B]"
       >
-        {/* Hold pulse ring */}
         <motion.span
           animate={{
             opacity: [0, 0, 0.85, 0, 0],
@@ -212,10 +210,62 @@ function WeekResizeDemo() {
   );
 }
 
+function WeekOtherCardDemo() {
+  return (
+    <div className="relative grid h-[86px] w-full grid-cols-[1fr_76px] gap-1.5 overflow-hidden rounded-lg border border-[#EAEAEF] bg-[#FAFAFB] p-2">
+      <div className="flex items-center justify-center rounded-md border border-[#EAEAEF] bg-white p-2">
+        <motion.div
+          animate={{
+            borderColor: ["#EAEAEF", "#4F46E5", "#4F46E5", "#EAEAEF"],
+            scale: [1, 0.97, 1, 1],
+          }}
+          transition={{
+            duration: 3.0,
+            times: [0, 0.35, 0.55, 1],
+            repeat: Infinity,
+            repeatDelay: 0.7,
+          }}
+          className="w-full rounded border border-l-[3px] border-l-[#0EA5E9] bg-[#F8FAFC] px-2 py-1.5"
+        >
+          <div className="text-[9px] text-[#0284C7]">团队 · 队友</div>
+          <div className="mt-0.5 text-[10px] font-semibold text-[#18181B]">拍活动样片</div>
+        </motion.div>
+      </div>
+
+      <motion.div
+        animate={{
+          opacity: [0.35, 0.35, 1, 1, 0.35],
+          x: [6, 6, 0, 0, 6],
+        }}
+        transition={{
+          duration: 3.0,
+          times: [0, 0.38, 0.52, 0.9, 1],
+          repeat: Infinity,
+          repeatDelay: 0.7,
+        }}
+        className="flex flex-col justify-between rounded-md border border-[#C7D2FE] bg-white p-1.5"
+      >
+        <div className="h-1.5 w-10 rounded bg-[#E4E4E7]" />
+        <div className="rounded bg-[#EEF2FF] px-1 py-1 text-center text-[8px] font-semibold text-[#4F46E5]">
+          申请改期
+        </div>
+      </motion.div>
+
+      <AnimatedPointerCursor
+        duration={3.0}
+        animateProps={{
+          x: [48, 72, 168, 168, 48],
+          y: [52, 42, 54, 54, 52],
+          scale: [1, 0.82, 0.85, 1, 1],
+        }}
+      />
+    </div>
+  );
+}
+
 function ReviewLinkDemo() {
   return (
     <div className="relative grid h-[86px] w-full grid-cols-2 gap-1.5 overflow-hidden rounded-lg border border-[#EAEAEF] bg-[#FAFAFB] p-2">
-      {/* Left source spans */}
       <div className="flex flex-col justify-center gap-1.5 rounded-md border border-[#EAEAEF] bg-white p-2">
         <div className="h-2 w-4/5 rounded bg-[#F4F4F5]" />
         <motion.div
@@ -233,7 +283,6 @@ function ReviewLinkDemo() {
         <div className="h-2 w-2/3 rounded bg-[#F4F4F5]" />
       </div>
 
-      {/* Right draft card + inline assignee pill */}
       <div className="flex flex-col justify-between rounded-md border border-[#EAEAEF] bg-white p-1.5">
         <motion.div
           animate={{
@@ -326,34 +375,9 @@ function TaskLockDemo() {
 export function GestureDemoScene({ id }: { id: CoachId }) {
   if (id === "week_drag_reschedule") return <WeekDragDemo />;
   if (id === "week_resize_duration") return <WeekResizeDemo />;
+  if (id === "week_other_card_locked") return <WeekOtherCardDemo />;
   if (id === "review_bidirectional_link") return <ReviewLinkDemo />;
   return <TaskLockDemo />;
-}
-
-export function CoachReplayButton({
-  onClick,
-  active = false,
-  label = "演示",
-}: {
-  onClick: () => void;
-  active?: boolean;
-  label?: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label="播放操作演示"
-      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition-colors ${
-        active
-          ? "border-[#C7D2FE] bg-[#EEF2FF] text-[#4F46E5]"
-          : "border-[#EAEAEF] bg-white text-[#71717A] hover:border-[#D4D4D8] hover:text-[#18181B]"
-      }`}
-    >
-      <PlayCircle className="h-3.5 w-3.5" />
-      <span>{label}</span>
-    </button>
-  );
 }
 
 export function GestureCoachPopover({

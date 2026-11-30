@@ -353,3 +353,29 @@ def test_multi_user_alias_surname_ambiguity_and_anchor_resolution(fixed_clock: F
     assert reconciled[0].assignee_id == "u_ww"
     assert reconciled[0].time_mode == TimeMode.EXACT
     assert reconciled[0].exact_datetime == datetime(2026, 12, 4, 20, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+
+    # 6. @username handle mentions and handle candidates resolve deterministically
+    members_with_handles = [
+        ScopeMember("s1", "u_linxi", "林希", [], MemberStatus.ACTIVE, username="linxi"),
+        ScopeMember("s1", "u_zhou", "周越", [], MemberStatus.ACTIVE, username="zhouyue"),
+    ]
+    assert (
+        resolve_deterministic_assignee(
+            text="让 @zhouyue 明天把支付回调测试完",
+            candidate_assignee="UNASSIGNED",
+            perspective=PerspectiveMeta("u_linxi", None, "self_composer"),
+            scope_members=members_with_handles,
+            is_personal_scope=False,
+        )
+        == "u_zhou"
+    )
+    assert (
+        resolve_deterministic_assignee(
+            text="zhouyue 周五检查发布日志",
+            candidate_assignee="@zhouyue",
+            perspective=PerspectiveMeta("u_linxi", None, "group_chat"),
+            scope_members=members_with_handles,
+            is_personal_scope=False,
+        )
+        == "u_zhou"
+    )

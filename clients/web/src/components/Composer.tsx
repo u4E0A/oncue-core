@@ -173,12 +173,14 @@ export function Composer({
         .filter(
           (m) =>
             m.display_name.toLowerCase().includes(q) ||
+            (m.username && m.username.toLowerCase().includes(q)) ||
             m.unique_aliases.some((a) => a.toLowerCase().includes(q))
         )
         .map((m) => ({
           kind: "member" as const,
           user_id: m.user_id,
           name: m.display_name,
+          handle: m.username || null,
           meta: m.status === "SHADOW" ? "未入驻" : "成员",
         }));
     }
@@ -200,6 +202,7 @@ export function Composer({
     const matched = scopeMembers.find(
       (m) =>
         m.display_name.toLowerCase() === token ||
+        (m.username && m.username.toLowerCase() === token) ||
         m.unique_aliases.some((a) => a.toLowerCase() === token)
     );
     if (!matched) {
@@ -515,7 +518,14 @@ export function Composer({
                       </div>
                     ) : (
                       <>
-                        <span className="font-medium">@{it.name}</span>
+                        <span className="font-medium">
+                          @{it.name}
+                          {it.handle && (
+                            <span className="ml-1.5 font-mono-num text-[10px] font-normal text-[#71717A]">
+                              @{it.handle}
+                            </span>
+                          )}
+                        </span>
                         <span className="text-[11px] text-[#71717A]">{it.meta}</span>
                       </>
                     )}

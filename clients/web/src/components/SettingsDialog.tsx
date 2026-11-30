@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Copy, Link2, LogOut, Plus, ShieldCheck, Trash2, Webhook, X } from "lucide-react";
+import { Check, Copy, Link2, LogOut, Plus, Search, ShieldCheck, Trash2, UserPlus, Webhook, X } from "lucide-react";
 import { api, ApiProblemError, setStoredToken } from "../lib/api";
-import type { AuthSessionInfo, Capabilities, Scope, ScopeMember, ScopeTier, User } from "../lib/types";
+import type { AuthSessionInfo, Capabilities, DirectoryUser, Scope, ScopeMember, ScopeTier, User } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 
 interface SettingsDialogProps {
@@ -50,6 +50,7 @@ export function SettingsDialog({
   const { settingsTab, openSettings, pushToast } = useUIStore();
 
   // Tab 0: Account & Security
+  const [profileUsername, setProfileUsername] = useState(user.username);
   const [profileDisplayName, setProfileDisplayName] = useState(user.display_name);
   const [profileEmail, setProfileEmail] = useState(user.email || "");
   const [savingProfile, setSavingProfile] = useState(false);
@@ -86,6 +87,11 @@ export function SettingsDialog({
   const [selectedScopeId, setSelectedScopeId] = useState(
     scopes.find((s) => s.effective_tier !== "PERSONAL")?.scope_id || scopes[0]?.scope_id || ""
   );
+  const [memberSearchQ, setMemberSearchQ] = useState("");
+  const [memberSearchResults, setMemberSearchResults] = useState<DirectoryUser[]>([]);
+  const [searchingUsers, setSearchingUsers] = useState(false);
+  const [addingUserId, setAddingUserId] = useState<string | null>(null);
+  const [claimShadowId, setClaimShadowId] = useState("");
   const [shadowName, setShadowName] = useState("");
   const [shadowAliases, setShadowAliases] = useState("");
   const [generatedInvite, setGeneratedInvite] = useState<string | null>(null);
@@ -109,6 +115,7 @@ export function SettingsDialog({
 
   useEffect(() => {
     if (!open) return;
+    setProfileUsername(user.username);
     setProfileDisplayName(user.display_name);
     setProfileEmail(user.email || "");
     setPreset(user.preferences.work_preset);
@@ -151,6 +158,27 @@ export function SettingsDialog({
 
   const activeScope = scopes.find((s) => s.scope_id === selectedScopeId) || scopes[0];
   const activeMembers = (activeScope && membersByScope[activeScope.scope_id]) || [];
+
+  useEffect(() => {
+    if (!open || settingsTab !== "scopes" || !activeScope) return;
+    const q = memberSearchQ.trim();
+    if (!q) {
+      setMemberSearchResults([]);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      setSearchingUsers(true);
+      try {
+        const res = await api.searchUsers(q, activeScope.scope_id);
+        setMemberSearchResults(res.items);
+      } catch {
+        setMemberSearchResults([]);
+      } finally {
+        setSearchingUsers(false);
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [open, settingsTab, memberSearchQ, activeScope?.scope_id]);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -196,13 +224,30 @@ export function SettingsDialog({
             {settingsTab === "account" && (
               <div className="flex flex-col gap-5">
                 <div className="rounded-xl border border-[#EAEAEF] p-4">
-                  <div className="mb-3 flex items-center justify-between">
-                    <span className="font-semibold text-[#18181B]">基本资料</span>
-                    <span className="rounded bg-[#F4F4F5] px-2 py-0.5 font-mono-num text-[11px] text-[#52525B]">
-                      @{user.username}
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[#18181B]">基本资料与账号标识</span>
+                    <span
+                      title="内部不可变主键（任务与会话始终锚定此 ID）"
+                      className="rounded bg-[#F4F4F5] px-2 py-0.5 font-mono-num text-[10px] text-[#71717A]"
+                    >
+                      内部 UID: {user.user_id}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <label className="text-[#52525B]">
+                      账号 ID（@handle）
+                      <div className="relative mt-1">
+                        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono-num text-[#A1A1AA]">
+                          @
+                        </span>
+                        <input
+                          type="text"
+                          value={profileUsername}
+                          onChange={(e) => setProfileUsername(e.target.value)}
+                          className="w-full rounded-lg border border-[#EAEAEF] py-2 pl-6 pr-2.5 font-mono-num text-[#18181B]"
+                        />
+                      </div>
+                    </label>
                     <label className="text-[#52525B]">
                       显示昵称
                       <input
@@ -226,11 +271,12 @@ export function SettingsDialog({
                   <div className="mt-3 flex justify-end">
                     <button
                       type="button"
-                      disabled={savingProfile || !profileDisplayName.trim()}
+                      disabled={savingProfile || !profileDisplayName.trim() || !profileUsername.trim()}
                       onClick={async () => {
                         setSavingProfile(true);
                         try {
                           await api.updateProfile({
+                            username: profileUsername.trim(),
                             display_name: profileDisplayName.trim(),
                             email: profileEmail.trim(),
                             clear_email: !profileEmail.trim(),
@@ -705,7 +751,7 @@ export function SettingsDialog({
 
                 <div>
                   <div className="mb-2 font-semibold text-[#18181B]">
-                    成员名录（可先添加未关联账号的协作者席位，后续随时生成认领邀请链接）
+                    成员名录（可搜索账号直接拉入，或先添加待认领席位）
                   </div>
                   <div className="flex flex-col gap-1.5">
                     {activeMembers.map((m) => (
@@ -713,10 +759,15 @@ export function SettingsDialog({
                         key={m.user_id}
                         className="flex items-center justify-between rounded-lg border border-[#EAEAEF] px-3 py-2"
                       >
-                        <div>
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-[#18181B]">{m.display_name}</span>
+                          {m.username && (
+                            <span className="rounded bg-[#F4F4F5] px-1.5 py-0.5 font-mono-num text-[10px] text-[#52525B]">
+                              @{m.username}
+                            </span>
+                          )}
                           {m.unique_aliases.length > 0 && (
-                            <span className="ml-2 text-[11px] text-[#71717A]">
+                            <span className="text-[11px] text-[#71717A]">
                               别名：{m.unique_aliases.join("、")}
                             </span>
                           )}
@@ -749,6 +800,112 @@ export function SettingsDialog({
                       </div>
                     ))}
                   </div>
+
+                  {activeScope.effective_tier !== "PERSONAL" && (
+                    <div className="mt-4 rounded-xl border border-[#EAEAEF] bg-[#FAFAFB] p-3">
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#18181B]">搜索已注册账号并直接拉入团队</span>
+                        {activeMembers.some((m) => m.status === "SHADOW") && (
+                          <select
+                            aria-label="可选替换待认领席位"
+                            value={claimShadowId}
+                            onChange={(e) => setClaimShadowId(e.target.value)}
+                            className="rounded-md border border-[#EAEAEF] bg-white px-2 py-1 text-[11px] text-[#52525B]"
+                          >
+                            <option value="">直接作为新成员加入</option>
+                            {activeMembers
+                              .filter((m) => m.status === "SHADOW")
+                              .map((sh) => (
+                                <option key={sh.user_id} value={sh.user_id}>
+                                  接管待认领席位「{sh.display_name}」
+                                </option>
+                              ))}
+                          </select>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#A1A1AA]" />
+                        <input
+                          type="text"
+                          value={memberSearchQ}
+                          onChange={(e) => setMemberSearchQ(e.target.value)}
+                          placeholder="输入账号 @ID、昵称或绑定邮箱搜索…"
+                          className="w-full rounded-lg border border-[#EAEAEF] bg-white py-1.5 pl-8 pr-3 text-xs text-[#18181B] outline-none focus:border-[#4F46E5]"
+                        />
+                      </div>
+                      {memberSearchQ.trim() && (
+                        <div className="mt-2 flex flex-col gap-1.5">
+                          {searchingUsers ? (
+                            <div className="py-2 text-center text-[11px] text-[#A1A1AA]">检索中…</div>
+                          ) : memberSearchResults.length === 0 ? (
+                            <div className="py-2 text-center text-[11px] text-[#A1A1AA]">
+                              未找到匹配的已注册账号
+                            </div>
+                          ) : (
+                            memberSearchResults.map((u) => (
+                              <div
+                                key={u.user_id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-[#EAEAEF] bg-white px-3 py-2"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-medium text-[#18181B]">{u.display_name}</span>
+                                    <span className="font-mono-num text-[11px] text-[#4F46E5]">
+                                      @{u.username}
+                                    </span>
+                                  </div>
+                                  {u.email_masked && (
+                                    <div className="font-mono-num text-[10px] text-[#71717A]">
+                                      {u.email_masked}
+                                    </div>
+                                  )}
+                                </div>
+                                {u.already_in_scope ? (
+                                  <span className="rounded bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-medium text-[#047857]">
+                                    已在团队
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={addingUserId === u.user_id}
+                                    onClick={async () => {
+                                      setAddingUserId(u.user_id);
+                                      try {
+                                        const res = await api.addRegisteredMember(activeScope.scope_id, {
+                                          target_user_id: u.user_id,
+                                          claim_shadow_user_id: claimShadowId || null,
+                                        });
+                                        pushToast({
+                                          message:
+                                            res.reclaimed_tasks > 0
+                                              ? `已将「${u.display_name}」拉入团队并接管 ${res.reclaimed_tasks} 项任务`
+                                              : `已将「${u.display_name}」拉入团队`,
+                                          tone: "success",
+                                        });
+                                        setMemberSearchQ("");
+                                        setMemberSearchResults([]);
+                                        setClaimShadowId("");
+                                        onChanged();
+                                      } catch (err) {
+                                        const msg = err instanceof ApiProblemError ? err.detail : "拉入失败";
+                                        pushToast({ message: msg, tone: "warn" });
+                                      } finally {
+                                        setAddingUserId(null);
+                                      }
+                                    }}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#4F46E5] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#4338CA] disabled:opacity-50"
+                                  >
+                                    <UserPlus className="h-3 w-3" />
+                                    拉入团队
+                                  </button>
+                                )}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="mt-2.5 flex flex-wrap gap-2">
                     <input

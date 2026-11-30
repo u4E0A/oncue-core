@@ -27,6 +27,10 @@ def _is_cjk_char(ch: str) -> bool:
 
 def _member_names_lower(member: ScopeMember) -> list[str]:
     names = [member.display_name.strip().lower()]
+    if member.username:
+        un = member.username.strip().lower()
+        if un and un not in names:
+            names.append(un)
     for alias in member.unique_aliases:
         clean = alias.strip().lower()
         if clean and clean not in names:

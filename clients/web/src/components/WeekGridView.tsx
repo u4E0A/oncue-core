@@ -12,7 +12,7 @@ import {
 import { useGestureCoach } from "../lib/gestureCoach";
 import type { RippleImpact, Scope, ScopeMember, TaskCard } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
-import { CoachReplayButton, GestureCoachPopover } from "./GestureCoach";
+import { GestureCoachPopover } from "./GestureCoach";
 
 interface WeekGridViewProps {
   tasks: TaskCard[];
@@ -65,25 +65,49 @@ export function WeekGridView({
   const [drag, setDrag] = useState<DragSession | null>(null);
   const [ripple, setRipple] = useState<RippleImpact | null>(null);
   const [shakeTaskId, setShakeTaskId] = useState<string | null>(null);
-  const [activeCoachKind, setActiveCoachKind] = useState<"move" | "resize">("move");
+  const [activeCoachKind, setActiveCoachKind] = useState<"move" | "resize" | "other_locked">("move");
   const [nowMinutes, setNowMinutes] = useState(() => {
     const n = new Date();
     return n.getHours() * 60 + n.getMinutes();
   });
 
   const gridColsRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<DragSession | null>(null);
+  const rippleRef = useRef<RippleImpact | null>(null);
   const dragMetaRef = useRef<{ downAt: number; maxDist: number }>({ downAt: 0, maxDist: 0 });
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const suppressClickTaskRef = useRef<string | null>(null);
-  const dragCoach = useGestureCoach("week_drag_reschedule");
+  const hasDraggableTask = tasks.some(
+    (t) =>
+      Boolean(t.due_at) &&
+      t.time_mode !== "TBD" &&
+      t.state !== "DONE" &&
+      t.state !== "CANCELLED_NOTICE" &&
+      (t.assignee_id === currentUserId || t.scope_id.startsWith("personal/")),
+  );
+  const dragCoach = useGestureCoach("week_drag_reschedule", { autoShow: hasDraggableTask });
   const resizeCoach = useGestureCoach("week_resize_duration", { autoShow: false });
+  const otherCardCoach = useGestureCoach("week_other_card_locked", { autoShow: false });
 
   useEffect(() => {
-    if (resizeCoach.open) {
+    rippleRef.current = ripple;
+  }, [ripple]);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (otherCardCoach.open) {
+      setActiveCoachKind("other_locked");
+    } else if (resizeCoach.open) {
       setActiveCoachKind("resize");
     } else if (dragCoach.open) {
       setActiveCoachKind("move");
     }
-  }, [dragCoach.open, resizeCoach.open]);
+  }, [dragCoach.open, resizeCoach.open, otherCardCoach.open]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -124,57 +148,90 @@ export function WeekGridView({
     return () => window.clearTimeout(timer);
   }, [drag, dragProposedIso]);
 
-  useEffect(() => {
-    if (!drag) return;
+  const startDrag = (
+    e: React.PointerEvent,
+    task: TaskCard,
+    mode: "move" | "resize",
+    dayIdx: number,
+    startMin: number
+  ) => {
+    if (task.state === "DONE" || task.state === "CANCELLED_NOTICE") return;
+    if (task.assignee_id !== currentUserId && !task.scope_id.startsWith("personal/")) return;
+    e.stopPropagation();
+    dragCleanupRef.current?.();
+    dragMetaRef.current = { downAt: Date.now(), maxDist: 0 };
+    const initialSession: DragSession = {
+      task,
+      mode,
+      originClientX: e.clientX,
+      originClientY: e.clientY,
+      initialStartMin: startMin,
+      initialDurationMin: task.duration_minutes,
+      initialDayIdx: dayIdx,
+      currentStartMin: startMin,
+      currentDurationMin: task.duration_minutes,
+      currentDayIdx: dayIdx,
+      moved: false,
+    };
+    dragRef.current = initialSession;
+    setDrag(initialSession);
 
-    const onPointerMove = (e: PointerEvent) => {
-      const dx = e.clientX - drag.originClientX;
-      const dy = e.clientY - drag.originClientY;
+    const onPointerMove = (mv: PointerEvent) => {
+      const cur = dragRef.current;
+      if (!cur) return;
+      const dx = mv.clientX - cur.originClientX;
+      const dy = mv.clientY - cur.originClientY;
       const dist = Math.hypot(dx, dy);
       dragMetaRef.current.maxDist = Math.max(dragMetaRef.current.maxDist, dist);
-      const moved = drag.moved || dist > 5;
+      const moved = cur.moved || dist > 5;
       const deltaMinRaw = (dy / PX_PER_HOUR) * 60;
       const deltaMinSnap = Math.round(deltaMinRaw / SNAP_MINUTES) * SNAP_MINUTES;
 
-      if (drag.mode === "move") {
-        const colWidth = gridColsRef.current
-          ? gridColsRef.current.getBoundingClientRect().width / 7
-          : 150;
+      let nextSession: DragSession;
+      if (cur.mode === "move") {
+        const rectWidth = gridColsRef.current?.getBoundingClientRect().width ?? 0;
+        const colWidth = rectWidth > 0 ? rectWidth / 7 : 150;
         const colDelta = Math.round(dx / colWidth);
-        const nextDayIdx = Math.max(0, Math.min(6, drag.initialDayIdx + colDelta));
-        const maxStart = (HOURS[HOURS.length - 1] + 1) * 60 - drag.initialDurationMin;
+        const nextDayIdx = Math.max(0, Math.min(6, cur.initialDayIdx + colDelta));
+        const maxStart = (HOURS[HOURS.length - 1] + 1) * 60 - cur.initialDurationMin;
         const nextStart = Math.max(
           START_HOUR * 60,
-          Math.min(maxStart, drag.initialStartMin + deltaMinSnap)
+          Math.min(maxStart, cur.initialStartMin + deltaMinSnap)
         );
-        setDrag((prev) =>
-          prev
-            ? {
-                ...prev,
-                moved,
-                currentDayIdx: nextDayIdx,
-                currentStartMin: nextStart,
-              }
-            : null
-        );
+        nextSession = {
+          ...cur,
+          moved,
+          currentDayIdx: nextDayIdx,
+          currentStartMin: nextStart,
+        };
       } else {
-        const nextDur = Math.max(
-          15,
-          Math.min(8 * 60, drag.initialDurationMin + deltaMinSnap)
-        );
-        setDrag((prev) =>
-          prev ? { ...prev, moved, currentDurationMin: nextDur } : null
-        );
+        const nextDur = Math.max(15, Math.min(8 * 60, cur.initialDurationMin + deltaMinSnap));
+        nextSession = { ...cur, moved, currentDurationMin: nextDur };
+      }
+      dragRef.current = nextSession;
+      setDrag(nextSession);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      if (dragCleanupRef.current === cleanup) {
+        dragCleanupRef.current = null;
       }
     };
 
     const onPointerUp = async () => {
-      const active = drag;
+      cleanup();
+      const active = dragRef.current;
+      dragRef.current = null;
+      setDrag(null);
+      const activeRipple = rippleRef.current;
+      rippleRef.current = null;
+      setRipple(null);
+      if (!active) return;
+
       const elapsed = Date.now() - dragMetaRef.current.downAt;
       const maxDist = dragMetaRef.current.maxDist;
-      setDrag(null);
-      const activeRipple = ripple;
-      setRipple(null);
 
       if (!active.moved) {
         if (elapsed >= 320 && maxDist >= 3) {
@@ -228,43 +285,14 @@ export function WeekGridView({
       }
     };
 
+    dragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp, { once: true });
-    return () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-    };
-  }, [drag, ripple, days, openInspector, onReschedule, pushToast, dragCoach, resizeCoach]);
+  };
 
   const totalH = HOURS.length * PX_PER_HOUR;
   const weekRangeLabel = `${days[0].dateLabel} – ${days[6].dateLabel}`;
   const currentLineTop = ((nowMinutes - START_HOUR * 60) / 60) * PX_PER_HOUR;
-
-  const startDrag = (
-    e: React.PointerEvent,
-    task: TaskCard,
-    mode: "move" | "resize",
-    dayIdx: number,
-    startMin: number
-  ) => {
-    if (task.state === "DONE" || task.state === "CANCELLED_NOTICE") return;
-    if (task.assignee_id !== currentUserId && !task.scope_id.startsWith("personal/")) return;
-    e.stopPropagation();
-    dragMetaRef.current = { downAt: Date.now(), maxDist: 0 };
-    setDrag({
-      task,
-      mode,
-      originClientX: e.clientX,
-      originClientY: e.clientY,
-      initialStartMin: startMin,
-      initialDurationMin: task.duration_minutes,
-      initialDayIdx: dayIdx,
-      currentStartMin: startMin,
-      currentDurationMin: task.duration_minutes,
-      currentDayIdx: dayIdx,
-      moved: false,
-    });
-  };
 
   const probeBlockedDrag = (e: React.PointerEvent, task: TaskCard) => {
     e.stopPropagation();
@@ -287,15 +315,20 @@ export function WeekGridView({
         }, 250);
         setShakeTaskId(task.task_id);
         window.setTimeout(() => setShakeTaskId((cur) => (cur === task.task_id ? null : cur)), 380);
-        setActiveCoachKind("move");
-        dragCoach.recordFailure();
+        setActiveCoachKind("other_locked");
+        otherCardCoach.recordFailure();
       }
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp, { once: true });
   };
 
-  const shownCoach = activeCoachKind === "resize" && resizeCoach.open ? resizeCoach : dragCoach;
+  const shownCoach =
+    activeCoachKind === "other_locked" && otherCardCoach.open
+      ? otherCardCoach
+      : activeCoachKind === "resize" && resizeCoach.open
+        ? resizeCoach
+        : dragCoach;
 
   return (
     <div className="relative flex flex-col gap-2.5">
@@ -325,15 +358,6 @@ export function WeekGridView({
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
           <span className="font-mono-num ml-2 text-xs text-[#71717A]">{weekRangeLabel}</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <CoachReplayButton
-            active={shownCoach.open}
-            onClick={() => {
-              setActiveCoachKind("move");
-              dragCoach.replay("manual");
-            }}
-          />
         </div>
       </div>
 

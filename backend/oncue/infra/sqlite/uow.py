@@ -89,6 +89,36 @@ class SQLiteUserRepository(_BaseRepo):
         rows = self._conn.execute("SELECT * FROM users ORDER BY created_at").fetchall()
         return [self._to_user(r) for r in rows]
 
+    def search_users(self, query: str, *, limit: int = 10) -> list[User]:
+        raw = query.strip()
+        if not raw:
+            return []
+        clean = raw.lstrip("@").strip().lower()
+        if not clean:
+            return []
+        escaped = clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like = f"%{escaped}%"
+        rows = self._conn.execute(
+            """
+            SELECT * FROM users
+            WHERE LOWER(username) LIKE ? ESCAPE '\\'
+               OR LOWER(display_name) LIKE ? ESCAPE '\\'
+               OR LOWER(COALESCE(email, '')) LIKE ? ESCAPE '\\'
+               OR user_id = ?
+            ORDER BY
+              CASE
+                WHEN LOWER(username) = ? THEN 0
+                WHEN LOWER(COALESCE(email, '')) = ? THEN 1
+                WHEN LOWER(display_name) = ? THEN 2
+                ELSE 3
+              END,
+              created_at ASC
+            LIMIT ?
+            """,
+            (like, like, like, raw, clean, clean, clean, limit),
+        ).fetchall()
+        return [self._to_user(r) for r in rows]
+
     def save(self, user: User) -> None:
         self._begin_write()
         self._conn.execute(
@@ -99,6 +129,7 @@ class SQLiteUserRepository(_BaseRepo):
             )
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
+              username = excluded.username,
               email = excluded.email,
               display_name = excluded.display_name,
               password_hash = excluded.password_hash,
@@ -425,13 +456,26 @@ class SQLiteScopeRepository(_BaseRepo):
 
     def get_member(self, scope_id: str, user_id: str) -> ScopeMember | None:
         row = self._conn.execute(
-            "SELECT * FROM scope_members WHERE scope_id = ? AND user_id = ?", (scope_id, user_id)
+            """
+            SELECT sm.*, u.username AS username
+            FROM scope_members sm
+            LEFT JOIN users u ON u.user_id = sm.user_id
+            WHERE sm.scope_id = ? AND sm.user_id = ?
+            """,
+            (scope_id, user_id),
         ).fetchone()
         return self._to_member(row) if row else None
 
     def list_members(self, scope_id: str) -> list[ScopeMember]:
         rows = self._conn.execute(
-            "SELECT * FROM scope_members WHERE scope_id = ? ORDER BY display_name", (scope_id,)
+            """
+            SELECT sm.*, u.username AS username
+            FROM scope_members sm
+            LEFT JOIN users u ON u.user_id = sm.user_id
+            WHERE sm.scope_id = ?
+            ORDER BY sm.display_name
+            """,
+            (scope_id,),
         ).fetchall()
         return [self._to_member(r) for r in rows]
 
@@ -455,6 +499,13 @@ class SQLiteScopeRepository(_BaseRepo):
                 member.status.value,
                 member.role,
             ),
+        )
+
+    def update_active_member_display_name(self, user_id: str, display_name: str) -> None:
+        self._begin_write()
+        self._conn.execute(
+            "UPDATE scope_members SET display_name = ? WHERE user_id = ? AND status = 'ACTIVE'",
+            (display_name, user_id),
         )
 
     def delete_member(self, scope_id: str, user_id: str) -> None:
@@ -580,6 +631,7 @@ class SQLiteScopeRepository(_BaseRepo):
             unique_aliases=json.loads(row["unique_aliases_json"]),
             status=MemberStatus(row["status"]),
             role=role_val,
+            username=row["username"] if "username" in set(row.keys()) else None,
         )
 
 

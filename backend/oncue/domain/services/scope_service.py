@@ -170,6 +170,101 @@ class ScopeService:
             uow.commit()
             return member
 
+    def add_registered_member(
+        self,
+        principal: Principal,
+        scope_id: str,
+        *,
+        target_user_id: str,
+        unique_aliases: list[str] | None = None,
+        claim_shadow_user_id: str | None = None,
+    ) -> tuple[ScopeMember, int]:
+        """Pull an existing registered account directly into a workspace (with optional SHADOW takeover)."""
+        ensure_permission(principal, "scopes:admin")
+        if is_personal_scope(scope_id):
+            raise ValidationError("不能向个人私有空间拉入外部成员。")
+
+        with self._uow() as uow:
+            if uow.scopes.get_scope(scope_id) is None:
+                raise NotFoundError(f"空间 '{scope_id}' 不存在。")
+            is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
+            ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
+
+            target = uow.users.get_by_id(target_user_id.strip())
+            if target is None:
+                raise NotFoundError("目标注册账号不存在。")
+
+            existing_self = uow.scopes.get_member(scope_id, target.user_id)
+            if existing_self is not None and existing_self.status == MemberStatus.ACTIVE:
+                raise ValidationError(f"「{target.display_name}」已在该工作空间中。")
+
+            reclaimed_count = 0
+            merged_aliases: list[str] = []
+            for raw_alias in unique_aliases or []:
+                cleaned_a = raw_alias.strip()
+                if cleaned_a and cleaned_a not in merged_aliases:
+                    merged_aliases.append(cleaned_a)
+
+            if claim_shadow_user_id:
+                shadow_m = uow.scopes.get_member(scope_id, claim_shadow_user_id)
+                if shadow_m is None or shadow_m.status != MemberStatus.SHADOW:
+                    raise ValidationError("指定认领目标必须是本空间内的 SHADOW 待认领席位。")
+                for sa in shadow_m.unique_aliases:
+                    if sa.strip() and sa.strip() not in merged_aliases:
+                        merged_aliases.append(sa.strip())
+                reclaimed_count = self._reclaim_shadow_references(
+                    uow, scope_id, shadow_m.user_id, target.user_id
+                )
+
+            existing_others = [m for m in uow.scopes.list_members(scope_id) if m.user_id != target.user_id]
+            taken_aliases = {a.lower() for m in existing_others for a in m.unique_aliases}
+            if any(a.lower() in taken_aliases for a in merged_aliases):
+                raise ValidationError("别名与空间内已有成员冲突。")
+
+            member = ScopeMember(
+                scope_id=scope_id,
+                user_id=target.user_id,
+                display_name=target.display_name,
+                unique_aliases=merged_aliases,
+                status=MemberStatus.ACTIVE,
+                role="MEMBER",
+                username=target.username,
+            )
+            uow.scopes.save_member(member)
+
+            emit_domain_event(
+                uow,
+                self._id_gen,
+                self._clock,
+                event_type="member.shadow_promoted" if claim_shadow_user_id else "member.added",
+                scope_id=scope_id,
+                actor_id=principal.user_id or target.user_id,
+                target_user_ids=(target.user_id,),
+                payload={
+                    "scope_id": scope_id,
+                    "user_id": target.user_id,
+                    "shadow_user_id": claim_shadow_user_id,
+                    "reclaimed_tasks": reclaimed_count,
+                },
+            )
+            uow.commit()
+            return member, reclaimed_count
+
+    @staticmethod
+    def _reclaim_shadow_references(
+        uow: UnitOfWork,
+        scope_id: str,
+        shadow_user_id: str,
+        real_user_id: str,
+    ) -> int:
+        tasks_in_scope = uow.tasks.list_tasks_in_scope(scope_id, include_done=True)
+        shadow_task_ids = [t.task_id for t in tasks_in_scope if t.assignee_id == shadow_user_id]
+        reclaimed_count = uow.tasks.reassign_user_references(scope_id, shadow_user_id, real_user_id)
+        if shadow_task_ids:
+            uow.availability.reassign_blocks_user(shadow_task_ids, shadow_user_id, real_user_id)
+        uow.scopes.delete_member(scope_id, shadow_user_id)
+        return reclaimed_count
+
     def create_invite(
         self,
         principal: Principal,
@@ -270,13 +365,9 @@ class ScopeService:
             if inv.shadow_user_id:
                 shadow_m = uow.scopes.get_member(inv.scope_id, inv.shadow_user_id)
                 if shadow_m is not None and shadow_m.status == MemberStatus.SHADOW:
-                    # Atomically claim SHADOW tasks & blocks onto real user
-                    tasks_in_scope = uow.tasks.list_tasks_in_scope(inv.scope_id, include_done=True)
-                    shadow_task_ids = [t.task_id for t in tasks_in_scope if t.assignee_id == inv.shadow_user_id]
-                    reclaimed_count = uow.tasks.reassign_user_references(inv.scope_id, inv.shadow_user_id, user.user_id)
-                    if shadow_task_ids:
-                        uow.availability.reassign_blocks_user(shadow_task_ids, inv.shadow_user_id, user.user_id)
-                    uow.scopes.delete_member(inv.scope_id, inv.shadow_user_id)
+                    reclaimed_count = self._reclaim_shadow_references(
+                        uow, inv.scope_id, inv.shadow_user_id, user.user_id
+                    )
                     uow.scopes.save_member(
                         ScopeMember(
                             scope_id=inv.scope_id,
@@ -285,6 +376,7 @@ class ScopeService:
                             unique_aliases=shadow_m.unique_aliases,
                             status=MemberStatus.ACTIVE,
                             role=shadow_m.role,
+                            username=user.username,
                         )
                     )
             if uow.scopes.get_member(inv.scope_id, user.user_id) is None:

@@ -67,16 +67,18 @@ def format_calendar_reference(now: datetime, *, horizon_days: int = 14) -> str:
 
 
 def format_member_roster(members: list[dict[str, Any]]) -> str:
-    """Format allowed scope members clearly with user_id, display_name, and aliases."""
+    """Format allowed scope members clearly with user_id, @username handle, display_name, and aliases."""
     if not members:
         return "(none)"
     lines: list[str] = []
     for m in members:
         aliases = m.get("aliases") or []
         alias_str = f" | aliases={aliases}" if aliases else ""
+        handle = m.get("username")
+        handle_str = f' | handle="@{handle}"' if handle else ""
         status = m.get("status", "ACTIVE")
         lines.append(
-            f"- user_id=\"{m.get('user_id', '')}\" | display_name=\"{m.get('display_name', '')}\""
+            f"- user_id=\"{m.get('user_id', '')}\"{handle_str} | display_name=\"{m.get('display_name', '')}\""
             f"{alias_str} | status={status}"
         )
     return "\n".join(lines)

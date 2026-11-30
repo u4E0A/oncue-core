@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query
 
 from oncue.api.deps import AppContainer, get_container, get_principal
 from oncue.api.schemas import (
+    AddRegisteredMemberRequest,
     CreateBridgeRequest,
     CreateInviteRequest,
     CreateScopeLinkRequest,
@@ -117,6 +118,23 @@ async def list_members(
 ) -> dict[str, Any]:
     members = container.scope_service.list_members(principal, scope_id)
     return {"items": [member_to_dto(m) for m in members]}
+
+
+@router.post("/scopes/{scope_id:path}/members/add-user", status_code=201)
+async def add_registered_member(
+    scope_id: str,
+    body: AddRegisteredMemberRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    member, reclaimed = container.scope_service.add_registered_member(
+        principal,
+        scope_id,
+        target_user_id=body.target_user_id,
+        unique_aliases=body.unique_aliases,
+        claim_shadow_user_id=body.claim_shadow_user_id,
+    )
+    return {"member": member_to_dto(member), "reclaimed_tasks": reclaimed}
 
 
 @router.post("/scopes/{scope_id:path}/members", status_code=201)

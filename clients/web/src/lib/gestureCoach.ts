@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 export type CoachId =
   | "week_drag_reschedule"
   | "week_resize_duration"
+  | "week_other_card_locked"
   | "review_bidirectional_link"
   | "task_lock_guard";
 
@@ -139,9 +140,9 @@ export interface GestureCoachHandle {
 
 export function useGestureCoach(
   id: CoachId,
-  options: { autoShow?: boolean } = {},
+  options: { autoShow?: boolean; autoHideMs?: number } = {},
 ): GestureCoachHandle {
-  const { autoShow = true } = options;
+  const { autoShow = true, autoHideMs = 8200 } = options;
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState<CoachTriggerReason>("first_visit");
   const [playKey, setPlayKey] = useState(0);
@@ -155,6 +156,14 @@ export function useGestureCoach(
       setOpen(true);
     }
   }, [id, autoShow]);
+
+  useEffect(() => {
+    if (!open || autoHideMs <= 0) return;
+    const timer = window.setTimeout(() => {
+      setOpen(false);
+    }, reason === "struggle" ? autoHideMs + 1500 : autoHideMs);
+    return () => window.clearTimeout(timer);
+  }, [open, playKey, reason, autoHideMs]);
 
   const replay = useCallback((nextReason: CoachTriggerReason = "manual") => {
     setReason(nextReason);

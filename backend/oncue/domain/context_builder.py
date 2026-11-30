@@ -114,10 +114,12 @@ class ContextBuilder:
         # FEDERATED: strictly forbid loading external organization personnel or facts
         seen_members: dict[str, dict[str, Any]] = {}
         for m in members_list:
+            aliases = [a for a in m.unique_aliases if a.strip() and a.strip() != "我"]
             seen_members[m.user_id] = {
                 "user_id": m.user_id,
+                "username": m.username,
                 "display_name": m.display_name,
-                "aliases": list(m.unique_aliases),
+                "aliases": aliases,
                 "status": m.status.value,
             }
         for l_entry in extra_liaisons:

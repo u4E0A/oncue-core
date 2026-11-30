@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Header, Request, Response
+from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
 
 from oncue.api.deps import AppContainer, extract_raw_token, get_container, get_principal
 from oncue.api.schemas import (
@@ -134,6 +134,49 @@ async def get_me(
     }
 
 
+def _mask_email(email: str | None, query: str) -> str | None:
+    if not email:
+        return None
+    if query.strip().lower() == email.lower():
+        return email
+    local, _, domain = email.partition("@")
+    if not domain:
+        return email
+    prefix = local[:2] if len(local) >= 2 else local[:1]
+    return f"{prefix}***@{domain}"
+
+
+@router.get("/users/search")
+async def search_users_directory(
+    q: str = Query(default=""),
+    scope_id: str | None = Query(default=None),
+    limit: int = Query(default=10, ge=1, le=20),
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if not principal.user_id:
+        raise ForbiddenScopeError("需要已登录用户查询账号名录。")
+    matches = container.auth_service.search_directory(q, limit=limit)
+    active_ids: set[str] = set()
+    if scope_id:
+        with container.uow_factory() as uow:
+            active_ids = {
+                m.user_id for m in uow.scopes.list_members(scope_id) if m.status.value == "ACTIVE"
+            }
+    return {
+        "items": [
+            {
+                "user_id": u.user_id,
+                "username": u.username,
+                "display_name": u.display_name,
+                "email_masked": _mask_email(u.email, q),
+                "already_in_scope": u.user_id in active_ids,
+            }
+            for u in matches
+        ]
+    }
+
+
 @router.patch("/auth/profile")
 async def update_profile(
     body: ProfileUpdateRequest,
@@ -144,6 +187,7 @@ async def update_profile(
         raise ForbiddenScopeError("仅登录用户可修改个人资料。")
     user, prefs = container.auth_service.update_profile(
         principal.user_id,
+        username=body.username,
         display_name=body.display_name,
         email=body.email,
         clear_email=body.clear_email,

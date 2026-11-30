@@ -186,6 +186,7 @@ class ScopeMember:
     unique_aliases: list[str] = field(default_factory=list)
     status: MemberStatus = MemberStatus.ACTIVE
     role: Literal["OWNER", "ADMIN", "MEMBER"] = "MEMBER"
+    username: str | None = None
 
 
 @dataclass(slots=True)

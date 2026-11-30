@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { useGestureCoach } from "../lib/gestureCoach";
 import { SPRING_GENTLE } from "../lib/motion";
 import type { DraftProposal, RunRecord, ScopeMember } from "../lib/types";
-import { CoachReplayButton, GestureCoachPopover } from "./GestureCoach";
+import { GestureCoachPopover } from "./GestureCoach";
 
 interface ReviewPanelProps {
   run: RunRecord;
@@ -70,9 +70,10 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
   };
 
   const formatMemberOption = (m: ScopeMember) => {
-    const aliasText = m.unique_aliases.length > 0 ? `（${m.unique_aliases[0]}）` : "";
+    const handleText = m.username ? ` (@${m.username})` : "";
+    const aliasText = m.unique_aliases.length > 0 ? ` · ${m.unique_aliases[0]}` : "";
     const shadowText = m.status === "SHADOW" ? " · 未关联账号" : "";
-    return `${m.display_name}${aliasText}${shadowText}`;
+    return `${m.display_name}${handleText}${aliasText}${shadowText}`;
   };
 
   return (
@@ -86,10 +87,6 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-[#C7D2FE] bg-[#EEF2FF]/65 px-4 py-2.5">
         <div className="flex items-center gap-2 text-xs">
           <strong className="text-[#1E1B4B]">核对拆解结果</strong>
-          <CoachReplayButton
-            active={reviewCoach.open}
-            onClick={() => reviewCoach.replay("manual")}
-          />
         </div>
         <div className="flex items-center gap-2">
           <button

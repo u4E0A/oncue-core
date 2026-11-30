@@ -30,7 +30,7 @@ from oncue.orchestrator.runner import RunRecord
 
 
 class RegisterRequest(BaseModel):
-    username: str = Field(min_length=2, max_length=32)
+    username: str | None = Field(default=None, max_length=32)
     display_name: str = Field(min_length=1, max_length=40)
     password: str = Field(min_length=6, max_length=128)
     confirm_password: str | None = None
@@ -46,6 +46,7 @@ class LoginRequest(BaseModel):
 
 
 class ProfileUpdateRequest(BaseModel):
+    username: str | None = None
     display_name: str | None = None
     email: str | None = None
     clear_email: bool = False
@@ -107,6 +108,12 @@ class UpdateScopeRequest(BaseModel):
 class CreateShadowMemberRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=40)
     unique_aliases: list[str] = Field(default_factory=list)
+
+
+class AddRegisteredMemberRequest(BaseModel):
+    target_user_id: str = Field(min_length=1)
+    unique_aliases: list[str] = Field(default_factory=list)
+    claim_shadow_user_id: str | None = None
 
 
 class CreateInviteRequest(BaseModel):
@@ -301,6 +308,7 @@ def member_to_dto(m: ScopeMember) -> dict[str, Any]:
     return {
         "scope_id": m.scope_id,
         "user_id": m.user_id,
+        "username": m.username,
         "display_name": m.display_name,
         "unique_aliases": m.unique_aliases,
         "status": m.status.value,
