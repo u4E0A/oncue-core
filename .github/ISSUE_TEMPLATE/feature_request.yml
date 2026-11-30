@@ -1,0 +1,27 @@
+name: Feature Request
+description: Propose a new capability, integration adapter, or UX enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: Describe the workflow gap or developer friction you want to solve.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Design
+      description: How should it work from a user or API caller perspective?
+    validations:
+      required: true
+  - type: checkboxes
+    id: non_goals
+    attributes:
+      label: Alignment with OnCue Core Constraints
+      options:
+        - label: Compatible with zero-mock production policy (works deterministically without LLM, or explicitly declares BYOK requirement)
+        - label: Respects 3-tier isolation (`SHARED` / `SCOPED` / `FEDERATED`) and sanitized availability radar privacy
+        - label: Keeps 4-layer one-way dependencies (`domain/` stays pure Python)

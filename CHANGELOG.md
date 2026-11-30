@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to **OnCue** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- Bilingual English & Simplified Chinese landing documentation ([`README.md`](README.md), [`README.zh-CN.md`](README.zh-CN.md)) and comprehensive developer guides in [`docs/guides/`](docs/README.md).
+- Animated `GestureCoach` micro-demonstration engine ([`gestureCoach.ts`](clients/web/src/lib/gestureCoach.ts), [`GestureCoach.tsx`](clients/web/src/components/GestureCoach.tsx)) with automatic 20-second / 2-failure retry replay and `ShortcutsModal` 2x2 interactive gesture gallery.
+- GitHub Actions CI workflow (`.github/workflows/ci.yml`), issue forms, PR template, `SECURITY.md`, and `CODE_OF_CONDUCT.md`.
+- Multi-user name/alias/same-surname ambiguity guardrails (`_resolve_member_candidate`, `_has_ambiguous_name_reference`, `_resolve_speaker_header_owner`) and 14-day calendar lookup table in `IngestGraph` & `PlannerGraph`.
+
+### Changed
+- Hardened `OpenAICompatibleLLMProvider` for reasoning models such as DeepSeek `deepseek-flash` (60s/30s timeouts, `reasoning_content` connection check handling, automatic `json_schema` structured fallback).
+- Fixed `reconcile_draft_proposals()` to resolve `(anchor_date, anchor)` deterministically regardless of whether an LLM outputs `time_mode="FLEXIBLE"` or `"EXACT"`.
+- Reorganized archived static prototype `oncue_ref.html` into [`docs/prototypes/oncue_ref.html`](docs/prototypes/oncue_ref.html) and root specification into [`docs/specs/spec.md`](docs/specs/spec.md).
+
+---
+
+## [0.1.0] - 2026-11-30
+
+### Added
+- **Deterministic Domain Kernel** (`backend/oncue/domain/`):
+  - 6-state / 11-action Task FSM, acyclic DAG enforcement, hard AND convergent unlocking, `complete_and_relay`, ready substantive diff snapshots, and 5-second undo grace windows.
+  - 4-scenario perspective matrix, work-preset schedule anchoring, sanitized availability radar (`HARD_LOCK` / `NEGOTIABLE`), ripple slack simulation, two-phase privacy-preserving `RebalanceTransaction`, and 3-tier isolation (`SHARED` / `SCOPED` / `FEDERATED`).
+  - `CanonicalFact` pointer-referenced updates (`value_only` vs `semantic_definition` acknowledgment).
+- **SQLite Infrastructure** (`backend/oncue/infra/`):
+  - WAL + FTS5 storage backend, LangGraph `SqliteSaver` durable checkpoints, Fernet secret encryption, `scrypt` authentication, multi-session revocation, invite previews, and atomic `SHADOW -> ACTIVE` member claim.
+- **LangGraph Orchestrator** (`backend/oncue/orchestrator/`):
+  - `IngestGraph` (cold-archive search, chunked extraction, human interrupt review), `PlannerGraph` (`Plan -> Verify -> Fix`), and `NegotiationGraph` (multi-round `Command(resume=...)`).
+- **Open Protocol API Gateway & SPI** (`backend/oncue/api/`, `backend/oncue/adapters/`):
+  - FastAPI `/api/v1/*` with OpenAPI 3.1, RFC 7807 error responses, `ETag`/`If-Match`, `Idempotency-Key`, SSE streams with `Last-Event-ID`, HMAC-signed Webhooks, Federation Bridges, `.ics` feed, built-in MCP Server (stdio + HTTP JSON-RPC), and 6 `importlib.metadata` SPI groups.
+- **React 19 Web Client** (`clients/web/`):
+  - Unified account onboarding & settings dialog, Composer with CJK IME guards + `@` radar strip, Timeline, 7-day interactive Week Grid (drag/resize/ripple preview + multi-lane overlap layout), Status Board, Inspector Drawer, Inbox, Facts view, and keyboard-first shortcuts.

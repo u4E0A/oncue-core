@@ -1,0 +1,55 @@
+name: Bug Report
+description: Report a reproducible bug in OnCue backend, orchestrator, web UI, or plugins
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue. Please ensure no private API keys or sensitive data are included below.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Area
+      options:
+        - Domain / Scheduling / Perspective Rules
+        - LangGraph Orchestrator / BYOK LLM Integration
+        - REST API / SSE / Webhooks / MCP
+        - Web UI / Interactions / GestureCoach
+        - Plugin SPI / Adapters
+        - Documentation / Setup
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and unexpected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Start server with `oncue serve`
+        2. Submit text in Composer or call endpoint `POST /api/v1/...`
+        3. Observe error / UI state
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - OS: Windows 11 / macOS 15 / Ubuntu 24.04
+        - Python version: 3.12.x
+        - Node version: 22.x
+        - LLM Provider & Model (if applicable): e.g. DeepSeek `deepseek-flash` / Ollama `qwen2.5`
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs or RFC 7807 Error Payload
+      render: text
