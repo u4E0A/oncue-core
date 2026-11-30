@@ -44,6 +44,7 @@ def reconcile_draft_proposals(
             perspective=perspective,
             scope_members=scope_members,
             is_personal_scope=is_personal_scope,
+            full_raw_text=raw_text,
         )
 
         # Enforce 4-element length bounds cleanly
@@ -55,26 +56,25 @@ def reconcile_draft_proposals(
         clean_facts = [fid for fid in p.fact_refs if fid in valid_fact_ids]
         clean_deps = [did for did in p.depends_on_draft_ids if did in valid_draft_ids and did != p.draft_id]
 
-        # Deterministic time resolution: LLM never invents anchor clock hours
+        # Deterministic time resolution: whenever (anchor_date, anchor) exist, compute exact clock from user prefs
         resolved_dt: datetime | None = p.exact_datetime
         resolved_mode = p.time_mode
-        if resolved_mode == TimeMode.EXACT and resolved_dt is None:
-            if p.anchor_date and p.anchor is not None:
-                try:
-                    parsed_date = datetime.fromisoformat(p.anchor_date).date()
-                    user_prefs = prefs_by_user.get(assignee_id)
-                    resolved_dt = resolve_anchor_datetime(
-                        anchor_date=parsed_date,
-                        anchor=p.anchor,
-                        prefs=user_prefs,
-                        scope=scope,
-                    )
-                except ValueError:
-                    resolved_mode = TimeMode.TBD
-                    resolved_dt = None
-            else:
+        if p.anchor_date and p.anchor is not None:
+            try:
+                parsed_date = datetime.fromisoformat(p.anchor_date).date()
+                user_prefs = prefs_by_user.get(assignee_id)
+                resolved_dt = resolve_anchor_datetime(
+                    anchor_date=parsed_date,
+                    anchor=p.anchor,
+                    prefs=user_prefs,
+                    scope=scope,
+                )
+                resolved_mode = TimeMode.EXACT
+            except ValueError:
                 resolved_mode = TimeMode.TBD
                 resolved_dt = None
+        elif resolved_mode == TimeMode.EXACT and resolved_dt is None:
+            resolved_mode = TimeMode.TBD
         elif resolved_mode == TimeMode.EXACT and resolved_dt is not None:
             if resolved_dt.tzinfo is None:
                 # Never trust naive datetimes from LLM; drop to TBD

@@ -111,7 +111,7 @@ class OpenAICompatibleLLMProvider:
         messages: list[dict[str, str]],
         output_schema: type[TModel],
         temperature: float = 0.0,
-        timeout_seconds: float = 45.0,
+        timeout_seconds: float = 60.0,
     ) -> TModel:
         client, _ = self._build_client(role, temperature, timeout_seconds)
         lc_messages: list[SystemMessage | HumanMessage] = []
@@ -121,34 +121,49 @@ class OpenAICompatibleLLMProvider:
             else:
                 lc_messages.append(HumanMessage(content=msg.get("content", "")))
 
-        try:
-            structured = client.with_structured_output(cast(type[BaseModel], output_schema))
-            result = await structured.ainvoke(lc_messages)
-            if isinstance(result, output_schema):
-                return result
-            validator = getattr(output_schema, "model_validate", None)
-            if callable(validator):
-                return cast(TModel, validator(result))
-            return cast(TModel, result)
-        except LLMNotConfiguredError:
-            raise
-        except Exception as exc:
-            raise LLMUpstreamError(
-                f"大模型结构化调用失败: {exc}",
-                meta={"role": role},
-            ) from exc
+        schema_cls = cast(type[BaseModel], output_schema)
+        last_exc: Exception | None = None
+        for method in (None, "json_schema"):
+            try:
+                structured = (
+                    client.with_structured_output(schema_cls)
+                    if method is None
+                    else client.with_structured_output(schema_cls, method=method)
+                )
+                result = await structured.ainvoke(lc_messages)
+                if result is None:
+                    raise ValueError("Structured output returned empty response")
+                if isinstance(result, output_schema):
+                    return result
+                validator = getattr(output_schema, "model_validate", None)
+                if callable(validator):
+                    return cast(TModel, validator(result))
+                return cast(TModel, result)
+            except LLMNotConfiguredError:
+                raise
+            except Exception as exc:
+                last_exc = exc
+        raise LLMUpstreamError(
+            f"大模型结构化调用失败: {last_exc}",
+            meta={"role": role},
+        ) from last_exc
 
     async def test_connection(self, *, role: LLMRole = "extraction") -> dict[str, Any]:
-        client, model = self._build_client(role, temperature=0.0, timeout_seconds=15.0)
+        client, model = self._build_client(role, temperature=0.0, timeout_seconds=30.0)
         t0 = time.perf_counter()
         try:
-            resp = await client.ainvoke([HumanMessage(content="Reply with OK.")])
+            resp = await client.ainvoke([HumanMessage(content="Reply with just: OK")])
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            content_text = str(resp.content or "").strip()
+            reasoning_text = str(resp.additional_kwargs.get("reasoning_content") or "").strip()
+            if not content_text and not reasoning_text:
+                raise ValueError("Model returned an empty response body.")
+            preview = content_text[:80] if content_text else "OK (reasoning model)"
             return {
                 "ok": True,
                 "model": model,
                 "latency_ms": elapsed_ms,
-                "preview": str(resp.content)[:80],
+                "preview": preview,
             }
         except Exception as exc:
             raise LLMUpstreamError(

@@ -15,7 +15,12 @@ from oncue.domain.models import PerspectiveMeta, Principal, TimeMode
 from oncue.domain.ports import Clock, LLMProvider, UnitOfWork
 from oncue.domain.rules.reconcile import reconcile_draft_proposals
 from oncue.domain.services import TaskService
-from oncue.orchestrator.ingest_graph import _item_to_proposal, _proposal_to_dict
+from oncue.orchestrator.ingest_graph import (
+    _item_to_proposal,
+    _proposal_to_dict,
+    format_calendar_reference,
+    format_member_roster,
+)
 from oncue.orchestrator.schemas import IngestExtractionOutput, PlannerFixOutput
 from oncue.orchestrator.tools import DomainTools
 
@@ -86,16 +91,21 @@ def build_planner_graph(
             ctx = ctx_builder.build_for_scope(uow, principal, state["scope_id"])
         llm = llm_factory(state["actor_id"])
         now = clock.now()
+        cal_ref = format_calendar_reference(now)
+        roster_text = format_member_roster(list(ctx.members))
         out = await llm.generate_structured(
             role="planning",
             messages=[
                 {
                     "role": "system",
                     "content": (
-                        f"Current datetime: {now.isoformat()}. "
-                        f"Allowed members: {list(ctx.members)}. "
-                        f"Facts: {list(ctx.facts)}. "
-                        "Break the high-level goal into an acyclic DAG of concise task cards (<=15 char titles)."
+                        f"{cal_ref}\n"
+                        f"Allowed members:\n{roster_text}\n"
+                        f"Facts: {list(ctx.facts)}\n"
+                        f"Existing active tasks (avoid duplicate titles/slots): {list(ctx.hot_tasks)}\n"
+                        "Break the goal into an acyclic DAG of concise task cards (<=15 char verb-first titles). "
+                        "For assignee_id ONLY copy exact user_id from Allowed members or 'UNASSIGNED'. "
+                        "Include timezone-aware exact_iso (e.g. +08:00) or (anchor_date YYYY-MM-DD + anchor) per slot."
                     ),
                 },
                 {"role": "user", "content": state["goal_text"]},
@@ -129,7 +139,9 @@ def build_planner_graph(
                     "role": "system",
                     "content": (
                         "Some proposed tasks collide with HARD_LOCK member schedule blocks. "
-                        "Shift ONLY conflicting tasks to the deterministic suggested_slots provided."
+                        "Return the complete task list shifting ONLY conflicting tasks to one of the exact "
+                        "ISO8601 suggested_slots (preserve offset e.g. +08:00, set time_mode='EXACT', "
+                        "anchor_date=null, anchor=null; keep non-conflicting tasks & dependencies unchanged)."
                     ),
                 },
                 {

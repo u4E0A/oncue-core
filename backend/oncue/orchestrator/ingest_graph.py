@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -48,6 +48,38 @@ class IngestState(TypedDict, total=False):
     committed_task_ids: list[str]
     committed_fact_ids: list[str]
     stage: str
+
+
+_WEEKDAY_ZH = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+
+def format_calendar_reference(now: datetime, *, horizon_days: int = 14) -> str:
+    """Format current datetime and upcoming 14-day weekday lookup table for LLM prompts."""
+    today_wd = _WEEKDAY_ZH[now.weekday()]
+    upcoming = [
+        f"{(now + timedelta(days=offset)).date().isoformat()}({_WEEKDAY_ZH[(now + timedelta(days=offset)).weekday()]})"
+        for offset in range(horizon_days)
+    ]
+    return (
+        f"Current datetime: {now.isoformat()} ({today_wd}).\n"
+        f"Upcoming dates calendar: {', '.join(upcoming)}."
+    )
+
+
+def format_member_roster(members: list[dict[str, Any]]) -> str:
+    """Format allowed scope members clearly with user_id, display_name, and aliases."""
+    if not members:
+        return "(none)"
+    lines: list[str] = []
+    for m in members:
+        aliases = m.get("aliases") or []
+        alias_str = f" | aliases={aliases}" if aliases else ""
+        status = m.get("status", "ACTIVE")
+        lines.append(
+            f"- user_id=\"{m.get('user_id', '')}\" | display_name=\"{m.get('display_name', '')}\""
+            f"{alias_str} | status={status}"
+        )
+    return "\n".join(lines)
 
 
 def _split_chunks(text: str, chunk_size: int = 1600) -> list[str]:
@@ -237,17 +269,39 @@ def build_ingest_graph(
         fact_candidates: list[dict[str, Any]] = []
         obsolete_notes: list[str] = []
         seen_titles: set[str] = set()
+        persp_raw = state.get("perspective", {})
+        persp = PerspectiveMeta(
+            speaker_id=persp_raw.get("speaker_id", state["actor_id"]),
+            addressee_id=persp_raw.get("addressee_id"),
+            input_mode=persp_raw.get("input_mode", "self_composer"),
+        )
+        cal_ref = format_calendar_reference(now)
+        roster_text = format_member_roster(list(ctx.get("members", [])))
 
         for idx, chunk in enumerate(chunks):
             sys_prompt = (
-                f"Current datetime: {now.isoformat()}. "
-                f"Target scope: {state['scope_id']}. "
-                f"Allowed members: {ctx.get('members', [])}. "
-                f"Canonical facts: {ctx.get('facts', [])}. "
-                f"Archive context: {state.get('archive_hits', [])}. "
-                "Rules: Output concise verb-first titles <=15 chars, <=3 checklist items (<=25 chars each), "
-                "<=2 missing_slots. For assignee_id ONLY pick from allowed member user_id values or 'UNASSIGNED'. "
-                "Never guess exact clock hours from phrases like '下班前'; use anchor_date (YYYY-MM-DD) + anchor."
+                f"{cal_ref}\n"
+                f"Target scope: {state['scope_id']}.\n"
+                f"Input perspective: mode={persp.input_mode}, speaker_id={persp.speaker_id}, "
+                f"addressee_id={persp.addressee_id}.\n"
+                f"Allowed members:\n{roster_text}\n"
+                f"Canonical facts (ONLY valid fact_id values): {ctx.get('facts', [])}\n"
+                f"Archive context: {state.get('archive_hits', [])}\n"
+                "Strict extraction rules:\n"
+                "1. Title: concise verb-first title <= 15 chars; <= 3 checklist items (<= 25 chars); "
+                "<= 2 missing_slots.\n"
+                "2. assignee_id: MUST copy exact user_id from Allowed members OR 'UNASSIGNED'. "
+                "If a surname/honorific ('小王'/'老王') is ambiguous or names an outsider, output 'UNASSIGNED'. "
+                "For '我' in self_composer, assign speaker_id unless explicitly delegated.\n"
+                "3. Time fields: resolve relative dates ('明天','周四','下周一') to YYYY-MM-DD using the calendar. "
+                "For anchors ('一早/上班前'->WORK_START, '中午前'->NOON, '下班前'->WORK_END, '晚上'->EVENING), "
+                "MUST set time_mode='EXACT', anchor_date='YYYY-MM-DD', anchor='...', exact_iso=null so the backend "
+                "resolves personal work hours. Only set exact_iso (+08:00) for explicit clock hours like 15:00. "
+                "Use FLEXIBLE only for unscheduled deadlines without a concrete day+time; otherwise TBD.\n"
+                "4. fact_refs: ONLY copy existing fact_id strings from Canonical facts (never fake IDs like f_1); "
+                "put new discovered facts into fact_candidates.\n"
+                "5. source_excerpt: copy a verbatim contiguous substring per task, "
+                "preserving any speaker prefix ('老陈: ...')."
             )
             extracted = await llm.generate_structured(
                 role="extraction",
@@ -271,13 +325,6 @@ def build_ingest_graph(
 
         if stage_callback:
             await stage_callback(state["run_id"], "checking_conflicts")
-
-        persp_raw = state.get("perspective", {})
-        persp = PerspectiveMeta(
-            speaker_id=persp_raw.get("speaker_id", state["actor_id"]),
-            addressee_id=persp_raw.get("addressee_id"),
-            input_mode=persp_raw.get("input_mode", "self_composer"),
-        )
 
         with uow_factory() as uow:
             scope = uow.scopes.get_scope(state["scope_id"])

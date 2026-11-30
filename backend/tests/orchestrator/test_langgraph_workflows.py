@@ -9,11 +9,14 @@ from typing import Any, TypeVar
 
 import pytest
 from oncue.domain.models import (
+    MemberStatus,
     PerspectiveMeta,
     Principal,
     Rigidity,
+    ScopeMember,
     TaskAction,
     TimeMode,
+    WorkPreset,
 )
 from oncue.domain.ports import LLMRole
 from oncue.domain.services import (
@@ -326,3 +329,212 @@ async def test_live_llm_byok_smoke(tmp_path: Path, sqlite_uow_factory, cipher) -
     provider = OpenAICompatibleLLMProvider(settings=settings, uow_factory=sqlite_uow_factory, cipher=cipher)
     res = await provider.test_connection()
     assert res["ok"] is True
+
+
+@pytest.mark.live_llm
+@pytest.mark.asyncio
+async def test_live_llm_ingest_multi_user_alignment_and_time_anchors(
+    tmp_path: Path, sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    base_url = os.environ.get("ONCUE_TEST_LLM_BASE_URL", "")
+    model = os.environ.get("ONCUE_TEST_LLM_MODEL", "")
+    api_key = os.environ.get("ONCUE_TEST_LLM_API_KEY", "")
+    if not base_url or not model:
+        pytest.skip("ONCUE_TEST_LLM_BASE_URL / ONCUE_TEST_LLM_MODEL not configured")
+
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
+    task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
+    fact_svc = FactService(sqlite_uow_factory, fixed_clock, id_gen)
+    reb_svc = RebalanceService(sqlite_uow_factory, fixed_clock, id_gen)
+
+    u_chen, _ = auth.register_user(username="chen", display_name="老陈", password="password123")
+    u_ww, _ = auth.register_user(username="wangwei", display_name="王伟", password="password123")
+    u_wl, _ = auth.register_user(username="wanglei", display_name="王磊", password="password123")
+    auth.update_preferences(u_chen.user_id, work_preset=WorkPreset.STANDARD_9_18)
+    auth.update_preferences(u_ww.user_id, work_preset=WorkPreset.DEV_10_20)
+    auth.update_preferences(u_wl.user_id, work_preset=WorkPreset.STANDARD_9_18)
+
+    p_chen = Principal("user", u_chen.user_id, None, ALL_USER_PERMISSIONS)
+    p_ww = Principal("user", u_ww.user_id, None, ALL_USER_PERMISSIONS)
+    p_wl = Principal("user", u_wl.user_id, None, ALL_USER_PERMISSIONS)
+
+    scope = scope_svc.create_scope(p_chen, name="沙龙协作群", scope_id="scope_team")
+    _, inv_ww = scope_svc.create_invite(p_chen, scope.scope_id)
+    scope_svc.accept_invite(p_ww, inv_ww)
+    _, inv_wl = scope_svc.create_invite(p_chen, scope.scope_id)
+    scope_svc.accept_invite(p_wl, inv_wl)
+
+    # Set distinct aliases for colliding surnames & add a SHADOW member 阿杰
+    with sqlite_uow_factory() as uow:
+        uow.scopes.save_member(ScopeMember(scope.scope_id, u_ww.user_id, "王伟", ["前端小王"], MemberStatus.ACTIVE))
+        uow.scopes.save_member(ScopeMember(scope.scope_id, u_wl.user_id, "王磊", ["测试小王"], MemberStatus.ACTIVE))
+        uow.commit()
+    shadow_aj = scope_svc.add_shadow_member(
+        p_chen, scope.scope_id, display_name="阿杰", unique_aliases=["摄影师"]
+    )
+
+    settings = Settings(
+        data_dir=tmp_path,
+        llm_base_url=base_url,
+        llm_model=model,
+        llm_api_key=api_key,
+    )
+    provider = OpenAICompatibleLLMProvider(settings=settings, uow_factory=sqlite_uow_factory, cipher=cipher)
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    ckpt = ManagedSQLiteCheckpointer(tmp_path / "live_ckpt.db")
+    saver = await ckpt.open()
+    try:
+        runner = GraphRunner(
+            uow_factory=sqlite_uow_factory,
+            clock=fixed_clock,
+            id_gen=id_gen,
+            llm_factory=lambda _uid: provider,
+            llm_configured_fn=lambda _uid: True,
+            task_service=task_svc,
+            fact_service=fact_svc,
+            rebalance_service=reb_svc,
+            event_bus=bus,
+            checkpointer=saver,
+        )
+
+        # Case 1: self_composer delegating to SHADOW member alias
+        r1 = await runner.start_ingest(
+            p_chen,
+            scope.scope_id,
+            raw_text="让摄影师明天下午下班前把活动摄影样片传我",
+            mode="parse",
+            perspective=PerspectiveMeta(u_chen.user_id, None, "self_composer"),
+        )
+        assert r1.status == "WAITING_HUMAN"
+        d1 = r1.interrupt_payload["drafts"][0]
+        print("LIVE CASE 1 DRAFTS:", r1.interrupt_payload["drafts"])
+        assert d1["assignee_id"] == shadow_aj.user_id
+        assert d1["time_mode"] == "EXACT"
+        assert d1["exact_datetime"].startswith("2026-12-04T18:00:00")
+
+        # Case 2: pasted_dm_to_me vs pasted_dm_from_me ("你" + "明天一早" / "明天下班前" + work preset contrast)
+        r2_to_me = await runner.start_ingest(
+            p_chen,
+            scope.scope_id,
+            raw_text="你明天一早把签到表导出来",
+            mode="parse",
+            perspective=PerspectiveMeta(u_chen.user_id, None, "pasted_dm_to_me"),
+        )
+        assert r2_to_me.status == "WAITING_HUMAN"
+        d2_a = r2_to_me.interrupt_payload["drafts"][0]
+        print("LIVE CASE 2A DRAFTS:", r2_to_me.interrupt_payload["drafts"])
+        assert d2_a["assignee_id"] == u_chen.user_id
+        assert d2_a["exact_datetime"].startswith("2026-12-04T09:00:00")
+
+        r2_from_me = await runner.start_ingest(
+            p_chen,
+            scope.scope_id,
+            raw_text="你明天下班前把登录页联调好",
+            mode="parse",
+            perspective=PerspectiveMeta(u_chen.user_id, u_ww.user_id, "pasted_dm_from_me"),
+        )
+        assert r2_from_me.status == "WAITING_HUMAN"
+        d2_b = r2_from_me.interrupt_payload["drafts"][0]
+        print("LIVE CASE 2B DRAFTS:", r2_from_me.interrupt_payload["drafts"])
+        assert d2_b["assignee_id"] == u_ww.user_id
+        # Wang Wei uses DEV_10_20 -> WORK_END resolves deterministically to 20:00!
+        assert d2_b["exact_datetime"].startswith("2026-12-04T20:00:00")
+
+        # Case 3: multi-speaker group_chat with exact alias, shared-surname collision, and outsider
+        group_log = (
+            "老陈: 我周五上午定沙龙主持稿。\n"
+            "前端小王 14:20: 我周五下班前把报名表单发布。\n"
+            "测试小王: 让老王周五下午核对预算，再找外部设计师当天给海报终稿。"
+        )
+        r3 = await runner.start_ingest(
+            p_chen,
+            scope.scope_id,
+            raw_text=group_log,
+            mode="parse",
+            perspective=PerspectiveMeta(u_chen.user_id, None, "group_chat"),
+        )
+        assert r3.status == "WAITING_HUMAN"
+        drafts3 = r3.interrupt_payload["drafts"]
+        print("LIVE CASE 3 DRAFTS:", drafts3)
+        assert len(drafts3) >= 3
+        by_assignee = [d["assignee_id"] for d in drafts3]
+        assert u_chen.user_id in by_assignee
+        assert u_ww.user_id in by_assignee
+        assert "UNASSIGNED" in by_assignee
+    finally:
+        await ckpt.close()
+
+
+@pytest.mark.live_llm
+@pytest.mark.asyncio
+async def test_live_llm_planner_zero_hard_conflict(
+    tmp_path: Path, sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    base_url = os.environ.get("ONCUE_TEST_LLM_BASE_URL", "")
+    model = os.environ.get("ONCUE_TEST_LLM_MODEL", "")
+    api_key = os.environ.get("ONCUE_TEST_LLM_API_KEY", "")
+    if not base_url or not model:
+        pytest.skip("ONCUE_TEST_LLM_BASE_URL / ONCUE_TEST_LLM_MODEL not configured")
+
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
+    task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
+    fact_svc = FactService(sqlite_uow_factory, fixed_clock, id_gen)
+    reb_svc = RebalanceService(sqlite_uow_factory, fixed_clock, id_gen)
+
+    u_chen, _ = auth.register_user(username="chen", display_name="老陈", password="password123")
+    u_wang, _ = auth.register_user(username="wang", display_name="小王", password="password123")
+    p_chen = Principal("user", u_chen.user_id, None, ALL_USER_PERMISSIONS)
+    p_wang = Principal("user", u_wang.user_id, None, ALL_USER_PERMISSIONS)
+
+    scope = scope_svc.create_scope(p_chen, name="发布会组", scope_id="scope_launch")
+    _, inv = scope_svc.create_invite(p_chen, scope.scope_id)
+    scope_svc.accept_invite(p_wang, inv)
+
+    hard_slot = fixed_clock.now().replace(hour=14, minute=0, second=0, microsecond=0)
+    task_svc.create_task(
+        p_wang,
+        u_wang.personal_scope_id,
+        title="私人牙医预约",
+        due_at=hard_slot,
+        duration_minutes=120,
+        time_mode=TimeMode.EXACT,
+        rigidity=Rigidity.HARD_LOCK,
+    )
+
+    settings = Settings(
+        data_dir=tmp_path,
+        llm_base_url=base_url,
+        llm_model=model,
+        llm_api_key=api_key,
+    )
+    provider = OpenAICompatibleLLMProvider(settings=settings, uow_factory=sqlite_uow_factory, cipher=cipher)
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    ckpt = ManagedSQLiteCheckpointer(tmp_path / "live_plan_ckpt.db")
+    saver = await ckpt.open()
+    try:
+        runner = GraphRunner(
+            uow_factory=sqlite_uow_factory,
+            clock=fixed_clock,
+            id_gen=id_gen,
+            llm_factory=lambda _uid: provider,
+            llm_configured_fn=lambda _uid: True,
+            task_service=task_svc,
+            fact_service=fact_svc,
+            rebalance_service=reb_svc,
+            event_bus=bus,
+            checkpointer=saver,
+        )
+        run = await runner.start_ingest(
+            p_chen,
+            scope.scope_id,
+            raw_text="安排小王今天 14:00 到 15:00 做直播推流联调，并在之后由老陈做开播前检查",
+            mode="plan",
+            perspective=PerspectiveMeta(u_chen.user_id, None, "self_composer"),
+        )
+        assert run.status == "WAITING_HUMAN"
+        assert run.interrupt_payload["conflicts"] == []
+        assert len(run.interrupt_payload["drafts"]) >= 2
+    finally:
+        await ckpt.close()

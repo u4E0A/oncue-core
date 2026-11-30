@@ -229,3 +229,127 @@ def test_sanitized_radar_bot_personal_ban_and_three_tier_context_builder(
         assert u_vendor.user_id not in ctx.allowed_member_ids
         assert all(f["label"] != "外包保密规范" for f in ctx.facts)
         assert ctx.estimated_tokens <= ContextBuilder.MAX_BUDGET_TOKENS
+
+
+def test_multi_user_alias_surname_ambiguity_and_anchor_resolution(fixed_clock: FixedClock) -> None:
+    from oncue.domain.models import Scope, UserPreferences
+
+    members = [
+        ScopeMember("s1", "u_chen", "老陈", ["陈哥"], MemberStatus.ACTIVE),
+        ScopeMember("s1", "u_ww", "王伟", ["前端小王"], MemberStatus.ACTIVE),
+        ScopeMember("s1", "u_wl", "王磊", ["测试小王"], MemberStatus.ACTIVE),
+        ScopeMember("s1", "u_shd_aj", "阿杰", ["摄影师"], MemberStatus.SHADOW),
+    ]
+
+    # 1. LLM returns display_name / alias / @alias instead of opaque user_id -> resolved deterministically
+    assert (
+        resolve_deterministic_assignee(
+            text="让摄影师明天下午交照片",
+            candidate_assignee="摄影师",
+            perspective=PerspectiveMeta("u_chen", None, "self_composer"),
+            scope_members=members,
+            is_personal_scope=False,
+        )
+        == "u_shd_aj"
+    )
+    assert (
+        resolve_deterministic_assignee(
+            text="前端小王明天修登录页",
+            candidate_assignee="@前端小王",
+            perspective=PerspectiveMeta("u_chen", None, "group_chat"),
+            scope_members=members,
+            is_personal_scope=False,
+        )
+        == "u_ww"
+    )
+
+    # 2. Same-surname ambiguity ("小王"/"老王" when 王伟 and 王磊 coexist) MUST clamp to UNASSIGNED
+    assert (
+        resolve_deterministic_assignee(
+            text="小王周五前提交周报",
+            candidate_assignee="u_ww",  # even if LLM guesses u_ww!
+            perspective=PerspectiveMeta("u_chen", None, "group_chat"),
+            scope_members=members,
+            is_personal_scope=False,
+        )
+        == "UNASSIGNED"
+    )
+    assert (
+        resolve_deterministic_assignee(
+            text="让老王核对报销单",
+            candidate_assignee="UNASSIGNED",
+            perspective=PerspectiveMeta("u_chen", None, "self_composer"),
+            scope_members=members,
+            is_personal_scope=False,
+        )
+        == "UNASSIGNED"
+    )
+
+    # 3. Unknown outsider delegation in self_composer/group_chat -> UNASSIGNED (never falls back to speaker)
+    assert (
+        resolve_deterministic_assignee(
+            text="让外部设计师周五出终稿",
+            candidate_assignee="外部设计师",
+            perspective=PerspectiveMeta("u_chen", None, "self_composer"),
+            scope_members=members,
+            is_personal_scope=False,
+        )
+        == "UNASSIGNED"
+    )
+
+    # 4. Multi-speaker group chat header attribution for "我" via full_raw_text
+    raw_log = "老陈: 我明天一早定场地\n王伟 14:20: 我周五负责压测页面\n未知路人: 我去买水"
+    assert (
+        resolve_deterministic_assignee(
+            text="我明天一早定场地",
+            candidate_assignee="UNASSIGNED",
+            perspective=PerspectiveMeta("u_ww", None, "group_chat"),
+            scope_members=members,
+            is_personal_scope=False,
+            full_raw_text=raw_log,
+        )
+        == "u_chen"
+    )
+    assert (
+        resolve_deterministic_assignee(
+            text="我周五负责压测页面",
+            candidate_assignee="UNASSIGNED",
+            perspective=PerspectiveMeta("u_chen", None, "group_chat"),
+            scope_members=members,
+            is_personal_scope=False,
+            full_raw_text=raw_log,
+        )
+        == "u_ww"
+    )
+
+    # 5. reconcile resolves (anchor_date, anchor) even if LLM picked FLEXIBLE or guessed clock hour
+    scope = Scope("s1", "团队", None, "u_chen", default_work_preset=WorkPreset.STANDARD_9_18)
+    prefs_ww = UserPreferences(user_id="u_ww", work_preset=WorkPreset.DEV_10_20, timezone="Asia/Shanghai")
+    reconciled = reconcile_draft_proposals(
+        proposals=[
+            DraftTaskProposal(
+                draft_id="d_anchor",
+                title="测接口回归",
+                checklist=[],
+                deliverable=None,
+                assignee_id="前端小王",
+                time_mode=TimeMode.FLEXIBLE,
+                exact_datetime=datetime(2026, 12, 4, 18, 0, tzinfo=ZoneInfo("Asia/Shanghai")),
+                anchor_date="2026-12-04",
+                anchor=TimeAnchor.WORK_END,
+                duration_minutes=60,
+                source_excerpt="前端小王周五下班前测接口回归",
+            )
+        ],
+        raw_text="前端小王周五下班前测接口回归",
+        perspective=PerspectiveMeta("u_chen", None, "group_chat"),
+        scope=scope,
+        scope_members=members,
+        prefs_by_user={"u_ww": prefs_ww},
+        is_personal_scope=False,
+        valid_fact_ids=set(),
+        now=fixed_clock.now(),
+    )
+    assert reconciled[0].assignee_id == "u_ww"
+    assert reconciled[0].time_mode == TimeMode.EXACT
+    assert reconciled[0].exact_datetime == datetime(2026, 12, 4, 20, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
