@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -121,14 +121,24 @@ export function InspectorDrawer({
       .catch(() => setHandoffRadar(null));
   }, [task, handoffTarget]);
 
-  if (!inspectedTaskId || !task) return null;
-
-  const isPersonal = task.scope_id.startsWith("personal/");
-  const isAssignee = task.assignee_id === currentUserId;
-  const meta = STATE_META[task.state] || STATE_META.READY;
+  const isOpen = !!inspectedTaskId && !!task;
+  const isPersonal = task ? task.scope_id.startsWith("personal/") : false;
+  const isAssignee = task ? task.assignee_id === currentUserId : false;
+  const meta = (task && STATE_META[task.state]) || STATE_META.READY;
   const accent = scope?.accent_color || "#4F46E5";
 
+  const isDirty =
+    !!task &&
+    (title.trim() !== task.title ||
+      (deliverable.trim() || "") !== (task.deliverable || "") ||
+      timeMode !== task.time_mode ||
+      durationMin !== task.duration_minutes ||
+      (timeMode === "EXACT" && dueLocal !== toDatetimeLocalValue(task.due_at)) ||
+      JSON.stringify(checklist.map((c) => c.trim()).filter(Boolean)) !==
+        JSON.stringify(task.checklist));
+
   const saveEdits = async () => {
+    if (!task) return;
     const cleanDue = timeMode === "EXACT" ? fromDatetimeLocalValue(dueLocal) : null;
     await onPatchTask(
       task.task_id,
@@ -147,17 +157,33 @@ export function InspectorDrawer({
   };
 
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && closeInspector()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-[#18181B]/25 backdrop-blur-[1.5px]" />
-        <Dialog.Content asChild>
-          <motion.aside
-            initial={{ x: "100%" }}
-            animate={{ x: 0 }}
-            exit={{ x: "100%" }}
-            transition={SPRING_DRAWER}
-            className="fixed bottom-0 right-0 top-0 z-50 flex w-full max-w-[430px] flex-col border-l border-[#EAEAEF] bg-white shadow-[-8px_0_30px_rgba(0,0,0,0.1)] outline-none"
-          >
+    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && closeInspector()}>
+      <AnimatePresence>
+        {isOpen && task && (
+          <Dialog.Portal forceMount>
+            <Dialog.Overlay asChild>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="fixed inset-0 z-40 bg-[#18181B]/25 backdrop-blur-[1.5px]"
+              />
+            </Dialog.Overlay>
+            <Dialog.Content asChild>
+              <motion.aside
+                initial={{ x: "100%" }}
+                animate={{ x: 0 }}
+                exit={{ x: "100%" }}
+                transition={SPRING_DRAWER}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    if (isDirty) void saveEdits();
+                  }
+                }}
+                className="fixed bottom-0 right-0 top-0 z-50 flex w-full max-w-[430px] flex-col border-l border-[#EAEAEF] bg-white shadow-[-8px_0_30px_rgba(0,0,0,0.1)] outline-none"
+              >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-[#EAEAEF] px-5 py-3.5">
               <div className="flex items-center gap-2 text-xs text-[#71717A]">
@@ -551,13 +577,25 @@ export function InspectorDrawer({
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => void saveEdits()}
-                  className="mt-1 self-end rounded-lg bg-[#18181B] px-4 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
-                >
-                  保存修改
-                </button>
+                <div className="mt-1 flex items-center justify-end gap-2">
+                  {isDirty && (
+                    <span className="text-[11px] font-medium text-[#4F46E5]">
+                      有未保存修改 (⌘S)
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!isDirty}
+                    onClick={() => void saveEdits()}
+                    className={`rounded-lg px-4 py-1.5 text-xs font-medium text-white transition-colors ${
+                      isDirty
+                        ? "bg-[#4F46E5] hover:bg-[#4338CA]"
+                        : "cursor-default bg-[#18181B] opacity-40"
+                    }`}
+                  >
+                    保存修改
+                  </button>
+                </div>
               </div>
 
               {/* Handoff Section */}
@@ -715,6 +753,8 @@ export function InspectorDrawer({
           </motion.aside>
         </Dialog.Content>
       </Dialog.Portal>
+        )}
+      </AnimatePresence>
     </Dialog.Root>
   );
 }

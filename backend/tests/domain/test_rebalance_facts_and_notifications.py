@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
 from oncue.domain.models import (
+    PendingNotification,
     Principal,
     RebalanceStatus,
     Rigidity,
@@ -205,3 +207,49 @@ def test_cooldown_and_quiet_hours_deferral(fixed_clock: FixedClock) -> None:
         )
         is None
     )
+
+
+@pytest.mark.asyncio
+async def test_background_dispatcher_updates_last_notified_without_bumping_task_version(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    from oncue.infra.event_bus import HybridEventBus
+    from oncue.infra.worker import BackgroundDispatcher
+
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
+    u1, _ = auth.register_user(username="lin", display_name="林希", password="password123")
+    p1 = Principal("user", u1.user_id, None, ALL_USER_PERMISSIONS)
+
+    created, _ = task_svc.create_task(p1, "default", title="汇报准备", assignee_id=u1.user_id)
+    assert created.version == 1
+
+    now = fixed_clock.now()
+    with sqlite_uow_factory() as uow:
+        uow.notifications.enqueue(
+            PendingNotification(
+                notif_id=id_gen.new_id("notif"),
+                user_id=u1.user_id,
+                task_id=created.task_id,
+                trigger_kind="DUE_SOON",
+                title="即将到期",
+                body="汇报准备即将到期",
+                scheduled_after=now - timedelta(seconds=10),
+                created_at=now - timedelta(seconds=20),
+            )
+        )
+        uow.commit()
+
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    dispatcher = BackgroundDispatcher(
+        uow_factory=sqlite_uow_factory,
+        clock=fixed_clock,
+        id_gen=id_gen,
+        cipher=cipher,
+        event_bus=bus,
+    )
+    await dispatcher.run_once()
+
+    after = task_svc.get_task(p1, created.task_id)
+    assert after.last_notified_at == now
+    assert after.version == 1

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, MotionConfig } from "motion/react";
-import { HelpCircle, LogOut, UserPlus } from "lucide-react";
+import { UserPlus } from "lucide-react";
 import { api, ApiProblemError, setStoredToken } from "./lib/api";
-import { SPRING_SNAPPY } from "./lib/motion";
+import { toLocalDateKey } from "./lib/dateUtils";
+import { FADE_QUICK, SPRING_SNAPPY } from "./lib/motion";
 import { useRealtimeEvents } from "./lib/sse";
 import type {
   DraftProposal,
@@ -87,6 +88,13 @@ function Workspace() {
   const authenticated = meQuery.isSuccess;
   const user = meQuery.data?.user;
   const capabilities = capQuery.data;
+
+  // Clear invalid/expired stored session token cleanly in an effect (never during render)
+  useEffect(() => {
+    if (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401) {
+      setStoredToken(null);
+    }
+  }, [meQuery.error]);
 
   // Claim invite URL seamlessly even when user is already authenticated
   useEffect(() => {
@@ -186,7 +194,7 @@ function Workspace() {
       inboxData.conflicts.length +
       inboxData.pending_confirm.length +
       inboxData.slot_requests.length +
-      inboxData.my_rebalances.filter((r) => r.status === "AWAITING_MEDIATOR").length +
+      inboxData.my_rebalances.filter((r) => r.status === "PENDING_USER").length +
       inboxData.team_a_approvals.length
     : 0;
   const facts = myFactsQuery.data?.items || [];
@@ -376,7 +384,6 @@ function Workspace() {
   }
 
   if (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401) {
-    setStoredToken(null);
     return (
       <>
         <AuthScreen
@@ -409,10 +416,34 @@ function Workspace() {
   const inspectedScope = inspectedTask ? scopesById[inspectedTask.scope_id] : undefined;
   const inspectedMembers = inspectedTask ? membersByScope[inspectedTask.scope_id] || [] : [];
 
-  const activeTeamScope = activeTeamScopeId ? scopesById[activeTeamScopeId] : null;
   const activeTeamMembers = activeTeamScopeId ? membersByScope[activeTeamScopeId] || [] : [];
 
   const showCalendarToolbar = activeNav === "me" || !!activeTeamScopeId;
+
+  const todayKey = toLocalDateKey(new Date());
+  const todayCount = visibleViewTasks.filter(
+    (t) => t.due_at && t.time_mode !== "TBD" && toLocalDateKey(new Date(t.due_at)) === todayKey
+  ).length;
+  const readyCount = visibleViewTasks.filter((t) => t.state === "READY").length;
+  const headerSummary =
+    activeNav === "me"
+      ? `今日 ${todayCount} 项 · ${readyCount} 项可执行`
+      : activeNav === "inbox"
+        ? inboxCount > 0
+          ? `${inboxCount} 项待拍板`
+          : "已清空"
+        : activeNav === "facts"
+          ? `共 ${facts.length} 条可信资料`
+          : `${activeTeamMembers.length} 位成员 · ${visibleViewTasks.length} 项进行中`;
+
+  const isMainLoading =
+    activeNav === "me"
+      ? myScheduleQuery.isLoading
+      : activeNav === "inbox"
+        ? myInboxQuery.isLoading
+        : activeNav === "facts"
+          ? myFactsQuery.isLoading
+          : scopeScheduleQuery.isLoading;
 
   return (
     <>
@@ -423,6 +454,12 @@ function Workspace() {
         inboxCount={inboxCount}
         factsCount={facts.length}
         reconnecting={reconnecting}
+        headerSummary={headerSummary}
+        onLogout={async () => {
+          await api.logout().catch(() => {});
+          setStoredToken(null);
+          void qc.resetQueries();
+        }}
         onCreateScope={async (name) => {
           try {
             const res = await api.createScope({ name });
@@ -435,44 +472,6 @@ function Workspace() {
         }}
       >
         <div className="flex flex-col gap-5">
-          {/* Top utility bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h1 className="text-lg font-semibold tracking-tight text-[#18181B]">
-                {activeNav === "me"
-                  ? "我的排期"
-                  : activeNav === "inbox"
-                    ? "收件箱与确认"
-                    : activeNav === "facts"
-                      ? "项目共享资料"
-                      : activeTeamScope?.name || "团队空间"}
-              </h1>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShortcutsOpen(true)}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1 text-xs text-[#71717A] hover:text-[#18181B]"
-                title="键盘快捷键 (?)"
-              >
-                <HelpCircle className="h-3.5 w-3.5" />
-                <span>快捷键</span>
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  await api.logout().catch(() => {});
-                  setStoredToken(null);
-                  void qc.resetQueries();
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1 text-xs text-[#71717A] hover:text-[#DC2626]"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span>退出</span>
-              </button>
-            </div>
-          </div>
-
           {/* Unified Composer */}
           {activeNav !== "facts" && (
             <Composer
@@ -658,108 +657,134 @@ function Workspace() {
             </div>
           )}
 
-          {/* Main Active Content */}
-          {activeNav === "inbox" && inboxData ? (
-            <InboxView
-              cancelledNotices={inboxData.cancelled_notices}
-              conflicts={inboxData.conflicts}
-              pendingConfirm={inboxData.pending_confirm}
-              slotRequests={inboxData.slot_requests}
-              myRebalances={inboxData.my_rebalances}
-              teamAApprovals={inboxData.team_a_approvals}
-              scopesById={scopesById}
-              membersMap={membersMap}
-              membersByScope={membersByScope}
-              currentUserId={user.user_id}
-              onTaskAction={handleTaskAction}
-              onRebalanceDecide={async (id, payload) => {
-                try {
-                  await api.rebalanceDecide(id, payload);
-                  invalidateAll();
-                  pushToast({ message: "协调决定已提交", tone: "success" });
-                } catch (err) {
-                  handleApiError(err);
-                }
-              }}
-              onRebalanceTeamARespond={async (id, decision) => {
-                try {
-                  await api.rebalanceTeamARespond(id, decision);
-                  invalidateAll();
-                  pushToast({
-                    message: decision === "approve" ? "已同意新时间" : "已退回下游重新协调",
-                    tone: "info",
-                  });
-                } catch (err) {
-                  handleApiError(err);
-                }
-              }}
-              onRebalanceWithdraw={async (id) => {
-                try {
-                  await api.rebalanceWithdraw(id);
-                  invalidateAll();
-                  pushToast({ message: "已撤回先前的决定", tone: "info" });
-                } catch (err) {
-                  handleApiError(err);
-                }
-              }}
-            />
-          ) : activeNav === "facts" ? (
-            <FactsView
-              facts={facts}
-              scopes={scopes}
-              onCreateFact={async (scopeId, payload) => {
-                try {
-                  await api.createFact(scopeId, payload);
-                  invalidateAll();
-                  pushToast({ message: "项目资料已创建", tone: "success" });
-                } catch (err) {
-                  handleApiError(err);
-                }
-              }}
-              onUpdateFact={async (factId, payload, expectedVersion) => {
-                try {
-                  const res = await api.updateFact(factId, payload, expectedVersion);
-                  invalidateAll();
-                  pushToast({
-                    message:
-                      payload.update_mode === "semantic_definition"
-                        ? `已修改口径，已标记 ${res.affected_task_ids.length} 项关联任务需核对`
-                        : "内容值已静默同步至关联卡片",
-                    tone: "success",
-                  });
-                } catch (err) {
-                  handleApiError(err);
-                }
-              }}
-            />
-          ) : calMode === "timeline" ? (
-            <TimelineView
-              tasks={visibleViewTasks}
-              flexTasks={visibleFlexTasks}
-              allTasksById={allTasksById}
-              scopesById={scopesById}
-              membersMap={membersMap}
-              currentUserId={user.user_id}
-              showAssignee={!!activeTeamScopeId}
-              onAction={handleTaskAction}
-            />
-          ) : calMode === "week" ? (
-            <WeekGridView
-              tasks={visibleViewTasks}
-              scopesById={scopesById}
-              membersMap={membersMap}
-              currentUserId={user.user_id}
-              showAssignee={!!activeTeamScopeId}
-              onReschedule={handleReschedule}
-            />
+          {/* Main Active Content with Skeletons & Crisp Fade */}
+          {isMainLoading ? (
+            <div className="flex flex-col gap-3" aria-busy="true">
+              {[0, 1, 2].map((idx) => (
+                <div
+                  key={idx}
+                  className="flex items-center gap-4 rounded-xl border border-[#EAEAEF] bg-white p-4"
+                >
+                  <div className="hidden h-8 w-20 animate-pulse rounded-md bg-[#F4F4F5] sm:block" />
+                  <div className="flex flex-1 flex-col gap-2">
+                    <div className="h-3 w-24 animate-pulse rounded bg-[#F4F4F5]" />
+                    <div className="h-4 w-56 animate-pulse rounded bg-[#EAEAEF]" />
+                  </div>
+                  <div className="h-7 w-14 animate-pulse rounded-lg bg-[#F4F4F5]" />
+                </div>
+              ))}
+            </div>
           ) : (
-            <StatusBoardView
-              tasks={visibleViewTasks}
-              scopesById={scopesById}
-              membersMap={membersMap}
-              showAssignee={!!activeTeamScopeId}
-              onAction={handleTaskAction}
-            />
+            <motion.div
+              key={`${activeNav}:${showCalendarToolbar ? calMode : ""}`}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={FADE_QUICK}
+            >
+              {activeNav === "inbox" && inboxData ? (
+                <InboxView
+                  cancelledNotices={inboxData.cancelled_notices}
+                  conflicts={inboxData.conflicts}
+                  pendingConfirm={inboxData.pending_confirm}
+                  slotRequests={inboxData.slot_requests}
+                  myRebalances={inboxData.my_rebalances}
+                  teamAApprovals={inboxData.team_a_approvals}
+                  scopesById={scopesById}
+                  membersMap={membersMap}
+                  membersByScope={membersByScope}
+                  currentUserId={user.user_id}
+                  onTaskAction={handleTaskAction}
+                  onRebalanceDecide={async (id, payload) => {
+                    try {
+                      await api.rebalanceDecide(id, payload);
+                      invalidateAll();
+                      pushToast({ message: "协调决定已提交", tone: "success" });
+                    } catch (err) {
+                      handleApiError(err);
+                    }
+                  }}
+                  onRebalanceTeamARespond={async (id, decision) => {
+                    try {
+                      await api.rebalanceTeamARespond(id, decision);
+                      invalidateAll();
+                      pushToast({
+                        message: decision === "approve" ? "已同意新时间" : "已退回下游重新协调",
+                        tone: "info",
+                      });
+                    } catch (err) {
+                      handleApiError(err);
+                    }
+                  }}
+                  onRebalanceWithdraw={async (id) => {
+                    try {
+                      await api.rebalanceWithdraw(id);
+                      invalidateAll();
+                      pushToast({ message: "已撤回先前的决定", tone: "info" });
+                    } catch (err) {
+                      handleApiError(err);
+                    }
+                  }}
+                />
+              ) : activeNav === "facts" ? (
+                <FactsView
+                  facts={facts}
+                  scopes={scopes}
+                  onCreateFact={async (scopeId, payload) => {
+                    try {
+                      await api.createFact(scopeId, payload);
+                      invalidateAll();
+                      pushToast({ message: "项目资料已创建", tone: "success" });
+                    } catch (err) {
+                      handleApiError(err);
+                    }
+                  }}
+                  onUpdateFact={async (factId, payload, expectedVersion) => {
+                    try {
+                      const res = await api.updateFact(factId, payload, expectedVersion);
+                      invalidateAll();
+                      pushToast({
+                        message:
+                          payload.update_mode === "semantic_definition"
+                            ? `已修改口径，已标记 ${res.affected_task_ids.length} 项关联任务需核对`
+                            : "内容值已静默同步至关联卡片",
+                        tone: "success",
+                      });
+                    } catch (err) {
+                      handleApiError(err);
+                    }
+                  }}
+                />
+              ) : calMode === "timeline" ? (
+                <TimelineView
+                  tasks={visibleViewTasks}
+                  flexTasks={visibleFlexTasks}
+                  allTasksById={allTasksById}
+                  scopesById={scopesById}
+                  membersMap={membersMap}
+                  currentUserId={user.user_id}
+                  showAssignee={!!activeTeamScopeId}
+                  onAction={handleTaskAction}
+                />
+              ) : calMode === "week" ? (
+                <WeekGridView
+                  tasks={visibleViewTasks}
+                  scopesById={scopesById}
+                  membersMap={membersMap}
+                  currentUserId={user.user_id}
+                  showAssignee={!!activeTeamScopeId}
+                  llmConfigured={!!capabilities?.llm_configured}
+                  onReschedule={handleReschedule}
+                />
+              ) : (
+                <StatusBoardView
+                  tasks={visibleViewTasks}
+                  scopesById={scopesById}
+                  membersMap={membersMap}
+                  showAssignee={!!activeTeamScopeId}
+                  onAction={handleTaskAction}
+                />
+              )}
+            </motion.div>
           )}
         </div>
       </AppShell>

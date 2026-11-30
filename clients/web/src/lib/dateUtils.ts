@@ -164,3 +164,67 @@ export const STATE_META: Record<
     dot: "#EF4444",
   },
 };
+
+export interface DayLaneInfo {
+  lane: number;
+  laneCount: number;
+}
+
+/**
+ * Computes side-by-side visual lanes for overlapping tasks within one calendar day.
+ */
+export function computeDayLanes(dayTasks: TaskCard[]): Map<string, DayLaneInfo> {
+  const result = new Map<string, DayLaneInfo>();
+  const intervals = dayTasks
+    .filter((t) => !!t.due_at)
+    .map((t) => {
+      const dt = new Date(t.due_at!);
+      const startMin = dt.getHours() * 60 + dt.getMinutes();
+      const endMin = Math.max(startMin + 15, startMin + Math.max(15, t.duration_minutes));
+      return { taskId: t.task_id, startMin, endMin };
+    })
+    .sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin || a.taskId.localeCompare(b.taskId));
+
+  if (intervals.length === 0) return result;
+
+  type Interval = (typeof intervals)[number];
+  const clusters: Interval[][] = [];
+  let currentCluster: Interval[] = [intervals[0]];
+  let clusterEnd = intervals[0].endMin;
+
+  for (let i = 1; i < intervals.length; i += 1) {
+    const item = intervals[i];
+    if (item.startMin < clusterEnd) {
+      currentCluster.push(item);
+      clusterEnd = Math.max(clusterEnd, item.endMin);
+    } else {
+      clusters.push(currentCluster);
+      currentCluster = [item];
+      clusterEnd = item.endMin;
+    }
+  }
+  clusters.push(currentCluster);
+
+  for (const cluster of clusters) {
+    const laneEnds: number[] = [];
+    const assigned: Array<{ taskId: string; lane: number }> = [];
+
+    for (const item of cluster) {
+      let laneIdx = laneEnds.findIndex((end) => end <= item.startMin);
+      if (laneIdx === -1) {
+        laneIdx = laneEnds.length;
+        laneEnds.push(item.endMin);
+      } else {
+        laneEnds[laneIdx] = item.endMin;
+      }
+      assigned.push({ taskId: item.taskId, lane: laneIdx });
+    }
+
+    const laneCount = Math.max(1, laneEnds.length);
+    for (const a of assigned) {
+      result.set(a.taskId, { lane: a.lane, laneCount });
+    }
+  }
+
+  return result;
+}

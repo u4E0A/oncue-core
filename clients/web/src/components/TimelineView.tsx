@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, PlusCircle } from "lucide-react";
 import { formatDayHeading, groupTasksByDay } from "../lib/dateUtils";
 import { SPRING_GENTLE } from "../lib/motion";
 import type { Scope, ScopeMember, TaskAction, TaskCard } from "../lib/types";
+import { useUIStore } from "../store/uiStore";
 import { TaskCardRow } from "./TaskCardRow";
 
 interface TimelineViewProps {
@@ -27,6 +28,7 @@ export function TimelineView({
   showAssignee,
   onAction,
 }: TimelineViewProps) {
+  const { setQuickCreateSlot } = useUIStore();
   const [showFlex, setShowFlex] = useState(false);
   const todayRef = useRef<HTMLDivElement | null>(null);
   const groups = groupTasksByDay(tasks);
@@ -47,8 +49,19 @@ export function TimelineView({
       )}
 
       {groups.length === 0 ? (
-        <div className="py-12 text-center text-sm text-[#A1A1AA]">
-          当前筛选条件下暂无排期
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#EAEAEF] bg-white px-6 py-14 text-center">
+          <p className="text-sm font-medium text-[#18181B]">当前筛选条件下暂无排期</p>
+          <p className="mt-1 text-xs text-[#71717A]">
+            可在顶部输入自然语言或聊天片段，也可免模型直接建立四要素卡片
+          </p>
+          <button
+            type="button"
+            onClick={() => setQuickCreateSlot({ dueLocal: "", label: "快速新建" })}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800"
+          >
+            <PlusCircle className="h-3.5 w-3.5" />
+            <span>快速创建日程</span>
+          </button>
         </div>
       ) : (
         groups.map((grp) => {

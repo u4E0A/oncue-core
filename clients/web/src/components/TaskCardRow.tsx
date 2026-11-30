@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { motion } from "motion/react";
 import * as Popover from "@radix-ui/react-popover";
-import { Check, Link2, Lock, PanelRightOpen, Unlock } from "lucide-react";
+import { Check, FileCheck2, Link2, Lock, PanelRightOpen, Unlock } from "lucide-react";
 import { formatTimeRange, STATE_META } from "../lib/dateUtils";
 import { SPRING_SNAPPY } from "../lib/motion";
 import type { Scope, ScopeMember, TaskAction, TaskCard } from "../lib/types";
@@ -49,6 +49,16 @@ export function TaskCardRow({
     if (uid === "UNASSIGNED") return "待指定";
     return membersMap[uid]?.display_name || (uid === currentUserId ? "我" : uid);
   };
+
+  let timingHint: { text: string; cls: string } | null = null;
+  if (task.due_at && task.time_mode === "EXACT" && task.state !== "DONE" && task.state !== "CANCELLED_NOTICE") {
+    const diffMs = new Date(task.due_at).getTime() - Date.now();
+    if (diffMs < 0) {
+      timingHint = { text: "已逾期", cls: "bg-[#FFFBEB] text-[#B45309]" };
+    } else if (diffMs <= 2 * 60 * 60 * 1000) {
+      timingHint = { text: "即将到期", cls: "bg-[#EEF2FF] text-[#4F46E5]" };
+    }
+  }
 
   return (
     <motion.div
@@ -147,24 +157,31 @@ export function TaskCardRow({
 
             {/* Single Primary Action per Card */}
             <div className="flex shrink-0 items-center gap-1.5">
+              {timingHint && (
+                <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${timingHint.cls}`}>
+                  {timingHint.text}
+                </span>
+              )}
               {task.state === "PENDING_CONFIRM" && (
-                <button
+                <motion.button
+                  whileTap={{ scale: 0.96 }}
                   type="button"
                   onClick={() => void onAction(task, "accept")}
                   className="rounded-lg bg-[#18181B] px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
                 >
                   接受
-                </button>
+                </motion.button>
               )}
               {task.state === "READY" && (
-                <button
+                <motion.button
+                  whileTap={{ scale: 0.96 }}
                   type="button"
                   onClick={() => void onAction(task, "complete")}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#F7F7F8] px-2.5 py-1.5 text-xs font-medium text-[#18181B] transition-colors hover:bg-[#E4E4E7]"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#F7F7F8] px-2.5 py-1.5 text-xs font-medium text-[#18181B] transition-colors hover:bg-[#ECFDF5] hover:text-[#047857]"
                 >
                   <Check className="h-3.5 w-3.5" />
                   完成
-                </button>
+                </motion.button>
               )}
               {task.state === "CANCELLED_NOTICE" && (
                 <button
@@ -197,9 +214,15 @@ export function TaskCardRow({
             </ul>
           )}
 
-          {/* Element 3: Upstream Progress, Linked Facts, Ghost Slots */}
-          {(isWaiting || task.linked_facts.length > 0 || task.missing_slots.length > 0 || task.upstream_cancelled) && (
+          {/* Element 3: Deliverable, Upstream Progress, Linked Facts, Ghost Slots */}
+          {(task.deliverable || isWaiting || task.linked_facts.length > 0 || task.missing_slots.length > 0 || task.upstream_cancelled) && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
+              {task.deliverable && (
+                <span className="inline-flex max-w-[220px] items-center gap-1 truncate rounded-md bg-[#F7F7F8] px-2 py-0.5 text-[11px] text-[#52525B]">
+                  <FileCheck2 className="h-3 w-3 shrink-0 text-[#71717A]" />
+                  <span className="truncate">交付：{task.deliverable}</span>
+                </span>
+              )}
               {task.upstream_cancelled && (
                 <span className="rounded bg-[#FEF2F2] px-2 py-0.5 text-[11px] font-medium text-[#B91C1C]">
                   前置已取消
@@ -238,20 +261,40 @@ export function TaskCardRow({
               )}
 
               {task.linked_facts.map((f) => (
-                <span
-                  key={f.fact_id}
-                  title={`${f.definition}\n${f.value}`}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#F7F7F8] px-2 py-0.5 text-[11px] text-[#52525B]"
-                >
-                  <Link2 className="h-3 w-3 text-[#A1A1AA]" />
-                  <span>{f.label}</span>
-                  {f.recently_updated && (
-                    <span className="font-semibold text-[#047857]">· 已更新</span>
-                  )}
-                  {f.semantic_change_pending && (
-                    <span className="font-semibold text-[#B45309]">· 说明已变更</span>
-                  )}
-                </span>
+                <Popover.Root key={f.fact_id}>
+                  <Popover.Trigger asChild>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#F7F7F8] px-2 py-0.5 text-[11px] text-[#52525B] transition-colors hover:bg-[#EEF2FF] hover:text-[#4338CA]"
+                    >
+                      <Link2 className="h-3 w-3 text-[#A1A1AA]" />
+                      <span>{f.label}</span>
+                      {f.recently_updated && (
+                        <span className="font-semibold text-[#047857]">· 已更新</span>
+                      )}
+                      {f.semantic_change_pending && (
+                        <span className="font-semibold text-[#B45309]">· 说明已变更</span>
+                      )}
+                    </button>
+                  </Popover.Trigger>
+                  <Popover.Portal>
+                    <Popover.Content
+                      sideOffset={6}
+                      className="z-50 w-72 rounded-xl border border-[#EAEAEF] bg-white p-3 text-xs shadow-lg"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#18181B]">{f.label}</span>
+                        <span className="font-mono-num rounded bg-[#F4F4F5] px-1.5 py-0.5 text-[10px] text-[#71717A]">
+                          v{f.version}
+                        </span>
+                      </div>
+                      <div className="font-mono-num mt-1.5 rounded-md bg-[#F7F7F8] px-2.5 py-1.5 text-[11px] font-medium text-[#18181B]">
+                        {f.value}
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-[#71717A]">{f.definition}</p>
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
               ))}
 
               {task.missing_slots.map((slot) => (

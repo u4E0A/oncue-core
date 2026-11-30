@@ -230,6 +230,11 @@ async def test_unified_solo_register_login_profile_password_sessions_and_no_mock
             )
             assert login3.status_code == 200
 
+            # Unauthenticated & unknown /api/* route must return RFC 7807 404 JSON (never SPA index.html)
+            missing_api = await client.get("/api/v1/nonexistent-endpoint")
+            assert missing_api.status_code == 404
+            assert missing_api.json()["code"] == "NOT_FOUND"
+
             # Logout-all without keeping current revokes remaining sessions
             out_all = await client.post(
                 "/api/v1/auth/logout-all",

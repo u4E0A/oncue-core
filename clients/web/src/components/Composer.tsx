@@ -60,6 +60,8 @@ export function Composer({
     setTargetScope,
     composerPrefill,
     setComposerPrefill,
+    quickCreateSlot,
+    setQuickCreateSlot,
     openSettings,
     pushToast,
   } = useUIStore();
@@ -88,6 +90,7 @@ export function Composer({
 
   const composingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const quickTitleRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (composerPrefill) {
@@ -96,6 +99,20 @@ export function Composer({
       textareaRef.current?.focus();
     }
   }, [composerPrefill, setComposerPrefill, textareaRef]);
+
+  useEffect(() => {
+    if (!quickCreateSlot) return;
+    if (quickCreateSlot.dueLocal) {
+      setQTimeMode("EXACT");
+      setQDueLocal(quickCreateSlot.dueLocal);
+    } else {
+      setQTimeMode("TBD");
+    }
+    setQAssignee(currentUserId);
+    setQuickOpen(true);
+    setQuickCreateSlot(null);
+    window.setTimeout(() => quickTitleRef.current?.focus(), 40);
+  }, [quickCreateSlot, setQuickCreateSlot, currentUserId]);
 
   // Auto-grow 2..8 lines
   useEffect(() => {
@@ -724,13 +741,58 @@ export function Composer({
                           <span className="font-mono-num">{qTitle.length}/15</span>
                         </div>
                         <input
+                          ref={quickTitleRef}
                           type="text"
                           maxLength={15}
                           value={qTitle}
                           onChange={(e) => setQTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.nativeEvent.isComposing && qTitle.trim()) {
+                              e.preventDefault();
+                              void handleQuickCreate();
+                            }
+                          }}
                           placeholder="例如：测场地投影仪"
                           className="w-full rounded-lg border border-[#EAEAEF] px-2.5 py-1.5 text-xs outline-none focus:border-[#4F46E5]"
                         />
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          {
+                            label: "今天 18:00",
+                            apply: () => {
+                              const d = new Date();
+                              const p = (n: number) => String(n).padStart(2, "0");
+                              setQTimeMode("EXACT");
+                              setQDueLocal(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T18:00`);
+                            },
+                          },
+                          {
+                            label: "明天 10:00",
+                            apply: () => {
+                              const d = new Date();
+                              d.setDate(d.getDate() + 1);
+                              const p = (n: number) => String(n).padStart(2, "0");
+                              setQTimeMode("EXACT");
+                              setQDueLocal(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T10:00`);
+                            },
+                          },
+                          {
+                            label: "本周弹性",
+                            apply: () => {
+                              setQTimeMode("FLEXIBLE");
+                            },
+                          },
+                        ].map((chip) => (
+                          <button
+                            key={chip.label}
+                            type="button"
+                            onClick={chip.apply}
+                            className="rounded-md bg-[#F7F7F8] px-2 py-0.5 text-[11px] text-[#52525B] transition-colors hover:bg-[#EEF2FF] hover:text-[#4F46E5]"
+                          >
+                            {chip.label}
+                          </button>
+                        ))}
                       </div>
                       <textarea
                         rows={2}

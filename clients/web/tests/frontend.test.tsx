@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AuthScreen } from "../src/components/AuthScreen";
 import { Composer } from "../src/components/Composer";
+import { TaskCardRow } from "../src/components/TaskCardRow";
 import { ToastStack } from "../src/components/ToastStack";
 import { useKeyboardShortcuts } from "../src/hooks/useKeyboardShortcuts";
 import { api } from "../src/lib/api";
+import { computeDayLanes } from "../src/lib/dateUtils";
 import { useUIStore } from "../src/store/uiStore";
-import type { Scope, ScopeMember } from "../src/lib/types";
+import type { Scope, ScopeMember, TaskCard } from "../src/lib/types";
 
 const SCOPES: Scope[] = [
   {
@@ -280,5 +282,125 @@ describe("Unified AuthScreen registration, validation & invite preview", () => {
     expect(screen.getByText(/将认领席位「阿杰」及其 2 项待办任务/)).toBeInTheDocument();
     const displayInput = screen.getByPlaceholderText("例如 林希") as HTMLInputElement;
     expect(displayInput.value).toBe("阿杰");
+  });
+});
+
+function makeTask(partial: Partial<TaskCard> & { task_id: string; title: string }): TaskCard {
+  return {
+    scope_id: "default",
+    creator_id: "u_me",
+    assignee_id: "u_me",
+    pending_handoff_to: null,
+    state: "READY",
+    checklist: [],
+    deliverable: null,
+    due_at: null,
+    duration_minutes: 60,
+    time_mode: "EXACT",
+    flex_window_end: null,
+    rigidity: "NEGOTIABLE",
+    depends_on: [],
+    fact_refs: [],
+    fact_ack_versions: {},
+    linked_facts: [],
+    missing_slots: [],
+    locked_fields: [],
+    pending_diff: [],
+    source_spans: [],
+    source_text: null,
+    contract_bridge_id: null,
+    upstream_cancelled: false,
+    external_refs: {},
+    version: 1,
+    created_at: null,
+    updated_at: null,
+    ...partial,
+  };
+}
+
+describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
+  it("computes side-by-side lanes only for overlapping tasks within the same day", () => {
+    const tSolo = makeTask({
+      task_id: "t_solo",
+      title: "Morning Solo",
+      due_at: "2026-12-03T09:00:00",
+      duration_minutes: 45,
+    });
+    const tOverlapA = makeTask({
+      task_id: "t_ov_a",
+      title: "Meeting A",
+      due_at: "2026-12-03T14:00:00",
+      duration_minutes: 60,
+    });
+    const tOverlapB = makeTask({
+      task_id: "t_ov_b",
+      title: "Meeting B",
+      due_at: "2026-12-03T14:30:00",
+      duration_minutes: 60,
+    });
+
+    const lanes = computeDayLanes([tSolo, tOverlapA, tOverlapB]);
+    expect(lanes.get("t_solo")).toEqual({ lane: 0, laneCount: 1 });
+
+    const infoA = lanes.get("t_ov_a");
+    const infoB = lanes.get("t_ov_b");
+    expect(infoA?.laneCount).toBe(2);
+    expect(infoB?.laneCount).toBe(2);
+    expect(infoA?.lane).not.toBe(infoB?.lane);
+  });
+
+  it("renders deliverable, unlinked SHADOW pill, and interactive linked-fact popover", async () => {
+    const membersMap: Record<string, ScopeMember> = {
+      u_shd_9: {
+        scope_id: "default",
+        user_id: "u_shd_9",
+        display_name: "外部摄影",
+        unique_aliases: [],
+        status: "SHADOW",
+        role: "MEMBER",
+      },
+    };
+    const task = makeTask({
+      task_id: "t_card_1",
+      title: "拍摄场地照片",
+      assignee_id: "u_shd_9",
+      deliverable: "精选 10 张高清单片",
+      fact_refs: ["f_loc"],
+      linked_facts: [
+        {
+          fact_id: "f_loc",
+          label: "主会场地址",
+          definition: "路演大厅 3 楼（含舞台侧门入口）",
+          value: "漕河泾 3F 路演厅",
+          version: 2,
+          semantic_version: 1,
+          recently_updated: true,
+          semantic_change_pending: false,
+        },
+      ],
+    });
+
+    render(
+      <TaskCardRow
+        task={task}
+        scope={SCOPES[0]}
+        allTasksById={{}}
+        membersMap={membersMap}
+        currentUserId="u_me"
+        showAssignee={true}
+        onAction={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("交付：精选 10 张高清单片")).toBeInTheDocument();
+    expect(screen.getByText("未关联账号")).toBeInTheDocument();
+
+    const factBtn = screen.getByRole("button", { name: /主会场地址/ });
+    fireEvent.click(factBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText("漕河泾 3F 路演厅")).toBeInTheDocument();
+      expect(screen.getByText("路演大厅 3 楼（含舞台侧门入口）")).toBeInTheDocument();
+    });
   });
 });

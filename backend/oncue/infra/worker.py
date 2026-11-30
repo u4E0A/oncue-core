@@ -72,10 +72,7 @@ class BackgroundDispatcher:
                 uow.notifications.mark_dispatched(n.notif_id, now)
                 task = uow.tasks.get_task(n.task_id)
                 if task is not None:
-                    prev_ver = task.version
-                    task.last_notified_at = now
-                    task.version += 1
-                    uow.tasks.update_task(task, expected_version=prev_ver)
+                    uow.tasks.touch_last_notified(n.task_id, now)
                 emitted.append(
                     uow.events.append_event(
                         event_uid=self._id_gen.new_id("evt"),

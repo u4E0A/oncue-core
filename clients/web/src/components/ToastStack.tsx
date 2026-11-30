@@ -9,9 +9,10 @@ export function ToastStack() {
   const dismissToast = useUIStore((s) => s.dismissToast);
 
   useEffect(() => {
-    const timers = toasts.map((t) =>
-      window.setTimeout(() => dismissToast(t.id), t.durationMs)
-    );
+    const timers = toasts.map((t) => {
+      const remaining = Math.max(50, t.createdAt + t.durationMs - Date.now());
+      return window.setTimeout(() => dismissToast(t.id), remaining);
+    });
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
     };

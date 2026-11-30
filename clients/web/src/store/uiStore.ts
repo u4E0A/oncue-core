@@ -29,6 +29,7 @@ interface UIState {
   settingsTab: "account" | "prefs" | "llm" | "scopes" | "dev";
   mobileSidebarOpen: boolean;
   composerPrefill: string;
+  quickCreateSlot: { dueLocal: string; label: string } | null;
   toasts: ToastItem[];
 
   setActiveNav: (nav: NavTarget) => void;
@@ -50,6 +51,7 @@ interface UIState {
   closeSettings: () => void;
   setMobileSidebarOpen: (open: boolean) => void;
   setComposerPrefill: (text: string) => void;
+  setQuickCreateSlot: (slot: { dueLocal: string; label: string } | null) => void;
   pushToast: (toast: Omit<ToastItem, "id" | "createdAt" | "durationMs"> & { durationMs?: number }) => string;
   dismissToast: (id: string) => void;
 }
@@ -72,6 +74,7 @@ export const useUIStore = create<UIState>((set) => ({
   settingsTab: "prefs",
   mobileSidebarOpen: false,
   composerPrefill: "",
+  quickCreateSlot: null,
   toasts: [],
 
   setActiveNav: (nav) =>
@@ -99,6 +102,7 @@ export const useUIStore = create<UIState>((set) => ({
   closeSettings: () => set({ settingsOpen: false }),
   setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
   setComposerPrefill: (composerPrefill) => set({ composerPrefill }),
+  setQuickCreateSlot: (quickCreateSlot) => set({ quickCreateSlot }),
   pushToast: (t) => {
     const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const durationMs = t.durationMs ?? (t.onUndo ? 5000 : 3200);

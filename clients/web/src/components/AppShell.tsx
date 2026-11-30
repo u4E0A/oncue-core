@@ -3,7 +3,9 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   BookMarked,
   CalendarDays,
+  HelpCircle,
   Inbox,
+  LogOut,
   Menu,
   Plus,
   Search,
@@ -22,6 +24,8 @@ interface AppShellProps {
   inboxCount: number;
   factsCount: number;
   reconnecting: boolean;
+  headerSummary?: string;
+  onLogout?: () => Promise<void> | void;
   onCreateScope: (name: string) => Promise<void>;
   children: ReactNode;
 }
@@ -39,6 +43,8 @@ export function AppShell({
   inboxCount,
   factsCount,
   reconnecting,
+  headerSummary,
+  onLogout,
   onCreateScope,
   children,
 }: AppShellProps) {
@@ -298,6 +304,11 @@ export function AppShell({
               <Menu className="h-4 w-4" />
             </button>
             <h1 className="m-0 truncate text-base font-semibold text-[#18181B]">{pageTitle}</h1>
+            {headerSummary && (
+              <span className="hidden rounded-full bg-[#F7F7F8] px-2.5 py-0.5 text-[11px] font-medium text-[#71717A] sm:inline">
+                {headerSummary}
+              </span>
+            )}
             {reconnecting && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-medium text-[#B45309]">
                 <WifiOff className="h-3 w-3" />
@@ -306,7 +317,7 @@ export function AppShell({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
@@ -318,6 +329,25 @@ export function AppShell({
                 ⌘K
               </kbd>
             </button>
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(true)}
+              className="hidden items-center gap-1 rounded-lg border border-[#EAEAEF] bg-white px-2 py-1.5 text-xs text-[#71717A] transition-colors hover:text-[#18181B] sm:inline-flex"
+              title="键盘快捷键 (?)"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </button>
+            {onLogout && (
+              <button
+                type="button"
+                onClick={() => void onLogout()}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1.5 text-xs text-[#71717A] transition-colors hover:border-[#FECACA] hover:text-[#DC2626]"
+                title="退出当前账号"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">退出</span>
+              </button>
+            )}
           </div>
         </header>
 

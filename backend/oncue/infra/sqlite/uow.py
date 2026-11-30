@@ -814,6 +814,13 @@ class SQLiteTaskRepository(_BaseRepo):
             )
         self._sync_relations(task)
 
+    def touch_last_notified(self, task_id: str, notified_at: datetime) -> None:
+        self._begin_write()
+        self._conn.execute(
+            "UPDATE tasks SET last_notified_at = ? WHERE task_id = ?",
+            (notified_at.isoformat(), task_id),
+        )
+
     def reassign_user_references(self, scope_id: str, from_user_id: str, to_user_id: str) -> int:
         self._begin_write()
         cur = self._conn.execute(

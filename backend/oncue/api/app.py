@@ -189,15 +189,26 @@ def create_app(
     # Serve built React SPA if present
     dist_dir = Path(__file__).resolve().parents[3] / "clients" / "web" / "dist"
     if dist_dir.exists() and (dist_dir / "index.html").exists():
+        dist_root = dist_dir.resolve()
         assets_dir = dist_dir / "assets"
         if assets_dir.exists():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="spa_assets")
 
         @app.get("/{full_path:path}", include_in_schema=False)
         async def serve_spa(full_path: str) -> Response:
-            candidate = dist_dir / full_path
-            if full_path and candidate.is_file():
-                return FileResponse(candidate)
-            return FileResponse(dist_dir / "index.html")
+            if full_path == "api" or full_path.startswith("api/"):
+                return _problem_response(
+                    status=404,
+                    code="NOT_FOUND",
+                    title="Endpoint not found",
+                    detail=f"接口 /{full_path} 不存在。",
+                    instance=f"/{full_path}",
+                    request_id=container.id_gen.new_id("req"),
+                )
+            if full_path:
+                candidate = (dist_root / full_path).resolve()
+                if candidate.is_relative_to(dist_root) and candidate.is_file():
+                    return FileResponse(candidate)
+            return FileResponse(dist_root / "index.html")
 
     return app

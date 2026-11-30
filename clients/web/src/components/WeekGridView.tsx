@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Lock } from "lucide-react";
 import { api } from "../lib/api";
-import { formatTimeRange, getWeekDays, STATE_META, toLocalDateKey } from "../lib/dateUtils";
+import {
+  computeDayLanes,
+  formatTimeRange,
+  getWeekDays,
+  STATE_META,
+  toLocalDateKey,
+} from "../lib/dateUtils";
 import type { RippleImpact, Scope, ScopeMember, TaskCard } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 
@@ -11,6 +17,7 @@ interface WeekGridViewProps {
   membersMap: Record<string, ScopeMember>;
   currentUserId: string;
   showAssignee: boolean;
+  llmConfigured?: boolean;
   onReschedule: (task: TaskCard, newDueIso: string, newDurationMin: number) => Promise<void>;
 }
 
@@ -39,10 +46,18 @@ export function WeekGridView({
   membersMap,
   currentUserId,
   showAssignee,
+  llmConfigured = false,
   onReschedule,
 }: WeekGridViewProps) {
-  const { weekOffset, shiftWeek, resetWeek, openInspector, setComposerPrefill, pushToast } =
-    useUIStore();
+  const {
+    weekOffset,
+    shiftWeek,
+    resetWeek,
+    openInspector,
+    setComposerPrefill,
+    setQuickCreateSlot,
+    pushToast,
+  } = useUIStore();
   const days = useMemo(() => getWeekDays(weekOffset), [weekOffset]);
   const [drag, setDrag] = useState<DragSession | null>(null);
   const [ripple, setRipple] = useState<RippleImpact | null>(null);
@@ -278,25 +293,40 @@ export function WeekGridView({
                     t.time_mode !== "FLEXIBLE" &&
                     toLocalDateKey(new Date(t.due_at)) === d.isoDate
                 );
+                const lanesMap = computeDayLanes(dayTasks);
 
                 return (
                   <div key={d.isoDate} className="relative border-l border-[#EAEAEF]">
-                    {HOURS.map((h) => (
-                      <button
-                        key={h}
-                        type="button"
-                        title={`点击在此时间段录入 (${d.fullLabel} ${String(h).padStart(2, "0")}:00)`}
-                        onClick={() => {
-                          setComposerPrefill(`${d.shortLabel} ${String(h).padStart(2, "0")}:00 `);
-                          pushToast({
-                            message: `已预填 ${d.fullLabel} ${String(h).padStart(2, "0")}:00`,
-                            tone: "info",
-                          });
-                        }}
-                        className="block w-full border-b border-[#EAEAEF]/65 transition-colors hover:bg-[#EEF2FF]/45"
-                        style={{ height: PX_PER_HOUR }}
-                      />
-                    ))}
+                    {HOURS.map((h) => {
+                      const hh = String(h).padStart(2, "0");
+                      const slotDueLocal = `${d.isoDate}T${hh}:00`;
+                      const slotLabel = `${d.fullLabel} ${hh}:00`;
+                      return (
+                        <button
+                          key={h}
+                          type="button"
+                          title={`点击在此时间段新建 (${slotLabel})`}
+                          onClick={() => {
+                            if (llmConfigured) {
+                              setComposerPrefill(`${d.shortLabel} ${hh}:00 `);
+                              pushToast({
+                                message: `已预填 ${slotLabel}`,
+                                tone: "info",
+                              });
+                            } else {
+                              setQuickCreateSlot({
+                                dueLocal: slotDueLocal,
+                                label: slotLabel,
+                              });
+                            }
+                          }}
+                          className="group/slot flex w-full items-start justify-start border-b border-[#EAEAEF]/65 px-1.5 pt-1 text-[10px] text-transparent transition-colors hover:bg-[#EEF2FF]/50 hover:text-[#4F46E5]"
+                          style={{ height: PX_PER_HOUR }}
+                        >
+                          <span className="font-mono-num pointer-events-none">+ {hh}:00</span>
+                        </button>
+                      );
+                    })}
 
                     {/* Live Current Time Line on Today */}
                     {d.isToday && currentLineTop >= 0 && currentLineTop <= totalH && (
@@ -315,6 +345,9 @@ export function WeekGridView({
                       const startMin = dt.getHours() * 60 + dt.getMinutes();
                       const top = Math.max(0, ((startMin - START_HOUR * 60) / 60) * PX_PER_HOUR + 2);
                       const height = Math.max(38, (t.duration_minutes / 60) * PX_PER_HOUR - 4);
+                      const laneInfo = lanesMap.get(t.task_id) ?? { lane: 0, laneCount: 1 };
+                      const leftPct = (laneInfo.lane / laneInfo.laneCount) * 100;
+                      const widthPct = 100 / laneInfo.laneCount;
                       const sc = scopesById[t.scope_id];
                       const accent = sc?.accent_color || "#4F46E5";
                       const isBeingDragged = drag?.moved && drag.task.task_id === t.task_id;
@@ -329,10 +362,12 @@ export function WeekGridView({
                             style={{
                               top,
                               height,
+                              left: `calc(${leftPct}% + 3px)`,
+                              width: `calc(${widthPct}% - 6px)`,
                               borderLeftWidth: 3,
                               borderLeftColor: accent,
                             }}
-                            className={`group absolute left-1 right-1 z-10 flex cursor-grab select-none flex-col justify-between overflow-hidden rounded-lg border border-[#EAEAEF] px-2 py-1.5 text-left shadow-2xs transition-shadow hover:shadow-md active:cursor-grabbing ${
+                            className={`group absolute z-10 flex cursor-grab select-none flex-col justify-between overflow-hidden rounded-lg border border-[#EAEAEF] px-2 py-1.5 text-left shadow-2xs transition-shadow hover:shadow-md active:cursor-grabbing ${
                               isBeingDragged
                                 ? "border-dashed border-[#A1A1AA] bg-[#F7F7F8]/60 opacity-45"
                                 : t.state === "WAITING"
@@ -430,15 +465,22 @@ export function WeekGridView({
                         <div className="font-mono-num flex items-center justify-between text-[10px]">
                           <span>
                             {String(Math.floor(drag.currentStartMin / 60)).padStart(2, "0")}:
-                            {String(drag.currentStartMin % 60).padStart(2, "0")} (
-                            {drag.currentDurationMin}m)
+                            {String(drag.currentStartMin % 60).padStart(2, "0")}–
+                            {String(
+                              Math.floor((drag.currentStartMin + drag.currentDurationMin) / 60)
+                            ).padStart(2, "0")}
+                            :
+                            {String((drag.currentStartMin + drag.currentDurationMin) % 60).padStart(
+                              2,
+                              "0"
+                            )}
                           </span>
-                          <span>
+                          <span className="font-medium">
                             {ripple?.has_hard_conflict
                               ? "撞上刚性锁"
                               : ripple?.causes_cascade
-                                ? "将顺延下游"
-                                : ""}
+                                ? `顺延 ${ripple.downstream_impacts.filter((d) => d.requires_shift).length} 项`
+                                : "无冲突"}
                           </span>
                         </div>
                       </div>
