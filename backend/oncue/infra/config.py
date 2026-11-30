@@ -1,0 +1,86 @@
+"""Application settings, system clock, and sortable ID generator."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import secrets
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from oncue.domain.models import AuthMode
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="ONCUE_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    auth_mode: AuthMode = AuthMode.LOCAL_SINGLE
+    data_dir: Path = Path(".data")
+    sqlite_filename: str = "oncue.db"
+    checkpoints_filename: str = "langgraph_checkpoints.db"
+    host: str = "127.0.0.1"
+    port: int = 8000
+    secret_key: str = ""
+    cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173"
+
+    # Optional global fallback BYOK LLM settings (users can override per-user in DB)
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = ""
+    llm_planning_model: str = ""
+    llm_negotiation_model: str = ""
+
+    # Runtime timezone default
+    default_timezone: str = Field(default="Asia/Shanghai")
+
+    @property
+    def sqlite_path(self) -> Path:
+        return self.data_dir / self.sqlite_filename
+
+    @property
+    def checkpoints_path(self) -> Path:
+        return self.data_dir / self.checkpoints_filename
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    def resolve_secret_key(self) -> str:
+        if self.secret_key.strip():
+            return self.secret_key.strip()
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        key_file = self.data_dir / ".secret_key"
+        if key_file.exists():
+            return key_file.read_text(encoding="utf-8").strip()
+        from cryptography.fernet import Fernet
+
+        generated = Fernet.generate_key().decode("ascii")
+        key_file.write_text(generated, encoding="utf-8")
+        with contextlib.suppress(OSError):
+            os.chmod(key_file, 0o600)
+        return generated
+
+
+class SystemClock:
+    def __init__(self, tz_name: str = "Asia/Shanghai") -> None:
+        self._tz = ZoneInfo(tz_name)
+
+    def now(self) -> datetime:
+        return datetime.now(UTC).astimezone(self._tz)
+
+
+class SortableIdGenerator:
+    def new_id(self, prefix: str) -> str:
+        ms = int(time.time() * 1000)
+        rnd = secrets.token_hex(4)
+        return f"{prefix}_{ms:x}_{rnd}"

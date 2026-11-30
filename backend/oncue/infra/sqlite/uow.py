@@ -1,0 +1,1632 @@
+"""SQLite WAL UnitOfWork and full Repository implementations (with FTS5 & optimistic locking)."""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from oncue.domain.errors import VersionConflictError
+from oncue.domain.models import (
+    ApiToken,
+    CanonicalFact,
+    DomainEvent,
+    FederationBridge,
+    LLMConfigRecord,
+    MemberStatus,
+    MissingSlot,
+    PendingNotification,
+    RebalanceStatus,
+    RebalanceTransaction,
+    Rigidity,
+    Scope,
+    ScopeInvite,
+    ScopeLink,
+    ScopeMember,
+    ScopeTier,
+    SourceSpan,
+    SubstantiveFieldDiff,
+    TaskAuditEntry,
+    TaskCard,
+    TaskState,
+    TimeBlock,
+    TimeMode,
+    User,
+    UserPreferences,
+    WebhookDelivery,
+    WebhookSubscription,
+    WorkPreset,
+)
+from oncue.infra.sqlite.migrator import open_sqlite_connection
+
+
+def _dt_to_str(dt: datetime | None) -> str | None:
+    return dt.isoformat() if dt is not None else None
+
+
+def _str_to_dt(val: str | None) -> datetime | None:
+    if val is None:
+        return None
+    return datetime.fromisoformat(val)
+
+
+def _fts_safe_query(raw: str) -> str:
+    tokens = re.findall(r"[\w\u4e00-\u9fff]+", raw)
+    if not tokens:
+        return ""
+    return " AND ".join(f'"{t}"*' for t in tokens[:6])
+
+
+class _BaseRepo:
+    def __init__(self, conn: sqlite3.Connection, begin_write: Callable[[], None]) -> None:
+        self._conn = conn
+        self._begin_write = begin_write
+
+
+class SQLiteUserRepository(_BaseRepo):
+    def get_by_id(self, user_id: str) -> User | None:
+        row = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        return self._to_user(row) if row else None
+
+    def get_by_username(self, username: str) -> User | None:
+        row = self._conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        return self._to_user(row) if row else None
+
+    def get_by_email(self, email: str) -> User | None:
+        row = self._conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        return self._to_user(row) if row else None
+
+    def get_local_owner(self) -> User | None:
+        row = self._conn.execute("SELECT * FROM users WHERE is_local_owner = 1 LIMIT 1").fetchone()
+        return self._to_user(row) if row else None
+
+    def list_all(self) -> list[User]:
+        rows = self._conn.execute("SELECT * FROM users ORDER BY created_at").fetchall()
+        return [self._to_user(r) for r in rows]
+
+    def save(self, user: User) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO users (
+              user_id, username, email, display_name, password_hash,
+              is_local_owner, platform_uids_json, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+              email = excluded.email,
+              display_name = excluded.display_name,
+              password_hash = excluded.password_hash,
+              platform_uids_json = excluded.platform_uids_json
+            """,
+            (
+                user.user_id,
+                user.username,
+                user.email,
+                user.display_name,
+                user.password_hash,
+                1 if user.is_local_owner else 0,
+                json.dumps(user.platform_uids, ensure_ascii=False),
+                _dt_to_str(user.created_at) or "",
+            ),
+        )
+
+    def get_preferences(self, user_id: str) -> UserPreferences | None:
+        row = self._conn.execute("SELECT * FROM user_preferences WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return None
+        return UserPreferences(
+            user_id=row["user_id"],
+            work_preset=WorkPreset(row["work_preset"]),
+            work_start_min=row["work_start_min"],
+            work_end_min=row["work_end_min"],
+            timezone=row["timezone"],
+            quiet_start_min=row["quiet_start_min"],
+            quiet_end_min=row["quiet_end_min"],
+            cooldown_minutes=row["cooldown_minutes"],
+            due_soon_minutes=row["due_soon_minutes"],
+        )
+
+    def save_preferences(self, prefs: UserPreferences) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO user_preferences (
+              user_id, work_preset, work_start_min, work_end_min, timezone,
+              quiet_start_min, quiet_end_min, cooldown_minutes, due_soon_minutes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+              work_preset = excluded.work_preset,
+              work_start_min = excluded.work_start_min,
+              work_end_min = excluded.work_end_min,
+              timezone = excluded.timezone,
+              quiet_start_min = excluded.quiet_start_min,
+              quiet_end_min = excluded.quiet_end_min,
+              cooldown_minutes = excluded.cooldown_minutes,
+              due_soon_minutes = excluded.due_soon_minutes
+            """,
+            (
+                prefs.user_id,
+                prefs.work_preset.value,
+                prefs.work_start_min,
+                prefs.work_end_min,
+                prefs.timezone,
+                prefs.quiet_start_min,
+                prefs.quiet_end_min,
+                prefs.cooldown_minutes,
+                prefs.due_soon_minutes,
+            ),
+        )
+
+    def get_llm_config(self, user_id: str | None) -> LLMConfigRecord | None:
+        if user_id is None:
+            return None
+        row = self._conn.execute(
+            "SELECT llm_config_encrypted FROM user_preferences WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        if not row or not row["llm_config_encrypted"]:
+            return None
+        data = json.loads(row["llm_config_encrypted"])
+        return LLMConfigRecord(
+            user_id=user_id,
+            base_url=data["base_url"],
+            model=data["model"],
+            api_key_encrypted=data["api_key_encrypted"],
+            planning_model=data.get("planning_model"),
+            negotiation_model=data.get("negotiation_model"),
+            updated_at=_str_to_dt(data.get("updated_at")),
+        )
+
+    def save_llm_config(self, cfg: LLMConfigRecord) -> None:
+        if cfg.user_id is None:
+            return
+        self._begin_write()
+        payload = json.dumps(
+            {
+                "base_url": cfg.base_url,
+                "model": cfg.model,
+                "api_key_encrypted": cfg.api_key_encrypted,
+                "planning_model": cfg.planning_model,
+                "negotiation_model": cfg.negotiation_model,
+                "updated_at": _dt_to_str(cfg.updated_at),
+            },
+            ensure_ascii=False,
+        )
+        self._conn.execute(
+            """
+            INSERT INTO user_preferences (user_id, llm_config_encrypted) VALUES (?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET llm_config_encrypted = excluded.llm_config_encrypted
+            """,
+            (cfg.user_id, payload),
+        )
+
+    def delete_llm_config(self, user_id: str | None) -> None:
+        if user_id is None:
+            return
+        self._begin_write()
+        self._conn.execute("UPDATE user_preferences SET llm_config_encrypted = NULL WHERE user_id = ?", (user_id,))
+
+    def create_session(self, session_id: str, user_id: str, token_hash: str, expires_at: datetime) -> None:
+        self._begin_write()
+        self._conn.execute(
+            "INSERT INTO auth_sessions (session_id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)",
+            (session_id, user_id, token_hash, expires_at.isoformat()),
+        )
+
+    def get_session_user_id(self, token_hash: str, now: datetime) -> str | None:
+        row = self._conn.execute(
+            "SELECT user_id, expires_at FROM auth_sessions WHERE token_hash = ?", (token_hash,)
+        ).fetchone()
+        if not row:
+            return None
+        exp = _str_to_dt(row["expires_at"])
+        if exp is None or exp <= now:
+            return None
+        return str(row["user_id"])
+
+    def delete_session(self, token_hash: str) -> None:
+        self._begin_write()
+        self._conn.execute("DELETE FROM auth_sessions WHERE token_hash = ?", (token_hash,))
+
+    @staticmethod
+    def _to_user(row: sqlite3.Row) -> User:
+        return User(
+            user_id=row["user_id"],
+            username=row["username"],
+            email=row["email"],
+            display_name=row["display_name"],
+            password_hash=row["password_hash"],
+            is_local_owner=bool(row["is_local_owner"]),
+            platform_uids=json.loads(row["platform_uids_json"]),
+            created_at=_str_to_dt(row["created_at"]),
+        )
+
+
+class SQLiteTokenRepository(_BaseRepo):
+    def create(self, token: ApiToken) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO api_tokens (
+              token_id, token_type, user_id, name, token_prefix, token_hash,
+              permissions_json, allowed_scope_ids_json, created_at, expires_at, revoked_at, last_used_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                token.token_id,
+                token.token_type,
+                token.user_id,
+                token.name,
+                token.token_prefix,
+                token.token_hash,
+                json.dumps(sorted(token.permissions)),
+                json.dumps(sorted(token.allowed_scope_ids)) if token.allowed_scope_ids is not None else None,
+                token.created_at.isoformat(),
+                _dt_to_str(token.expires_at),
+                _dt_to_str(token.revoked_at),
+                _dt_to_str(token.last_used_at),
+            ),
+        )
+
+    def get_by_hash(self, token_hash: str) -> ApiToken | None:
+        row = self._conn.execute("SELECT * FROM api_tokens WHERE token_hash = ?", (token_hash,)).fetchone()
+        return self._to_token(row) if row else None
+
+    def list_for_user(self, user_id: str) -> list[ApiToken]:
+        rows = self._conn.execute(
+            "SELECT * FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC", (user_id,)
+        ).fetchall()
+        return [self._to_token(r) for r in rows]
+
+    def revoke(self, token_id: str, owner_user_id: str, revoked_at: datetime) -> bool:
+        self._begin_write()
+        cur = self._conn.execute(
+            "UPDATE api_tokens SET revoked_at = ? WHERE token_id = ? AND user_id = ? AND revoked_at IS NULL",
+            (revoked_at.isoformat(), token_id, owner_user_id),
+        )
+        return cur.rowcount > 0
+
+    def touch_last_used(self, token_id: str, used_at: datetime) -> None:
+        self._begin_write()
+        self._conn.execute(
+            "UPDATE api_tokens SET last_used_at = ? WHERE token_id = ?",
+            (used_at.isoformat(), token_id),
+        )
+
+    @staticmethod
+    def _to_token(row: sqlite3.Row) -> ApiToken:
+        allowed_raw = row["allowed_scope_ids_json"]
+        token_type_val: Literal["pat", "bot"] = "bot" if row["token_type"] == "bot" else "pat"
+        return ApiToken(
+            token_id=row["token_id"],
+            token_type=token_type_val,
+            user_id=row["user_id"],
+            name=row["name"],
+            token_prefix=row["token_prefix"],
+            token_hash=row["token_hash"],
+            permissions=frozenset(json.loads(row["permissions_json"])),
+            allowed_scope_ids=frozenset(json.loads(allowed_raw)) if allowed_raw is not None else None,
+            created_at=datetime.fromisoformat(row["created_at"]),
+            expires_at=_str_to_dt(row["expires_at"]),
+            revoked_at=_str_to_dt(row["revoked_at"]),
+            last_used_at=_str_to_dt(row["last_used_at"]),
+        )
+
+
+class SQLiteScopeRepository(_BaseRepo):
+    def get_scope(self, scope_id: str) -> Scope | None:
+        row = self._conn.execute("SELECT * FROM scopes WHERE scope_id = ?", (scope_id,)).fetchone()
+        return self._to_scope(row) if row else None
+
+    def save_scope(self, scope: Scope) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO scopes (
+              scope_id, parent_scope_id, name, accent_color, liaison_user_id,
+              default_work_preset, default_work_start_min, default_work_end_min,
+              version, extensions_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(scope_id) DO UPDATE SET
+              parent_scope_id = excluded.parent_scope_id,
+              name = excluded.name,
+              accent_color = excluded.accent_color,
+              liaison_user_id = excluded.liaison_user_id,
+              default_work_preset = excluded.default_work_preset,
+              default_work_start_min = excluded.default_work_start_min,
+              default_work_end_min = excluded.default_work_end_min,
+              version = excluded.version,
+              extensions_json = excluded.extensions_json
+            """,
+            (
+                scope.scope_id,
+                scope.parent_scope_id,
+                scope.name,
+                scope.accent_color,
+                scope.liaison_user_id,
+                scope.default_work_preset.value,
+                scope.default_work_start_min,
+                scope.default_work_end_min,
+                scope.version,
+                json.dumps(scope.extensions, ensure_ascii=False),
+                _dt_to_str(scope.created_at) or "",
+            ),
+        )
+
+    def list_scopes_for_user(self, user_id: str) -> list[Scope]:
+        rows = self._conn.execute(
+            """
+            SELECT s.* FROM scopes s
+            JOIN scope_members m ON s.scope_id = m.scope_id
+            WHERE m.user_id = ?
+            ORDER BY s.created_at
+            """,
+            (user_id,),
+        ).fetchall()
+        return [self._to_scope(r) for r in rows]
+
+    def list_all_scopes(self) -> list[Scope]:
+        rows = self._conn.execute("SELECT * FROM scopes ORDER BY created_at").fetchall()
+        return [self._to_scope(r) for r in rows]
+
+    def get_member(self, scope_id: str, user_id: str) -> ScopeMember | None:
+        row = self._conn.execute(
+            "SELECT * FROM scope_members WHERE scope_id = ? AND user_id = ?", (scope_id, user_id)
+        ).fetchone()
+        return self._to_member(row) if row else None
+
+    def list_members(self, scope_id: str) -> list[ScopeMember]:
+        rows = self._conn.execute(
+            "SELECT * FROM scope_members WHERE scope_id = ? ORDER BY display_name", (scope_id,)
+        ).fetchall()
+        return [self._to_member(r) for r in rows]
+
+    def save_member(self, member: ScopeMember) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO scope_members (scope_id, user_id, display_name, unique_aliases_json, status, role)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(scope_id, user_id) DO UPDATE SET
+              display_name = excluded.display_name,
+              unique_aliases_json = excluded.unique_aliases_json,
+              status = excluded.status,
+              role = excluded.role
+            """,
+            (
+                member.scope_id,
+                member.user_id,
+                member.display_name,
+                json.dumps(member.unique_aliases, ensure_ascii=False),
+                member.status.value,
+                member.role,
+            ),
+        )
+
+    def delete_member(self, scope_id: str, user_id: str) -> None:
+        self._begin_write()
+        self._conn.execute("DELETE FROM scope_members WHERE scope_id = ? AND user_id = ?", (scope_id, user_id))
+
+    def save_invite(self, invite: ScopeInvite) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO scope_invites (
+              invite_code_hash, scope_id, created_by, shadow_user_id,
+              expires_at, accepted_by_user_id, accepted_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(invite_code_hash) DO UPDATE SET
+              accepted_by_user_id = excluded.accepted_by_user_id,
+              accepted_at = excluded.accepted_at
+            """,
+            (
+                invite.invite_code_hash,
+                invite.scope_id,
+                invite.created_by,
+                invite.shadow_user_id,
+                invite.expires_at.isoformat(),
+                invite.accepted_by_user_id,
+                _dt_to_str(invite.accepted_at),
+            ),
+        )
+
+    def get_invite(self, invite_code_hash: str) -> ScopeInvite | None:
+        row = self._conn.execute(
+            "SELECT * FROM scope_invites WHERE invite_code_hash = ?", (invite_code_hash,)
+        ).fetchone()
+        if not row:
+            return None
+        return ScopeInvite(
+            invite_code_hash=row["invite_code_hash"],
+            scope_id=row["scope_id"],
+            created_by=row["created_by"],
+            shadow_user_id=row["shadow_user_id"],
+            expires_at=datetime.fromisoformat(row["expires_at"]),
+            accepted_by_user_id=row["accepted_by_user_id"],
+            accepted_at=_str_to_dt(row["accepted_at"]),
+        )
+
+    def save_link(self, link: ScopeLink) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO scope_links (source_scope_id, target_scope_id, tier)
+            VALUES (?, ?, ?)
+            ON CONFLICT(source_scope_id, target_scope_id) DO UPDATE SET tier = excluded.tier
+            """,
+            (link.source_scope_id, link.target_scope_id, link.tier.value),
+        )
+
+    def delete_link(self, source_scope_id: str, target_scope_id: str) -> bool:
+        self._begin_write()
+        cur = self._conn.execute(
+            "DELETE FROM scope_links WHERE source_scope_id = ? AND target_scope_id = ?",
+            (source_scope_id, target_scope_id),
+        )
+        return cur.rowcount > 0
+
+    def list_links(self, scope_id: str) -> list[ScopeLink]:
+        rows = self._conn.execute(
+            "SELECT * FROM scope_links WHERE source_scope_id = ? OR target_scope_id = ?",
+            (scope_id, scope_id),
+        ).fetchall()
+        return [
+            ScopeLink(
+                source_scope_id=r["source_scope_id"],
+                target_scope_id=r["target_scope_id"],
+                tier=ScopeTier(r["tier"]),
+            )
+            for r in rows
+        ]
+
+    def get_link(self, scope_a: str, scope_b: str) -> ScopeLink | None:
+        row = self._conn.execute(
+            """
+            SELECT * FROM scope_links
+            WHERE (source_scope_id = ? AND target_scope_id = ?)
+               OR (source_scope_id = ? AND target_scope_id = ?)
+            LIMIT 1
+            """,
+            (scope_a, scope_b, scope_b, scope_a),
+        ).fetchone()
+        if not row:
+            return None
+        return ScopeLink(
+            source_scope_id=row["source_scope_id"],
+            target_scope_id=row["target_scope_id"],
+            tier=ScopeTier(row["tier"]),
+        )
+
+    @staticmethod
+    def _to_scope(row: sqlite3.Row) -> Scope:
+        return Scope(
+            scope_id=row["scope_id"],
+            name=row["name"],
+            parent_scope_id=row["parent_scope_id"],
+            liaison_user_id=row["liaison_user_id"],
+            accent_color=row["accent_color"],
+            default_work_preset=WorkPreset(row["default_work_preset"]),
+            default_work_start_min=row["default_work_start_min"],
+            default_work_end_min=row["default_work_end_min"],
+            version=row["version"],
+            extensions=json.loads(row["extensions_json"]),
+            created_at=_str_to_dt(row["created_at"]),
+        )
+
+    @staticmethod
+    def _to_member(row: sqlite3.Row) -> ScopeMember:
+        role_raw = row["role"]
+        role_val: Literal["OWNER", "ADMIN", "MEMBER"] = (
+            "OWNER" if role_raw == "OWNER" else ("ADMIN" if role_raw == "ADMIN" else "MEMBER")
+        )
+        return ScopeMember(
+            scope_id=row["scope_id"],
+            user_id=row["user_id"],
+            display_name=row["display_name"],
+            unique_aliases=json.loads(row["unique_aliases_json"]),
+            status=MemberStatus(row["status"]),
+            role=role_val,
+        )
+
+
+class SQLiteFactRepository(_BaseRepo):
+    def get_fact(self, fact_id: str) -> CanonicalFact | None:
+        row = self._conn.execute("SELECT * FROM canonical_facts WHERE fact_id = ?", (fact_id,)).fetchone()
+        return self._to_fact(row) if row else None
+
+    def list_facts_in_scope(self, scope_id: str, include_parent_scopes: list[str] | None = None) -> list[CanonicalFact]:
+        sids = [scope_id, *(include_parent_scopes or [])]
+        placeholders = ",".join("?" for _ in sids)
+        rows = self._conn.execute(
+            f"SELECT * FROM canonical_facts WHERE scope_id IN ({placeholders}) ORDER BY updated_at DESC",
+            sids,
+        ).fetchall()
+        return [self._to_fact(r) for r in rows]
+
+    def list_all_accessible_facts(self, scope_ids: list[str]) -> list[CanonicalFact]:
+        if not scope_ids:
+            return []
+        placeholders = ",".join("?" for _ in scope_ids)
+        rows = self._conn.execute(
+            f"SELECT * FROM canonical_facts WHERE scope_id IN ({placeholders}) ORDER BY updated_at DESC",
+            scope_ids,
+        ).fetchall()
+        return [self._to_fact(r) for r in rows]
+
+    def save_fact(self, fact: CanonicalFact, expected_version: int | None = None) -> None:
+        self._begin_write()
+        if expected_version is None:
+            self._conn.execute(
+                """
+                INSERT INTO canonical_facts (
+                  fact_id, scope_id, label, definition, value, version, semantic_version, extensions_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    fact.fact_id,
+                    fact.scope_id,
+                    fact.label,
+                    fact.definition,
+                    fact.value,
+                    fact.version,
+                    fact.semantic_version,
+                    json.dumps(fact.extensions, ensure_ascii=False),
+                    _dt_to_str(fact.updated_at) or "",
+                ),
+            )
+        else:
+            cur = self._conn.execute(
+                """
+                UPDATE canonical_facts SET
+                  label = ?, definition = ?, value = ?, version = ?, semantic_version = ?,
+                  extensions_json = ?, updated_at = ?
+                WHERE fact_id = ? AND version = ?
+                """,
+                (
+                    fact.label,
+                    fact.definition,
+                    fact.value,
+                    fact.version,
+                    fact.semantic_version,
+                    json.dumps(fact.extensions, ensure_ascii=False),
+                    _dt_to_str(fact.updated_at) or "",
+                    fact.fact_id,
+                    expected_version,
+                ),
+            )
+            if cur.rowcount == 0:
+                latest = self.get_fact(fact.fact_id)
+                raise VersionConflictError(
+                    "公共事实已被其他人更新，请刷新最新版本后重试。",
+                    meta={"current_version": latest.version if latest else None},
+                )
+
+    @staticmethod
+    def _to_fact(row: sqlite3.Row) -> CanonicalFact:
+        return CanonicalFact(
+            fact_id=row["fact_id"],
+            scope_id=row["scope_id"],
+            label=row["label"],
+            definition=row["definition"],
+            value=row["value"],
+            version=row["version"],
+            semantic_version=row["semantic_version"],
+            extensions=json.loads(row["extensions_json"]),
+            updated_at=_str_to_dt(row["updated_at"]),
+        )
+
+
+class SQLiteTaskRepository(_BaseRepo):
+    def get_task(self, task_id: str) -> TaskCard | None:
+        row = self._conn.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
+        return self._hydrate_task(row) if row else None
+
+    def get_by_external_ref(self, system: str, external_id: str, scope_ids: list[str]) -> TaskCard | None:
+        if not scope_ids:
+            return None
+        placeholders = ",".join("?" for _ in scope_ids)
+        row = self._conn.execute(
+            f"""
+            SELECT t.* FROM tasks t
+            JOIN task_external_refs r ON t.task_id = r.task_id
+            WHERE r.system_name = ? AND r.external_id = ? AND r.scope_id IN ({placeholders})
+            LIMIT 1
+            """,
+            [system, external_id, *scope_ids],
+        ).fetchone()
+        return self._hydrate_task(row) if row else None
+
+    def list_tasks_in_scope(self, scope_id: str, *, include_done: bool = False) -> list[TaskCard]:
+        sql = "SELECT * FROM tasks WHERE scope_id = ?"
+        if not include_done:
+            sql += " AND state != 'DONE'"
+        sql += " ORDER BY COALESCE(due_at, '9999'), created_at"
+        rows = self._conn.execute(sql, (scope_id,)).fetchall()
+        return [self._hydrate_task(r) for r in rows]
+
+    def list_tasks_for_assignee(self, user_id: str, *, include_done: bool = False) -> list[TaskCard]:
+        sql = "SELECT * FROM tasks WHERE assignee_id = ?"
+        if not include_done:
+            sql += " AND state != 'DONE'"
+        sql += " ORDER BY COALESCE(due_at, '9999'), created_at"
+        rows = self._conn.execute(sql, (user_id,)).fetchall()
+        return [self._hydrate_task(r) for r in rows]
+
+    def list_downstream_tasks(self, upstream_task_id: str, *, include_done: bool = False) -> list[TaskCard]:
+        sql = """
+            SELECT t.* FROM tasks t
+            JOIN task_dependencies d ON t.task_id = d.task_id
+            WHERE d.depends_on_task_id = ?
+        """
+        if not include_done:
+            sql += " AND t.state != 'DONE'"
+        rows = self._conn.execute(sql, (upstream_task_id,)).fetchall()
+        return [self._hydrate_task(r) for r in rows]
+
+    def list_tasks_referencing_fact(self, fact_id: str, *, include_done: bool = False) -> list[TaskCard]:
+        sql = """
+            SELECT t.* FROM tasks t
+            JOIN task_fact_refs r ON t.task_id = r.task_id
+            WHERE r.fact_id = ?
+        """
+        if not include_done:
+            sql += " AND t.state != 'DONE'"
+        rows = self._conn.execute(sql, (fact_id,)).fetchall()
+        return [self._hydrate_task(r) for r in rows]
+
+    def search_tasks(
+        self,
+        query: str,
+        scope_ids: list[str],
+        *,
+        include_archive: bool = False,
+        limit: int = 30,
+    ) -> list[TaskCard]:
+        if not scope_ids or not query.strip():
+            return []
+        placeholders = ",".join("?" for _ in scope_ids)
+        state_clause = "" if include_archive else " AND t.state != 'DONE'"
+        fts_q = _fts_safe_query(query)
+        rows: list[sqlite3.Row] = []
+        if fts_q:
+            try:
+                rows = self._conn.execute(
+                    f"""
+                    SELECT t.* FROM tasks t
+                    JOIN tasks_fts f ON t.task_id = f.task_id
+                    WHERE f.tasks_fts MATCH ? AND t.scope_id IN ({placeholders}){state_clause}
+                    LIMIT ?
+                    """,
+                    [fts_q, *scope_ids, limit],
+                ).fetchall()
+            except sqlite3.OperationalError:
+                rows = []
+        if not rows:
+            like = f"%{query.strip()}%"
+            rows = self._conn.execute(
+                f"""
+                SELECT * FROM tasks t
+                WHERE t.scope_id IN ({placeholders}){state_clause}
+                  AND (
+                    t.title LIKE ? OR t.checklist_json LIKE ?
+                    OR COALESCE(t.deliverable, '') LIKE ? OR COALESCE(t.source_text, '') LIKE ?
+                  )
+                LIMIT ?
+                """,
+                [*scope_ids, like, like, like, like, limit],
+            ).fetchall()
+        return [self._hydrate_task(r) for r in rows]
+
+    def create_task(self, task: TaskCard) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO tasks (
+              task_id, scope_id, creator_id, assignee_id, pending_handoff_to, state,
+              title, checklist_json, deliverable, due_at, duration_minutes, time_mode,
+              flex_window_end, rigidity, locked_fields_json, pending_diff_json,
+              source_spans_json, source_text, missing_slots_json, contract_bridge_id,
+              upstream_cancelled, last_notified_at, external_refs_json, extensions_json,
+              version, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            self._task_params(task),
+        )
+        self._sync_relations(task)
+
+    def update_task(self, task: TaskCard, expected_version: int) -> None:
+        self._begin_write()
+        cur = self._conn.execute(
+            """
+            UPDATE tasks SET
+              scope_id = ?, creator_id = ?, assignee_id = ?, pending_handoff_to = ?, state = ?,
+              title = ?, checklist_json = ?, deliverable = ?, due_at = ?, duration_minutes = ?,
+              time_mode = ?, flex_window_end = ?, rigidity = ?, locked_fields_json = ?,
+              pending_diff_json = ?, source_spans_json = ?, source_text = ?, missing_slots_json = ?,
+              contract_bridge_id = ?, upstream_cancelled = ?, last_notified_at = ?,
+              external_refs_json = ?, extensions_json = ?, version = ?, created_at = ?, updated_at = ?
+            WHERE task_id = ? AND version = ?
+            """,
+            (*self._task_params(task)[1:], task.task_id, expected_version),
+        )
+        if cur.rowcount == 0:
+            latest = self.get_task(task.task_id)
+            raise VersionConflictError(
+                "任务状态已被其他操作更新，请刷新后重试。",
+                meta={
+                    "current_version": latest.version if latest else None,
+                    "current_etag": f'"v{latest.version}"' if latest else None,
+                },
+            )
+        self._sync_relations(task)
+
+    def reassign_user_references(self, scope_id: str, from_user_id: str, to_user_id: str) -> int:
+        self._begin_write()
+        cur = self._conn.execute(
+            "UPDATE tasks SET assignee_id = ? WHERE scope_id = ? AND assignee_id = ?",
+            (to_user_id, scope_id, from_user_id),
+        )
+        return cur.rowcount
+
+    def append_audit(self, entry: TaskAuditEntry) -> None:
+        self._begin_write()
+        self._conn.execute(
+            "INSERT INTO task_events_audit (audit_id, task_id, actor_id, action, diff_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                entry.audit_id,
+                entry.task_id,
+                entry.actor_id,
+                entry.action,
+                json.dumps(entry.diff, ensure_ascii=False, default=str),
+                entry.created_at.isoformat(),
+            ),
+        )
+
+    def list_audits(self, task_id: str) -> list[TaskAuditEntry]:
+        rows = self._conn.execute(
+            "SELECT * FROM task_events_audit WHERE task_id = ? ORDER BY created_at DESC", (task_id,)
+        ).fetchall()
+        return [
+            TaskAuditEntry(
+                audit_id=r["audit_id"],
+                task_id=r["task_id"],
+                actor_id=r["actor_id"],
+                action=r["action"],
+                diff=json.loads(r["diff_json"]),
+                created_at=datetime.fromisoformat(r["created_at"]),
+            )
+            for r in rows
+        ]
+
+    def _sync_relations(self, task: TaskCard) -> None:
+        self._conn.execute("DELETE FROM task_dependencies WHERE task_id = ?", (task.task_id,))
+        for dep_id in task.depends_on:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)",
+                (task.task_id, dep_id),
+            )
+
+        self._conn.execute("DELETE FROM task_fact_refs WHERE task_id = ?", (task.task_id,))
+        for fid in task.fact_refs:
+            ack_v = task.fact_ack_versions.get(fid, 0)
+            self._conn.execute(
+                "INSERT OR IGNORE INTO task_fact_refs (task_id, fact_id, ack_semantic_version) VALUES (?, ?, ?)",
+                (task.task_id, fid, ack_v),
+            )
+
+        self._conn.execute("DELETE FROM task_external_refs WHERE task_id = ?", (task.task_id,))
+        for sys_name, ext_id in task.external_refs.items():
+            self._conn.execute(
+                "INSERT OR REPLACE INTO task_external_refs (system_name, external_id, scope_id, task_id) "
+                "VALUES (?, ?, ?, ?)",
+                (sys_name, ext_id, task.scope_id, task.task_id),
+            )
+
+        self._conn.execute("DELETE FROM tasks_fts WHERE task_id = ?", (task.task_id,))
+        self._conn.execute(
+            "INSERT INTO tasks_fts (task_id, scope_id, title, checklist_text, deliverable, source_text) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                task.task_id,
+                task.scope_id,
+                task.title,
+                " ".join(task.checklist),
+                task.deliverable or "",
+                task.source_text or "",
+            ),
+        )
+
+    def _hydrate_task(self, row: sqlite3.Row) -> TaskCard:
+        tid = row["task_id"]
+        deps = [
+            r["depends_on_task_id"]
+            for r in self._conn.execute(
+                "SELECT depends_on_task_id FROM task_dependencies WHERE task_id = ?", (tid,)
+            ).fetchall()
+        ]
+        fact_rows = self._conn.execute(
+            "SELECT fact_id, ack_semantic_version FROM task_fact_refs WHERE task_id = ?", (tid,)
+        ).fetchall()
+        fact_refs = [r["fact_id"] for r in fact_rows]
+        fact_ack = {r["fact_id"]: int(r["ack_semantic_version"]) for r in fact_rows}
+
+        slots = [
+            MissingSlot(
+                slot_id=s["slot_id"],
+                label=s["label"],
+                requested=bool(s.get("requested", False)),
+                requested_at=_str_to_dt(s.get("requested_at")),
+            )
+            for s in json.loads(row["missing_slots_json"])
+        ]
+        diffs = [
+            SubstantiveFieldDiff(field_name=d["field_name"], before=d["before"], after=d["after"])
+            for d in json.loads(row["pending_diff_json"])
+        ]
+        spans = [
+            SourceSpan(
+                span_id=sp["span_id"],
+                start_char=sp["start_char"],
+                end_char=sp["end_char"],
+                excerpt=sp["excerpt"],
+                speaker=sp.get("speaker"),
+            )
+            for sp in json.loads(row["source_spans_json"])
+        ]
+
+        return TaskCard(
+            task_id=tid,
+            scope_id=row["scope_id"],
+            creator_id=row["creator_id"],
+            assignee_id=row["assignee_id"],
+            pending_handoff_to=row["pending_handoff_to"],
+            state=TaskState(row["state"]),
+            title=row["title"],
+            checklist=json.loads(row["checklist_json"]),
+            deliverable=row["deliverable"],
+            due_at=_str_to_dt(row["due_at"]),
+            duration_minutes=row["duration_minutes"],
+            time_mode=TimeMode(row["time_mode"]),
+            flex_window_end=_str_to_dt(row["flex_window_end"]),
+            rigidity=Rigidity(row["rigidity"]),
+            depends_on=deps,
+            fact_refs=fact_refs,
+            fact_ack_versions=fact_ack,
+            missing_slots=slots,
+            locked_fields=set(json.loads(row["locked_fields_json"])),
+            pending_diff=diffs,
+            source_spans=spans,
+            source_text=row["source_text"],
+            contract_bridge_id=row["contract_bridge_id"],
+            upstream_cancelled=bool(row["upstream_cancelled"]),
+            last_notified_at=_str_to_dt(row["last_notified_at"]),
+            external_refs=json.loads(row["external_refs_json"]),
+            extensions=json.loads(row["extensions_json"]),
+            version=row["version"],
+            created_at=_str_to_dt(row["created_at"]),
+            updated_at=_str_to_dt(row["updated_at"]),
+        )
+
+    @staticmethod
+    def _task_params(task: TaskCard) -> tuple[Any, ...]:
+        return (
+            task.task_id,
+            task.scope_id,
+            task.creator_id,
+            task.assignee_id,
+            task.pending_handoff_to,
+            task.state.value,
+            task.title,
+            json.dumps(task.checklist, ensure_ascii=False),
+            task.deliverable,
+            _dt_to_str(task.due_at),
+            task.duration_minutes,
+            task.time_mode.value,
+            _dt_to_str(task.flex_window_end),
+            task.rigidity.value,
+            json.dumps(sorted(task.locked_fields)),
+            json.dumps(
+                [{"field_name": d.field_name, "before": d.before, "after": d.after} for d in task.pending_diff],
+                ensure_ascii=False,
+                default=str,
+            ),
+            json.dumps(
+                [
+                    {
+                        "span_id": sp.span_id,
+                        "start_char": sp.start_char,
+                        "end_char": sp.end_char,
+                        "excerpt": sp.excerpt,
+                        "speaker": sp.speaker,
+                    }
+                    for sp in task.source_spans
+                ],
+                ensure_ascii=False,
+            ),
+            task.source_text,
+            json.dumps(
+                [
+                    {
+                        "slot_id": s.slot_id,
+                        "label": s.label,
+                        "requested": s.requested,
+                        "requested_at": _dt_to_str(s.requested_at),
+                    }
+                    for s in task.missing_slots
+                ],
+                ensure_ascii=False,
+            ),
+            task.contract_bridge_id,
+            1 if task.upstream_cancelled else 0,
+            _dt_to_str(task.last_notified_at),
+            json.dumps(task.external_refs, ensure_ascii=False),
+            json.dumps(task.extensions, ensure_ascii=False),
+            task.version,
+            _dt_to_str(task.created_at) or "",
+            _dt_to_str(task.updated_at) or "",
+        )
+
+
+class SQLiteAvailabilityRepository(_BaseRepo):
+    def list_blocks_for_user(
+        self,
+        user_id: str,
+        *,
+        from_at: datetime | None = None,
+        to_at: datetime | None = None,
+    ) -> list[TimeBlock]:
+        rows = self._conn.execute(
+            "SELECT * FROM global_time_blocks WHERE user_id = ? ORDER BY start_at", (user_id,)
+        ).fetchall()
+        blocks: list[TimeBlock] = []
+        for r in rows:
+            s = datetime.fromisoformat(r["start_at"])
+            e = datetime.fromisoformat(r["end_at"])
+            if from_at is not None and e <= from_at:
+                continue
+            if to_at is not None and s >= to_at:
+                continue
+            src_type: Literal["task", "external_cal", "rebalance_hold"] = (
+                "external_cal"
+                if r["source_type"] == "external_cal"
+                else ("rebalance_hold" if r["source_type"] == "rebalance_hold" else "task")
+            )
+            blocks.append(
+                TimeBlock(
+                    block_id=r["block_id"],
+                    user_id=r["user_id"],
+                    source_type=src_type,
+                    source_id=r["source_id"],
+                    start_at=s,
+                    end_at=e,
+                    rigidity=Rigidity(r["rigidity"]),
+                )
+            )
+        return blocks
+
+    def upsert_task_block(self, block: TimeBlock) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO global_time_blocks (block_id, user_id, source_type, source_id, start_at, end_at, rigidity)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(block_id) DO UPDATE SET
+              user_id = excluded.user_id,
+              start_at = excluded.start_at,
+              end_at = excluded.end_at,
+              rigidity = excluded.rigidity
+            """,
+            (
+                block.block_id,
+                block.user_id,
+                block.source_type,
+                block.source_id,
+                block.start_at.isoformat(),
+                block.end_at.isoformat(),
+                block.rigidity.value,
+            ),
+        )
+
+    def delete_blocks_by_source(self, source_type: str, source_id: str) -> None:
+        self._begin_write()
+        self._conn.execute(
+            "DELETE FROM global_time_blocks WHERE source_type = ? AND source_id = ?",
+            (source_type, source_id),
+        )
+
+    def replace_external_calendar_blocks(self, user_id: str, source_prefix: str, blocks: list[TimeBlock]) -> None:
+        self._begin_write()
+        self._conn.execute(
+            "DELETE FROM global_time_blocks WHERE user_id = ? AND source_type = 'external_cal' AND source_id LIKE ?",
+            (user_id, f"{source_prefix}%"),
+        )
+        for blk in blocks:
+            self.upsert_task_block(blk)
+
+    def reassign_blocks_user(self, block_source_ids: list[str], from_user_id: str, to_user_id: str) -> None:
+        if not block_source_ids:
+            return
+        self._begin_write()
+        placeholders = ",".join("?" for _ in block_source_ids)
+        self._conn.execute(
+            f"UPDATE global_time_blocks SET user_id = ? WHERE user_id = ? AND source_id IN ({placeholders})",
+            [to_user_id, from_user_id, *block_source_ids],
+        )
+
+
+class SQLiteRebalanceRepository(_BaseRepo):
+    def get(self, rebalance_id: str) -> RebalanceTransaction | None:
+        row = self._conn.execute(
+            "SELECT * FROM rebalance_transactions WHERE rebalance_id = ?", (rebalance_id,)
+        ).fetchone()
+        return self._to_tx(row) if row else None
+
+    def list_for_user(self, user_id: str) -> list[RebalanceTransaction]:
+        rows = self._conn.execute(
+            "SELECT * FROM rebalance_transactions "
+            "WHERE user_id = ? AND status IN ('PENDING_USER', 'AWAITING_TEAM_A') ORDER BY created_at DESC",
+            (user_id,),
+        ).fetchall()
+        return [self._to_tx(r) for r in rows]
+
+    def list_awaiting_team_a_for_creator(self, creator_id: str) -> list[RebalanceTransaction]:
+        rows = self._conn.execute(
+            """
+            SELECT r.* FROM rebalance_transactions r
+            JOIN tasks t ON r.team_a_task_id = t.task_id
+            WHERE r.status = 'AWAITING_TEAM_A' AND t.creator_id = ?
+            ORDER BY r.created_at DESC
+            """,
+            (creator_id,),
+        ).fetchall()
+        return [self._to_tx(r) for r in rows]
+
+    def save(self, tx: RebalanceTransaction, expected_version: int | None = None) -> None:
+        self._begin_write()
+        if expected_version is None:
+            self._conn.execute(
+                """
+                INSERT INTO rebalance_transactions (
+                  rebalance_id, user_id, team_a_task_id, team_b_scope_id, team_b_creator_id,
+                  team_b_title, team_b_checklist_json, team_b_start_at, team_b_duration_minutes,
+                  proposed_new_start_at, proposed_new_end_at, slack_summary, status,
+                  attempt_count, last_rejection_reason, version, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    tx.rebalance_id,
+                    tx.user_id,
+                    tx.team_a_task_id,
+                    tx.team_b_scope_id,
+                    tx.team_b_creator_id,
+                    tx.team_b_title,
+                    json.dumps(tx.team_b_checklist, ensure_ascii=False),
+                    tx.team_b_start_at.isoformat(),
+                    tx.team_b_duration_minutes,
+                    tx.proposed_new_start_at.isoformat(),
+                    tx.proposed_new_end_at.isoformat(),
+                    tx.slack_summary,
+                    tx.status.value,
+                    tx.attempt_count,
+                    tx.last_rejection_reason,
+                    tx.version,
+                    _dt_to_str(tx.created_at) or "",
+                    _dt_to_str(tx.updated_at) or "",
+                ),
+            )
+        else:
+            cur = self._conn.execute(
+                """
+                UPDATE rebalance_transactions SET
+                  status = ?, attempt_count = ?, last_rejection_reason = ?,
+                  proposed_new_start_at = ?, proposed_new_end_at = ?, slack_summary = ?,
+                  version = ?, updated_at = ?
+                WHERE rebalance_id = ? AND version = ?
+                """,
+                (
+                    tx.status.value,
+                    tx.attempt_count,
+                    tx.last_rejection_reason,
+                    tx.proposed_new_start_at.isoformat(),
+                    tx.proposed_new_end_at.isoformat(),
+                    tx.slack_summary,
+                    tx.version,
+                    _dt_to_str(tx.updated_at) or "",
+                    tx.rebalance_id,
+                    expected_version,
+                ),
+            )
+            if cur.rowcount == 0:
+                latest = self.get(tx.rebalance_id)
+                raise VersionConflictError(
+                    "跨团腾挪事务已被并发修改，请刷新后重试。",
+                    meta={"current_version": latest.version if latest else None},
+                )
+
+    @staticmethod
+    def _to_tx(row: sqlite3.Row) -> RebalanceTransaction:
+        return RebalanceTransaction(
+            rebalance_id=row["rebalance_id"],
+            user_id=row["user_id"],
+            team_a_task_id=row["team_a_task_id"],
+            team_b_scope_id=row["team_b_scope_id"],
+            team_b_creator_id=row["team_b_creator_id"],
+            team_b_title=row["team_b_title"],
+            team_b_checklist=json.loads(row["team_b_checklist_json"]),
+            team_b_start_at=datetime.fromisoformat(row["team_b_start_at"]),
+            team_b_duration_minutes=row["team_b_duration_minutes"],
+            proposed_new_start_at=datetime.fromisoformat(row["proposed_new_start_at"]),
+            proposed_new_end_at=datetime.fromisoformat(row["proposed_new_end_at"]),
+            slack_summary=row["slack_summary"],
+            status=RebalanceStatus(row["status"]),
+            attempt_count=row["attempt_count"],
+            last_rejection_reason=row["last_rejection_reason"],
+            version=row["version"],
+            created_at=_str_to_dt(row["created_at"]),
+            updated_at=_str_to_dt(row["updated_at"]),
+        )
+
+
+class SQLiteEventRepository(_BaseRepo):
+    def append_event(
+        self,
+        *,
+        event_uid: str,
+        event_type: str,
+        occurred_at: datetime,
+        scope_id: str | None,
+        actor_id: str | None,
+        target_user_ids: tuple[str, ...],
+        payload: dict[str, Any],
+    ) -> DomainEvent:
+        self._begin_write()
+        cur = self._conn.execute(
+            """
+            INSERT INTO domain_events (
+              event_uid, event_type, schema_version, occurred_at,
+              scope_id, actor_id, target_user_ids_json, payload_json
+            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?)
+            """,
+            (
+                event_uid,
+                event_type,
+                occurred_at.isoformat(),
+                scope_id,
+                actor_id,
+                json.dumps(list(target_user_ids)),
+                json.dumps(payload, ensure_ascii=False, default=str),
+            ),
+        )
+        eid = int(cur.lastrowid or 0)
+        return DomainEvent(
+            event_id=eid,
+            event_uid=event_uid,
+            event_type=event_type,
+            schema_version=1,
+            occurred_at=occurred_at,
+            scope_id=scope_id,
+            actor_id=actor_id,
+            target_user_ids=target_user_ids,
+            payload=payload,
+        )
+
+    def list_events_after(
+        self,
+        after_event_id: int,
+        *,
+        user_id: str | None = None,
+        scope_id: str | None = None,
+        limit: int = 200,
+    ) -> list[DomainEvent]:
+        rows = self._conn.execute(
+            "SELECT * FROM domain_events WHERE event_id > ? ORDER BY event_id ASC LIMIT ?",
+            (after_event_id, limit),
+        ).fetchall()
+        events: list[DomainEvent] = []
+        for r in rows:
+            targets = tuple(json.loads(r["target_user_ids_json"]))
+            ev_scope = r["scope_id"]
+            if scope_id is not None and ev_scope != scope_id:
+                continue
+            if (
+                user_id is not None
+                and ev_scope
+                and ev_scope.startswith("personal/")
+                and ev_scope != f"personal/{user_id}"
+            ):
+                continue
+            if (
+                user_id is not None
+                and targets
+                and user_id not in targets
+                and scope_id is None
+                and r["actor_id"] != user_id
+                and not ev_scope
+            ):
+                continue
+            events.append(
+                DomainEvent(
+                    event_id=r["event_id"],
+                    event_uid=r["event_uid"],
+                    event_type=r["event_type"],
+                    schema_version=r["schema_version"],
+                    occurred_at=datetime.fromisoformat(r["occurred_at"]),
+                    scope_id=ev_scope,
+                    actor_id=r["actor_id"],
+                    target_user_ids=targets,
+                    payload=json.loads(r["payload_json"]),
+                )
+            )
+        return events
+
+
+class SQLiteNotificationRepository(_BaseRepo):
+    def enqueue(self, notif: PendingNotification) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO pending_notifications (
+              notif_id, user_id, task_id, trigger_kind, title, body, scheduled_after, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                notif.notif_id,
+                notif.user_id,
+                notif.task_id,
+                notif.trigger_kind,
+                notif.title,
+                notif.body,
+                notif.scheduled_after.isoformat(),
+                notif.created_at.isoformat(),
+            ),
+        )
+
+    def cancel_pending_for_task(self, task_id: str, trigger_kind: str, cancelled_at: datetime) -> int:
+        self._begin_write()
+        cur = self._conn.execute(
+            """
+            UPDATE pending_notifications SET cancelled_at = ?
+            WHERE task_id = ? AND trigger_kind = ? AND cancelled_at IS NULL AND dispatched_at IS NULL
+            """,
+            (cancelled_at.isoformat(), task_id, trigger_kind),
+        )
+        return cur.rowcount
+
+    def list_due(self, now: datetime, limit: int = 50) -> list[PendingNotification]:
+        rows = self._conn.execute(
+            """
+            SELECT * FROM pending_notifications
+            WHERE cancelled_at IS NULL AND dispatched_at IS NULL AND scheduled_after <= ?
+            ORDER BY scheduled_after ASC LIMIT ?
+            """,
+            (now.isoformat(), limit),
+        ).fetchall()
+        return [
+            PendingNotification(
+                notif_id=r["notif_id"],
+                user_id=r["user_id"],
+                task_id=r["task_id"],
+                trigger_kind=r["trigger_kind"],
+                title=r["title"],
+                body=r["body"],
+                scheduled_after=datetime.fromisoformat(r["scheduled_after"]),
+                created_at=datetime.fromisoformat(r["created_at"]),
+            )
+            for r in rows
+        ]
+
+    def mark_dispatched(self, notif_id: str, dispatched_at: datetime) -> None:
+        self._begin_write()
+        self._conn.execute(
+            "UPDATE pending_notifications SET dispatched_at = ? WHERE notif_id = ?",
+            (dispatched_at.isoformat(), notif_id),
+        )
+
+
+class SQLiteWebhookRepository(_BaseRepo):
+    def create_subscription(self, sub: WebhookSubscription) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO webhook_subscriptions (
+              webhook_id, scope_id, url, secret_encrypted, events_json, created_by, active, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                sub.webhook_id,
+                sub.scope_id,
+                sub.url,
+                sub.secret_encrypted,
+                json.dumps(sub.events),
+                sub.created_by,
+                1 if sub.active else 0,
+                _dt_to_str(sub.created_at) or "",
+            ),
+        )
+
+    def get_subscription(self, webhook_id: str) -> WebhookSubscription | None:
+        row = self._conn.execute("SELECT * FROM webhook_subscriptions WHERE webhook_id = ?", (webhook_id,)).fetchone()
+        return self._to_sub(row) if row else None
+
+    def list_subscriptions(self, scope_id: str | None = None) -> list[WebhookSubscription]:
+        if scope_id is None:
+            rows = self._conn.execute("SELECT * FROM webhook_subscriptions WHERE active = 1").fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM webhook_subscriptions WHERE active = 1 AND (scope_id IS NULL OR scope_id = ?)",
+                (scope_id,),
+            ).fetchall()
+        return [self._to_sub(r) for r in rows]
+
+    def delete_subscription(self, webhook_id: str) -> bool:
+        self._begin_write()
+        cur = self._conn.execute("DELETE FROM webhook_subscriptions WHERE webhook_id = ?", (webhook_id,))
+        return cur.rowcount > 0
+
+    def enqueue_delivery(self, delivery: WebhookDelivery) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO webhook_deliveries (
+              delivery_id, webhook_id, event_id, event_uid, status, attempt_count,
+              next_retry_at, last_status_code, last_error, payload_json, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                delivery.delivery_id,
+                delivery.webhook_id,
+                delivery.event_id,
+                delivery.event_uid,
+                delivery.status,
+                delivery.attempt_count,
+                _dt_to_str(delivery.next_retry_at),
+                delivery.last_status_code,
+                delivery.last_error,
+                delivery.payload_json,
+                delivery.created_at.isoformat(),
+                delivery.updated_at.isoformat(),
+            ),
+        )
+
+    def list_deliveries(self, webhook_id: str, limit: int = 50) -> list[WebhookDelivery]:
+        rows = self._conn.execute(
+            "SELECT * FROM webhook_deliveries WHERE webhook_id = ? ORDER BY created_at DESC LIMIT ?",
+            (webhook_id, limit),
+        ).fetchall()
+        return [self._to_deliv(r) for r in rows]
+
+    def get_delivery(self, delivery_id: str) -> WebhookDelivery | None:
+        row = self._conn.execute("SELECT * FROM webhook_deliveries WHERE delivery_id = ?", (delivery_id,)).fetchone()
+        return self._to_deliv(row) if row else None
+
+    def list_due_deliveries(self, now: datetime, limit: int = 50) -> list[WebhookDelivery]:
+        rows = self._conn.execute(
+            """
+            SELECT * FROM webhook_deliveries
+            WHERE status IN ('PENDING', 'RETRYING')
+              AND (next_retry_at IS NULL OR next_retry_at <= ?)
+            ORDER BY created_at ASC LIMIT ?
+            """,
+            (now.isoformat(), limit),
+        ).fetchall()
+        return [self._to_deliv(r) for r in rows]
+
+    def update_delivery(self, delivery: WebhookDelivery) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            UPDATE webhook_deliveries SET
+              status = ?, attempt_count = ?, next_retry_at = ?,
+              last_status_code = ?, last_error = ?, updated_at = ?
+            WHERE delivery_id = ?
+            """,
+            (
+                delivery.status,
+                delivery.attempt_count,
+                _dt_to_str(delivery.next_retry_at),
+                delivery.last_status_code,
+                delivery.last_error,
+                delivery.updated_at.isoformat(),
+                delivery.delivery_id,
+            ),
+        )
+
+    @staticmethod
+    def _to_sub(row: sqlite3.Row) -> WebhookSubscription:
+        return WebhookSubscription(
+            webhook_id=row["webhook_id"],
+            scope_id=row["scope_id"],
+            url=row["url"],
+            secret_encrypted=row["secret_encrypted"],
+            events=json.loads(row["events_json"]),
+            created_by=row["created_by"],
+            active=bool(row["active"]),
+            created_at=_str_to_dt(row["created_at"]),
+        )
+
+    @staticmethod
+    def _to_deliv(row: sqlite3.Row) -> WebhookDelivery:
+        st_raw = row["status"]
+        st: Literal["PENDING", "DELIVERED", "RETRYING", "DEAD_LETTER"] = (
+            "DELIVERED"
+            if st_raw == "DELIVERED"
+            else ("RETRYING" if st_raw == "RETRYING" else ("DEAD_LETTER" if st_raw == "DEAD_LETTER" else "PENDING"))
+        )
+        return WebhookDelivery(
+            delivery_id=row["delivery_id"],
+            webhook_id=row["webhook_id"],
+            event_id=row["event_id"],
+            event_uid=row["event_uid"],
+            status=st,
+            attempt_count=row["attempt_count"],
+            next_retry_at=_str_to_dt(row["next_retry_at"]),
+            last_status_code=row["last_status_code"],
+            last_error=row["last_error"],
+            payload_json=row["payload_json"],
+            created_at=datetime.fromisoformat(row["created_at"]),
+            updated_at=datetime.fromisoformat(row["updated_at"]),
+        )
+
+
+class SQLiteBridgeRepository(_BaseRepo):
+    def create_bridge(self, bridge: FederationBridge) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO federation_bridges (
+              bridge_id, scope_id, contract_task_id, bridge_token_hash,
+              peer_endpoint_url, status, created_by, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                bridge.bridge_id,
+                bridge.scope_id,
+                bridge.contract_task_id,
+                bridge.bridge_token_hash,
+                bridge.peer_endpoint_url,
+                bridge.status,
+                bridge.created_by,
+                _dt_to_str(bridge.created_at) or "",
+            ),
+        )
+
+    def get_bridge(self, bridge_id: str) -> FederationBridge | None:
+        row = self._conn.execute("SELECT * FROM federation_bridges WHERE bridge_id = ?", (bridge_id,)).fetchone()
+        return self._to_bridge(row) if row else None
+
+    def get_bridge_by_task(self, task_id: str) -> FederationBridge | None:
+        row = self._conn.execute("SELECT * FROM federation_bridges WHERE contract_task_id = ?", (task_id,)).fetchone()
+        return self._to_bridge(row) if row else None
+
+    def list_bridges_for_scope(self, scope_id: str) -> list[FederationBridge]:
+        rows = self._conn.execute(
+            "SELECT * FROM federation_bridges WHERE scope_id = ? ORDER BY created_at DESC",
+            (scope_id,),
+        ).fetchall()
+        return [self._to_bridge(r) for r in rows]
+
+    def revoke_bridge(self, bridge_id: str) -> bool:
+        self._begin_write()
+        cur = self._conn.execute("UPDATE federation_bridges SET status = 'REVOKED' WHERE bridge_id = ?", (bridge_id,))
+        return cur.rowcount > 0
+
+    @staticmethod
+    def _to_bridge(row: sqlite3.Row) -> FederationBridge:
+        st: Literal["ACTIVE", "REVOKED"] = "REVOKED" if row["status"] == "REVOKED" else "ACTIVE"
+        return FederationBridge(
+            bridge_id=row["bridge_id"],
+            scope_id=row["scope_id"],
+            contract_task_id=row["contract_task_id"],
+            bridge_token_hash=row["bridge_token_hash"],
+            peer_endpoint_url=row["peer_endpoint_url"],
+            status=st,
+            created_by=row["created_by"],
+            created_at=_str_to_dt(row["created_at"]),
+        )
+
+
+class SQLiteIdempotencyRepository(_BaseRepo):
+    def get(
+        self, principal_key: str, method: str, path: str, idempotency_key: str, now: datetime
+    ) -> tuple[str, int, str] | None:
+        row = self._conn.execute(
+            """
+            SELECT request_sha256, response_status, response_body, expires_at
+            FROM idempotency_keys
+            WHERE principal_key = ? AND method = ? AND path = ? AND idempotency_key = ?
+            """,
+            (principal_key, method, path, idempotency_key),
+        ).fetchone()
+        if not row:
+            return None
+        exp = _str_to_dt(row["expires_at"])
+        if exp is None or exp <= now:
+            return None
+        return str(row["request_sha256"]), int(row["response_status"]), str(row["response_body"])
+
+    def save(
+        self,
+        *,
+        principal_key: str,
+        method: str,
+        path: str,
+        idempotency_key: str,
+        request_sha256: str,
+        response_status: int,
+        response_body: str,
+        expires_at: datetime,
+    ) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT OR REPLACE INTO idempotency_keys (
+              principal_key, method, path, idempotency_key,
+              request_sha256, response_status, response_body, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                principal_key,
+                method,
+                path,
+                idempotency_key,
+                request_sha256,
+                response_status,
+                response_body,
+                expires_at.isoformat(),
+            ),
+        )
+
+
+class SQLiteUnitOfWork:
+    def __init__(self, db_path: Path) -> None:
+        self._db_path = db_path
+        self._conn: sqlite3.Connection | None = None
+        self._in_tx = False
+
+    def __enter__(self) -> SQLiteUnitOfWork:
+        self._conn = open_sqlite_connection(self._db_path)
+        self._in_tx = False
+        self.users = SQLiteUserRepository(self._conn, self._ensure_write_tx)
+        self.tokens = SQLiteTokenRepository(self._conn, self._ensure_write_tx)
+        self.scopes = SQLiteScopeRepository(self._conn, self._ensure_write_tx)
+        self.facts = SQLiteFactRepository(self._conn, self._ensure_write_tx)
+        self.tasks = SQLiteTaskRepository(self._conn, self._ensure_write_tx)
+        self.availability = SQLiteAvailabilityRepository(self._conn, self._ensure_write_tx)
+        self.rebalances = SQLiteRebalanceRepository(self._conn, self._ensure_write_tx)
+        self.events = SQLiteEventRepository(self._conn, self._ensure_write_tx)
+        self.notifications = SQLiteNotificationRepository(self._conn, self._ensure_write_tx)
+        self.webhooks = SQLiteWebhookRepository(self._conn, self._ensure_write_tx)
+        self.bridges = SQLiteBridgeRepository(self._conn, self._ensure_write_tx)
+        self.idempotency = SQLiteIdempotencyRepository(self._conn, self._ensure_write_tx)
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        try:
+            if exc_type is not None and self._in_tx or self._in_tx:
+                self.rollback()
+        finally:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+
+    def _ensure_write_tx(self) -> None:
+        if self._conn is not None and not self._in_tx:
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._in_tx = True
+
+    def commit(self) -> None:
+        if self._conn is not None and self._in_tx:
+            self._conn.execute("COMMIT")
+            self._in_tx = False
+
+    def rollback(self) -> None:
+        if self._conn is not None and self._in_tx:
+            self._conn.execute("ROLLBACK")
+            self._in_tx = False

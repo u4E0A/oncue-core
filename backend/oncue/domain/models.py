@@ -1,0 +1,473 @@
+"""Canonical domain schemas, enumerations, and value objects."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+from typing import Any, Literal
+
+
+class TaskState(StrEnum):
+    PENDING_CONFIRM = "PENDING_CONFIRM"
+    WAITING = "WAITING"
+    READY = "READY"
+    CONFLICT = "CONFLICT"
+    DONE = "DONE"
+    CANCELLED_NOTICE = "CANCELLED_NOTICE"
+
+
+class TaskAction(StrEnum):
+    ACCEPT = "accept"
+    REQUEST_RESCHEDULE = "request_reschedule"
+    COMPLETE = "complete"
+    UNDO_COMPLETE = "undo_complete"
+    HANDOFF = "handoff"
+    COMPLETE_AND_RELAY = "complete_and_relay"
+    TOGGLE_RIGIDITY = "toggle_rigidity"
+    CANCEL = "cancel"
+    ACK_CANCEL = "ack_cancel"
+    FILL_SLOT = "fill_slot"
+    REQUEST_SLOT_FILL = "request_slot_fill"
+
+
+class ScopeTier(StrEnum):
+    SHARED = "SHARED"
+    SCOPED = "SCOPED"
+    FEDERATED = "FEDERATED"
+
+
+class Rigidity(StrEnum):
+    HARD_LOCK = "HARD_LOCK"
+    NEGOTIABLE = "NEGOTIABLE"
+
+
+class TimeMode(StrEnum):
+    EXACT = "EXACT"
+    FLEXIBLE = "FLEXIBLE"
+    TBD = "TBD"
+
+
+class TimeAnchor(StrEnum):
+    WORK_START = "WORK_START"
+    NOON = "NOON"
+    WORK_END = "WORK_END"
+    EVENING = "EVENING"
+
+
+class WorkPreset(StrEnum):
+    STANDARD_9_18 = "STANDARD_9_18"
+    DEV_10_20 = "DEV_10_20"
+    CUSTOM = "CUSTOM"
+
+
+class MemberStatus(StrEnum):
+    ACTIVE = "ACTIVE"
+    SHADOW = "SHADOW"
+
+
+class RebalanceStatus(StrEnum):
+    PENDING_USER = "PENDING_USER"
+    AWAITING_TEAM_A = "AWAITING_TEAM_A"
+    COMPLETED_DEFER = "COMPLETED_DEFER"
+    COMPLETED_HANDOFF = "COMPLETED_HANDOFF"
+    DECLINED = "DECLINED"
+    WITHDRAWN = "WITHDRAWN"
+
+
+class AuthMode(StrEnum):
+    LOCAL_SINGLE = "local_single"
+    MULTI_USER = "multi_user"
+
+
+SUBSTANTIVE_FIELDS: frozenset[str] = frozenset({"title", "checklist", "deliverable", "due_at", "depends_on"})
+
+MAX_TITLE_CHARS = 15
+MAX_CHECKLIST_ITEMS = 3
+MAX_CHECKLIST_ITEM_CHARS = 25
+MAX_MISSING_SLOTS = 2
+MAX_EXTENSIONS_BYTES = 16384
+UNDO_GRACE_SECONDS = 5
+DEFAULT_COOLDOWN_MINUTES = 240
+DEFAULT_DUE_SOON_MINUTES = 120
+
+
+@dataclass(frozen=True, slots=True)
+class Principal:
+    principal_type: Literal["user", "pat", "bot", "bridge"]
+    user_id: str | None
+    token_id: str | None
+    permissions: frozenset[str]
+    allowed_scope_ids: frozenset[str] | None = None
+    bridge_id: str | None = None
+
+    def has_perm(self, perm: str) -> bool:
+        return "*" in self.permissions or perm in self.permissions
+
+
+@dataclass(slots=True)
+class User:
+    user_id: str
+    username: str
+    email: str | None
+    display_name: str
+    password_hash: str | None
+    is_local_owner: bool
+    platform_uids: dict[str, str] = field(default_factory=dict)
+    created_at: datetime | None = None
+
+    @property
+    def personal_scope_id(self) -> str:
+        return f"personal/{self.user_id}"
+
+
+@dataclass(slots=True)
+class UserPreferences:
+    user_id: str
+    work_preset: WorkPreset = WorkPreset.STANDARD_9_18
+    work_start_min: int = 9 * 60
+    work_end_min: int = 18 * 60
+    timezone: str = "Asia/Shanghai"
+    quiet_start_min: int | None = 22 * 60
+    quiet_end_min: int | None = 9 * 60
+    cooldown_minutes: int = DEFAULT_COOLDOWN_MINUTES
+    due_soon_minutes: int = DEFAULT_DUE_SOON_MINUTES
+
+
+@dataclass(slots=True)
+class LLMConfigRecord:
+    user_id: str | None
+    base_url: str
+    model: str
+    api_key_encrypted: str
+    planning_model: str | None = None
+    negotiation_model: str | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class ApiToken:
+    token_id: str
+    token_type: Literal["pat", "bot"]
+    user_id: str | None
+    name: str
+    token_prefix: str
+    token_hash: str
+    permissions: frozenset[str]
+    allowed_scope_ids: frozenset[str] | None
+    created_at: datetime
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    last_used_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class Scope:
+    scope_id: str
+    name: str
+    parent_scope_id: str | None
+    liaison_user_id: str
+    accent_color: str = "#4F46E5"
+    default_work_preset: WorkPreset = WorkPreset.STANDARD_9_18
+    default_work_start_min: int = 9 * 60
+    default_work_end_min: int = 18 * 60
+    version: int = 1
+    extensions: dict[str, dict[str, Any]] = field(default_factory=dict)
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class ScopeMember:
+    scope_id: str
+    user_id: str
+    display_name: str
+    unique_aliases: list[str] = field(default_factory=list)
+    status: MemberStatus = MemberStatus.ACTIVE
+    role: Literal["OWNER", "ADMIN", "MEMBER"] = "MEMBER"
+
+
+@dataclass(slots=True)
+class ScopeInvite:
+    invite_code_hash: str
+    scope_id: str
+    created_by: str
+    shadow_user_id: str | None
+    expires_at: datetime
+    accepted_by_user_id: str | None = None
+    accepted_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class ScopeLink:
+    source_scope_id: str
+    target_scope_id: str
+    tier: ScopeTier
+
+
+@dataclass(slots=True)
+class CanonicalFact:
+    fact_id: str
+    scope_id: str
+    label: str
+    definition: str
+    value: str
+    version: int = 1
+    semantic_version: int = 1
+    extensions: dict[str, dict[str, Any]] = field(default_factory=dict)
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MissingSlot:
+    slot_id: str
+    label: str
+    requested: bool = False
+    requested_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SourceSpan:
+    span_id: str
+    start_char: int
+    end_char: int
+    excerpt: str
+    speaker: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SubstantiveFieldDiff:
+    field_name: str
+    before: Any
+    after: Any
+
+
+@dataclass(slots=True)
+class TaskCard:
+    task_id: str
+    scope_id: str
+    creator_id: str
+    assignee_id: str
+    state: TaskState
+    title: str
+    checklist: list[str] = field(default_factory=list)
+    deliverable: str | None = None
+    due_at: datetime | None = None
+    duration_minutes: int = 60
+    time_mode: TimeMode = TimeMode.TBD
+    flex_window_end: datetime | None = None
+    rigidity: Rigidity = Rigidity.NEGOTIABLE
+    depends_on: list[str] = field(default_factory=list)
+    fact_refs: list[str] = field(default_factory=list)
+    fact_ack_versions: dict[str, int] = field(default_factory=dict)
+    missing_slots: list[MissingSlot] = field(default_factory=list)
+    locked_fields: set[str] = field(default_factory=set)
+    pending_handoff_to: str | None = None
+    pending_diff: list[SubstantiveFieldDiff] = field(default_factory=list)
+    source_spans: list[SourceSpan] = field(default_factory=list)
+    source_text: str | None = None
+    contract_bridge_id: str | None = None
+    upstream_cancelled: bool = False
+    last_notified_at: datetime | None = None
+    external_refs: dict[str, str] = field(default_factory=dict)
+    extensions: dict[str, dict[str, Any]] = field(default_factory=dict)
+    version: int = 1
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TimeBlock:
+    block_id: str
+    user_id: str
+    source_type: Literal["task", "external_cal", "rebalance_hold"]
+    source_id: str
+    start_at: datetime
+    end_at: datetime
+    rigidity: Rigidity
+
+
+@dataclass(frozen=True, slots=True)
+class SanitizedRadarBlock:
+    """Strictly sanitized block: never leaks source scope, title, or reason."""
+
+    start_at: datetime
+    end_at: datetime
+    rigidity: Rigidity
+
+
+@dataclass(frozen=True, slots=True)
+class FreeSlotSuggestion:
+    start_at: datetime
+    end_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class RadarSnapshot:
+    user_id: str
+    active_task_count: int
+    blocks: tuple[SanitizedRadarBlock, ...]
+    suggested_slots: tuple[FreeSlotSuggestion, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RippleDownstreamItem:
+    task_id: str
+    title: str
+    assignee_id: str
+    original_due_at: datetime | None
+    projected_due_at: datetime | None
+    slack_minutes: int | None
+    requires_shift: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RippleImpact:
+    task_id: str
+    proposed_due_at: datetime
+    proposed_duration_minutes: int
+    has_hard_conflict: bool
+    has_negotiable_conflict: bool
+    conflicting_blocks: tuple[SanitizedRadarBlock, ...]
+    downstream_impacts: tuple[RippleDownstreamItem, ...]
+    causes_cascade: bool
+
+
+@dataclass(slots=True)
+class RebalanceTransaction:
+    rebalance_id: str
+    user_id: str
+    team_a_task_id: str
+    team_b_scope_id: str
+    team_b_creator_id: str
+    team_b_title: str
+    team_b_checklist: list[str]
+    team_b_start_at: datetime
+    team_b_duration_minutes: int
+    proposed_new_start_at: datetime
+    proposed_new_end_at: datetime
+    slack_summary: str
+    status: RebalanceStatus = RebalanceStatus.PENDING_USER
+    attempt_count: int = 1
+    last_rejection_reason: str | None = None
+    version: int = 1
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PerspectiveMeta:
+    speaker_id: str
+    addressee_id: str | None
+    input_mode: Literal["self_composer", "im_dm", "pasted_dm_to_me", "pasted_dm_from_me", "group_chat"]
+
+
+@dataclass(frozen=True, slots=True)
+class DomainEvent:
+    event_id: int
+    event_uid: str
+    event_type: str
+    schema_version: int
+    occurred_at: datetime
+    scope_id: str | None
+    actor_id: str | None
+    target_user_ids: tuple[str, ...]
+    payload: dict[str, Any]
+
+
+@dataclass(slots=True)
+class PendingNotification:
+    notif_id: str
+    user_id: str
+    task_id: str
+    trigger_kind: Literal["UNLOCKED", "CONFLICT", "CANCELLED", "DUE_SOON", "REBALANCE", "SLOT_REQUEST"]
+    title: str
+    body: str
+    scheduled_after: datetime
+    created_at: datetime
+    cancelled_at: datetime | None = None
+    dispatched_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class TaskAuditEntry:
+    audit_id: str
+    task_id: str
+    actor_id: str | None
+    action: str
+    diff: dict[str, Any]
+    created_at: datetime
+
+
+@dataclass(slots=True)
+class WebhookSubscription:
+    webhook_id: str
+    scope_id: str | None
+    url: str
+    secret_encrypted: str
+    events: list[str]
+    created_by: str
+    active: bool = True
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class WebhookDelivery:
+    delivery_id: str
+    webhook_id: str
+    event_id: int
+    event_uid: str
+    status: Literal["PENDING", "DELIVERED", "RETRYING", "DEAD_LETTER"]
+    attempt_count: int
+    next_retry_at: datetime | None
+    last_status_code: int | None
+    last_error: str | None
+    payload_json: str
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(slots=True)
+class FederationBridge:
+    bridge_id: str
+    scope_id: str
+    contract_task_id: str
+    bridge_token_hash: str
+    peer_endpoint_url: str | None
+    status: Literal["ACTIVE", "REVOKED"] = "ACTIVE"
+    created_by: str = ""
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class DraftTaskProposal:
+    draft_id: str
+    title: str
+    checklist: list[str]
+    deliverable: str | None
+    assignee_id: str
+    time_mode: TimeMode
+    exact_datetime: datetime | None
+    anchor_date: str | None
+    anchor: TimeAnchor | None
+    duration_minutes: int
+    depends_on_draft_ids: list[str] = field(default_factory=list)
+    depends_on_task_ids: list[str] = field(default_factory=list)
+    fact_refs: list[str] = field(default_factory=list)
+    missing_slots: list[str] = field(default_factory=list)
+    source_span_id: str | None = None
+    source_excerpt: str | None = None
+
+
+@dataclass(slots=True)
+class StagedBatchItem:
+    item_id: str
+    group: Literal["active", "fact", "obsolete"]
+    checked: bool
+    title: str
+    assignee_id: str
+    time_display: str
+    note: str
+    proposal: DraftTaskProposal | None = None
+    fact_label: str | None = None
+    fact_definition: str | None = None
+    fact_value: str | None = None

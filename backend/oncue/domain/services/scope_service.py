@@ -1,0 +1,351 @@
+"""Scope management, member roster, SHADOW -> ACTIVE atomic claim, and 3-tier ScopeLink service."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from oncue.domain.errors import NotFoundError, ValidationError
+from oncue.domain.models import (
+    MemberStatus,
+    Principal,
+    Scope,
+    ScopeInvite,
+    ScopeLink,
+    ScopeMember,
+    ScopeTier,
+    WorkPreset,
+)
+from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
+from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access, is_personal_scope
+from oncue.domain.rules.time_resolver import preset_bounds
+from oncue.domain.services.common import emit_domain_event, generate_raw_token, hash_token_sha256
+
+
+class ScopeService:
+    def __init__(self, uow_factory: object, clock: Clock, id_gen: IdGenerator) -> None:
+        self._uow_factory = uow_factory
+        self._clock = clock
+        self._id_gen = id_gen
+
+    def _uow(self) -> UnitOfWork:
+        return self._uow_factory()  # type: ignore[operator, no-any-return]
+
+    def list_visible_scopes(self, principal: Principal) -> list[dict[str, object]]:
+        ensure_permission(principal, "schedule:read")
+        with self._uow() as uow:
+            results: list[dict[str, object]] = []
+            if principal.user_id and principal.principal_type in {"user", "pat"}:
+                p_scope = uow.scopes.get_scope(f"personal/{principal.user_id}")
+                if p_scope and (principal.allowed_scope_ids is None or p_scope.scope_id in principal.allowed_scope_ids):
+                    results.append({"scope": p_scope, "effective_tier": "PERSONAL"})
+
+            if principal.user_id:
+                scopes = uow.scopes.list_scopes_for_user(principal.user_id)
+            else:
+                scopes = [
+                    s
+                    for s in uow.scopes.list_all_scopes()
+                    if principal.allowed_scope_ids is not None
+                    and s.scope_id in principal.allowed_scope_ids
+                    and not is_personal_scope(s.scope_id)
+                ]
+
+            for s in scopes:
+                if is_personal_scope(s.scope_id):
+                    continue
+                if principal.allowed_scope_ids is not None and s.scope_id not in principal.allowed_scope_ids:
+                    continue
+                links = uow.scopes.list_links(s.scope_id)
+                tier = ScopeTier.SHARED.value
+                if any(lk.tier == ScopeTier.FEDERATED for lk in links):
+                    tier = ScopeTier.FEDERATED.value
+                elif any(lk.tier == ScopeTier.SCOPED for lk in links):
+                    tier = ScopeTier.SCOPED.value
+                results.append({"scope": s, "effective_tier": tier})
+            return results
+
+    def create_scope(
+        self,
+        principal: Principal,
+        *,
+        name: str,
+        scope_id: str | None = None,
+        parent_scope_id: str | None = None,
+        accent_color: str = "#4F46E5",
+        default_work_preset: WorkPreset = WorkPreset.STANDARD_9_18,
+    ) -> Scope:
+        ensure_permission(principal, "scopes:admin")
+        if not principal.user_id:
+            raise ValidationError("需要用户身份创建工作空间。")
+        if not name.strip():
+            raise ValidationError("空间名称不能为空。")
+        sid = (scope_id or self._id_gen.new_id("scope")).strip()
+        if is_personal_scope(sid):
+            raise ValidationError("不能手动创建 personal/ 前缀私有空间。")
+
+        with self._uow() as uow:
+            if uow.scopes.get_scope(sid) is not None:
+                raise ValidationError(f"空间 '{sid}' 已存在。")
+            if parent_scope_id and uow.scopes.get_scope(parent_scope_id) is None:
+                raise NotFoundError(f"父空间 '{parent_scope_id}' 不存在。")
+
+            user = uow.users.get_by_id(principal.user_id)
+            start_m, end_m = preset_bounds(default_work_preset, 9 * 60, 18 * 60)
+            now = self._clock.now()
+            scope = Scope(
+                scope_id=sid,
+                name=name.strip()[:40],
+                parent_scope_id=parent_scope_id,
+                liaison_user_id=principal.user_id,
+                accent_color=accent_color,
+                default_work_preset=default_work_preset,
+                default_work_start_min=start_m,
+                default_work_end_min=end_m,
+                created_at=now,
+            )
+            uow.scopes.save_scope(scope)
+            uow.scopes.save_member(
+                ScopeMember(
+                    scope_id=sid,
+                    user_id=principal.user_id,
+                    display_name=user.display_name if user else principal.user_id,
+                    unique_aliases=[],
+                    status=MemberStatus.ACTIVE,
+                    role="OWNER",
+                )
+            )
+            uow.commit()
+            return scope
+
+    def list_members(self, principal: Principal, scope_id: str) -> list[ScopeMember]:
+        ensure_permission(principal, "schedule:read")
+        with self._uow() as uow:
+            if uow.scopes.get_scope(scope_id) is None:
+                raise NotFoundError(f"空间 '{scope_id}' 不存在。")
+            is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
+            links = uow.scopes.list_links(scope_id)
+            ensure_scope_access(principal, scope_id, is_member=is_member, links=links, write=False)
+            # FEDERATED strictly hides external member roster
+            if not is_member and any(lk.tier == ScopeTier.FEDERATED for lk in links):
+                return []
+            return uow.scopes.list_members(scope_id)
+
+    def add_shadow_member(
+        self,
+        principal: Principal,
+        scope_id: str,
+        *,
+        display_name: str,
+        unique_aliases: list[str] | None = None,
+    ) -> ScopeMember:
+        ensure_permission(principal, "scopes:admin")
+        clean_name = display_name.strip()
+        if not clean_name:
+            raise ValidationError("成员名称不能为空。")
+
+        with self._uow() as uow:
+            if uow.scopes.get_scope(scope_id) is None:
+                raise NotFoundError(f"空间 '{scope_id}' 不存在。")
+            is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
+            ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
+
+            existing = uow.scopes.list_members(scope_id)
+            aliases = [a.strip() for a in (unique_aliases or []) if a.strip()]
+            taken = {m.display_name.lower() for m in existing}
+            for m in existing:
+                taken.update(a.lower() for a in m.unique_aliases)
+            if clean_name.lower() in taken or any(a.lower() in taken for a in aliases):
+                raise ValidationError("本空间内成员名或别名必须唯一，避免重名歧义。")
+
+            shadow_uid = self._id_gen.new_id("u_shd")
+            member = ScopeMember(
+                scope_id=scope_id,
+                user_id=shadow_uid,
+                display_name=clean_name,
+                unique_aliases=aliases,
+                status=MemberStatus.SHADOW,
+                role="MEMBER",
+            )
+            uow.scopes.save_member(member)
+            uow.commit()
+            return member
+
+    def create_invite(
+        self,
+        principal: Principal,
+        scope_id: str,
+        *,
+        shadow_user_id: str | None = None,
+        expires_days: int = 7,
+    ) -> tuple[ScopeInvite, str]:
+        ensure_permission(principal, "scopes:admin")
+        if not principal.user_id:
+            raise ValidationError("需要用户身份创建邀请。")
+
+        with self._uow() as uow:
+            if uow.scopes.get_scope(scope_id) is None:
+                raise NotFoundError(f"空间 '{scope_id}' 不存在。")
+            is_member = uow.scopes.get_member(scope_id, principal.user_id) is not None
+            ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
+
+            if shadow_user_id is not None:
+                m = uow.scopes.get_member(scope_id, shadow_user_id)
+                if m is None or m.status != MemberStatus.SHADOW:
+                    raise ValidationError("指定认领目标必须是本空间内的 SHADOW 影子成员。")
+
+            now = self._clock.now()
+            raw_code = generate_raw_token("oc_inv_")
+            inv = ScopeInvite(
+                invite_code_hash=hash_token_sha256(raw_code),
+                scope_id=scope_id,
+                created_by=principal.user_id,
+                shadow_user_id=shadow_user_id,
+                expires_at=now + timedelta(days=expires_days),
+            )
+            uow.scopes.save_invite(inv)
+            uow.commit()
+            return inv, raw_code
+
+    def accept_invite(self, principal: Principal, raw_code: str) -> dict[str, object]:
+        if not principal.user_id:
+            raise ValidationError("需要已登录用户接受邀请。")
+        code_hash = hash_token_sha256(raw_code.strip())
+        now = self._clock.now()
+        with self._uow() as uow:
+            inv = uow.scopes.get_invite(code_hash)
+            if inv is None or inv.accepted_at is not None or inv.expires_at <= now:
+                raise NotFoundError("邀请链接无效或已过期。")
+
+            user = uow.users.get_by_id(principal.user_id)
+            if user is None:
+                raise NotFoundError("用户不存在。")
+
+            reclaimed_count = 0
+            if inv.shadow_user_id:
+                shadow_m = uow.scopes.get_member(inv.scope_id, inv.shadow_user_id)
+                if shadow_m is not None and shadow_m.status == MemberStatus.SHADOW:
+                    # Atomically claim SHADOW tasks & blocks onto real user
+                    tasks_in_scope = uow.tasks.list_tasks_in_scope(inv.scope_id, include_done=True)
+                    shadow_task_ids = [t.task_id for t in tasks_in_scope if t.assignee_id == inv.shadow_user_id]
+                    reclaimed_count = uow.tasks.reassign_user_references(inv.scope_id, inv.shadow_user_id, user.user_id)
+                    if shadow_task_ids:
+                        uow.availability.reassign_blocks_user(shadow_task_ids, inv.shadow_user_id, user.user_id)
+                    uow.scopes.delete_member(inv.scope_id, inv.shadow_user_id)
+                    uow.scopes.save_member(
+                        ScopeMember(
+                            scope_id=inv.scope_id,
+                            user_id=user.user_id,
+                            display_name=shadow_m.display_name,
+                            unique_aliases=shadow_m.unique_aliases,
+                            status=MemberStatus.ACTIVE,
+                            role=shadow_m.role,
+                        )
+                    )
+            if uow.scopes.get_member(inv.scope_id, user.user_id) is None:
+                uow.scopes.save_member(
+                    ScopeMember(
+                        scope_id=inv.scope_id,
+                        user_id=user.user_id,
+                        display_name=user.display_name,
+                        unique_aliases=[],
+                        status=MemberStatus.ACTIVE,
+                        role="MEMBER",
+                    )
+                )
+
+            inv.accepted_by_user_id = user.user_id
+            inv.accepted_at = now
+            uow.scopes.save_invite(inv)
+
+            emit_domain_event(
+                uow,
+                self._id_gen,
+                self._clock,
+                event_type="member.shadow_promoted",
+                scope_id=inv.scope_id,
+                actor_id=user.user_id,
+                target_user_ids=(user.user_id,),
+                payload={
+                    "scope_id": inv.scope_id,
+                    "user_id": user.user_id,
+                    "shadow_user_id": inv.shadow_user_id,
+                    "reclaimed_tasks": reclaimed_count,
+                },
+            )
+            uow.commit()
+            return {
+                "scope_id": inv.scope_id,
+                "user_id": user.user_id,
+                "reclaimed_tasks": reclaimed_count,
+            }
+
+    def set_scope_link(
+        self,
+        principal: Principal,
+        *,
+        source_scope_id: str,
+        target_scope_id: str,
+        tier: ScopeTier,
+    ) -> ScopeLink:
+        ensure_permission(principal, "scopes:admin")
+        if source_scope_id == target_scope_id:
+            raise ValidationError("不能与自身建立空间隔离链接。")
+        with self._uow() as uow:
+            if uow.scopes.get_scope(source_scope_id) is None or uow.scopes.get_scope(target_scope_id) is None:
+                raise NotFoundError("源或目标空间不存在。")
+            is_member = (
+                principal.user_id is not None and uow.scopes.get_member(source_scope_id, principal.user_id) is not None
+            )
+            ensure_scope_access(principal, source_scope_id, is_member=is_member, write=True)
+            link = ScopeLink(
+                source_scope_id=source_scope_id,
+                target_scope_id=target_scope_id,
+                tier=tier,
+            )
+            uow.scopes.save_link(link)
+            uow.commit()
+            return link
+
+    def list_links(self, principal: Principal, scope_id: str) -> list[ScopeLink]:
+        ensure_permission(principal, "schedule:read")
+        with self._uow() as uow:
+            is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
+            ensure_scope_access(principal, scope_id, is_member=is_member, write=False)
+            return uow.scopes.list_links(scope_id)
+
+    def get_scope(self, scope_id: str) -> Scope | None:
+        with self._uow() as uow:
+            return uow.scopes.get_scope(scope_id)
+
+    def update_scope(
+        self,
+        principal: Principal,
+        scope_id: str,
+        *,
+        name: str | None = None,
+        liaison_user_id: str | None = None,
+        accent_color: str | None = None,
+        default_work_preset: WorkPreset | None = None,
+    ) -> Scope:
+        ensure_permission(principal, "scopes:admin")
+        with self._uow() as uow:
+            scope = uow.scopes.get_scope(scope_id)
+            if scope is None:
+                raise NotFoundError("空间不存在。")
+            is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
+            ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
+            if name is not None and name.strip():
+                scope.name = name.strip()[:40]
+            if liaison_user_id is not None:
+                scope.liaison_user_id = liaison_user_id
+            if accent_color is not None:
+                scope.accent_color = accent_color
+            if default_work_preset is not None:
+                scope.default_work_preset = default_work_preset
+                s, e = preset_bounds(default_work_preset, 9 * 60, 18 * 60)
+                scope.default_work_start_min = s
+                scope.default_work_end_min = e
+            scope.version += 1
+            uow.scopes.save_scope(scope)
+            uow.commit()
+            return scope
