@@ -5,7 +5,9 @@ import {
   Check,
   Copy,
   Cpu,
+  Download,
   FileCode2,
+  Globe,
   History,
   KeyRound,
   LogOut,
@@ -20,6 +22,7 @@ import {
 } from "lucide-react";
 import { adminApi } from "../lib/adminApi";
 import { ApiProblemError } from "../lib/api";
+import { IANA_TIMEZONE_OPTIONS } from "../lib/dateUtils";
 import type {
   AdminAuditLogItem,
   AdminPromptItem,
@@ -36,11 +39,12 @@ interface AdminConsoleProps {
   user: User | null;
   userLoading: boolean;
   adminEnabled: boolean;
+  onSettingsUpdated?: () => void;
   onBackWorkspace: () => void;
   onGoLogin: () => void;
 }
 
-type AdminNav = "overview" | "users" | "auth" | "ai" | "prompts" | "mail" | "audit";
+type AdminNav = "overview" | "site" | "users" | "auth" | "ai" | "prompts" | "mail" | "audit";
 
 const REG_LABELS: Record<AdminSettings["registration_mode"], string> = {
   open: "开放注册",
@@ -56,6 +60,7 @@ const PLAN_LABELS: Record<PlanTier, string> = {
 
 const ACTION_LABELS: Record<string, string> = {
   "admin.step_up_login": "后台登录",
+  "admin.backup_downloaded": "下载备份",
   "settings.updated": "策略变更",
   "settings.smtp_tested": "邮件测试",
   "settings.llm_tested": "模型测试",
@@ -105,6 +110,7 @@ export function AdminConsole({
   user,
   userLoading,
   adminEnabled,
+  onSettingsUpdated,
   onBackWorkspace,
   onGoLogin,
 }: AdminConsoleProps) {
@@ -137,8 +143,19 @@ export function AdminConsole({
   const [emailVerifReq, setEmailVerifReq] = useState(false);
   const [savingAuth, setSavingAuth] = useState(false);
 
-  // Mail / SMTP form
+  // Site Settings form (domain, branding, region & online backup)
   const [publicBaseUrl, setPublicBaseUrl] = useState("");
+  const [siteName, setSiteName] = useState("OnCue");
+  const [siteSubtitle, setSiteSubtitle] = useState("单人 / 团队统一排期工作台");
+  const [announcementBanner, setAnnouncementBanner] = useState("");
+  const [footerText, setFooterText] = useState("");
+  const [icpNumber, setIcpNumber] = useState("");
+  const [icpUrl, setIcpUrl] = useState("");
+  const [defaultTimezone, setDefaultTimezone] = useState("Asia/Shanghai");
+  const [savingSite, setSavingSite] = useState(false);
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
+
+  // Mail / SMTP form
   const [smtpHost, setSmtpHost] = useState("");
   const [smtpPort, setSmtpPort] = useState("587");
   const [smtpUsername, setSmtpUsername] = useState("");
@@ -177,7 +194,14 @@ export function AdminConsole({
     setSettings(s);
     setRegMode(s.registration_mode);
     setEmailVerifReq(s.email_verification_required);
-    setPublicBaseUrl(s.public_base_url);
+    setPublicBaseUrl(s.public_base_url || "");
+    setSiteName(s.site_name || "OnCue");
+    setSiteSubtitle(s.site_subtitle ?? "单人 / 团队统一排期工作台");
+    setAnnouncementBanner(s.announcement_banner || "");
+    setFooterText(s.footer_text || "");
+    setIcpNumber(s.icp_number || "");
+    setIcpUrl(s.icp_url || "");
+    setDefaultTimezone(s.default_timezone || "Asia/Shanghai");
     setSmtpHost(s.smtp_host);
     setSmtpPort(String(s.smtp_port || 587));
     setSmtpUsername(s.smtp_username);
@@ -302,6 +326,18 @@ export function AdminConsole({
   };
 
   const selectedUser = selectedUserId ? users.find((u) => u.user_id === selectedUserId) ?? null : null;
+  const quotaEnabled = Boolean(settings?.quota_enforcement_enabled);
+
+  const siteDirty =
+    settings !== null &&
+    (publicBaseUrl.trim().replace(/\/+$/, "") !== (settings.public_base_url || "") ||
+      (siteName.trim() || "OnCue") !== (settings.site_name || "OnCue") ||
+      siteSubtitle.trim() !== (settings.site_subtitle ?? "单人 / 团队统一排期工作台") ||
+      announcementBanner.trim() !== (settings.announcement_banner || "") ||
+      footerText.trim() !== (settings.footer_text || "") ||
+      icpNumber.trim() !== (settings.icp_number || "") ||
+      icpUrl.trim().replace(/\/+$/, "") !== (settings.icp_url || "") ||
+      defaultTimezone !== (settings.default_timezone || "Asia/Shanghai"));
 
   const authDirty =
     settings !== null &&
@@ -314,7 +350,6 @@ export function AdminConsole({
       smtpUsername.trim() !== settings.smtp_username ||
       smtpFrom.trim() !== settings.smtp_from ||
       smtpUseTls !== settings.smtp_use_tls ||
-      publicBaseUrl.trim().replace(/\/+$/, "") !== settings.public_base_url ||
       smtpPassword.trim().length > 0 ||
       clearSmtpPassword);
 
@@ -327,8 +362,52 @@ export function AdminConsole({
       llmApiKey.trim().length > 0 ||
       clearLlmApiKey ||
       allowUserByok !== Boolean(settings.allow_user_byok) ||
-      (Number(freeDailyAiLimit) || 0) !== (settings.free_daily_ai_limit ?? 20) ||
-      (Number(proDailyAiLimit) || 0) !== (settings.pro_daily_ai_limit ?? 200));
+      (quotaEnabled &&
+        ((Number(freeDailyAiLimit) || 0) !== (settings.free_daily_ai_limit ?? 20) ||
+          (Number(proDailyAiLimit) || 0) !== (settings.pro_daily_ai_limit ?? 200))));
+
+  const handleSaveSite = async () => {
+    setSavingSite(true);
+    try {
+      const res = await adminApi.patchSettings({
+        public_base_url: publicBaseUrl,
+        site_name: siteName,
+        site_subtitle: siteSubtitle,
+        announcement_banner: announcementBanner,
+        footer_text: footerText,
+        icp_number: icpNumber,
+        icp_url: icpUrl,
+        default_timezone: defaultTimezone,
+      });
+      syncSettingsForms(res.settings);
+      await loadConsoleData();
+      onSettingsUpdated?.();
+      pushToast({ message: "站点设置已保存", tone: "success" });
+    } catch (err) {
+      pushToast({ message: err instanceof ApiProblemError ? err.detail : "保存失败", tone: "warn" });
+    } finally {
+      setSavingSite(false);
+    }
+  };
+
+  const handleDownloadBackup = async () => {
+    setDownloadingBackup(true);
+    try {
+      const res = await adminApi.downloadBackup();
+      await loadConsoleData();
+      pushToast({
+        message: `已下载数据库热备份 ${res.filename}（${formatBytes(res.size)}）`,
+        tone: "success",
+      });
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiProblemError ? err.detail : "下载备份失败",
+        tone: "warn",
+      });
+    } finally {
+      setDownloadingBackup(false);
+    }
+  };
 
   const handleSaveAuthPolicy = async () => {
     setSavingAuth(true);
@@ -339,6 +418,7 @@ export function AdminConsole({
       });
       syncSettingsForms(res.settings);
       await loadConsoleData();
+      onSettingsUpdated?.();
       pushToast({ message: "认证策略已更新", tone: "success" });
     } catch (err) {
       pushToast({ message: err instanceof ApiProblemError ? err.detail : "保存失败", tone: "warn" });
@@ -358,10 +438,10 @@ export function AdminConsole({
         clear_smtp_password: clearSmtpPassword,
         smtp_from: smtpFrom,
         smtp_use_tls: smtpUseTls,
-        public_base_url: publicBaseUrl,
       });
       syncSettingsForms(res.settings);
       await loadConsoleData();
+      onSettingsUpdated?.();
       pushToast({ message: "邮件服务配置已保存", tone: "success" });
     } catch (err) {
       pushToast({ message: err instanceof ApiProblemError ? err.detail : "保存失败", tone: "warn" });
@@ -382,12 +462,20 @@ export function AdminConsole({
         llm_api_key: llmApiKey.trim() || undefined,
         clear_llm_api_key: clearLlmApiKey,
         allow_user_byok: allowUserByok,
-        free_daily_ai_limit: Math.max(0, Number(freeDailyAiLimit) || 0),
-        pro_daily_ai_limit: Math.max(0, Number(proDailyAiLimit) || 0),
+        ...(quotaEnabled
+          ? {
+              free_daily_ai_limit: Math.max(0, Number(freeDailyAiLimit) || 0),
+              pro_daily_ai_limit: Math.max(0, Number(proDailyAiLimit) || 0),
+            }
+          : {}),
       });
       syncSettingsForms(res.settings);
       await loadConsoleData();
-      pushToast({ message: "官方 AI 模型与额度设置已保存", tone: "success" });
+      onSettingsUpdated?.();
+      pushToast({
+        message: quotaEnabled ? "官方 AI 模型与额度设置已保存" : "AI 模型配置已保存",
+        tone: "success",
+      });
     } catch (err) {
       pushToast({ message: err instanceof ApiProblemError ? err.detail : "保存失败", tone: "warn" });
     } finally {
@@ -558,13 +646,24 @@ export function AdminConsole({
 
   const NAV_ITEMS: Array<{ id: AdminNav; label: string; icon: typeof Activity; badge?: string }> = [
     { id: "overview", label: "概览", icon: Activity },
+    { id: "site", label: "站点设置", icon: Globe },
     { id: "users", label: "用户", icon: Users, badge: String(userTotal) },
     { id: "auth", label: "注册与认证", icon: ShieldCheck },
-    { id: "ai", label: "AI 模型与额度", icon: Cpu },
+    { id: "ai", label: quotaEnabled ? "AI 模型与额度" : "AI 模型配置", icon: Cpu },
     { id: "prompts", label: "Prompt 策略", icon: FileCode2 },
     { id: "mail", label: "邮件服务", icon: Mail },
     { id: "audit", label: "审计日志", icon: ScrollText },
   ];
+
+  const browserOrigin =
+    typeof window !== "undefined" ? window.location.origin.replace(/\/+$/, "") : "";
+  const normalizedBaseUrl = publicBaseUrl.trim().replace(/\/+$/, "");
+  const siteBrandName = settings.site_name?.trim() || "OnCue";
+  const timezoneOptions = IANA_TIMEZONE_OPTIONS.includes(
+    defaultTimezone as (typeof IANA_TIMEZONE_OPTIONS)[number]
+  )
+    ? [...IANA_TIMEZONE_OPTIONS]
+    : [defaultTimezone, ...IANA_TIMEZONE_OPTIONS];
 
   const activeNavMeta = NAV_ITEMS.find((i) => i.id === nav)!;
 
@@ -574,12 +673,14 @@ export function AdminConsole({
       <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#E5E7EB] bg-[#F8F9FA] md:sticky md:top-0 md:h-screen md:w-56 md:border-b-0 md:border-r">
         <div>
           <div className="flex h-13 items-center justify-between border-b border-[#E5E7EB] px-4">
-            <div className="flex items-center gap-2">
-              <span className="flex h-5 w-5 items-center justify-center rounded bg-[#111827] text-[11px] font-semibold text-white">
-                O
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#111827] text-[11px] font-semibold text-white">
+                {siteBrandName.slice(0, 1).toUpperCase()}
               </span>
-              <span className="text-sm font-semibold tracking-tight text-[#111827]">OnCue</span>
-              <span className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#6B7280]">
+              <span className="truncate text-sm font-semibold tracking-tight text-[#111827]">
+                {siteBrandName}
+              </span>
+              <span className="shrink-0 rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#6B7280]">
                 Admin
               </span>
             </div>
@@ -709,6 +810,22 @@ export function AdminConsole({
                 <h2 className="mb-2.5 text-xs font-semibold text-[#111827]">系统配置状态</h2>
                 <div className="divide-y divide-[#E5E7EB] rounded-lg border border-[#E5E7EB] text-xs">
                   <div className="flex items-center justify-between px-4 py-3">
+                    <span className="text-[#6B7280]">站点名称与公开域名</span>
+                    <div className="flex items-center gap-4">
+                      <span className="font-mono-num text-[#111827]">
+                        {siteBrandName}
+                        {settings.public_base_url ? ` · ${settings.public_base_url}` : " · 跟随当前访问地址"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setNav("site")}
+                        className="text-[#0E7490] hover:underline"
+                      >
+                        配置
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-3">
                     <span className="text-[#6B7280]">注册策略</span>
                     <div className="flex items-center gap-4">
                       <span className="font-medium text-[#111827]">
@@ -829,6 +946,181 @@ export function AdminConsole({
             </div>
           )}
 
+          {/* SITE SETTINGS */}
+          {nav === "site" && (
+            <div className="flex max-w-2xl flex-col gap-6 text-xs">
+              <section>
+                <div className="mb-3">
+                  <h2 className="text-sm font-semibold text-[#111827]">站点域名与访问地址</h2>
+                  <p className="mt-0.5 text-[#6B7280]">
+                    配置对外访问域名后，邮箱验证链接、团队成员邀请链接（/?invite=...）以及日历订阅（.ics）地址将统一使用该公开地址。
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-[#E5E7EB] p-4">
+                  <label className="block text-[#374151]">
+                    站点公开域名 / 访问地址
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      <input
+                        type="url"
+                        value={publicBaseUrl}
+                        onChange={(e) => setPublicBaseUrl(e.target.value)}
+                        placeholder="https://oncue.example.com（留空则跟随浏览器当前访问地址）"
+                        className="font-mono-num min-w-[240px] flex-1 rounded-md border border-[#D1D5DB] px-3 py-1.5"
+                      />
+                      {browserOrigin && (
+                        <button
+                          type="button"
+                          onClick={() => setPublicBaseUrl(browserOrigin)}
+                          className="shrink-0 rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#F9FAFB]"
+                        >
+                          填入当前访问地址
+                        </button>
+                      )}
+                    </div>
+                  </label>
+
+                  {normalizedBaseUrl && browserOrigin && normalizedBaseUrl !== browserOrigin && (
+                    <div className="mt-3 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[11px] text-[#92400E]">
+                      当前浏览器访问地址为 <code className="font-mono-num">{browserOrigin}</code>，与所设公开域名不一致；反代上线后系统链接将按所设公开域名生成。
+                    </div>
+                  )}
+                  {normalizedBaseUrl && browserOrigin && normalizedBaseUrl === browserOrigin && (
+                    <div className="mt-3 rounded-md border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-[11px] text-[#047857]">
+                      公开访问域名与当前浏览器访问地址一致。
+                    </div>
+                  )}
+                  <p className="mt-2.5 text-[11px] text-[#6B7280]">
+                    当用户经由 HTTPS 或反向代理（<code className="font-mono-num">X-Forwarded-Proto: https</code>）访问时，系统会自动为会话 Cookie 启用 <code className="font-mono-num">Secure</code> 安全标记。
+                  </p>
+                </div>
+              </section>
+
+              <section className="border-t border-[#E5E7EB] pt-6">
+                <div className="mb-3">
+                  <h2 className="text-sm font-semibold text-[#111827]">站点品牌、公告与默认区域</h2>
+                  <p className="mt-0.5 text-[#6B7280]">
+                    自定义团队工作台名称、登录页展示文案、全站公告横幅与新注册成员默认时区。
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 rounded-lg border border-[#E5E7EB] p-4 sm:grid-cols-2">
+                  <label className="text-[#374151]">
+                    站点名称
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={siteName}
+                      onChange={(e) => setSiteName(e.target.value)}
+                      placeholder="OnCue"
+                      className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
+                    />
+                  </label>
+                  <label className="text-[#374151]">
+                    新用户默认时区
+                    <CueSelect
+                      ariaLabel="新用户默认时区"
+                      size="sm"
+                      value={defaultTimezone}
+                      onValueChange={setDefaultTimezone}
+                      options={timezoneOptions.map((tz) => ({ value: tz, label: tz }))}
+                      className="mt-1 w-full"
+                    />
+                  </label>
+                  <label className="text-[#374151] sm:col-span-2">
+                    登录页副标题
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={siteSubtitle}
+                      onChange={(e) => setSiteSubtitle(e.target.value)}
+                      placeholder="单人 / 团队统一排期工作台"
+                      className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
+                    />
+                  </label>
+                  <label className="text-[#374151] sm:col-span-2">
+                    全站公告横幅（留空不显示）
+                    <input
+                      type="text"
+                      maxLength={240}
+                      value={announcementBanner}
+                      onChange={(e) => setAnnouncementBanner(e.target.value)}
+                      placeholder="例如：本周五 22:00 进行例行维护升级"
+                      className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
+                    />
+                  </label>
+                  <label className="text-[#374151] sm:col-span-2">
+                    登录页页脚文案（选填）
+                    <input
+                      type="text"
+                      maxLength={160}
+                      value={footerText}
+                      onChange={(e) => setFooterText(e.target.value)}
+                      placeholder="例如：内部协作排期系统 · 仅供团队成员使用"
+                      className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
+                    />
+                  </label>
+                  <label className="text-[#374151]">
+                    网站备案号（选填）
+                    <input
+                      type="text"
+                      maxLength={64}
+                      value={icpNumber}
+                      onChange={(e) => setIcpNumber(e.target.value)}
+                      placeholder="例如：京ICP备2026000001号"
+                      className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
+                    />
+                  </label>
+                  <label className="text-[#374151]">
+                    备案跳转链接（选填）
+                    <input
+                      type="url"
+                      maxLength={200}
+                      value={icpUrl}
+                      onChange={(e) => setIcpUrl(e.target.value)}
+                      placeholder="https://beian.miit.gov.cn/"
+                      className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
+                    />
+                  </label>
+                </div>
+
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="button"
+                    disabled={!siteDirty || savingSite}
+                    onClick={() => void handleSaveSite()}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-4 py-2 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {savingSite ? "保存中…" : "保存站点设置"}
+                  </button>
+                </div>
+              </section>
+
+              <section className="border-t border-[#E5E7EB] pt-6">
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#E5E7EB] p-4">
+                  <div>
+                    <div className="font-medium text-[#111827]">数据库在线热备份</div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[#6B7280]">
+                      通过 SQLite Online Backup API 在服务不停机的情况下导出一致的数据库快照（当前体积{" "}
+                      <span className="font-mono-num text-[#111827]">{formatBytes(stats.db_size_bytes)}</span>
+                      ）。建议定期下载归档。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={downloadingBackup}
+                    onClick={() => void handleDownloadBackup()}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-3.5 py-2 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {downloadingBackup ? "打包备份中…" : "下载数据库热备份 (.db)"}
+                  </button>
+                </div>
+              </section>
+            </div>
+          )}
+
           {/* USERS */}
           {nav === "users" && (
             <div className="flex flex-col gap-4">
@@ -926,9 +1218,11 @@ export function AdminConsole({
                           </td>
                           <td className="px-4 py-3 text-[#4B5563]">
                             <div>{u.is_instance_admin ? "管理员" : "成员"}</div>
-                            <div className="text-[11px] text-[#6B7280]">
-                              {PLAN_LABELS[u.plan_tier || "free"]}
-                            </div>
+                            {quotaEnabled && (
+                              <div className="text-[11px] text-[#6B7280]">
+                                {PLAN_LABELS[u.plan_tier || "free"]}
+                              </div>
+                            )}
                           </td>
                           <td className="px-4 py-3">
                             <span className="inline-flex items-center gap-1.5">
@@ -1200,9 +1494,13 @@ export function AdminConsole({
               </section>
 
               <section className="border-t border-[#E5E7EB] pt-6">
-                <h2 className="mb-1 text-sm font-semibold text-[#111827]">配额与客户端覆盖策略</h2>
+                <h2 className="mb-1 text-sm font-semibold text-[#111827]">
+                  {quotaEnabled ? "配额与客户端覆盖策略" : "调用权限与客户端覆盖"}
+                </h2>
                 <p className="mb-3 text-[#6B7280]">
-                  控制网页端与桌面客户端的权限边界，以及不同套餐等级的每日 AI 调用限额（管理员账号默认无限制）。
+                  {quotaEnabled
+                    ? "控制网页端与桌面客户端的权限边界，以及不同套餐等级的每日 AI 调用限额（管理员账号默认无限制）。"
+                    : "控制网页端与桌面客户端的 API Key 覆盖权限；开源自托管版本默认不限制成员的每日 AI 调用次数。"}
                 </p>
 
                 <div className="flex flex-col gap-4 rounded-lg border border-[#E5E7EB] p-4">
@@ -1233,30 +1531,37 @@ export function AdminConsole({
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-4 border-t border-[#E5E7EB] pt-4 sm:grid-cols-2">
-                    <label className="text-[#374151]">
-                      免费版每日 AI 额度（次/天）
-                      <input
-                        type="number"
-                        min={0}
-                        max={100000}
-                        value={freeDailyAiLimit}
-                        onChange={(e) => setFreeDailyAiLimit(e.target.value)}
-                        className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
-                      />
-                    </label>
-                    <label className="text-[#374151]">
-                      专业版每日 AI 额度（次/天）
-                      <input
-                        type="number"
-                        min={0}
-                        max={1000000}
-                        value={proDailyAiLimit}
-                        onChange={(e) => setProDailyAiLimit(e.target.value)}
-                        className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
-                      />
-                    </label>
-                  </div>
+                  {quotaEnabled ? (
+                    <div className="grid grid-cols-1 gap-4 border-t border-[#E5E7EB] pt-4 sm:grid-cols-2">
+                      <label className="text-[#374151]">
+                        免费版每日 AI 额度（次/天）
+                        <input
+                          type="number"
+                          min={0}
+                          max={100000}
+                          value={freeDailyAiLimit}
+                          onChange={(e) => setFreeDailyAiLimit(e.target.value)}
+                          className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
+                        />
+                      </label>
+                      <label className="text-[#374151]">
+                        专业版每日 AI 额度（次/天）
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000000}
+                          value={proDailyAiLimit}
+                          onChange={(e) => setProDailyAiLimit(e.target.value)}
+                          className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
+                        />
+                      </label>
+                    </div>
+                  ) : (
+                    <div className="border-t border-[#E5E7EB] pt-3 text-[11px] text-[#6B7280]">
+                      开源版不启用免费版 / 专业版调用条数限制；如需在商业或官方托管实例中开启配额管控，可配置{" "}
+                      <code className="font-mono-num text-[#111827]">ONCUE_QUOTA_ENFORCEMENT_ENABLED=true</code>。
+                    </div>
+                  )}
                 </div>
               </section>
 
@@ -1523,16 +1828,21 @@ export function AdminConsole({
                       className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
                     />
                   </label>
-                  <label className="text-[#374151]">
-                    站点外部地址
-                    <input
-                      type="text"
-                      value={publicBaseUrl}
-                      onChange={(e) => setPublicBaseUrl(e.target.value)}
-                      placeholder="https://oncue.example.com"
-                      className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
-                    />
-                  </label>
+                  <div className="flex flex-col justify-between rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-3 py-2 text-[#4B5563]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span>验证邮件链接域名</span>
+                      <button
+                        type="button"
+                        onClick={() => setNav("site")}
+                        className="font-medium text-[#0E7490] hover:underline"
+                      >
+                        前往站点设置 →
+                      </button>
+                    </div>
+                    <div className="font-mono-num mt-1 truncate text-[11px] text-[#111827]">
+                      {settings.public_base_url || "未固定（跟随浏览器访问地址）"}
+                    </div>
+                  </div>
                   <label className="text-[#374151]">
                     用户名
                     <input
@@ -1636,7 +1946,7 @@ export function AdminConsole({
                 <div className="inline-flex rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-0.5">
                   {[
                     { value: "", label: "全部" },
-                    { value: "admin.", label: "后台登录" },
+                    { value: "admin.", label: "后台管理" },
                     { value: "settings.", label: "策略与邮件" },
                     { value: "prompt.", label: "Prompt 策略" },
                     { value: "user.", label: "账号管理" },
@@ -1850,45 +2160,47 @@ export function AdminConsole({
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 border-t border-[#F3F4F6] pt-3">
-                    <div>
-                      <div className="font-medium text-[#111827]">AI 服务套餐</div>
-                      <div className="text-[11px] text-[#6B7280]">调整该账号每日官方 AI 编排额度</div>
+                  {quotaEnabled && (
+                    <div className="flex items-center justify-between gap-3 border-t border-[#F3F4F6] pt-3">
+                      <div>
+                        <div className="font-medium text-[#111827]">AI 服务套餐</div>
+                        <div className="text-[11px] text-[#6B7280]">调整该账号每日官方 AI 编排额度</div>
+                      </div>
+                      <CueSelect
+                        ariaLabel="用户 AI 套餐等级"
+                        size="sm"
+                        disabled={busyDrawerAction}
+                        value={(selectedUser.plan_tier || "free") as PlanTier}
+                        onValueChange={async (nextTier) => {
+                          setBusyDrawerAction(true);
+                          try {
+                            await adminApi.patchUser(selectedUser.user_id, {
+                              plan_tier: nextTier,
+                            });
+                            await loadConsoleData();
+                            pushToast({
+                              message: `已将 AI 套餐调整为「${PLAN_LABELS[nextTier]}」`,
+                              tone: "success",
+                            });
+                          } catch (err) {
+                            pushToast({
+                              message: err instanceof ApiProblemError ? err.detail : "操作失败",
+                              tone: "warn",
+                            });
+                          } finally {
+                            setBusyDrawerAction(false);
+                          }
+                        }}
+                        options={[
+                          { value: "free", label: "免费版" },
+                          { value: "pro", label: "专业版" },
+                          { value: "unlimited", label: "无限额" },
+                        ]}
+                        className="w-28"
+                        align="end"
+                      />
                     </div>
-                    <CueSelect
-                      ariaLabel="用户 AI 套餐等级"
-                      size="sm"
-                      disabled={busyDrawerAction}
-                      value={(selectedUser.plan_tier || "free") as PlanTier}
-                      onValueChange={async (nextTier) => {
-                        setBusyDrawerAction(true);
-                        try {
-                          await adminApi.patchUser(selectedUser.user_id, {
-                            plan_tier: nextTier,
-                          });
-                          await loadConsoleData();
-                          pushToast({
-                            message: `已将 AI 套餐调整为「${PLAN_LABELS[nextTier]}」`,
-                            tone: "success",
-                          });
-                        } catch (err) {
-                          pushToast({
-                            message: err instanceof ApiProblemError ? err.detail : "操作失败",
-                            tone: "warn",
-                          });
-                        } finally {
-                          setBusyDrawerAction(false);
-                        }
-                      }}
-                      options={[
-                        { value: "free", label: "免费版" },
-                        { value: "pro", label: "专业版" },
-                        { value: "unlimited", label: "无限额" },
-                      ]}
-                      className="w-28"
-                      align="end"
-                    />
-                  </div>
+                  )}
                 </div>
               </section>
 

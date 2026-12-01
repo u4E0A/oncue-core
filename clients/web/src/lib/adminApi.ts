@@ -112,6 +112,13 @@ export const adminApi = {
     smtp_from?: string;
     smtp_use_tls?: boolean;
     public_base_url?: string;
+    site_name?: string;
+    site_subtitle?: string;
+    announcement_banner?: string;
+    footer_text?: string;
+    icp_number?: string;
+    icp_url?: string;
+    default_timezone?: string;
     llm_base_url?: string;
     llm_model?: string;
     llm_planning_model?: string;
@@ -126,6 +133,53 @@ export const adminApi = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+  downloadBackup: async (): Promise<{ filename: string; size: number }> => {
+    const headers = new Headers();
+    const userToken = getStoredToken();
+    if (userToken) {
+      headers.set("Authorization", `Bearer ${userToken}`);
+    }
+    if (inMemoryAdminToken) {
+      headers.set("X-Admin-Token", inMemoryAdminToken);
+    }
+    const resp = await fetch("/api/v1/admin/backup", {
+      method: "GET",
+      headers,
+      credentials: "include",
+    });
+    if (!resp.ok) {
+      let body: Record<string, unknown> = {};
+      try {
+        body = (await resp.json()) as Record<string, unknown>;
+      } catch {
+        body = {};
+      }
+      if (resp.status === 401 || resp.status === 403) {
+        inMemoryAdminToken = null;
+      }
+      throw new ApiProblemError(
+        resp.status,
+        String(body.code || "HTTP_ERROR"),
+        String(body.detail || resp.statusText || "下载数据库备份失败"),
+        (body.meta as Record<string, unknown>) || {}
+      );
+    }
+    const cd = resp.headers.get("Content-Disposition") || "";
+    const match = cd.match(/filename="?([^"]+)"?/i);
+    const filename = match?.[1] || "oncue-backup.db";
+    const blob = await resp.blob();
+    if (typeof document !== "undefined" && typeof URL.createObjectURL === "function") {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    return { filename, size: blob.size };
+  },
   testSmtp: (to_email: string) =>
     adminRequest<{ sent_to: string; latency_ms: number }>("/settings/test-smtp", {
       method: "POST",

@@ -231,14 +231,29 @@ export function AuthScreen({
     }
   };
 
+  const siteName = capabilities?.site?.site_name?.trim() || "OnCue";
+  const siteSubtitle = capabilities?.site?.site_subtitle?.trim() || "单人 / 团队统一排期工作台";
+  const announcementBanner = capabilities?.site?.announcement_banner?.trim() || "";
+  const footerText = capabilities?.site?.footer_text?.trim() || "";
+  const icpNumber = capabilities?.site?.icp_number?.trim() || "";
+  const rawIcpUrl = capabilities?.site?.icp_url?.trim() || "";
+  const safeIcpUrl =
+    rawIcpUrl.startsWith("http://") || rawIcpUrl.startsWith("https://") ? rawIcpUrl : "";
+
   return (
-    <div className="cue-paper-dots flex min-h-screen items-center justify-center px-4 py-8">
+    <div className="cue-paper-dots flex min-h-screen flex-col items-center justify-center px-4 py-8">
       <div className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
         <div className="mb-4 flex items-center gap-2.5">
           <CueMark className="h-6 w-6 shrink-0" />
-          <span className="text-base font-semibold tracking-tight text-[#0F172A]">OnCue</span>
-          <span className="ml-auto text-xs text-[#64748B]">单人 / 团队统一排期工作台</span>
+          <span className="text-base font-semibold tracking-tight text-[#0F172A]">{siteName}</span>
+          <span className="ml-auto text-xs text-[#64748B]">{siteSubtitle}</span>
         </div>
+
+        {announcementBanner && (
+          <div className="mb-4 rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/70 px-3 py-2 text-xs leading-relaxed text-[#155E75]">
+            {announcementBanner}
+          </div>
+        )}
 
         {!initialized && (
           <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/75 p-3 text-xs text-[#164E63]">
@@ -549,6 +564,25 @@ export function AuthScreen({
           </button>
         </form>
       </div>
+
+      {(footerText || icpNumber) && (
+        <footer className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-[11px] text-[#64748B]">
+          {footerText && <span>{footerText}</span>}
+          {icpNumber &&
+            (safeIcpUrl ? (
+              <a
+                href={safeIcpUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-[#0F172A] hover:underline"
+              >
+                {icpNumber}
+              </a>
+            ) : (
+              <span>{icpNumber}</span>
+            ))}
+        </footer>
+      )}
     </div>
   );
 }

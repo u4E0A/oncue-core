@@ -79,6 +79,8 @@ class AuthService:
         password_hasher: PasswordHasher,
         cipher: SecretCipher,
         mailer: EmailSender | None = None,
+        *,
+        quota_enforcement_enabled: bool = False,
     ) -> None:
         self._uow_factory = uow_factory  # callable returning UnitOfWork
         self._clock = clock
@@ -86,6 +88,7 @@ class AuthService:
         self._hasher = password_hasher
         self._cipher = cipher
         self._mailer = mailer
+        self._quota_enforcement_enabled = quota_enforcement_enabled
 
     def _uow(self) -> UnitOfWork:
         return self._uow_factory()  # type: ignore[operator, no-any-return]
@@ -135,7 +138,7 @@ class AuthService:
         password: str,
         confirm_password: str | None = None,
         email: str | None = None,
-        timezone: str = "Asia/Shanghai",
+        timezone: str | None = None,
         create_default_workspace: bool = True,
     ) -> tuple[User, str]:
         outcome = self.register_user_with_policy(
@@ -162,7 +165,7 @@ class AuthService:
         password: str,
         confirm_password: str | None = None,
         email: str | None = None,
-        timezone: str = "Asia/Shanghai",
+        timezone: str | None = None,
         create_default_workspace: bool = True,
         has_valid_invite: bool = False,
         base_url_fallback: str = "",
@@ -185,7 +188,9 @@ class AuthService:
             raise ValidationError("密码至少需要 6 个字符。")
         if confirm_password is not None and confirm_password != password:
             raise ValidationError("两次输入的密码不一致。")
-        self._validate_timezone(timezone)
+        explicit_tz = timezone.strip() if timezone and timezone.strip() else None
+        if explicit_tz is not None:
+            self._validate_timezone(explicit_tz)
 
         settings_snapshot: InstanceSettings
         pending_verif_token: str | None = None
@@ -194,6 +199,8 @@ class AuthService:
 
         with self._uow() as uow:
             settings_snapshot = uow.admin.get_settings()
+            resolved_tz = explicit_tz or settings_snapshot.default_timezone or "Asia/Shanghai"
+            self._validate_timezone(resolved_tz)
             is_first_user = uow.users.count_users() == 0
 
             if not is_first_user:
@@ -236,7 +243,7 @@ class AuthService:
                 email_verified_at=email_verified_at,
             )
             uow.users.save(user)
-            uow.users.save_preferences(UserPreferences(user_id=user.user_id, timezone=timezone))
+            uow.users.save_preferences(UserPreferences(user_id=user.user_id, timezone=resolved_tz))
 
             # Always create personal private scope ("私事")
             personal = Scope(
@@ -811,6 +818,14 @@ class AuthService:
         self, uow: UnitOfWork, user: User, inst: InstanceSettings, usage_date: str
     ) -> AIQuotaSnapshot:
         used_today = uow.admin.get_daily_ai_usage(user.user_id, usage_date)
+        if not self._quota_enforcement_enabled:
+            return AIQuotaSnapshot(
+                plan_tier=user.plan_tier,
+                daily_limit=None,
+                used_today=used_today,
+                remaining_today=None,
+                unlimited_reason="community_edition",
+            )
         has_byok = bool(inst.allow_user_byok and uow.users.get_llm_config(user.user_id) is not None)
         if has_byok:
             return AIQuotaSnapshot(

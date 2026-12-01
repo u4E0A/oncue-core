@@ -1845,6 +1845,23 @@ class SQLiteAdminRepository(_BaseRepo):
             smtp_from=str(row["smtp_from"] or ""),
             smtp_use_tls=bool(row["smtp_use_tls"]),
             public_base_url=str(row["public_base_url"] or ""),
+            site_name=str(row["site_name"] or "OnCue") if "site_name" in cols else "OnCue",
+            site_subtitle=(
+                str(row["site_subtitle"] or "")
+                if "site_subtitle" in cols
+                else "单人 / 团队统一排期工作台"
+            ),
+            announcement_banner=(
+                str(row["announcement_banner"] or "") if "announcement_banner" in cols else ""
+            ),
+            footer_text=str(row["footer_text"] or "") if "footer_text" in cols else "",
+            icp_number=str(row["icp_number"] or "") if "icp_number" in cols else "",
+            icp_url=str(row["icp_url"] or "") if "icp_url" in cols else "",
+            default_timezone=(
+                str(row["default_timezone"] or "Asia/Shanghai")
+                if "default_timezone" in cols
+                else "Asia/Shanghai"
+            ),
             llm_base_url=str(row["llm_base_url"] or "") if "llm_base_url" in cols else "",
             llm_model=str(row["llm_model"] or "") if "llm_model" in cols else "",
             llm_planning_model=str(row["llm_planning_model"] or "") if "llm_planning_model" in cols else "",
@@ -1865,10 +1882,12 @@ class SQLiteAdminRepository(_BaseRepo):
               singleton_id, registration_mode, email_verification_required,
               smtp_host, smtp_port, smtp_username, smtp_password_encrypted,
               smtp_from, smtp_use_tls, public_base_url,
+              site_name, site_subtitle, announcement_banner,
+              footer_text, icp_number, icp_url, default_timezone,
               llm_base_url, llm_model, llm_planning_model, llm_negotiation_model,
               llm_api_key_encrypted, allow_user_byok, free_daily_ai_limit, pro_daily_ai_limit,
               updated_at
-            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(singleton_id) DO UPDATE SET
               registration_mode = excluded.registration_mode,
               email_verification_required = excluded.email_verification_required,
@@ -1879,6 +1898,13 @@ class SQLiteAdminRepository(_BaseRepo):
               smtp_from = excluded.smtp_from,
               smtp_use_tls = excluded.smtp_use_tls,
               public_base_url = excluded.public_base_url,
+              site_name = excluded.site_name,
+              site_subtitle = excluded.site_subtitle,
+              announcement_banner = excluded.announcement_banner,
+              footer_text = excluded.footer_text,
+              icp_number = excluded.icp_number,
+              icp_url = excluded.icp_url,
+              default_timezone = excluded.default_timezone,
               llm_base_url = excluded.llm_base_url,
               llm_model = excluded.llm_model,
               llm_planning_model = excluded.llm_planning_model,
@@ -1899,6 +1925,13 @@ class SQLiteAdminRepository(_BaseRepo):
                 settings.smtp_from,
                 1 if settings.smtp_use_tls else 0,
                 settings.public_base_url,
+                settings.site_name,
+                settings.site_subtitle,
+                settings.announcement_banner,
+                settings.footer_text,
+                settings.icp_number,
+                settings.icp_url,
+                settings.default_timezone,
                 settings.llm_base_url,
                 settings.llm_model,
                 settings.llm_planning_model,

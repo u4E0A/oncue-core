@@ -41,7 +41,7 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=6, max_length=128)
     confirm_password: str | None = None
     email: str | None = None
-    timezone: str = "Asia/Shanghai"
+    timezone: str | None = None
     invite_code: str | None = None
 
 
@@ -147,6 +147,13 @@ class AdminSettingsPatchRequest(BaseModel):
     smtp_from: str | None = None
     smtp_use_tls: bool | None = None
     public_base_url: str | None = None
+    site_name: str | None = None
+    site_subtitle: str | None = None
+    announcement_banner: str | None = None
+    footer_text: str | None = None
+    icp_number: str | None = None
+    icp_url: str | None = None
+    default_timezone: str | None = None
     llm_base_url: str | None = None
     llm_model: str | None = None
     llm_planning_model: str | None = None
@@ -353,12 +360,26 @@ def user_to_dto(user: User, prefs: UserPreferences) -> dict[str, Any]:
     }
 
 
+def site_config_to_dto(settings: InstanceSettings) -> dict[str, Any]:
+    return {
+        "site_name": settings.site_name or "OnCue",
+        "site_subtitle": settings.site_subtitle,
+        "public_base_url": settings.public_base_url,
+        "announcement_banner": settings.announcement_banner,
+        "footer_text": settings.footer_text,
+        "icp_number": settings.icp_number,
+        "icp_url": settings.icp_url,
+        "default_timezone": settings.default_timezone or "Asia/Shanghai",
+    }
+
+
 def admin_settings_to_dto(
     settings: InstanceSettings,
     smtp_configured: bool,
     *,
     llm_configured: bool = False,
     llm_source: str = "none",
+    quota_enforcement_enabled: bool = False,
 ) -> dict[str, Any]:
     return {
         "registration_mode": settings.registration_mode,
@@ -371,6 +392,13 @@ def admin_settings_to_dto(
         "smtp_from": settings.smtp_from,
         "smtp_use_tls": settings.smtp_use_tls,
         "public_base_url": settings.public_base_url,
+        "site_name": settings.site_name or "OnCue",
+        "site_subtitle": settings.site_subtitle,
+        "announcement_banner": settings.announcement_banner,
+        "footer_text": settings.footer_text,
+        "icp_number": settings.icp_number,
+        "icp_url": settings.icp_url,
+        "default_timezone": settings.default_timezone or "Asia/Shanghai",
         "llm_base_url": settings.llm_base_url,
         "llm_model": settings.llm_model,
         "llm_planning_model": settings.llm_planning_model,
@@ -379,6 +407,7 @@ def admin_settings_to_dto(
         "llm_configured": llm_configured,
         "llm_source": llm_source,
         "allow_user_byok": settings.allow_user_byok,
+        "quota_enforcement_enabled": quota_enforcement_enabled,
         "free_daily_ai_limit": settings.free_daily_ai_limit,
         "pro_daily_ai_limit": settings.pro_daily_ai_limit,
         "updated_at": settings.updated_at.isoformat() if settings.updated_at else None,

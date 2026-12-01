@@ -224,6 +224,17 @@ export interface RippleImpact {
   }>;
 }
 
+export interface SiteConfig {
+  site_name: string;
+  site_subtitle: string;
+  public_base_url: string;
+  announcement_banner: string;
+  footer_text: string;
+  icp_number: string;
+  icp_url: string;
+  default_timezone: string;
+}
+
 export interface Capabilities {
   api_version: string;
   server_version: string;
@@ -234,6 +245,8 @@ export interface Capabilities {
   smtp_configured?: boolean;
   admin_enabled?: boolean;
   allow_user_byok?: boolean;
+  quota_enforcement_enabled?: boolean;
+  site?: SiteConfig;
   storage_backend: string;
   llm_configured: boolean;
   llm_source?: "user_byok" | "managed_official" | "none";
@@ -265,6 +278,13 @@ export interface AdminSettings {
   smtp_from: string;
   smtp_use_tls: boolean;
   public_base_url: string;
+  site_name?: string;
+  site_subtitle?: string;
+  announcement_banner?: string;
+  footer_text?: string;
+  icp_number?: string;
+  icp_url?: string;
+  default_timezone?: string;
   llm_base_url?: string;
   llm_model?: string;
   llm_planning_model?: string;
@@ -273,6 +293,7 @@ export interface AdminSettings {
   llm_configured?: boolean;
   llm_source?: "admin_db" | "env" | "none";
   allow_user_byok?: boolean;
+  quota_enforcement_enabled?: boolean;
   free_daily_ai_limit?: number;
   pro_daily_ai_limit?: number;
   updated_at: string | null;

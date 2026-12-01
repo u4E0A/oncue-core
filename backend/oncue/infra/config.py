@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     admin_enabled: bool = Field(default=True)
     admin_session_ttl_minutes: int = Field(default=30, ge=5, le=480)
 
+    # Commercial AI daily quota limits (disabled by default in open-source edition)
+    quota_enforcement_enabled: bool = Field(default=False)
+
     @property
     def sqlite_path(self) -> Path:
         return self.data_dir / self.sqlite_filename

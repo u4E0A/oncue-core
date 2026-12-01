@@ -67,9 +67,10 @@ class SmtpEmailSender:
     ) -> tuple[bool, str | None]:
         if not self.is_configured(settings):
             return False, "smtp_not_configured"
+        site_name = _sanitize_header(settings.site_name or "OnCue") or "OnCue"
         body = (
             f"你好，{display_name}：\n\n"
-            "请点击以下链接完成 OnCue 账号邮箱绑定验证（24 小时内有效）：\n"
+            f"请点击以下链接完成 {site_name} 账号邮箱绑定验证（24 小时内有效）：\n"
             f"{verification_url}\n\n"
             f"如无法直接点击链接，可在验证页输入令牌：\n{raw_token}\n\n"
             "若非本人操作，请忽略此邮件。\n"
@@ -78,7 +79,7 @@ class SmtpEmailSender:
             self._deliver(
                 settings,
                 to_email=to_email,
-                subject="[OnCue] 请验证你的绑定邮箱",
+                subject=f"[{site_name}] 请验证你的绑定邮箱",
                 body_text=body,
             )
             return True, None
@@ -86,9 +87,10 @@ class SmtpEmailSender:
             return False, str(exc)
 
     def send_test_email(self, settings: InstanceSettings, *, to_email: str) -> int:
+        site_name = _sanitize_header(settings.site_name or "OnCue") or "OnCue"
         return self._deliver(
             settings,
             to_email=to_email,
-            subject="[OnCue] SMTP 邮件连通性测试",
-            body_text="如果你收到了这封邮件，说明 OnCue 实例后台的 SMTP 邮件配置工作正常。\n",
+            subject=f"[{site_name}] SMTP 邮件连通性测试",
+            body_text=f"如果你收到了这封邮件，说明 {site_name} 实例后台的 SMTP 邮件配置工作正常。\n",
         )

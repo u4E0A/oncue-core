@@ -59,7 +59,7 @@ OnCue 采用 **神经符号（Neuro-Symbolic）多语种分层架构**，将 **�
 ### 2. Schema-First 跨语种身份归因、Prompt 策略库与作息锚点换算
 - **4 场景视角硬矩阵**（`self_composer`、`im_dm`、`pasted_dm_to_me`、`pasted_dm_from_me`、`group_chat`）：支持中文（`你/我`）、英文（`you/I`）、日文（`あなた/私`）视角胶囊与 `PerspectiveMeta` 确定性映射。
 - **Schema-First 语义边界 + 同姓/同名与外部人防线**：不再依赖脆弱的中文硬编码正则，由 LLM 输出显式 `assignee_relation`（`self` / `addressee` / `delegated_member` / `outsider` / `ambiguous`）与 `flex_window_end`，`domain/` 内核核验花名册白名单、原文接地证据、同姓（如 `王伟`/`王磊` 遇 `小王`）与重名（如 `Alex Chen`/`Alex Kim` 遇 `Alex`）冲突并强制收敛为 `UNASSIGNED`。
-- **数据库版本化 Prompt 管理（`/admin`）**：管理员可在后台查看占位符变量、在线发布 Prompt 新版本并按版本号回滚或恢复系统内置多语言默认值，修改实时热生效且全程记入审计日志。
+- **数据库版本化 Prompt 与自托管站点管理（`/admin`）**：管理员可在后台查看占位符变量、在线发布 Prompt 新版本并按版本号回滚或恢复系统内置默认值；同时支持在「站点设置」中配置站点名称、公开访问域名（统一邮件验证 / 团队邀请 / `.ics` 订阅地址）、全站公告、备案信息、默认时区及一键下载 SQLite 在线热备份。开源版默认**不设每日 AI 调用条数限制**（`ONCUE_QUOTA_ENFORCEMENT_ENABLED=false`，仅在商业化或官方托管部署时按需开启）。
 - **多人对话发言人还原**：基于 `发言人:` / `姓名 时间:` 前缀结合上下文全文识别群聊记录中的第一人称任务归属。
 - **个人作息确定性换算**：时间锚点（`WORK_START`、`NOON`、`WORK_END`、`EVENING`）按 **执行人个人偏好 > 空间默认档位** 与 IANA 时区确定性换算具体带时区时间戳。
 

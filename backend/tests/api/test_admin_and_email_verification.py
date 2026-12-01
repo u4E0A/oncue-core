@@ -478,3 +478,141 @@ async def test_admin_prompt_crud_versioning_rollback_and_hot_reload(tmp_path: Pa
             assert logs.status_code == 200
             actions = {item["action"] for item in logs.json()["items"]}
             assert actions == {"prompt.updated", "prompt.rolled_back", "prompt.reset_default"}
+
+
+@pytest.mark.asyncio
+async def test_site_settings_https_cookies_and_sqlite_backup(tmp_path: Path) -> None:
+    import sqlite3
+
+    settings = Settings(data_dir=tmp_path / "site_settings_data")
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # 1. Default capabilities include open-source flag and default site metadata
+            caps_init = await client.get("/api/v1/capabilities")
+            assert caps_init.status_code == 200
+            caps_json = caps_init.json()
+            assert caps_json["quota_enforcement_enabled"] is False
+            assert caps_json["site"]["site_name"] == "OnCue"
+            assert caps_json["site"]["default_timezone"] == "Asia/Shanghai"
+            assert caps_json["site"]["public_base_url"] == ""
+
+            # 2. First admin registration on plain HTTP omits Secure flag on session cookie
+            r1 = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "linxi",
+                    "display_name": "林希",
+                    "password": "password123",
+                    "confirm_password": "password123",
+                    "email": "linxi@oncue.dev",
+                },
+            )
+            assert r1.status_code == 200
+            assert "secure" not in (r1.headers.get("set-cookie", "").lower())
+            hdr1 = {"Authorization": f"Bearer {r1.json()['session_token']}"}
+
+            # Unauthenticated / non-stepped-up backup request must return 401
+            unauth_backup = await client.get("/api/v1/admin/backup")
+            assert unauth_backup.status_code == 401
+
+            # 3. Step-up behind X-Forwarded-Proto: https sets Secure on admin cookie
+            step_https = await client.post(
+                "/api/v1/admin/auth/step-up",
+                json={"password": "password123"},
+                headers={**hdr1, "X-Forwarded-Proto": "https"},
+            )
+            assert step_https.status_code == 200
+            assert "secure" in step_https.headers.get("set-cookie", "").lower()
+            admin_hdr = {**hdr1, "X-Admin-Token": step_https.json()["admin_token"]}
+
+            # 4. Invalid public_base_url and invalid default_timezone fail validation cleanly
+            bad_url = await client.patch(
+                "/api/v1/admin/settings",
+                json={"public_base_url": "not-a-valid-url"},
+                headers=admin_hdr,
+            )
+            assert bad_url.status_code == 422
+
+            bad_tz = await client.patch(
+                "/api/v1/admin/settings",
+                json={"default_timezone": "Mars/Olympus"},
+                headers=admin_hdr,
+            )
+            assert bad_tz.status_code == 422
+
+            # 5. Update full site settings
+            saved = await client.patch(
+                "/api/v1/admin/settings",
+                json={
+                    "public_base_url": "https://cal.team.example/",
+                    "site_name": "Acme Cue",
+                    "site_subtitle": "研发团队统一排期台",
+                    "announcement_banner": "周五 21:00 进行例行数据库维护",
+                    "footer_text": "Acme Internal",
+                    "icp_number": "沪ICP备2026000001号",
+                    "icp_url": "https://beian.miit.gov.cn/",
+                    "default_timezone": "Asia/Tokyo",
+                },
+                headers=admin_hdr,
+            )
+            assert saved.status_code == 200
+            s_dto = saved.json()["settings"]
+            assert s_dto["public_base_url"] == "https://cal.team.example"
+            assert s_dto["site_name"] == "Acme Cue"
+            assert s_dto["default_timezone"] == "Asia/Tokyo"
+            assert s_dto["icp_number"] == "沪ICP备2026000001号"
+
+            caps_after = (await client.get("/api/v1/capabilities")).json()
+            assert caps_after["site"] == {
+                "site_name": "Acme Cue",
+                "site_subtitle": "研发团队统一排期台",
+                "public_base_url": "https://cal.team.example",
+                "announcement_banner": "周五 21:00 进行例行数据库维护",
+                "footer_text": "Acme Internal",
+                "icp_number": "沪ICP备2026000001号",
+                "icp_url": "https://beian.miit.gov.cn",
+                "default_timezone": "Asia/Tokyo",
+            }
+
+            # 6. New user registration omitting timezone inherits site default_timezone (Asia/Tokyo)
+            # Also verify X-Forwarded-Proto: https sets Secure on user session cookie
+            r2 = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "tanaka",
+                    "display_name": "田中",
+                    "password": "password123",
+                    "confirm_password": "password123",
+                    "email": "tanaka@oncue.dev",
+                },
+                headers={"X-Forwarded-Proto": "https"},
+            )
+            assert r2.status_code == 200
+            assert "secure" in r2.headers.get("set-cookie", "").lower()
+            assert r2.json()["user"]["preferences"]["timezone"] == "Asia/Tokyo"
+
+            # 7. Download SQLite online hot backup and verify binary integrity & audit log
+            backup_resp = await client.get("/api/v1/admin/backup", headers=admin_hdr)
+            assert backup_resp.status_code == 200
+            cd = backup_resp.headers.get("content-disposition", "")
+            assert 'filename="oncue-backup-' in cd
+            raw_db = backup_resp.content
+            assert raw_db.startswith(b"SQLite format 3\x00")
+
+            snap_file = tmp_path / "verified_snapshot.db"
+            snap_file.write_bytes(raw_db)
+            conn = sqlite3.connect(str(snap_file))
+            try:
+                usernames = {
+                    row[0] for row in conn.execute("SELECT username FROM users").fetchall()
+                }
+                assert {"linxi", "tanaka"} <= usernames
+            finally:
+                conn.close()
+
+            logs = await client.get("/api/v1/admin/audit-logs?action=admin.", headers=admin_hdr)
+            assert logs.status_code == 200
+            assert any(item["action"] == "admin.backup_downloaded" for item in logs.json()["items"])

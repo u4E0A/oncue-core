@@ -17,7 +17,8 @@ import {
   Webhook,
   X,
 } from "lucide-react";
-import { api, ApiProblemError, setStoredToken } from "../lib/api";
+import { api, ApiProblemError, resolvePublicBaseUrl, setStoredToken } from "../lib/api";
+import { IANA_TIMEZONE_OPTIONS } from "../lib/dateUtils";
 import {
   type DesktopPermissionState,
   getDesktopNotificationEnabled,
@@ -57,15 +58,6 @@ const PLAN_LABELS: Record<PlanTier, string> = {
   pro: "专业版",
   unlimited: "无限额",
 };
-
-const TIMEZONE_OPTIONS = [
-  "Asia/Shanghai",
-  "UTC",
-  "America/Los_Angeles",
-  "America/New_York",
-  "Europe/London",
-  "Asia/Tokyo",
-];
 
 function minsToTime(m: number | null): string {
   if (m === null) return "";
@@ -245,6 +237,9 @@ export function SettingsDialog({
     return () => window.clearTimeout(timer);
   }, [open, settingsTab, memberSearchQ, activeScope?.scope_id]);
 
+  const quotaEnabled = Boolean(capabilities?.quota_enforcement_enabled);
+  const publicBaseUrl = resolvePublicBaseUrl(capabilities?.site?.public_base_url);
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -264,7 +259,7 @@ export function SettingsDialog({
               [
                 { id: "account", label: "账号与安全" },
                 { id: "prefs", label: "工作节奏与偏好" },
-                { id: "llm", label: "AI 服务与额度" },
+                { id: "llm", label: quotaEnabled ? "AI 服务与额度" : "AI 模型服务" },
                 { id: "scopes", label: "空间成员与隐私边界" },
                 { id: "dev", label: "开发者（Token / Webhook / MCP）" },
               ] as const
@@ -586,7 +581,7 @@ export function SettingsDialog({
                       className="mt-1 w-full"
                       value={timezone}
                       onValueChange={setTimezone}
-                      options={TIMEZONE_OPTIONS.map((tz) => ({ value: tz, label: tz }))}
+                      options={IANA_TIMEZONE_OPTIONS.map((tz) => ({ value: tz, label: tz }))}
                     />
                   </label>
                   <label className="text-[#475569]">
@@ -800,7 +795,9 @@ export function SettingsDialog({
                           <Cpu className="h-4 w-4" />
                         </span>
                         <div>
-                          <div className="font-semibold text-[#0F172A]">官方托管 AI 编排服务</div>
+                          <div className="font-semibold text-[#0F172A]">
+                            {quotaEnabled ? "官方托管 AI 编排服务" : "AI 智能编排服务"}
+                          </div>
                           <div className="text-[11px] text-[#64748B]">
                             由服务端统一调用大模型解析与协商，密钥与模型路由不暴露至浏览器前端。
                           </div>
@@ -816,61 +813,86 @@ export function SettingsDialog({
                         {llmConfigured
                           ? llmSource === "user_byok"
                             ? "已就绪 · 开发者覆盖"
-                            : "已就绪 · 官方托管"
+                            : quotaEnabled
+                              ? "已就绪 · 官方托管"
+                              : "已就绪 · 服务端托管"
                           : "站点尚未配置模型"}
                       </span>
                     </div>
 
-                    <div className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-[#E2E8F0] bg-white p-3.5 sm:grid-cols-2">
-                      <div>
-                        <div className="text-[11px] text-[#64748B]">当前方案</div>
-                        <div className="mt-1 flex items-center gap-2">
-                          <span className="text-sm font-semibold text-[#0F172A]">
-                            {PLAN_LABELS[tier]}
-                          </span>
-                          {quota?.unlimited_reason === "admin" && (
-                            <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
-                              管理员无限制
+                    {quotaEnabled ? (
+                      <div className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-[#E2E8F0] bg-white p-3.5 sm:grid-cols-2">
+                        <div>
+                          <div className="text-[11px] text-[#64748B]">当前方案</div>
+                          <div className="mt-1 flex items-center gap-2">
+                            <span className="text-sm font-semibold text-[#0F172A]">
+                              {PLAN_LABELS[tier]}
                             </span>
-                          )}
-                          {quota?.unlimited_reason === "user_byok" && (
-                            <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
-                              使用个人 API Key
-                            </span>
+                            {quota?.unlimited_reason === "admin" && (
+                              <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
+                                管理员无限制
+                              </span>
+                            )}
+                            {quota?.unlimited_reason === "user_byok" && (
+                              <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
+                                使用个人 API Key
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="text-[11px] text-[#64748B]">今日 AI 智能拆解与协商额度</div>
+                          {dailyLimit !== null ? (
+                            <div className="mt-1">
+                              <div className="flex items-center justify-between font-mono-num text-[11px] font-medium text-[#0F172A]">
+                                <span>
+                                  已用 {usedToday} / {dailyLimit} 次
+                                </span>
+                                <span className="text-[#0E7490]">
+                                  剩余 {quota?.remaining_today ?? Math.max(0, dailyLimit - usedToday)} 次
+                                </span>
+                              </div>
+                              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                                <div
+                                  className="h-full rounded-full bg-[#0E7490] transition-all"
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="mt-1 text-xs font-medium text-[#047857]">
+                              无每日调用次数限制
+                            </div>
                           )}
                         </div>
                       </div>
-
-                      <div>
-                        <div className="text-[11px] text-[#64748B]">今日 AI 智能拆解与协商额度</div>
-                        {dailyLimit !== null ? (
-                          <div className="mt-1">
-                            <div className="flex items-center justify-between font-mono-num text-[11px] font-medium text-[#0F172A]">
-                              <span>
-                                已用 {usedToday} / {dailyLimit} 次
-                              </span>
-                              <span className="text-[#0E7490]">
-                                剩余 {quota?.remaining_today ?? Math.max(0, dailyLimit - usedToday)} 次
-                              </span>
-                            </div>
-                            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
-                              <div
-                                className="h-full rounded-full bg-[#0E7490] transition-all"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
+                    ) : (
+                      <div className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-[#E2E8F0] bg-white p-3.5 sm:grid-cols-2">
+                        <div>
+                          <div className="text-[11px] text-[#64748B]">服务运行模式</div>
+                          <div className="mt-1 text-xs font-semibold text-[#0F172A]">
+                            {llmSource === "user_byok"
+                              ? "个人自定义模型（BYOK）"
+                              : llmConfigured
+                                ? "服务端统一 AI 服务"
+                                : "等待管理员配置模型"}
                           </div>
-                        ) : (
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-[#64748B]">调用限制</div>
                           <div className="mt-1 text-xs font-medium text-[#047857]">
-                            无每日调用次数限制
+                            开源自托管模式 · 无每日调用次数限制
                           </div>
-                        )}
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
                       <span>
-                        网页版默认由官方服务提供稳定额度；付费专业版与团队扩额通道将在后续云端版中提供自助开通。确定性“快速直建”不消耗任何额度。
+                        {quotaEnabled
+                          ? "网页版默认由官方服务提供稳定额度；付费专业版与团队扩额通道将在后续云端版中提供自助开通。确定性“快速直建”不消耗任何额度。"
+                          : "小团队自托管默认不限制每日 AI 调用次数；简单确定性条目也可直接使用「快速直建」即时入表。"}
                       </span>
                       {user.is_instance_admin && onOpenAdmin && (
                         <button
@@ -881,7 +903,9 @@ export function SettingsDialog({
                           }}
                           className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#A5F3FC] bg-white px-2.5 py-1 font-medium text-[#0E7490] hover:bg-[#ECFEFF]"
                         >
-                          <span>去系统后台配置官方模型与额度</span>
+                          <span>
+                            {quotaEnabled ? "去系统后台配置官方模型与额度" : "去系统后台配置 AI 模型"}
+                          </span>
                           <ExternalLink className="h-3 w-3" />
                         </button>
                       )}
@@ -1064,7 +1088,7 @@ export function SettingsDialog({
                     type="button"
                     onClick={async () => {
                       const inv = await api.createInvite(activeScope.scope_id);
-                      const link = `${window.location.origin}/?invite=${inv.invite_code}`;
+                      const link = `${publicBaseUrl}/?invite=${inv.invite_code}`;
                       setGeneratedInvite(link);
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white"
@@ -1129,7 +1153,7 @@ export function SettingsDialog({
                               onClick={async () => {
                                 const inv = await api.createInvite(activeScope.scope_id, m.user_id);
                                 setGeneratedInvite(
-                                  `${window.location.origin}/?invite=${inv.invite_code}`
+                                  `${publicBaseUrl}/?invite=${inv.invite_code}`
                                 );
                               }}
                               className="text-[11px] text-[#0E7490] hover:underline"
@@ -1553,7 +1577,7 @@ export function SettingsDialog({
                         type="button"
                         onClick={() =>
                           void copyText(
-                            `${window.location.origin}/api/v1/me/calendar.ics?privacy=full`,
+                            `${publicBaseUrl}/api/v1/me/calendar.ics?privacy=full`,
                             "完整日程订阅地址"
                           )
                         }
@@ -1566,7 +1590,7 @@ export function SettingsDialog({
                         type="button"
                         onClick={() =>
                           void copyText(
-                            `${window.location.origin}/api/v1/me/calendar.ics?privacy=busy_only`,
+                            `${publicBaseUrl}/api/v1/me/calendar.ics?privacy=busy_only`,
                             "仅忙闲订阅地址"
                           )
                         }

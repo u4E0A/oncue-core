@@ -29,6 +29,8 @@ interface AppShellProps {
   inboxCount: number;
   factsCount: number;
   reconnecting: boolean;
+  siteName?: string;
+  announcementBanner?: string;
   headerSummary?: string;
   onLogout?: () => Promise<void> | void;
   onOpenAdmin?: () => void;
@@ -51,6 +53,8 @@ export function AppShell({
   inboxCount,
   factsCount,
   reconnecting,
+  siteName,
+  announcementBanner,
   headerSummary,
   onLogout,
   onOpenAdmin,
@@ -72,6 +76,7 @@ export function AppShell({
   const [newTeamName, setNewTeamName] = useState("");
   const [creating, setCreating] = useState(false);
   const [accountMenuSide, setAccountMenuSide] = useState<"desktop" | "mobile" | null>(null);
+  const [dismissedBanner, setDismissedBanner] = useState<string>("");
 
   const teamScopes = scopes.filter((s) => s.effective_tier !== "PERSONAL");
   const activeTeam = activeNav.startsWith("team:")
@@ -112,8 +117,8 @@ export function AppShell({
         <div className="flex items-center px-1.5 pt-0.5">
           <div className="flex items-center gap-2.5">
             <CueMark className="h-6 w-6 shrink-0 shadow-[0_1px_3px_rgba(15,23,42,0.16)]" />
-            <span className="text-[15px] font-semibold tracking-tight text-[#0F172A]">
-              OnCue
+            <span className="truncate text-[15px] font-semibold tracking-tight text-[#0F172A]">
+              {siteName?.trim() || "OnCue"}
             </span>
           </div>
         </div>
@@ -444,6 +449,19 @@ export function AppShell({
             isWideWeekGrid ? "max-w-[1280px]" : "max-w-[980px]"
           }`}
         >
+          {announcementBanner?.trim() && dismissedBanner !== announcementBanner.trim() && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/70 px-3.5 py-2 text-xs text-[#155E75]">
+              <span>{announcementBanner.trim()}</span>
+              <button
+                type="button"
+                aria-label="关闭站点公告"
+                onClick={() => setDismissedBanner(announcementBanner.trim())}
+                className="shrink-0 rounded p-0.5 text-[#0E7490] hover:bg-[#CFFAFE]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           {children}
         </div>
       </main>

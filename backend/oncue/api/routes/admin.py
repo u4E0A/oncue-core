@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 
 from oncue.api.deps import (
     AppContainer,
     extract_raw_admin_token,
     get_container,
     get_principal,
+    is_https_request,
     require_admin_session,
 )
 from oncue.api.schemas import (
@@ -28,6 +36,7 @@ from oncue.api.schemas import (
 )
 from oncue.domain.errors import ForbiddenScopeError, NotFoundError
 from oncue.domain.models import Principal, User
+from oncue.infra.sqlite.backup import create_sqlite_backup
 
 router = APIRouter(prefix="/api/v1/admin")
 
@@ -43,6 +52,7 @@ def _ensure_admin_enabled(container: AppContainer) -> None:
 @router.post("/auth/step-up")
 async def admin_step_up(
     body: AdminStepUpRequest,
+    request: Request,
     response: Response,
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
@@ -59,6 +69,7 @@ async def admin_step_up(
         raw_token,
         httponly=True,
         samesite="strict",
+        secure=is_https_request(request),
         path=_ADMIN_COOKIE_PATH,
         max_age=container.settings.admin_session_ttl_minutes * 60,
     )
@@ -99,6 +110,7 @@ def _settings_dto(container: AppContainer, settings: Any, smtp_configured: bool)
         smtp_configured,
         llm_configured=inst_llm.is_configured("extraction"),
         llm_source=inst_llm.resolve_admin_source("extraction"),
+        quota_enforcement_enabled=container.settings.quota_enforcement_enabled,
     )
 
 
@@ -145,6 +157,13 @@ async def admin_patch_settings(
         smtp_from=body.smtp_from,
         smtp_use_tls=body.smtp_use_tls,
         public_base_url=body.public_base_url,
+        site_name=body.site_name,
+        site_subtitle=body.site_subtitle,
+        announcement_banner=body.announcement_banner,
+        footer_text=body.footer_text,
+        icp_number=body.icp_number,
+        icp_url=body.icp_url,
+        default_timezone=body.default_timezone,
         llm_base_url=body.llm_base_url,
         llm_model=body.llm_model,
         llm_planning_model=body.llm_planning_model,
@@ -291,6 +310,36 @@ async def admin_update_prompt(
         change_note=body.change_note,
     )
     return {"prompt": prompt}
+
+
+def _safe_unlink(path: str) -> None:
+    with contextlib.suppress(OSError):
+        os.unlink(path)
+
+
+@router.get("/backup")
+async def admin_download_backup(
+    admin_user: User = Depends(require_admin_session),
+    container: AppContainer = Depends(get_container),
+) -> FileResponse:
+    _ensure_admin_enabled(container)
+    fd, tmp_path = tempfile.mkstemp(prefix="oncue-backup-", suffix=".db")
+    os.close(fd)
+    try:
+        size_bytes = create_sqlite_backup(container.settings.sqlite_path, Path(tmp_path))
+    except Exception:
+        _safe_unlink(tmp_path)
+        raise
+    filename = f"oncue-backup-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}.db"
+    container.admin_service.record_backup_audit(
+        admin_user, filename=filename, size_bytes=size_bytes
+    )
+    return FileResponse(
+        path=tmp_path,
+        media_type="application/x-sqlite3",
+        filename=filename,
+        background=BackgroundTask(_safe_unlink, tmp_path),
+    )
 
 
 @router.post("/prompts/{prompt_key}/rollback")

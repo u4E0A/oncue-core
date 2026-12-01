@@ -27,7 +27,10 @@ from tests.conftest import FixedClock
 
 @pytest.mark.asyncio
 async def test_byok_gate_managed_llm_precedence_and_quota_enforcement(tmp_path: Path) -> None:
-    settings = Settings(data_dir=tmp_path / "managed_ai_data")
+    settings = Settings(
+        data_dir=tmp_path / "managed_ai_data",
+        quota_enforcement_enabled=True,
+    )
     app = create_app(settings)
 
     async with app.router.lifespan_context(app):
@@ -216,6 +219,76 @@ async def test_byok_gate_managed_llm_precedence_and_quota_enforcement(tmp_path: 
                 "sk-official-secret",
                 "gpt-4o-mini",
             )
+
+
+@pytest.mark.asyncio
+async def test_open_source_default_quota_is_unlimited(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path / "oss_default_data")
+    assert settings.quota_enforcement_enabled is False
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        container: AppContainer = app.state.container
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            r_adm = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "linxi",
+                    "display_name": "林希",
+                    "password": "password123",
+                    "confirm_password": "password123",
+                    "email": "linxi@example.com",
+                },
+            )
+            assert r_adm.status_code == 200
+            adm_hdr = {"Authorization": f"Bearer {r_adm.json()['session_token']}"}
+
+            r_usr = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "zhouyue",
+                    "display_name": "周越",
+                    "password": "password123",
+                    "confirm_password": "password123",
+                    "email": "zhou@example.com",
+                },
+            )
+            assert r_usr.status_code == 200
+            usr_uid = r_usr.json()["user"]["user_id"]
+            usr_hdr = {"Authorization": f"Bearer {r_usr.json()['session_token']}"}
+
+            su = await client.post(
+                "/api/v1/admin/auth/step-up",
+                json={"password": "password123"},
+                headers=adm_hdr,
+            )
+            assert su.status_code == 200
+            adm_step_hdr = {**adm_hdr, "X-Admin-Token": su.json()["admin_token"]}
+
+            # Even if free_daily_ai_limit is 1 in DB, open-source mode does not enforce daily call caps
+            patched = await client.patch(
+                "/api/v1/admin/settings",
+                json={"free_daily_ai_limit": 1},
+                headers=adm_step_hdr,
+            )
+            assert patched.status_code == 200
+            assert patched.json()["settings"]["quota_enforcement_enabled"] is False
+
+            caps = (await client.get("/api/v1/capabilities", headers=usr_hdr)).json()
+            assert caps["quota_enforcement_enabled"] is False
+            assert caps["ai_quota"] == {
+                "plan_tier": "free",
+                "daily_limit": None,
+                "used_today": 0,
+                "remaining_today": None,
+                "unlimited_reason": "community_edition",
+            }
+
+            s1 = container.auth_service.consume_ai_quota_or_raise(usr_uid)
+            s2 = container.auth_service.consume_ai_quota_or_raise(usr_uid)
+            assert s1.daily_limit is None and s1.unlimited_reason == "community_edition"
+            assert s2.daily_limit is None and s2.unlimited_reason == "community_edition"
 
 
 @pytest.mark.asyncio

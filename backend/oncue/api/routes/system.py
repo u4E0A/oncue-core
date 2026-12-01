@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, Request
 
 from oncue import __version__
 from oncue.api.deps import AppContainer, extract_raw_token, get_container
-from oncue.api.schemas import quota_to_dto
+from oncue.api.schemas import quota_to_dto, site_config_to_dto
 from oncue.domain.models import (
     MAX_CHECKLIST_ITEM_CHARS,
     MAX_CHECKLIST_ITEMS,
@@ -67,6 +67,8 @@ async def capabilities(
         "smtp_configured": smtp_configured,
         "admin_enabled": container.settings.admin_enabled,
         "allow_user_byok": policy.allow_user_byok,
+        "quota_enforcement_enabled": container.settings.quota_enforcement_enabled,
+        "site": site_config_to_dto(policy),
         "storage_backend": "sqlite",
         "llm_configured": llm.is_configured("extraction"),
         "llm_source": llm.resolve_source("extraction"),

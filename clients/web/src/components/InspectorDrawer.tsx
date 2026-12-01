@@ -20,7 +20,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { api, ApiProblemError } from "../lib/api";
+import { api, ApiProblemError, resolvePublicBaseUrl } from "../lib/api";
 import {
   canAcceptTask,
   formatShortDateTime,
@@ -48,6 +48,7 @@ interface InspectorDrawerProps {
   scope: Scope | undefined;
   members: ScopeMember[];
   currentUserId: string;
+  publicBaseUrl?: string;
   onPatchTask: (taskId: string, payload: Record<string, unknown>, version: number) => Promise<void>;
   onAction: (task: TaskCard, action: TaskAction, payload?: Record<string, unknown>) => Promise<void>;
   onAckFact: (taskId: string, factId: string) => Promise<void>;
@@ -93,6 +94,7 @@ export function InspectorDrawer({
   scope,
   members,
   currentUserId,
+  publicBaseUrl,
   onPatchTask,
   onAction,
   onAckFact,
@@ -428,7 +430,8 @@ export function InspectorDrawer({
                                   onClick={async () => {
                                     try {
                                       const inv = await api.createInvite(task.scope_id, m.user_id);
-                                      const url = `${window.location.origin}/?invite=${inv.invite_code}`;
+                                      const base = resolvePublicBaseUrl(publicBaseUrl);
+                                      const url = `${base}/?invite=${inv.invite_code}`;
                                       await navigator.clipboard?.writeText(url).catch(() => {});
                                       pushToast({
                                         message: `已复制「${m.display_name}」专属认领链接：${url}`,

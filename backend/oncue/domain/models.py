@@ -518,6 +518,13 @@ class InstanceSettings:
     smtp_from: str = ""
     smtp_use_tls: bool = True
     public_base_url: str = ""
+    site_name: str = "OnCue"
+    site_subtitle: str = "单人 / 团队统一排期工作台"
+    announcement_banner: str = ""
+    footer_text: str = ""
+    icp_number: str = ""
+    icp_url: str = ""
+    default_timezone: str = "Asia/Shanghai"
     llm_base_url: str = ""
     llm_model: str = ""
     llm_planning_model: str = ""

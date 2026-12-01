@@ -149,6 +149,16 @@ curl -X POST http://127.0.0.1:8000/api/v1/admin/prompts/ingest_extract/rollback 
   -d '{"version": 0}'
 ```
 
+### Site Settings & Online SQLite Hot Backup (`/api/v1/admin/settings`, `/api/v1/admin/backup`)
+
+`GET /api/v1/capabilities` exposes public instance branding (`site`: `site_name`, `site_subtitle`, `public_base_url`, `announcement_banner`, `footer_text`, `icp_number`, `icp_url`, `default_timezone`) and `quota_enforcement_enabled` (`false` by default in open-source edition; enable commercial tiers via `ONCUE_QUOTA_ENFORCEMENT_ENABLED=true`). Instance admins can update site fields via `PATCH /api/v1/admin/settings` and download a live WAL-safe SQLite snapshot:
+
+```bash
+curl -OJ http://127.0.0.1:8000/api/v1/admin/backup \
+  -H "Authorization: Bearer <session_token>" \
+  -H "X-Admin-Token: <admin_token>"
+```
+
 ### Canonical Facts (`value_only` vs `semantic_definition`)
 
 ```bash

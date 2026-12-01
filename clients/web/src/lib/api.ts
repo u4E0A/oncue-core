@@ -50,6 +50,12 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
+export function resolvePublicBaseUrl(publicBaseUrl?: string | null): string {
+  const configured = (publicBaseUrl || "").trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  return typeof window !== "undefined" ? window.location.origin.replace(/\/+$/, "") : "";
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (!headers.has("Content-Type") && !(init.body instanceof FormData)) {

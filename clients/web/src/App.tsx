@@ -120,6 +120,12 @@ function Workspace() {
   const user = meQuery.data?.user;
   const capabilities = capQuery.data;
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const baseName = capabilities?.site?.site_name?.trim() || "OnCue";
+    document.title = pathname === "/admin" ? `${baseName} · 系统管理后台` : baseName;
+  }, [capabilities?.site?.site_name, pathname]);
+
   // Clear invalid/expired stored session token cleanly in an effect (never during render)
   useEffect(() => {
     if (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401) {
@@ -556,6 +562,7 @@ function Workspace() {
             user={user ?? null}
             userLoading={capQuery.isLoading || (meQuery.isLoading && !meQuery.error)}
             adminEnabled={capabilities?.admin_enabled !== false}
+            onSettingsUpdated={() => void qc.invalidateQueries({ queryKey: ["capabilities"] })}
             onBackWorkspace={() => navigateTo("/")}
             onGoLogin={() => navigateTo("/")}
           />
@@ -654,6 +661,8 @@ function Workspace() {
         inboxCount={inboxCount}
         factsCount={facts.length}
         reconnecting={reconnecting}
+        siteName={capabilities?.site?.site_name}
+        announcementBanner={capabilities?.site?.announcement_banner}
         headerSummary={headerSummary}
         onLogout={async () => {
           await api.logout().catch(() => {});
@@ -1066,6 +1075,7 @@ function Workspace() {
         scope={inspectedScope}
         members={inspectedMembers}
         currentUserId={user.user_id}
+        publicBaseUrl={capabilities?.site?.public_base_url}
         onPatchTask={handlePatchTask}
         onAction={handleTaskAction}
         onAckFact={async (taskId, factId) => {

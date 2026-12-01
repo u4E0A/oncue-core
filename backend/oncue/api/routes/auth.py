@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
 
-from oncue.api.deps import AppContainer, extract_raw_token, get_container, get_principal
+from oncue.api.deps import AppContainer, extract_raw_token, get_container, get_principal, is_https_request
 from oncue.api.schemas import (
     ChangePasswordRequest,
     CreateTokenRequest,
@@ -66,7 +66,12 @@ async def register(
     _, prefs = container.auth_service.get_user_and_prefs(user.user_id)
     if outcome.session_token is not None:
         response.set_cookie(
-            "oncue_session", outcome.session_token, httponly=True, samesite="lax", max_age=2592000
+            "oncue_session",
+            outcome.session_token,
+            httponly=True,
+            samesite="lax",
+            secure=is_https_request(request),
+            max_age=2592000,
         )
     return {
         "user": user_to_dto(user, prefs),
@@ -81,6 +86,7 @@ async def register(
 @router.post("/auth/login")
 async def login(
     body: LoginRequest,
+    request: Request,
     response: Response,
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
@@ -97,7 +103,14 @@ async def login(
         p = Principal("user", user.user_id, None, ALL_USER_PERMISSIONS)
         claimed = container.scope_service.accept_invite(p, invite_code)
     _, prefs = container.auth_service.get_user_and_prefs(user.user_id)
-    response.set_cookie("oncue_session", raw_session, httponly=True, samesite="lax", max_age=2592000)
+    response.set_cookie(
+        "oncue_session",
+        raw_session,
+        httponly=True,
+        samesite="lax",
+        secure=is_https_request(request),
+        max_age=2592000,
+    )
     return {
         "user": user_to_dto(user, prefs),
         "session_token": raw_session,

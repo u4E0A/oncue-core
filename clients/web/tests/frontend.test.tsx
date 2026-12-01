@@ -1148,6 +1148,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
           initialized: true,
           registration_open: true,
           allow_user_byok: false,
+          quota_enforcement_enabled: true,
           storage_backend: "sqlite",
           llm_configured: true,
           llm_source: "managed_official",
@@ -1199,6 +1200,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       initialized: true,
       registration_open: true,
       allow_user_byok: true,
+      quota_enforcement_enabled: true,
       storage_backend: "sqlite",
       llm_configured: true,
       llm_source: "managed_official" as const,
@@ -1260,6 +1262,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       llm_configured: true,
       llm_source: "admin_db" as const,
       allow_user_byok: false,
+      quota_enforcement_enabled: true,
       free_daily_ai_limit: 20,
       pro_daily_ai_limit: 200,
       updated_at: null,
@@ -1724,5 +1727,289 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     const input = screen.getByPlaceholderText(/输入安排，或直接粘贴/);
     fireEvent.change(input, { target: { value: "Can you send me the slides tomorrow?" } });
     expect(screen.getByText("这条消息是谁发给谁的？")).toBeInTheDocument();
+  });
+
+  it("hides commercial Free/Pro quota UI in open-source default mode", async () => {
+    const sampleUser = {
+      user_id: "u_me",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: true,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_me",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+    vi.spyOn(api, "getLLMConfig").mockResolvedValue({
+      configured: true,
+      source: "managed_official",
+      allow_user_byok: false,
+      base_url: "",
+      model: "",
+      planning_model: "",
+      negotiation_model: "",
+      has_api_key: false,
+      ai_quota: {
+        plan_tier: "free",
+        daily_limit: null,
+        used_today: 5,
+        remaining_today: null,
+        unlimited_reason: "community_edition",
+      },
+    });
+    useUIStore.setState({ settingsOpen: true, settingsTab: "llm" });
+
+    render(
+      <SettingsDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        user={sampleUser}
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={{
+          api_version: "1",
+          server_version: "0.2.0",
+          initialized: true,
+          registration_open: true,
+          allow_user_byok: false,
+          quota_enforcement_enabled: false,
+          storage_backend: "sqlite",
+          llm_configured: true,
+          llm_source: "managed_official",
+          llm_roles: { extraction: true },
+        }}
+        onChanged={vi.fn()}
+      />
+    );
+
+    expect(await screen.findByRole("button", { name: "AI 模型服务" })).toBeInTheDocument();
+    expect(screen.getByText(/开源自托管模式 · 无每日调用次数限制/)).toBeInTheDocument();
+    expect(screen.queryByText("免费版")).not.toBeInTheDocument();
+    expect(screen.queryByText(/今日 AI 智能拆解与协商额度/)).not.toBeInTheDocument();
+  });
+
+  it("saves AdminConsole 站点设置 without Nginx snippet and downloads SQLite hot backup", async () => {
+    const adminUser = {
+      user_id: "u_admin",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: true,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_admin",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+    const settingsPayload = {
+      registration_mode: "open" as const,
+      email_verification_required: false,
+      smtp_configured: false,
+      smtp_host: "",
+      smtp_port: 587,
+      smtp_username: "",
+      has_smtp_password: false,
+      smtp_from: "",
+      smtp_use_tls: true,
+      public_base_url: "",
+      site_name: "OnCue",
+      site_subtitle: "单人 / 团队统一排期工作台",
+      announcement_banner: "",
+      footer_text: "",
+      icp_number: "",
+      icp_url: "",
+      default_timezone: "Asia/Shanghai",
+      quota_enforcement_enabled: false,
+      updated_at: null,
+    };
+
+    vi.spyOn(adminApi, "overview").mockResolvedValue({
+      admin: {
+        user_id: "u_admin",
+        username: "linxi",
+        display_name: "林希",
+        email: "linxi@oncue.dev",
+        is_instance_admin: true,
+        is_disabled: false,
+        plan_tier: "free",
+        email_verified: true,
+        email_verified_at: null,
+        created_at: null,
+      },
+      stats: {
+        total_users: 1,
+        active_users: 1,
+        disabled_users: 0,
+        admin_users: 1,
+        verified_email_users: 1,
+        active_sessions: 1,
+        active_admin_sessions: 1,
+        total_scopes: 1,
+        total_tasks: 2,
+        pending_notifications: 0,
+        db_size_bytes: 8192,
+      },
+      settings: settingsPayload,
+    });
+    vi.spyOn(adminApi, "listUsers").mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
+    const patchSettingsSpy = vi.spyOn(adminApi, "patchSettings").mockResolvedValue({
+      settings: {
+        ...settingsPayload,
+        public_base_url: "https://team.example.com",
+        site_name: "Beta Schedule",
+        announcement_banner: "周五例行维护",
+        default_timezone: "Asia/Tokyo",
+      },
+    });
+    const backupSpy = vi
+      .spyOn(adminApi, "downloadBackup")
+      .mockResolvedValue({ filename: "oncue-backup-20261202.db", size: 8192 });
+    const onSettingsUpdated = vi.fn();
+
+    render(
+      <AdminConsole
+        user={adminUser}
+        userLoading={false}
+        adminEnabled={true}
+        onSettingsUpdated={onSettingsUpdated}
+        onBackWorkspace={vi.fn()}
+        onGoLogin={vi.fn()}
+      />
+    );
+
+    const siteNavBtn = await screen.findByRole("button", { name: "站点设置" });
+    fireEvent.click(siteNavBtn);
+
+    expect(await screen.findByText("站点域名与访问地址")).toBeInTheDocument();
+    expect(screen.queryByText(/nginx/i)).not.toBeInTheDocument();
+
+    // Open-source default hides Free/Pro limits in AI 模型配置
+    expect(screen.getByRole("button", { name: "AI 模型配置" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/站点公开域名/), {
+      target: { value: "https://team.example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("站点名称"), {
+      target: { value: "Beta Schedule" },
+    });
+    fireEvent.change(screen.getByLabelText(/全站公告横幅/), {
+      target: { value: "周五例行维护" },
+    });
+    fireEvent.click(screen.getByRole("combobox", { name: "新用户默认时区" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Asia/Tokyo" }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存站点设置" }));
+    });
+    expect(patchSettingsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        public_base_url: "https://team.example.com",
+        site_name: "Beta Schedule",
+        announcement_banner: "周五例行维护",
+        default_timezone: "Asia/Tokyo",
+      })
+    );
+    expect(onSettingsUpdated).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /下载数据库热备份/ }));
+    });
+    expect(backupSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("prefixes team invite and .ics calendar URLs with capabilities.site.public_base_url", async () => {
+    const sampleUser = {
+      user_id: "u_me",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: false,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_me",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+    vi.spyOn(api, "createInvite").mockResolvedValue({
+      invite_code: "inv_domain_123",
+      expires_at: "2026-12-09T00:00:00Z",
+    });
+    vi.spyOn(api, "listTokens").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "listWebhooks").mockResolvedValue({ items: [] });
+
+    useUIStore.setState({ settingsOpen: true, settingsTab: "scopes" });
+
+    render(
+      <SettingsDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        user={sampleUser}
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={{
+          api_version: "1",
+          server_version: "0.2.0",
+          initialized: true,
+          registration_open: true,
+          quota_enforcement_enabled: false,
+          site: {
+            site_name: "Acme Cue",
+            site_subtitle: "研发排期",
+            public_base_url: "https://cue.acme.internal/",
+            announcement_banner: "",
+            footer_text: "",
+            icp_number: "",
+            icp_url: "",
+            default_timezone: "Asia/Shanghai",
+          },
+          storage_backend: "sqlite",
+          llm_configured: false,
+          llm_roles: {},
+        }}
+        onChanged={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "生成成员邀请链接" }));
+    });
+    expect(await screen.findByText("https://cue.acme.internal/?invite=inv_domain_123")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /开发者/ }));
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "完整标题地址" }));
+    });
+    expect(writeTextMock).toHaveBeenCalledWith(
+      "https://cue.acme.internal/api/v1/me/calendar.ics?privacy=full"
+    );
   });
 });

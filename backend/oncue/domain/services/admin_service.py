@@ -6,6 +6,8 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
+from urllib.parse import urlparse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from oncue.domain.errors import ForbiddenScopeError, NotFoundError, UnauthorizedError, ValidationError
 from oncue.domain.models import (
@@ -174,6 +176,13 @@ class AdminService:
         smtp_from: str | None = None,
         smtp_use_tls: bool | None = None,
         public_base_url: str | None = None,
+        site_name: str | None = None,
+        site_subtitle: str | None = None,
+        announcement_banner: str | None = None,
+        footer_text: str | None = None,
+        icp_number: str | None = None,
+        icp_url: str | None = None,
+        default_timezone: str | None = None,
         llm_base_url: str | None = None,
         llm_model: str | None = None,
         llm_planning_model: str | None = None,
@@ -187,6 +196,7 @@ class AdminService:
         changed_fields: list[str] = []
         summary_parts: list[str] = []
         smtp_changed = False
+        site_changed = False
         llm_changed = False
         now = self._clock.now()
         reg_labels = {"open": "开放注册", "invite_only": "仅限邀请", "closed": "关闭注册"}
@@ -243,11 +253,57 @@ class AdminService:
                 changed_fields.append("smtp_use_tls")
                 smtp_changed = True
             if public_base_url is not None:
-                clean_url = public_base_url.strip().rstrip("/")
+                clean_url = self._validate_http_url(public_base_url, "站点公开域名 / 访问地址")
                 if clean_url != settings.public_base_url:
                     settings.public_base_url = clean_url
                     changed_fields.append("public_base_url")
-                    summary_parts.append("更新站点外部地址")
+                    summary_parts.append("更新站点公开域名")
+            if site_name is not None:
+                clean_site_name = (site_name.strip() or "OnCue")[:40]
+                if clean_site_name != settings.site_name:
+                    settings.site_name = clean_site_name
+                    changed_fields.append("site_name")
+                    site_changed = True
+            if site_subtitle is not None:
+                clean_subtitle = site_subtitle.strip()[:80]
+                if clean_subtitle != settings.site_subtitle:
+                    settings.site_subtitle = clean_subtitle
+                    changed_fields.append("site_subtitle")
+                    site_changed = True
+            if announcement_banner is not None:
+                clean_banner = announcement_banner.strip()[:240]
+                if clean_banner != settings.announcement_banner:
+                    settings.announcement_banner = clean_banner
+                    changed_fields.append("announcement_banner")
+                    site_changed = True
+            if footer_text is not None:
+                clean_footer = footer_text.strip()[:160]
+                if clean_footer != settings.footer_text:
+                    settings.footer_text = clean_footer
+                    changed_fields.append("footer_text")
+                    site_changed = True
+            if icp_number is not None:
+                clean_icp = icp_number.strip()[:64]
+                if clean_icp != settings.icp_number:
+                    settings.icp_number = clean_icp
+                    changed_fields.append("icp_number")
+                    site_changed = True
+            if icp_url is not None:
+                clean_icp_url = self._validate_http_url(icp_url, "备案跳转链接", max_len=200)
+                if clean_icp_url != settings.icp_url:
+                    settings.icp_url = clean_icp_url
+                    changed_fields.append("icp_url")
+                    site_changed = True
+            if default_timezone is not None:
+                clean_tz = default_timezone.strip() or "Asia/Shanghai"
+                try:
+                    ZoneInfo(clean_tz)
+                except (ZoneInfoNotFoundError, ValueError) as exc:
+                    raise ValidationError(f"无效的默认 IANA 时区：{clean_tz}") from exc
+                if clean_tz != settings.default_timezone:
+                    settings.default_timezone = clean_tz
+                    changed_fields.append("default_timezone")
+                    site_changed = True
 
             if llm_base_url is not None:
                 clean_llm_url = llm_base_url.strip().rstrip("/")
@@ -289,7 +345,9 @@ class AdminService:
             if allow_user_byok is not None and allow_user_byok != settings.allow_user_byok:
                 settings.allow_user_byok = allow_user_byok
                 changed_fields.append("allow_user_byok")
-                summary_parts.append("开放客户端个人 API Key" if allow_user_byok else "关闭个人 API Key（仅官方托管）")
+                summary_parts.append(
+                    "开放客户端个人 API Key" if allow_user_byok else "关闭个人 API Key（仅服务端托管）"
+                )
             if free_daily_ai_limit is not None:
                 if free_daily_ai_limit < 0 or free_daily_ai_limit > 100000:
                     raise ValidationError("免费版每日 AI 额度需在 0–100000 之间。")
@@ -305,6 +363,8 @@ class AdminService:
                     changed_fields.append("pro_daily_ai_limit")
                     llm_changed = True
 
+            if site_changed:
+                summary_parts.append("更新站点品牌与区域设置")
             if smtp_changed:
                 summary_parts.append("更新 SMTP 发信配置")
             if llm_changed:
@@ -333,6 +393,31 @@ class AdminService:
                 )
                 uow.commit()
             return settings, smtp_configured
+
+    @staticmethod
+    def _validate_http_url(raw: str, label: str, *, max_len: int = 240) -> str:
+        clean = raw.strip().rstrip("/")
+        if not clean:
+            return ""
+        clean = clean[:max_len]
+        parsed = urlparse(clean)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValidationError(f"{label} 必须为有效的 http:// 或 https:// 网址。")
+        return clean
+
+    def record_backup_audit(self, actor: User, *, filename: str, size_bytes: int) -> None:
+        with self._uow() as uow:
+            self._log(
+                uow,
+                actor_user_id=actor.user_id,
+                actor_label=f"@{actor.username}",
+                action="admin.backup_downloaded",
+                target_type="database",
+                target_id=filename,
+                summary=f"下载 SQLite 在线热备份 {filename}（{size_bytes} 字节）",
+                meta={"filename": filename, "size_bytes": size_bytes},
+            )
+            uow.commit()
 
     def record_llm_test_audit(
         self,

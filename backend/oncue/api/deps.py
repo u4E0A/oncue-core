@@ -78,7 +78,15 @@ class AppContainer:
         llm_provider = OpenAICompatibleLLMProvider(settings=cfg, uow_factory=uow_factory, cipher=cipher)
         mailer = SmtpEmailSender(cipher)
 
-        auth_service = AuthService(uow_factory, clock, id_gen, hasher, cipher, mailer=mailer)
+        auth_service = AuthService(
+            uow_factory,
+            clock,
+            id_gen,
+            hasher,
+            cipher,
+            mailer=mailer,
+            quota_enforcement_enabled=cfg.quota_enforcement_enabled,
+        )
         admin_service = AdminService(
             uow_factory,
             clock,
@@ -199,6 +207,16 @@ def require_admin_session(
     container = get_container(request)
     raw = extract_raw_admin_token(request, x_admin_token)
     return container.admin_service.authenticate_admin_session(raw)
+
+
+def is_https_request(request: Request) -> bool:
+    if request.url.scheme.lower() == "https":
+        return True
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if forwarded_proto == "https":
+        return True
+    forwarded_ssl = request.headers.get("x-forwarded-ssl", "").strip().lower()
+    return forwarded_ssl == "on"
 
 
 def parse_if_match(if_match: str | None = Header(default=None)) -> int | None:
