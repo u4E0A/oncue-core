@@ -51,6 +51,17 @@ class IngestState(TypedDict, total=False):
 
 
 _WEEKDAY_ZH = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+_ARCHIVE_LOOKUP_CUES_RE = re.compile(
+    r"(?:沿用|上次|之前|历史|归档|参考|旧版|继续|接着|前面|同上|群里|纪要|复用|对照|按照|依据|资料|口径|预算|地址|链接|文档|规范|老规矩)"
+)
+
+
+def should_plan_archive_lookup(raw_text: str, mode: str = "auto") -> bool:
+    """Return True only when context/archive lookup adds value (saves 1 LLM round-trip on quick captures)."""
+    stripped = raw_text.strip()
+    if mode == "batch" or len(stripped) > 160:
+        return True
+    return bool(_ARCHIVE_LOOKUP_CUES_RE.search(stripped))
 
 
 def format_calendar_reference(now: datetime, *, horizon_days: int = 14) -> str:
@@ -212,21 +223,31 @@ def build_ingest_graph(
         principal = _principal_from_state(state)
         with uow_factory() as uow:
             ctx = ctx_builder.build_for_scope(uow, principal, state["scope_id"])
-        llm = llm_factory(state["actor_id"])
-        plan = await llm.generate_structured(
-            role="extraction",
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Decide whether the user text references historical completed tasks or "
-                        "project facts that need lookup before extraction. Keep queries concise."
-                    ),
-                },
-                {"role": "user", "content": state["raw_text"][:1500]},
-            ],
-            output_schema=ArchiveQueryPlan,
-        )
+
+        archive_queries: list[str] = []
+        fact_hits: list[dict[str, Any]] = []
+        if should_plan_archive_lookup(state["raw_text"], state.get("mode", "auto")):
+            llm = llm_factory(state["actor_id"])
+            plan = await llm.generate_structured(
+                role="extraction",
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Decide whether the user text references historical completed tasks or "
+                            "project facts that need lookup before extraction. Keep queries concise."
+                        ),
+                    },
+                    {"role": "user", "content": state["raw_text"][:1500]},
+                ],
+                output_schema=ArchiveQueryPlan,
+            )
+            archive_queries = plan.search_queries if plan.needs_archive_lookup else []
+            if plan.fact_keywords:
+                fact_hits = [
+                    hit for kw in plan.fact_keywords for hit in tools.lookup_fact(state["scope_id"], kw)
+                ]
+
         return {
             "stage": "reading_context",
             "context_summary": {
@@ -235,12 +256,8 @@ def build_ingest_graph(
                 "facts": list(ctx.facts),
                 "hot_tasks": list(ctx.hot_tasks),
             },
-            "archive_queries": plan.search_queries if plan.needs_archive_lookup else [],
-            "fact_hits": (
-                [hit for kw in plan.fact_keywords for hit in tools.lookup_fact(state["scope_id"], kw)]
-                if plan.fact_keywords
-                else []
-            ),
+            "archive_queries": archive_queries,
+            "fact_hits": fact_hits,
         }
 
     def route_archive(state: IngestState) -> str:

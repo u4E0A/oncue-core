@@ -29,8 +29,9 @@ from oncue.domain.services import (
 )
 from oncue.infra.config import Settings
 from oncue.infra.event_bus import HybridEventBus
-from oncue.infra.llm.openai_compatible import OpenAICompatibleLLMProvider
+from oncue.infra.llm.openai_compatible import OpenAICompatibleLLMProvider, _extract_json_payload
 from oncue.infra.sqlite.checkpointer import ManagedSQLiteCheckpointer
+from oncue.orchestrator.ingest_graph import should_plan_archive_lookup
 from oncue.orchestrator.runner import GraphRunner
 from oncue.orchestrator.schemas import (
     ArchiveQueryPlan,
@@ -309,6 +310,120 @@ async def test_planner_graph_verify_fix_loop_and_negotiation_persistence(
         assert neg_done.result["final_status"] == "DECLINED"
     finally:
         await ckpt.close()
+
+
+@pytest.mark.asyncio
+async def test_ingest_graph_skips_archive_plan_for_short_non_referential_text(
+    tmp_path: Path, sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    assert should_plan_archive_lookup("明天下午三点半和周越开联调会", "auto") is False
+    assert should_plan_archive_lookup("沿用上次接口规范，明天整理好", "auto") is True
+    assert should_plan_archive_lookup("短文本", "batch") is True
+    assert should_plan_archive_lookup("一" * 161, "auto") is True
+
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
+    task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
+    fact_svc = FactService(sqlite_uow_factory, fixed_clock, id_gen)
+    reb_svc = RebalanceService(sqlite_uow_factory, fixed_clock, id_gen)
+
+    u_chen, _ = auth.register_user(username="chen_fast", display_name="老陈", password="password123")
+    p_chen = Principal("user", u_chen.user_id, None, ALL_USER_PERMISSIONS)
+    scope = scope_svc.create_scope(p_chen, name="默认区", scope_id="scope_fast")
+
+    # Only IngestExtractionOutput should be consumed; ArchiveQueryPlan is bypassed completely
+    driver = DriverForLangGraphTests(
+        [
+            IngestExtractionOutput(
+                tasks=[
+                    ExtractedTaskItem(
+                        draft_id="d_1",
+                        title="和周越开联调会",
+                        assignee_id=u_chen.user_id,
+                        time_mode="EXACT",
+                        exact_iso="2026-12-03T15:30:00+08:00",
+                        source_excerpt="明天下午三点半和周越开联调会",
+                    )
+                ]
+            )
+        ]
+    )
+
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    ckpt = ManagedSQLiteCheckpointer(tmp_path / "fast_ckpt.db")
+    saver = await ckpt.open()
+    try:
+        runner = GraphRunner(
+            uow_factory=sqlite_uow_factory,
+            clock=fixed_clock,
+            id_gen=id_gen,
+            llm_factory=lambda _uid: driver,
+            llm_configured_fn=lambda _uid: True,
+            task_service=task_svc,
+            fact_service=fact_svc,
+            rebalance_service=reb_svc,
+            event_bus=bus,
+            checkpointer=saver,
+        )
+        rec = await runner.start_ingest(
+            p_chen,
+            scope.scope_id,
+            raw_text="明天下午三点半和周越开联调会",
+            mode="parse",
+            perspective=PerspectiveMeta(u_chen.user_id, None, "self_composer"),
+        )
+        assert rec.status == "WAITING_HUMAN"
+        assert len(driver.calls) == 1
+        assert driver.calls[0]["schema"] == "IngestExtractionOutput"
+    finally:
+        await ckpt.close()
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_extract_json_payload_and_plain_fallback(
+    tmp_path: Path, sqlite_uow_factory, cipher, monkeypatch
+) -> None:
+    fenced = 'Sure! Here is the structured JSON:\n```json\n{"needs_archive_lookup": true, "search_queries": ["接口"]}\n```\nDone.'
+    extracted = _extract_json_payload(fenced)
+    assert extracted == '{"needs_archive_lookup": true, "search_queries": ["接口"]}'
+    assert _extract_json_payload('  {"ok": 1}  ') == '{"ok": 1}'
+
+    from langchain_core.messages import AIMessage
+
+    class _FakeClient:
+        def with_structured_output(self, *_args, **_kwargs):
+            class _BrokenRunnable:
+                async def ainvoke(self, *_a, **_kw):
+                    raise RuntimeError("tool_choice / json_schema unsupported")
+
+            return _BrokenRunnable()
+
+        async def ainvoke(self, messages):
+            assert "JSON Schema" in str(messages[0].content)
+            return AIMessage(
+                content=(
+                    "当然，提取结果如下：\n```json\n"
+                    '{"tasks": [{"draft_id": "d_1", "title": "接口联调", "time_mode": "EXACT", '
+                    '"exact_iso": "2026-12-03T15:30:00+08:00"}], "fact_candidates": [], "obsolete_notes": []}'
+                    "\n```"
+                )
+            )
+
+    settings = Settings(
+        data_dir=tmp_path,
+        llm_base_url="http://127.0.0.1:11434/v1",
+        llm_model="qwen2.5:7b",
+    )
+    provider = OpenAICompatibleLLMProvider(settings=settings, uow_factory=sqlite_uow_factory, cipher=cipher)
+    monkeypatch.setattr(provider, "_build_client", lambda *_args, **_kwargs: (_FakeClient(), "qwen2.5:7b"))
+
+    res = await provider.generate_structured(
+        role="extraction",
+        messages=[{"role": "system", "content": "Extract tasks."}, {"role": "user", "content": "明天联调"}],
+        output_schema=IngestExtractionOutput,
+    )
+    assert len(res.tasks) == 1
+    assert res.tasks[0].title == "接口联调"
 
 
 @pytest.mark.live_llm

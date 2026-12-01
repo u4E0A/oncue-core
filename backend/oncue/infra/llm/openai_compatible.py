@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import time
 from collections.abc import Callable
 from typing import Any, Literal, TypeVar, cast
@@ -16,6 +18,36 @@ from oncue.domain.ports import LLMRole, SecretCipher, UnitOfWork
 from oncue.infra.config import Settings
 
 TModel = TypeVar("TModel")
+
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
+
+
+def _coerce_content_text(content: Any) -> str:
+    """Extract plain string from LangChain AIMessage string or structured block content."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "\n".join(parts)
+    return str(content or "")
+
+
+def _extract_json_payload(raw_text: str) -> str:
+    """Extract clean JSON object text from markdown fences or surrounding commentary."""
+    candidate = raw_text.strip()
+    fence_match = _JSON_FENCE_RE.search(candidate)
+    if fence_match:
+        candidate = fence_match.group(1).strip()
+    start = candidate.find("{")
+    end = candidate.rfind("}")
+    if 0 <= start < end:
+        candidate = candidate[start : end + 1].strip()
+    return candidate
 
 
 class OpenAICompatibleLLMProvider:
@@ -200,6 +232,28 @@ class OpenAICompatibleLLMProvider:
                 raise
             except Exception as exc:
                 last_exc = exc
+
+        # 3rd fallback for OpenAI-compatible gateways/models lacking native tool/json_schema support
+        try:
+            schema_json = json.dumps(schema_cls.model_json_schema(), ensure_ascii=False)
+            json_instruction = (
+                "Return ONLY a valid JSON object matching this JSON Schema (no markdown fences or commentary):\n"
+                f"{schema_json}"
+            )
+            fallback_messages: list[SystemMessage | HumanMessage] = [
+                SystemMessage(content=json_instruction),
+                *lc_messages,
+            ]
+            resp = await client.ainvoke(fallback_messages)
+            payload = _extract_json_payload(_coerce_content_text(resp.content))
+            if not payload:
+                raise ValueError("Plain JSON fallback returned empty response")
+            return cast(TModel, schema_cls.model_validate_json(payload))
+        except LLMNotConfiguredError:
+            raise
+        except Exception as exc:
+            last_exc = exc
+
         raise LLMUpstreamError(
             f"大模型结构化调用失败: {last_exc}",
             meta={"role": role},
