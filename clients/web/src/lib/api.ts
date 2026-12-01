@@ -1,4 +1,5 @@
 import type {
+  AIQuotaInfo,
   AuthSessionInfo,
   CanonicalFact,
   Capabilities,
@@ -175,11 +176,13 @@ export const api = {
     request<{
       configured: boolean;
       source: string;
+      allow_user_byok?: boolean;
       base_url: string;
       model: string;
       planning_model: string;
       negotiation_model: string;
       has_api_key: boolean;
+      ai_quota?: AIQuotaInfo | null;
     }>("/api/v1/me/llm-config"),
   putLLMConfig: (payload: {
     base_url: string;
@@ -191,6 +194,10 @@ export const api = {
     request<{ configured: boolean }>("/api/v1/me/llm-config", {
       method: "PUT",
       body: JSON.stringify(payload),
+    }),
+  deleteLLMConfig: () =>
+    request<{ status: string }>("/api/v1/me/llm-config", {
+      method: "DELETE",
     }),
   testLLMConfig: () =>
     request<{ ok: boolean; model: string; latency_ms: number; preview: string }>(

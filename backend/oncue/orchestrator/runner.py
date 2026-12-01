@@ -42,6 +42,7 @@ class GraphRunner:
         id_gen: IdGenerator,
         llm_factory: Callable[[str | None], LLMProvider],
         llm_configured_fn: Callable[[str | None], bool],
+        quota_check_fn: Callable[[str], Any] | None = None,
         task_service: TaskService,
         fact_service: FactService,
         rebalance_service: RebalanceService,
@@ -52,6 +53,7 @@ class GraphRunner:
         self._clock = clock
         self._id_gen = id_gen
         self._llm_configured_fn = llm_configured_fn
+        self._quota_check_fn = quota_check_fn
         self._event_bus = event_bus
         self._runs: dict[str, RunRecord] = {}
 
@@ -118,8 +120,10 @@ class GraphRunner:
 
         if not self._llm_configured_fn(principal.user_id):
             raise LLMNotConfiguredError(
-                "尚未配置真实大模型。请在「设置 → AI 模型」填写 Base URL / Model / Key，或使用零 LLM 结构化直建。"
+                "尚未配置可用服务端大模型，请联系管理员在系统后台配置，或使用零 LLM 结构化直建。"
             )
+        if self._quota_check_fn is not None:
+            self._quota_check_fn(principal.user_id)
 
         use_planner = mode == "plan" or (
             mode == "auto" and any(kw in raw_text for kw in ("规划", "分工方案", "沙龙分工"))
@@ -188,7 +192,9 @@ class GraphRunner:
         if not principal.user_id:
             raise ForbiddenScopeError("协商编排需要真实用户身份。")
         if not self._llm_configured_fn(principal.user_id):
-            raise LLMNotConfiguredError("尚未配置真实大模型。")
+            raise LLMNotConfiguredError("尚未配置可用服务端大模型。")
+        if self._quota_check_fn is not None:
+            self._quota_check_fn(principal.user_id)
 
         run_id = self._id_gen.new_id("run")
         rec = RunRecord(

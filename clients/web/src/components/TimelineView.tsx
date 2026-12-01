@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { ArrowRight, CalendarClock, ChevronDown, ChevronRight, Layers, Plus, PlusCircle } from "lucide-react";
+import { ArrowRight, CalendarClock, ChevronDown, Layers, Plus, PlusCircle } from "lucide-react";
 import {
   canQuickRescheduleTask,
   formatDayHeading,
   getTaskTimingStatus,
   groupTasksByDay,
 } from "../lib/dateUtils";
-import { SPRING_GENTLE } from "../lib/motion";
 import type { Scope, ScopeMember, TaskAction, TaskCard } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import * as Popover from "@radix-ui/react-popover";
+import { FlexibleBacklogDock } from "./FlexibleBacklogDock";
 import { TaskCardRow } from "./TaskCardRow";
 
 interface TimelineViewProps {
@@ -169,8 +169,7 @@ export function TimelineView({
   onMoveToFlexible,
   onBatchMigrateOverdue,
 }: TimelineViewProps) {
-  const { setQuickCreateSlot } = useUIStore();
-  const [showFlex, setShowFlex] = useState(false);
+  const { setQuickCreateSlot, openInspector } = useUIStore();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const todayRef = useRef<HTMLDivElement | null>(null);
   const prevSplitRef = useRef<number | null>(null);
@@ -210,6 +209,18 @@ export function TimelineView({
 
   return (
     <div className="flex flex-col gap-6">
+      <FlexibleBacklogDock
+        tasks={flexTasks}
+        occupiedTasks={tasks}
+        scopesById={scopesById}
+        membersMap={membersMap}
+        currentUserId={currentUserId}
+        showAssignee={showAssignee}
+        onAction={onAction}
+        onQuickReschedule={onQuickReschedule}
+        onOpenInspector={openInspector}
+      />
+
       {hasToday && (
         <div className="flex justify-end">
           <button
@@ -344,60 +355,6 @@ export function TimelineView({
           );
         })
       )}
-
-      {/* Canonical Elastic Backlog Pool (弹性待办) */}
-      <section className="border-t border-[#E2E8F0] pt-3">
-        <button
-          type="button"
-          onClick={() => setShowFlex((v) => !v)}
-          className="flex w-full items-center justify-between py-1 text-xs text-[#64748B] transition-colors hover:text-[#0F172A]"
-        >
-          <span className="flex items-center gap-1.5 font-medium">
-            {showFlex ? (
-              <ChevronDown className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5" />
-            )}
-            <span>弹性待办</span>
-          </span>
-          <span className="font-mono-num">{flexTasks.length}</span>
-        </button>
-
-        <AnimatePresence initial={false}>
-          {showFlex && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={SPRING_GENTLE}
-              className="overflow-hidden"
-            >
-              <div className="mt-3 flex flex-col">
-                {flexTasks.length === 0 ? (
-                  <div className="py-4 text-center text-xs text-[#94A3B8]">暂无弹性待办</div>
-                ) : (
-                  flexTasks.map((t, idx) => (
-                    <TaskCardRow
-                      key={t.task_id}
-                      task={t}
-                      scope={scopesById[t.scope_id]}
-                      allTasksById={allTasksById}
-                      membersMap={membersMap}
-                      currentUserId={currentUserId}
-                      showAssignee={showAssignee}
-                      nowMs={nowMs}
-                      isFirstInGroup={idx === 0}
-                      isLastInGroup={idx === flexTasks.length - 1}
-                      onAction={onAction}
-                      onQuickReschedule={onQuickReschedule}
-                    />
-                  ))
-                )}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </section>
     </div>
   );
 }

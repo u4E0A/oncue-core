@@ -19,6 +19,11 @@ import {
   getTaskTimingStatus,
   planSlotsAfterNow,
 } from "../src/lib/dateUtils";
+import {
+  getDesktopNotificationEnabled,
+  setDesktopNotificationEnabled,
+  showDesktopNotification,
+} from "../src/lib/desktopNotifications";
 import { useUIStore } from "../src/store/uiStore";
 import type { Scope, ScopeMember, TaskCard } from "../src/lib/types";
 
@@ -1018,5 +1023,377 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     await screen.findByRole("button", { name: "退出登录" });
     expect(screen.queryByRole("button", { name: "系统后台" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "账号菜单" }));
+  });
+
+  it("renders FlexibleBacklogDock prominently at the top of TimelineView with 1-click schedule & complete", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 1, 14, 0, 0));
+      const flexTask = makeTask({
+        task_id: "t_flex_1",
+        title: "整理周报模板",
+        time_mode: "FLEXIBLE",
+        duration_minutes: 45,
+      });
+      const scheduledTask = makeTask({
+        task_id: "t_sched_1",
+        title: "架构评审",
+        time_mode: "EXACT",
+        due_at: new Date(2026, 11, 1, 15, 0, 0).toISOString(),
+        duration_minutes: 60,
+      });
+      const onAction = vi.fn().mockResolvedValue(undefined);
+      const onQuickReschedule = vi.fn().mockResolvedValue(undefined);
+
+      const { container } = render(
+        <TimelineView
+          tasks={[scheduledTask]}
+          flexTasks={[flexTask]}
+          allTasksById={{}}
+          scopesById={{ default: SCOPES[0] }}
+          membersMap={MEMBERS.default.reduce<Record<string, ScopeMember>>((acc, m) => {
+            acc[m.user_id] = m;
+            return acc;
+          }, {})}
+          currentUserId="u_me"
+          showAssignee={false}
+          onAction={onAction}
+          onQuickReschedule={onQuickReschedule}
+        />
+      );
+
+      const dock = screen.getByRole("region", { name: "本周弹性待办" });
+      expect(dock).toBeInTheDocument();
+      expect(screen.getByText("1 项待排期")).toBeInTheDocument();
+      expect(screen.getByText("整理周报模板")).toBeInTheDocument();
+
+      // Top dock renders before timeline day heading in document order
+      const dayHeading = screen.getByRole("heading", { name: /今天/ });
+      expect(
+        Boolean(dock.compareDocumentPosition(dayHeading) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ).toBe(true);
+      expect(container.querySelector("section button")).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "排到此刻后" }));
+      });
+      expect(onQuickReschedule).toHaveBeenCalledTimes(1);
+      expect(onQuickReschedule.mock.calls[0][0].task_id).toBe("t_flex_1");
+      expect(onQuickReschedule.mock.calls[0][2]).toBe(45);
+
+      await act(async () => {
+        fireEvent.click(dock.querySelectorAll("button")[dock.querySelectorAll("button").length - 1]);
+      });
+      expect(onAction).toHaveBeenCalledWith(flexTask, "complete");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hides BYOK key form by default in SettingsDialog and shows managed AI quota + pre-due reminder preferences", async () => {
+    const sampleUser = {
+      user_id: "u_me",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: false,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_me",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: 1320,
+        quiet_end_min: 540,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+
+    const getLlmSpy = vi.spyOn(api, "getLLMConfig").mockResolvedValue({
+      configured: true,
+      source: "managed_official",
+      allow_user_byok: false,
+      base_url: "",
+      model: "",
+      planning_model: "",
+      negotiation_model: "",
+      has_api_key: false,
+      ai_quota: {
+        plan_tier: "free",
+        daily_limit: 20,
+        used_today: 3,
+        remaining_today: 17,
+        unlimited_reason: null,
+      },
+    });
+    const patchPrefsSpy = vi.spyOn(api, "patchPreferences").mockResolvedValue({ user: sampleUser });
+
+    useUIStore.setState({ settingsOpen: true, settingsTab: "llm" });
+
+    const { rerender } = render(
+      <SettingsDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        user={sampleUser}
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={{
+          api_version: "1",
+          server_version: "0.1.0",
+          initialized: true,
+          registration_open: true,
+          allow_user_byok: false,
+          storage_backend: "sqlite",
+          llm_configured: true,
+          llm_source: "managed_official",
+          llm_roles: { extraction: true },
+        }}
+        onChanged={vi.fn()}
+      />
+    );
+
+    expect(await screen.findByText("已用 3 / 20 次")).toBeInTheDocument();
+    expect(screen.getByText("官方托管 AI 编排服务")).toBeInTheDocument();
+    expect(screen.getByText("免费版")).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("https://api.openai.com/v1")).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("sk-...")).not.toBeInTheDocument();
+
+    // Switch to prefs tab and save due_soon_minutes = 60
+    fireEvent.click(screen.getByRole("button", { name: "工作节奏与偏好" }));
+    const dueSelect = await screen.findByLabelText("到期前提醒提前量");
+    fireEvent.change(dueSelect, { target: { value: "60" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存偏好" }));
+    });
+    expect(patchPrefsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ due_soon_minutes: 60 })
+    );
+
+    // When instance enables allow_user_byok=true, developer override inputs appear cleanly
+    getLlmSpy.mockResolvedValue({
+      configured: true,
+      source: "managed_official",
+      allow_user_byok: true,
+      base_url: "https://dev.local/v1",
+      model: "",
+      planning_model: "",
+      negotiation_model: "",
+      has_api_key: false,
+      ai_quota: {
+        plan_tier: "free",
+        daily_limit: 20,
+        used_today: 3,
+        remaining_today: 17,
+      },
+    });
+    const capsByok = {
+      api_version: "1",
+      server_version: "0.1.0",
+      initialized: true,
+      registration_open: true,
+      allow_user_byok: true,
+      storage_backend: "sqlite",
+      llm_configured: true,
+      llm_source: "managed_official" as const,
+      llm_roles: { extraction: true },
+    };
+    rerender(
+      <SettingsDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        user={sampleUser}
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={capsByok}
+        onChanged={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "AI 服务与额度" }));
+    expect(await screen.findByDisplayValue("https://dev.local/v1")).toBeInTheDocument();
+    expect(screen.getByText(/开发者高级选项/)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("https://api.openai.com/v1")).toBeInTheDocument();
+  });
+
+  it("renders AdminConsole AI 模型与额度 tab and dispatches plan_tier updates", async () => {
+    const adminUser = {
+      user_id: "u_admin",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: true,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_admin",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+    const settingsPayload = {
+      registration_mode: "open" as const,
+      email_verification_required: false,
+      smtp_configured: false,
+      smtp_host: "",
+      smtp_port: 587,
+      smtp_username: "",
+      has_smtp_password: false,
+      smtp_from: "",
+      smtp_use_tls: true,
+      public_base_url: "",
+      llm_base_url: "https://api.example.com/v1",
+      llm_model: "gpt-4o-mini",
+      llm_planning_model: "",
+      llm_negotiation_model: "",
+      has_llm_api_key: true,
+      llm_configured: true,
+      llm_source: "admin_db" as const,
+      allow_user_byok: false,
+      free_daily_ai_limit: 20,
+      pro_daily_ai_limit: 200,
+      updated_at: null,
+    };
+
+    vi.spyOn(adminApi, "overview").mockResolvedValue({
+      admin: {
+        user_id: "u_admin",
+        username: "linxi",
+        display_name: "林希",
+        email: "linxi@oncue.dev",
+        is_instance_admin: true,
+        is_disabled: false,
+        plan_tier: "free",
+        email_verified: true,
+        email_verified_at: null,
+        created_at: null,
+      },
+      stats: {
+        total_users: 2,
+        active_users: 2,
+        disabled_users: 0,
+        admin_users: 1,
+        verified_email_users: 2,
+        active_sessions: 1,
+        active_admin_sessions: 1,
+        total_scopes: 2,
+        total_tasks: 5,
+        pending_notifications: 0,
+        db_size_bytes: 4096,
+      },
+      settings: settingsPayload,
+    });
+    vi.spyOn(adminApi, "listUsers").mockResolvedValue({
+      items: [
+        {
+          user_id: "u_free",
+          username: "zhouyue",
+          display_name: "周越",
+          email: "zhou@oncue.dev",
+          is_instance_admin: false,
+          is_disabled: false,
+          plan_tier: "free",
+          email_verified: true,
+          email_verified_at: null,
+          created_at: null,
+        },
+      ],
+      total: 1,
+    });
+    vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
+    const patchSettingsSpy = vi.spyOn(adminApi, "patchSettings").mockResolvedValue({
+      settings: { ...settingsPayload, free_daily_ai_limit: 35 },
+    });
+    const patchUserSpy = vi.spyOn(adminApi, "patchUser").mockResolvedValue({
+      user: {
+        user_id: "u_free",
+        username: "zhouyue",
+        display_name: "周越",
+        email: "zhou@oncue.dev",
+        is_instance_admin: false,
+        is_disabled: false,
+        plan_tier: "pro",
+        email_verified: true,
+        email_verified_at: null,
+        created_at: null,
+      },
+    });
+
+    render(
+      <AdminConsole
+        user={adminUser}
+        userLoading={false}
+        adminEnabled={true}
+        onBackWorkspace={vi.fn()}
+        onGoLogin={vi.fn()}
+      />
+    );
+
+    const aiNavBtn = await screen.findByRole("button", { name: "AI 模型与额度" });
+    fireEvent.click(aiNavBtn);
+
+    expect(await screen.findByText("官方服务端大模型路由")).toBeInTheDocument();
+    const freeLimitInput = screen.getByLabelText(/免费版每日 AI 额度/);
+    fireEvent.change(freeLimitInput, { target: { value: "35" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存 AI 配置" }));
+    });
+    expect(patchSettingsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ free_daily_ai_limit: 35 })
+    );
+
+    // Check Users drawer plan_tier selector
+    fireEvent.click(screen.getByRole("button", { name: /^用户/ }));
+    const manageBtn = await screen.findByRole("button", { name: "管理" });
+    fireEvent.click(manageBtn);
+    const tierSelect = await screen.findByLabelText("用户 AI 套餐等级");
+    await act(async () => {
+      fireEvent.change(tierSelect, { target: { value: "pro" } });
+    });
+    expect(patchUserSpy).toHaveBeenCalledWith("u_free", { plan_tier: "pro" });
+  });
+
+  it("dispatches browser Notification only when opted in and permission granted", () => {
+    const mockNotifCalls: Array<{ title: string; body?: string }> = [];
+    const origNotif = window.Notification;
+    class MockNotification {
+      static permission: NotificationPermission = "granted";
+      onclick: (() => void) | null = null;
+      constructor(title: string, opts?: NotificationOptions) {
+        mockNotifCalls.push({ title, body: opts?.body });
+      }
+      close() {}
+    }
+    Object.defineProperty(window, "Notification", {
+      configurable: true,
+      writable: true,
+      value: MockNotification,
+    });
+
+    try {
+      setDesktopNotificationEnabled(false);
+      expect(getDesktopNotificationEnabled()).toBe(false);
+      expect(showDesktopNotification({ title: "未开启不应弹窗" })).toBe(false);
+      expect(mockNotifCalls).toHaveLength(0);
+
+      setDesktopNotificationEnabled(true);
+      expect(
+        showDesktopNotification({ title: "即将到期：测试任务", body: "距离截止还有 30 分钟" })
+      ).toBe(true);
+      expect(mockNotifCalls).toEqual([
+        { title: "即将到期：测试任务", body: "距离截止还有 30 分钟" },
+      ]);
+    } finally {
+      Object.defineProperty(window, "Notification", {
+        configurable: true,
+        writable: true,
+        value: origNotif,
+      });
+    }
   });
 });

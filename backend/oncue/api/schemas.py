@@ -9,11 +9,13 @@ from pydantic import BaseModel, Field
 
 from oncue.domain.models import (
     AdminAuditLog,
+    AIQuotaSnapshot,
     ApiToken,
     CanonicalFact,
     FederationBridge,
     InstanceSettings,
     InstanceStats,
+    PlanTier,
     RebalanceTransaction,
     RegistrationMode,
     Rigidity,
@@ -76,6 +78,7 @@ class PreferencesPatchRequest(BaseModel):
     quiet_end_min: int | None = None
     clear_quiet_hours: bool = False
     cooldown_minutes: int | None = None
+    due_soon_minutes: int | None = Field(default=None, ge=0, le=1440)
 
 
 class LLMConfigPutRequest(BaseModel):
@@ -144,6 +147,15 @@ class AdminSettingsPatchRequest(BaseModel):
     smtp_from: str | None = None
     smtp_use_tls: bool | None = None
     public_base_url: str | None = None
+    llm_base_url: str | None = None
+    llm_model: str | None = None
+    llm_planning_model: str | None = None
+    llm_negotiation_model: str | None = None
+    llm_api_key: str | None = None
+    clear_llm_api_key: bool = False
+    allow_user_byok: bool | None = None
+    free_daily_ai_limit: int | None = None
+    pro_daily_ai_limit: int | None = None
 
 
 class AdminTestSmtpRequest(BaseModel):
@@ -154,6 +166,7 @@ class AdminUserPatchRequest(BaseModel):
     is_disabled: bool | None = None
     is_instance_admin: bool | None = None
     email_verified: bool | None = None
+    plan_tier: PlanTier | None = None
 
 
 class AdminResetPasswordRequest(BaseModel):
@@ -297,6 +310,16 @@ class SyncExternalBlocksRequest(BaseModel):
     slots: list[ExternalSlotInput]
 
 
+def quota_to_dto(q: AIQuotaSnapshot) -> dict[str, Any]:
+    return {
+        "plan_tier": q.plan_tier,
+        "daily_limit": q.daily_limit,
+        "used_today": q.used_today,
+        "remaining_today": q.remaining_today,
+        "unlimited_reason": q.unlimited_reason,
+    }
+
+
 def user_to_dto(user: User, prefs: UserPreferences) -> dict[str, Any]:
     return {
         "user_id": user.user_id,
@@ -304,6 +327,7 @@ def user_to_dto(user: User, prefs: UserPreferences) -> dict[str, Any]:
         "email": user.email,
         "display_name": user.display_name,
         "is_instance_admin": user.is_instance_admin,
+        "plan_tier": user.plan_tier,
         "email_verified": user.email_verified_at is not None,
         "email_verified_at": user.email_verified_at.isoformat() if user.email_verified_at else None,
         "personal_scope_id": user.personal_scope_id,
@@ -320,7 +344,13 @@ def user_to_dto(user: User, prefs: UserPreferences) -> dict[str, Any]:
     }
 
 
-def admin_settings_to_dto(settings: InstanceSettings, smtp_configured: bool) -> dict[str, Any]:
+def admin_settings_to_dto(
+    settings: InstanceSettings,
+    smtp_configured: bool,
+    *,
+    llm_configured: bool = False,
+    llm_source: str = "none",
+) -> dict[str, Any]:
     return {
         "registration_mode": settings.registration_mode,
         "email_verification_required": settings.email_verification_required,
@@ -332,6 +362,16 @@ def admin_settings_to_dto(settings: InstanceSettings, smtp_configured: bool) -> 
         "smtp_from": settings.smtp_from,
         "smtp_use_tls": settings.smtp_use_tls,
         "public_base_url": settings.public_base_url,
+        "llm_base_url": settings.llm_base_url,
+        "llm_model": settings.llm_model,
+        "llm_planning_model": settings.llm_planning_model,
+        "llm_negotiation_model": settings.llm_negotiation_model,
+        "has_llm_api_key": bool(settings.llm_api_key_encrypted),
+        "llm_configured": llm_configured,
+        "llm_source": llm_source,
+        "allow_user_byok": settings.allow_user_byok,
+        "free_daily_ai_limit": settings.free_daily_ai_limit,
+        "pro_daily_ai_limit": settings.pro_daily_ai_limit,
         "updated_at": settings.updated_at.isoformat() if settings.updated_at else None,
     }
 
@@ -344,6 +384,7 @@ def admin_user_to_dto(user: User) -> dict[str, Any]:
         "email": user.email,
         "is_instance_admin": user.is_instance_admin,
         "is_disabled": user.is_disabled,
+        "plan_tier": user.plan_tier,
         "email_verified": user.email_verified_at is not None,
         "email_verified_at": user.email_verified_at.isoformat() if user.email_verified_at else None,
         "created_at": user.created_at.isoformat() if user.created_at else None,

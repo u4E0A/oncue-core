@@ -12,6 +12,7 @@ from oncue.domain.models import (
     AdminAuditLog,
     InstanceSettings,
     InstanceStats,
+    PlanTier,
     RegistrationMode,
     User,
 )
@@ -170,10 +171,20 @@ class AdminService:
         smtp_from: str | None = None,
         smtp_use_tls: bool | None = None,
         public_base_url: str | None = None,
+        llm_base_url: str | None = None,
+        llm_model: str | None = None,
+        llm_planning_model: str | None = None,
+        llm_negotiation_model: str | None = None,
+        llm_api_key: str | None = None,
+        clear_llm_api_key: bool = False,
+        allow_user_byok: bool | None = None,
+        free_daily_ai_limit: int | None = None,
+        pro_daily_ai_limit: int | None = None,
     ) -> tuple[InstanceSettings, bool]:
         changed_fields: list[str] = []
         summary_parts: list[str] = []
         smtp_changed = False
+        llm_changed = False
         now = self._clock.now()
         reg_labels = {"open": "开放注册", "invite_only": "仅限邀请", "closed": "关闭注册"}
 
@@ -235,8 +246,66 @@ class AdminService:
                     changed_fields.append("public_base_url")
                     summary_parts.append("更新站点外部地址")
 
+            if llm_base_url is not None:
+                clean_llm_url = llm_base_url.strip().rstrip("/")
+                if clean_llm_url and not (
+                    clean_llm_url.startswith("http://") or clean_llm_url.startswith("https://")
+                ):
+                    raise ValidationError("模型 Base URL 必须以 http:// 或 https:// 开头。")
+                if clean_llm_url != settings.llm_base_url:
+                    settings.llm_base_url = clean_llm_url
+                    changed_fields.append("llm_base_url")
+                    llm_changed = True
+            if llm_model is not None:
+                clean_model = llm_model.strip()
+                if clean_model != settings.llm_model:
+                    settings.llm_model = clean_model
+                    changed_fields.append("llm_model")
+                    llm_changed = True
+            if llm_planning_model is not None:
+                clean_plan = llm_planning_model.strip()
+                if clean_plan != settings.llm_planning_model:
+                    settings.llm_planning_model = clean_plan
+                    changed_fields.append("llm_planning_model")
+                    llm_changed = True
+            if llm_negotiation_model is not None:
+                clean_neg = llm_negotiation_model.strip()
+                if clean_neg != settings.llm_negotiation_model:
+                    settings.llm_negotiation_model = clean_neg
+                    changed_fields.append("llm_negotiation_model")
+                    llm_changed = True
+            if clear_llm_api_key:
+                if settings.llm_api_key_encrypted:
+                    settings.llm_api_key_encrypted = ""
+                    changed_fields.append("llm_api_key")
+                    llm_changed = True
+            elif llm_api_key is not None and llm_api_key.strip():
+                settings.llm_api_key_encrypted = self._cipher.encrypt(llm_api_key.strip())
+                changed_fields.append("llm_api_key")
+                llm_changed = True
+            if allow_user_byok is not None and allow_user_byok != settings.allow_user_byok:
+                settings.allow_user_byok = allow_user_byok
+                changed_fields.append("allow_user_byok")
+                summary_parts.append("开放客户端个人 API Key" if allow_user_byok else "关闭个人 API Key（仅官方托管）")
+            if free_daily_ai_limit is not None:
+                if free_daily_ai_limit < 0 or free_daily_ai_limit > 100000:
+                    raise ValidationError("免费版每日 AI 额度需在 0–100000 之间。")
+                if free_daily_ai_limit != settings.free_daily_ai_limit:
+                    settings.free_daily_ai_limit = free_daily_ai_limit
+                    changed_fields.append("free_daily_ai_limit")
+                    llm_changed = True
+            if pro_daily_ai_limit is not None:
+                if pro_daily_ai_limit < 0 or pro_daily_ai_limit > 1000000:
+                    raise ValidationError("专业版每日 AI 额度需在 0–1000000 之间。")
+                if pro_daily_ai_limit != settings.pro_daily_ai_limit:
+                    settings.pro_daily_ai_limit = pro_daily_ai_limit
+                    changed_fields.append("pro_daily_ai_limit")
+                    llm_changed = True
+
             if smtp_changed:
                 summary_parts.append("更新 SMTP 发信配置")
+            if llm_changed:
+                summary_parts.append("更新官方 AI 模型与额度配置")
 
             smtp_configured = self._mailer.is_configured(settings)
             if settings.email_verification_required and not smtp_configured:
@@ -261,6 +330,27 @@ class AdminService:
                 )
                 uow.commit()
             return settings, smtp_configured
+
+    def record_llm_test_audit(
+        self,
+        actor: User,
+        *,
+        ok: bool,
+        summary: str,
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        with self._uow() as uow:
+            self._log(
+                uow,
+                actor_user_id=actor.user_id,
+                actor_label=f"@{actor.username}",
+                action="settings.llm_tested" if ok else "settings.llm_test_failed",
+                target_type="instance_settings",
+                target_id="singleton",
+                summary=summary,
+                meta=meta or {},
+            )
+            uow.commit()
 
     def test_smtp(self, actor: User, *, to_email: str) -> dict[str, Any]:
         clean_to = to_email.strip().lower()
@@ -310,6 +400,7 @@ class AdminService:
         is_disabled: bool | None = None,
         is_instance_admin: bool | None = None,
         email_verified: bool | None = None,
+        plan_tier: PlanTier | None = None,
     ) -> User:
         now = self._clock.now()
         with self._uow() as uow:
@@ -349,6 +440,14 @@ class AdminService:
                 else:
                     target.email_verified_at = None
                     actions.append("重置邮箱为未验证")
+
+            if plan_tier is not None:
+                if plan_tier not in {"free", "pro", "unlimited"}:
+                    raise ValidationError("无效的 AI 套餐等级。")
+                if plan_tier != target.plan_tier:
+                    tier_labels = {"free": "免费版", "pro": "专业版", "unlimited": "无限额"}
+                    target.plan_tier = plan_tier
+                    actions.append(f"AI 套餐调整为{tier_labels[plan_tier]}")
 
             uow.users.save(target)
             if actions:

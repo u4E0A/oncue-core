@@ -8,8 +8,15 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from oncue.domain.errors import ForbiddenScopeError, NotFoundError, UnauthorizedError, ValidationError
+from oncue.domain.errors import (
+    AIQuotaExceededError,
+    ForbiddenScopeError,
+    NotFoundError,
+    UnauthorizedError,
+    ValidationError,
+)
 from oncue.domain.models import (
+    AIQuotaSnapshot,
     ApiToken,
     EmailVerificationTokenRecord,
     InstanceSettings,
@@ -653,6 +660,7 @@ class AuthService:
         quiet_end_min: int | None = None,
         clear_quiet_hours: bool = False,
         cooldown_minutes: int | None = None,
+        due_soon_minutes: int | None = None,
     ) -> tuple[User, UserPreferences]:
         if timezone is not None:
             self._validate_timezone(timezone)
@@ -687,6 +695,8 @@ class AuthService:
                     prefs.quiet_end_min = max(0, min(23 * 60 + 59, quiet_end_min))
             if cooldown_minutes is not None:
                 prefs.cooldown_minutes = max(0, min(24 * 60, cooldown_minutes))
+            if due_soon_minutes is not None:
+                prefs.due_soon_minutes = 0 if due_soon_minutes <= 0 else max(5, min(24 * 60, due_soon_minutes))
             uow.users.save_preferences(prefs)
             uow.commit()
             return user, prefs
@@ -757,6 +767,12 @@ class AuthService:
         if not base_url.strip() or not model.strip():
             raise ValidationError("请填写有效的 Base URL 与模型名称。")
         with self._uow() as uow:
+            inst = uow.admin.get_settings()
+            if not inst.allow_user_byok:
+                raise ForbiddenScopeError(
+                    "当前站点使用服务端统一 AI 服务，未开放个人自定义 API Key。",
+                    code="USER_BYOK_DISABLED",
+                )
             existing = uow.users.get_llm_config(user_id)
             encrypted_key = (
                 self._cipher.encrypt(api_key.strip())
@@ -782,8 +798,94 @@ class AuthService:
 
     def delete_llm_config(self, user_id: str) -> None:
         with self._uow() as uow:
+            inst = uow.admin.get_settings()
+            if not inst.allow_user_byok:
+                raise ForbiddenScopeError(
+                    "当前站点使用服务端统一 AI 服务，未开放个人自定义 API Key。",
+                    code="USER_BYOK_DISABLED",
+                )
             uow.users.delete_llm_config(user_id)
             uow.commit()
+
+    def _compute_quota_snapshot(
+        self, uow: UnitOfWork, user: User, inst: InstanceSettings, usage_date: str
+    ) -> AIQuotaSnapshot:
+        used_today = uow.admin.get_daily_ai_usage(user.user_id, usage_date)
+        has_byok = bool(inst.allow_user_byok and uow.users.get_llm_config(user.user_id) is not None)
+        if has_byok:
+            return AIQuotaSnapshot(
+                plan_tier=user.plan_tier,
+                daily_limit=None,
+                used_today=used_today,
+                remaining_today=None,
+                unlimited_reason="user_byok",
+            )
+        if user.is_instance_admin:
+            return AIQuotaSnapshot(
+                plan_tier=user.plan_tier,
+                daily_limit=None,
+                used_today=used_today,
+                remaining_today=None,
+                unlimited_reason="admin",
+            )
+        if user.plan_tier == "unlimited":
+            return AIQuotaSnapshot(
+                plan_tier=user.plan_tier,
+                daily_limit=None,
+                used_today=used_today,
+                remaining_today=None,
+                unlimited_reason="unlimited_plan",
+            )
+        daily_limit = inst.pro_daily_ai_limit if user.plan_tier == "pro" else inst.free_daily_ai_limit
+        remaining = max(0, daily_limit - used_today)
+        return AIQuotaSnapshot(
+            plan_tier=user.plan_tier,
+            daily_limit=daily_limit,
+            used_today=used_today,
+            remaining_today=remaining,
+            unlimited_reason=None,
+        )
+
+    def get_ai_quota_snapshot(self, user_id: str) -> AIQuotaSnapshot:
+        usage_date = self._clock.now().strftime("%Y-%m-%d")
+        with self._uow() as uow:
+            user = uow.users.get_by_id(user_id)
+            if user is None:
+                raise NotFoundError("用户不存在。")
+            inst = uow.admin.get_settings()
+            return self._compute_quota_snapshot(uow, user, inst, usage_date)
+
+    def consume_ai_quota_or_raise(self, user_id: str) -> AIQuotaSnapshot:
+        now = self._clock.now()
+        usage_date = now.strftime("%Y-%m-%d")
+        with self._uow() as uow:
+            user = uow.users.get_by_id(user_id)
+            if user is None:
+                raise NotFoundError("用户不存在。")
+            inst = uow.admin.get_settings()
+            snap = self._compute_quota_snapshot(uow, user, inst, usage_date)
+            if snap.daily_limit is not None:
+                if snap.used_today >= snap.daily_limit:
+                    raise AIQuotaExceededError(
+                        f"今日 AI 智能调度额度已达上限（{snap.used_today}/{snap.daily_limit} 次），"
+                        "可直接使用「快速直建」零消耗录入任务，或等待明日重置额度。",
+                        meta={
+                            "plan_tier": snap.plan_tier,
+                            "daily_limit": snap.daily_limit,
+                            "used_today": snap.used_today,
+                            "remaining_today": 0,
+                        },
+                    )
+                new_used = uow.admin.increment_daily_ai_usage(user_id, usage_date, now)
+                uow.commit()
+                return AIQuotaSnapshot(
+                    plan_tier=snap.plan_tier,
+                    daily_limit=snap.daily_limit,
+                    used_today=new_used,
+                    remaining_today=max(0, snap.daily_limit - new_used),
+                    unlimited_reason=None,
+                )
+            return snap
 
     @staticmethod
     def _validate_timezone(tz_name: str) -> None:

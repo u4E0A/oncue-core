@@ -20,6 +20,8 @@ interface ComposerProps {
   membersByScope: Record<string, ScopeMember[]>;
   capabilities: Capabilities | undefined;
   currentUserId: string;
+  isInstanceAdmin?: boolean;
+  onOpenAdmin?: () => void;
   liveStage: { run_id: string; stage: string } | null;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   onCreatedTask: () => void;
@@ -50,6 +52,8 @@ export function Composer({
   membersByScope,
   capabilities,
   currentUserId,
+  isInstanceAdmin = false,
+  onOpenAdmin,
   liveStage,
   textareaRef,
   onCreatedTask,
@@ -316,6 +320,8 @@ export function Composer({
     } catch (err) {
       if (err instanceof ApiProblemError && err.code === "LLM_NOT_CONFIGURED") {
         setLlmPromptVisible(true);
+      } else if (err instanceof ApiProblemError && err.code === "AI_QUOTA_EXCEEDED") {
+        pushToast({ message: err.detail, tone: "warn" });
       } else if (err instanceof ApiProblemError) {
         pushToast({ message: err.detail, tone: "warn" });
       }
@@ -637,7 +643,13 @@ export function Composer({
               >
                 <span className="flex items-center gap-2">
                   <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
-                  <span>尚未配置大模型 Key，自然语言智能拆解暂不可用；确定性排期与快速创建可离线使用。</span>
+                  <span>
+                    {isInstanceAdmin
+                      ? "当前站点尚未启用官方 AI 模型，请前往系统后台配置，或直接使用快速直建。"
+                      : capabilities?.allow_user_byok
+                        ? "尚未配置大模型，可在设置中配置个人模型，或直接使用快速直建。"
+                        : "当前站点尚未启用官方 AI 服务，可直接点击右侧「快速直建」录入日程。"}
+                  </span>
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -650,13 +662,23 @@ export function Composer({
                   >
                     直接结构化创建
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => openSettings("llm")}
-                    className="rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155E75]"
-                  >
-                    去配置模型 Key
-                  </button>
+                  {isInstanceAdmin && onOpenAdmin ? (
+                    <button
+                      type="button"
+                      onClick={onOpenAdmin}
+                      className="rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155E75]"
+                    >
+                      前往系统后台配置
+                    </button>
+                  ) : capabilities?.allow_user_byok ? (
+                    <button
+                      type="button"
+                      onClick={() => openSettings("llm")}
+                      className="rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155E75]"
+                    >
+                      配置开发者 Key
+                    </button>
+                  ) : null}
                 </div>
               </motion.div>
             )}

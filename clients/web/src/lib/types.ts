@@ -24,6 +24,15 @@ export type TimeMode = "EXACT" | "FLEXIBLE" | "TBD";
 export type ScopeTier = "SHARED" | "SCOPED" | "FEDERATED";
 export type CalMode = "timeline" | "week" | "board";
 export type NavTarget = "me" | "inbox" | "facts" | `team:${string}`;
+export type PlanTier = "free" | "pro" | "unlimited";
+
+export interface AIQuotaInfo {
+  plan_tier: PlanTier;
+  daily_limit: number | null;
+  used_today: number;
+  remaining_today: number | null;
+  unlimited_reason?: string | null;
+}
 
 export interface UserPreferences {
   work_preset: "STANDARD_9_18" | "DEV_10_20" | "CUSTOM";
@@ -42,6 +51,7 @@ export interface User {
   email: string | null;
   display_name: string;
   is_instance_admin?: boolean;
+  plan_tier?: PlanTier;
   email_verified?: boolean;
   email_verified_at?: string | null;
   personal_scope_id: string;
@@ -223,8 +233,11 @@ export interface Capabilities {
   email_verification_required?: boolean;
   smtp_configured?: boolean;
   admin_enabled?: boolean;
+  allow_user_byok?: boolean;
   storage_backend: string;
   llm_configured: boolean;
+  llm_source?: "user_byok" | "managed_official" | "none";
+  ai_quota?: AIQuotaInfo | null;
   llm_roles: Record<string, boolean>;
 }
 
@@ -235,6 +248,7 @@ export interface AdminUser {
   email: string | null;
   is_instance_admin: boolean;
   is_disabled: boolean;
+  plan_tier?: PlanTier;
   email_verified: boolean;
   email_verified_at: string | null;
   created_at: string | null;
@@ -251,6 +265,16 @@ export interface AdminSettings {
   smtp_from: string;
   smtp_use_tls: boolean;
   public_base_url: string;
+  llm_base_url?: string;
+  llm_model?: string;
+  llm_planning_model?: string;
+  llm_negotiation_model?: string;
+  has_llm_api_key?: boolean;
+  llm_configured?: boolean;
+  llm_source?: "admin_db" | "env" | "none";
+  allow_user_byok?: boolean;
+  free_daily_ai_limit?: number;
+  pro_daily_ai_limit?: number;
   updated_at: string | null;
 }
 

@@ -90,6 +90,16 @@ async def admin_session_status(
     return {"admin": admin_user_to_dto(admin_user)}
 
 
+def _settings_dto(container: AppContainer, settings: Any, smtp_configured: bool) -> dict[str, Any]:
+    inst_llm = container.llm_provider.for_instance()
+    return admin_settings_to_dto(
+        settings,
+        smtp_configured,
+        llm_configured=inst_llm.is_configured("extraction"),
+        llm_source=inst_llm.resolve_admin_source("extraction"),
+    )
+
+
 @router.get("/overview")
 async def admin_overview(
     admin_user: User = Depends(require_admin_session),
@@ -100,7 +110,7 @@ async def admin_overview(
     return {
         "admin": admin_user_to_dto(admin_user),
         "stats": admin_stats_to_dto(stats),
-        "settings": admin_settings_to_dto(settings, smtp_configured),
+        "settings": _settings_dto(container, settings, smtp_configured),
     }
 
 
@@ -111,7 +121,7 @@ async def admin_get_settings(
 ) -> dict[str, Any]:
     _ensure_admin_enabled(container)
     settings, smtp_configured = container.admin_service.get_settings()
-    return {"settings": admin_settings_to_dto(settings, smtp_configured)}
+    return {"settings": _settings_dto(container, settings, smtp_configured)}
 
 
 @router.patch("/settings")
@@ -133,8 +143,17 @@ async def admin_patch_settings(
         smtp_from=body.smtp_from,
         smtp_use_tls=body.smtp_use_tls,
         public_base_url=body.public_base_url,
+        llm_base_url=body.llm_base_url,
+        llm_model=body.llm_model,
+        llm_planning_model=body.llm_planning_model,
+        llm_negotiation_model=body.llm_negotiation_model,
+        llm_api_key=body.llm_api_key,
+        clear_llm_api_key=body.clear_llm_api_key,
+        allow_user_byok=body.allow_user_byok,
+        free_daily_ai_limit=body.free_daily_ai_limit,
+        pro_daily_ai_limit=body.pro_daily_ai_limit,
     )
-    return {"settings": admin_settings_to_dto(settings, smtp_configured)}
+    return {"settings": _settings_dto(container, settings, smtp_configured)}
 
 
 @router.post("/settings/test-smtp")
@@ -145,6 +164,30 @@ async def admin_test_smtp(
 ) -> dict[str, Any]:
     _ensure_admin_enabled(container)
     return container.admin_service.test_smtp(admin_user, to_email=body.to_email)
+
+
+@router.post("/settings/test-llm")
+async def admin_test_llm(
+    admin_user: User = Depends(require_admin_session),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    _ensure_admin_enabled(container)
+    try:
+        res = await container.llm_provider.for_instance().test_connection(role="extraction")
+    except Exception as exc:
+        container.admin_service.record_llm_test_audit(
+            admin_user,
+            ok=False,
+            summary=f"官方 AI 模型连通测试失败：{str(exc)[:180]}",
+        )
+        raise
+    container.admin_service.record_llm_test_audit(
+        admin_user,
+        ok=True,
+        summary=f"官方 AI 模型连通测试成功（{res.get('model')}，{res.get('latency_ms')} ms）",
+        meta={"model": res.get("model"), "latency_ms": res.get("latency_ms")},
+    )
+    return res
 
 
 @router.get("/users")
@@ -180,6 +223,7 @@ async def admin_patch_user(
         is_disabled=body.is_disabled,
         is_instance_admin=body.is_instance_admin,
         email_verified=body.email_verified,
+        plan_tier=body.plan_tier,
     )
     return {"user": admin_user_to_dto(updated)}
 

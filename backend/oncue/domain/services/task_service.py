@@ -471,6 +471,8 @@ class TaskService:
             task.updated_at = now
             uow.tasks.update_task(task, expected_version=expected_version or prev_version)
             self._sync_time_block(uow, task)
+            if schedule_edited:
+                uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
 
             uow.tasks.append_audit(
                 TaskAuditEntry(
@@ -608,6 +610,7 @@ class TaskService:
                 task.updated_at = now
                 uow.tasks.update_task(task, expected_version=expected_version or prev_version)
                 self._sync_time_block(uow, task)
+                uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
 
                 unlocked_ids = self._unlock_downstream_tasks(
                     uow, task, actor_id=principal.user_id, now=now, events=events
@@ -835,6 +838,7 @@ class TaskService:
                 task.updated_at = now
                 uow.tasks.update_task(task, expected_version=expected_version or prev_version)
                 self._sync_time_block(uow, task)
+                uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
                 if task.state == TaskState.CANCELLED_NOTICE and task.assignee_id != "UNASSIGNED":
                     prefs = uow.users.get_preferences(task.assignee_id)
                     scope = uow.scopes.get_scope(task.scope_id)

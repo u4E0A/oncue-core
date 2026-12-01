@@ -101,6 +101,9 @@ class Principal:
         return "*" in self.permissions or perm in self.permissions
 
 
+PlanTier = Literal["free", "pro", "unlimited"]
+
+
 @dataclass(slots=True)
 class User:
     user_id: str
@@ -113,6 +116,7 @@ class User:
     is_instance_admin: bool = False
     is_disabled: bool = False
     email_verified_at: datetime | None = None
+    plan_tier: PlanTier = "free"
 
     @property
     def personal_scope_id(self) -> str:
@@ -494,7 +498,24 @@ class InstanceSettings:
     smtp_from: str = ""
     smtp_use_tls: bool = True
     public_base_url: str = ""
+    llm_base_url: str = ""
+    llm_model: str = ""
+    llm_planning_model: str = ""
+    llm_negotiation_model: str = ""
+    llm_api_key_encrypted: str = ""
+    allow_user_byok: bool = False
+    free_daily_ai_limit: int = 20
+    pro_daily_ai_limit: int = 200
     updated_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AIQuotaSnapshot:
+    plan_tier: PlanTier
+    daily_limit: int | None
+    used_today: int
+    remaining_today: int | None
+    unlimited_reason: str | None = None
 
 
 @dataclass(slots=True)

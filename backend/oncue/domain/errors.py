@@ -104,6 +104,12 @@ class RateLimitedError(DomainError):
     title = "Rate limit exceeded"
 
 
+class AIQuotaExceededError(DomainError):
+    code = "AI_QUOTA_EXCEEDED"
+    http_status = 429
+    title = "Daily AI orchestration quota exceeded"
+
+
 class BridgeSignatureInvalidError(DomainError):
     code = "BRIDGE_SIGNATURE_INVALID"
     http_status = 401

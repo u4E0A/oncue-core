@@ -194,7 +194,7 @@ export function CommandPalette({
       {
         id: "set:llm",
         group: "设置与扩展",
-        title: "配置 AI 模型与开发者密钥",
+        title: "查看 AI 服务与额度",
         run: () => {
           onOpenChange(false);
           onOpenSettings("llm");

@@ -141,6 +141,7 @@ class AppContainer:
             id_gen=self.id_gen,
             llm_factory=lambda uid: self.llm_provider.for_user(uid),
             llm_configured_fn=lambda uid: self.llm_provider.for_user(uid).is_configured(),
+            quota_check_fn=lambda uid: self.auth_service.consume_ai_quota_or_raise(uid),
             task_service=self.task_service,
             fact_service=self.fact_service,
             rebalance_service=self.rebalance_service,

@@ -7,13 +7,15 @@ import contextlib
 import hashlib
 import hmac
 import json
+import time
 from collections.abc import Callable
 from datetime import timedelta
 
 import httpx
 
-from oncue.domain.models import DomainEvent
+from oncue.domain.models import DomainEvent, Scope, UserPreferences
 from oncue.domain.ports import Clock, IdGenerator, SecretCipher, UnitOfWork
+from oncue.domain.rules.notifications import build_notification_if_eligible
 from oncue.infra.event_bus import HybridEventBus
 
 RETRY_BACKOFF_SECONDS = (10, 30, 120, 600, 1800)
@@ -36,6 +38,7 @@ class BackgroundDispatcher:
         self._event_bus = event_bus
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
+        self._last_due_scan_monotonic = 0.0
 
     def start(self) -> None:
         if self._task is None or self._task.done():
@@ -52,16 +55,74 @@ class BackgroundDispatcher:
 
     async def _run_loop(self) -> None:
         while not self._stop_event.is_set():
+            now_mono = time.monotonic()
+            should_scan = (now_mono - self._last_due_scan_monotonic) >= 30.0
             with contextlib.suppress(Exception):
-                await self.run_once()
+                await self.run_once(scan_due_soon=should_scan)
+                if should_scan:
+                    self._last_due_scan_monotonic = now_mono
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=1.0)
             except TimeoutError:
                 continue
 
-    async def run_once(self) -> None:
+    async def run_once(self, *, scan_due_soon: bool = True) -> None:
+        if scan_due_soon:
+            await self._scan_due_soon_tasks()
         await self._dispatch_due_notifications()
         await self._dispatch_due_webhooks()
+
+    async def _scan_due_soon_tasks(self) -> None:
+        now = self._clock.now()
+        with self._uow_factory() as uow:
+            candidates = uow.tasks.list_due_soon_candidates(now, max_horizon_minutes=1440)
+            if not candidates:
+                return
+            prefs_cache: dict[str, UserPreferences] = {}
+            scopes_cache: dict[str, Scope | None] = {}
+            for task in candidates:
+                if task.due_at is None or task.assignee_id == "UNASSIGNED":
+                    continue
+                prefs = prefs_cache.get(task.assignee_id)
+                if prefs is None:
+                    prefs = uow.users.get_preferences(task.assignee_id) or UserPreferences(user_id=task.assignee_id)
+                    prefs_cache[task.assignee_id] = prefs
+                if prefs.due_soon_minutes <= 0:
+                    continue
+
+                due = task.due_at if task.due_at.tzinfo is not None else task.due_at.replace(tzinfo=now.tzinfo)
+                remaining_min = (due - now).total_seconds() / 60.0
+                if remaining_min <= 0 or remaining_min > prefs.due_soon_minutes:
+                    continue
+
+                dedup_minutes = max(prefs.due_soon_minutes, prefs.cooldown_minutes)
+                since = now - timedelta(minutes=dedup_minutes)
+                if uow.notifications.has_recent_notification(task.task_id, "DUE_SOON", since):
+                    continue
+
+                if task.scope_id not in scopes_cache:
+                    scopes_cache[task.scope_id] = uow.scopes.get_scope(task.scope_id)
+                scope = scopes_cache[task.scope_id]
+                mins_text = (
+                    f"{max(1, round(remaining_min))} 分钟"
+                    if remaining_min < 60
+                    else f"约 {round(remaining_min / 60, 1)} 小时"
+                )
+                notif = build_notification_if_eligible(
+                    notif_id=self._id_gen.new_id("ntf"),
+                    task=task,
+                    trigger_kind="DUE_SOON",
+                    title=f"即将到期：{task.title}",
+                    body=f"距离截止还有 {mins_text}，请留意按时推进。",
+                    now=now,
+                    prefs=prefs,
+                    scope=scope,
+                    use_undo_grace=False,
+                    bypass_cooldown=False,
+                )
+                if notif is not None:
+                    uow.notifications.enqueue(notif)
+            uow.commit()
 
     async def _dispatch_due_notifications(self) -> None:
         now = self._clock.now()

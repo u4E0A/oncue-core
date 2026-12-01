@@ -22,6 +22,7 @@ import { AuthScreen } from "./components/AuthScreen";
 import { CommandPalette } from "./components/CommandPalette";
 import { Composer } from "./components/Composer";
 import { FactsView } from "./components/FactsView";
+import { FlexibleBacklogDock } from "./components/FlexibleBacklogDock";
 import { InboxView } from "./components/InboxView";
 import { InspectorDrawer } from "./components/InspectorDrawer";
 import { MemberFilterBar } from "./components/MemberFilterBar";
@@ -263,19 +264,21 @@ function Workspace() {
     return rawViewTasks.filter((t) => {
       if (hideWaiting && t.state === "WAITING") return false;
       if (calMode !== "board" && t.state === "DONE") return false;
+      if (calMode !== "board" && activeTeamScopeId && t.time_mode === "FLEXIBLE") return false;
       if (t.state === "CANCELLED_NOTICE") return false;
       return true;
     });
-  }, [rawViewTasks, hideWaiting, calMode]);
+  }, [rawViewTasks, hideWaiting, calMode, activeTeamScopeId]);
 
   const visibleFlexTasks = useMemo(() => {
-    if (activeTeamScopeId) return [];
-    return flexTasks.filter((t) => {
-      if (scopeFilter !== "ALL" && t.scope_id !== scopeFilter) return false;
+    const base = activeTeamScopeId
+      ? rawViewTasks.filter((t) => t.time_mode === "FLEXIBLE")
+      : flexTasks.filter((t) => (scopeFilter !== "ALL" ? t.scope_id === scopeFilter : true));
+    return base.filter((t) => {
       if (hideWaiting && t.state === "WAITING") return false;
       return t.state !== "DONE" && t.state !== "CANCELLED_NOTICE";
     });
-  }, [activeTeamScopeId, flexTasks, scopeFilter, hideWaiting]);
+  }, [activeTeamScopeId, rawViewTasks, flexTasks, scopeFilter, hideWaiting]);
 
   const orderedTaskIds = useMemo(
     () => visibleViewTasks.map((t) => t.task_id),
@@ -283,6 +286,7 @@ function Workspace() {
   );
 
   const invalidateAll = () => {
+    void qc.invalidateQueries({ queryKey: ["capabilities"] });
     void qc.invalidateQueries({ queryKey: ["me"] });
     void qc.invalidateQueries({ queryKey: ["my-schedule"] });
     void qc.invalidateQueries({ queryKey: ["my-inbox"] });
@@ -681,6 +685,12 @@ function Workspace() {
               membersByScope={membersByScope}
               capabilities={capabilities}
               currentUserId={user.user_id}
+              isInstanceAdmin={Boolean(user.is_instance_admin)}
+              onOpenAdmin={
+                user.is_instance_admin && capabilities?.admin_enabled !== false
+                  ? () => navigateTo("/admin")
+                  : undefined
+              }
               liveStage={liveStage}
               textareaRef={textareaRef}
               onCreatedTask={invalidateAll}
@@ -988,15 +998,28 @@ function Workspace() {
                   onBatchMigrateOverdue={handleBatchMigrateOverdue}
                 />
               ) : calMode === "week" ? (
-                <WeekGridView
-                  tasks={visibleViewTasks}
-                  scopesById={scopesById}
-                  membersMap={membersMap}
-                  currentUserId={user.user_id}
-                  showAssignee={!!activeTeamScopeId}
-                  llmConfigured={!!capabilities?.llm_configured}
-                  onReschedule={handleReschedule}
-                />
+                <div className="flex flex-col gap-5">
+                  <FlexibleBacklogDock
+                    tasks={visibleFlexTasks}
+                    occupiedTasks={visibleViewTasks}
+                    scopesById={scopesById}
+                    membersMap={membersMap}
+                    currentUserId={user.user_id}
+                    showAssignee={!!activeTeamScopeId}
+                    onAction={handleTaskAction}
+                    onQuickReschedule={handleReschedule}
+                    onOpenInspector={openInspector}
+                  />
+                  <WeekGridView
+                    tasks={visibleViewTasks}
+                    scopesById={scopesById}
+                    membersMap={membersMap}
+                    currentUserId={user.user_id}
+                    showAssignee={!!activeTeamScopeId}
+                    llmConfigured={!!capabilities?.llm_configured}
+                    onReschedule={handleReschedule}
+                  />
+                </div>
               ) : (
                 <StatusBoardView
                   tasks={visibleViewTasks}
@@ -1079,6 +1102,11 @@ function Workspace() {
         membersByScope={membersByScope}
         capabilities={capabilities}
         onChanged={invalidateAll}
+        onOpenAdmin={
+          user.is_instance_admin && capabilities?.admin_enabled !== false
+            ? () => navigateTo("/admin")
+            : undefined
+        }
       />
 
       <ToastStack />

@@ -1,8 +1,43 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Copy, Link2, LogOut, Plus, Search, ShieldCheck, Trash2, UserPlus, Webhook, X } from "lucide-react";
+import {
+  Bell,
+  BellOff,
+  Check,
+  Copy,
+  Cpu,
+  ExternalLink,
+  Link2,
+  LogOut,
+  Plus,
+  Search,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+  Webhook,
+  X,
+} from "lucide-react";
 import { api, ApiProblemError, setStoredToken } from "../lib/api";
-import type { AuthSessionInfo, Capabilities, DirectoryUser, Scope, ScopeMember, ScopeTier, User } from "../lib/types";
+import {
+  type DesktopPermissionState,
+  getDesktopNotificationEnabled,
+  getDesktopNotificationPermission,
+  isDesktopNotificationSupported,
+  requestDesktopNotificationPermission,
+  setDesktopNotificationEnabled,
+  showDesktopNotification,
+} from "../lib/desktopNotifications";
+import type {
+  AIQuotaInfo,
+  AuthSessionInfo,
+  Capabilities,
+  DirectoryUser,
+  PlanTier,
+  Scope,
+  ScopeMember,
+  ScopeTier,
+  User,
+} from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 
 interface SettingsDialogProps {
@@ -13,7 +48,14 @@ interface SettingsDialogProps {
   membersByScope: Record<string, ScopeMember[]>;
   capabilities: Capabilities | undefined;
   onChanged: () => void;
+  onOpenAdmin?: () => void;
 }
+
+const PLAN_LABELS: Record<PlanTier, string> = {
+  free: "免费版",
+  pro: "专业版",
+  unlimited: "无限额",
+};
 
 const TIMEZONE_OPTIONS = [
   "Asia/Shanghai",
@@ -46,6 +88,7 @@ export function SettingsDialog({
   membersByScope,
   capabilities,
   onChanged,
+  onOpenAdmin,
 }: SettingsDialogProps) {
   const { settingsTab, openSettings, pushToast } = useUIStore();
 
@@ -70,8 +113,17 @@ export function SettingsDialog({
   const [quietStart, setQuietStart] = useState(minsToTime(user.preferences.quiet_start_min));
   const [quietEnd, setQuietEnd] = useState(minsToTime(user.preferences.quiet_end_min));
   const [cooldown, setCooldown] = useState(user.preferences.cooldown_minutes);
+  const [dueSoonMinutes, setDueSoonMinutes] = useState(user.preferences.due_soon_minutes ?? 120);
+  const [desktopEnabled, setDesktopEnabled] = useState(() => getDesktopNotificationEnabled());
+  const [desktopPerm, setDesktopPerm] = useState<DesktopPermissionState>(() =>
+    getDesktopNotificationPermission()
+  );
 
-  // Tab 2: LLM Config
+  // Tab 2: Managed AI & Optional Developer BYOK Config
+  const [llmConfigured, setLlmConfigured] = useState<boolean>(Boolean(capabilities?.llm_configured));
+  const [llmSource, setLlmSource] = useState<string>(capabilities?.llm_source || "none");
+  const [llmAllowByok, setLlmAllowByok] = useState<boolean>(Boolean(capabilities?.allow_user_byok));
+  const [aiQuota, setAiQuota] = useState<AIQuotaInfo | null>(capabilities?.ai_quota ?? null);
   const [baseUrl, setBaseUrl] = useState("");
   const [modelName, setModelName] = useState("");
   const [planningModel, setPlanningModel] = useState("");
@@ -126,7 +178,14 @@ export function SettingsDialog({
     setQuietStart(minsToTime(user.preferences.quiet_start_min));
     setQuietEnd(minsToTime(user.preferences.quiet_end_min));
     setCooldown(user.preferences.cooldown_minutes);
-  }, [open, user.display_name, user.email, user.preferences]);
+    setDueSoonMinutes(user.preferences.due_soon_minutes ?? 120);
+    setDesktopEnabled(getDesktopNotificationEnabled());
+    setDesktopPerm(getDesktopNotificationPermission());
+    setLlmConfigured(Boolean(capabilities?.llm_configured));
+    setLlmSource(capabilities?.llm_source || "none");
+    setLlmAllowByok(Boolean(capabilities?.allow_user_byok));
+    setAiQuota(capabilities?.ai_quota ?? null);
+  }, [open, user.username, user.display_name, user.email, user.preferences, capabilities]);
 
   useEffect(() => {
     if (!open) return;
@@ -135,6 +194,10 @@ export function SettingsDialog({
     } else if (settingsTab === "llm") {
       api.getLLMConfig()
         .then((cfg) => {
+          setLlmConfigured(cfg.configured);
+          setLlmSource(cfg.source);
+          setLlmAllowByok(Boolean(cfg.allow_user_byok ?? capabilities?.allow_user_byok));
+          setAiQuota(cfg.ai_quota ?? capabilities?.ai_quota ?? null);
           setBaseUrl(cfg.base_url);
           setModelName(cfg.model);
           setPlanningModel(cfg.planning_model);
@@ -146,7 +209,7 @@ export function SettingsDialog({
       api.listTokens().then((r) => setTokens(r.items)).catch(() => {});
       api.listWebhooks().then((r) => setWebhooks(r.items)).catch(() => {});
     }
-  }, [open, settingsTab]);
+  }, [open, settingsTab, capabilities]);
 
   const copyText = async (txt: string, label: string) => {
     try {
@@ -200,7 +263,7 @@ export function SettingsDialog({
               [
                 { id: "account", label: "账号与安全" },
                 { id: "prefs", label: "工作节奏与偏好" },
-                { id: "llm", label: "AI 模型配置" },
+                { id: "llm", label: "AI 服务与额度" },
                 { id: "scopes", label: "空间成员与隐私边界" },
                 { id: "dev", label: "开发者（Token / Webhook / MCP）" },
               ] as const
@@ -572,17 +635,126 @@ export function SettingsDialog({
                   </label>
                 </div>
 
-                <label className="max-w-xs text-[#475569]">
-                  连环催促冷却窗口（分钟）
-                  <input
-                    type="number"
-                    min={0}
-                    max={1440}
-                    value={cooldown}
-                    onChange={(e) => setCooldown(Number(e.target.value) || 0)}
-                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 font-mono-num"
-                  />
-                </label>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="text-[#475569]">
+                    连环催促冷却窗口（分钟）
+                    <input
+                      type="number"
+                      min={0}
+                      max={1440}
+                      value={cooldown}
+                      onChange={(e) => setCooldown(Number(e.target.value) || 0)}
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 font-mono-num"
+                    />
+                  </label>
+                  <label className="text-[#475569]">
+                    到期前提醒提前量
+                    <select
+                      aria-label="到期前提醒提前量"
+                      value={dueSoonMinutes}
+                      onChange={(e) => setDueSoonMinutes(Number(e.target.value))}
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-2 text-[#0F172A]"
+                    >
+                      <option value={0}>关闭到期前提醒</option>
+                      <option value={15}>到期前 15 分钟</option>
+                      <option value={30}>到期前 30 分钟</option>
+                      <option value={60}>到期前 1 小时</option>
+                      <option value={120}>到期前 2 小时</option>
+                      <option value={240}>到期前 4 小时</option>
+                    </select>
+                  </label>
+                </div>
+
+                {/* System / OS Desktop Notification Card */}
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {desktopEnabled && desktopPerm === "granted" ? (
+                        <Bell className="h-4 w-4 text-[#0E7490]" />
+                      ) : (
+                        <BellOff className="h-4 w-4 text-[#64748B]" />
+                      )}
+                      <div>
+                        <div className="font-semibold text-[#0F172A]">系统桌面消息框提醒</div>
+                        <div className="mt-0.5 text-[11px] text-[#64748B]">
+                          日程临近截止或前置任务就绪时，调用系统/浏览器消息框推送提醒（遵循免打扰时段）。
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        desktopPerm === "unsupported"
+                          ? "bg-[#F1F5F9] text-[#64748B]"
+                          : desktopPerm === "denied"
+                            ? "bg-[#FEF2F2] text-[#DC2626]"
+                            : desktopEnabled && desktopPerm === "granted"
+                              ? "bg-[#ECFDF5] text-[#047857]"
+                              : "bg-[#F1F5F9] text-[#475569]"
+                      }`}
+                    >
+                      {desktopPerm === "unsupported"
+                        ? "当前环境不支持"
+                        : desktopPerm === "denied"
+                          ? "浏览器已拦截权限"
+                          : desktopEnabled && desktopPerm === "granted"
+                            ? "已开启系统弹窗"
+                            : "未开启"}
+                    </span>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {isDesktopNotificationSupported() && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (desktopEnabled && desktopPerm === "granted") {
+                            setDesktopNotificationEnabled(false);
+                            setDesktopEnabled(false);
+                            pushToast({ message: "已关闭桌面系统消息框提醒", tone: "info" });
+                            return;
+                          }
+                          const perm = await requestDesktopNotificationPermission();
+                          setDesktopPerm(perm);
+                          if (perm === "granted") {
+                            setDesktopNotificationEnabled(true);
+                            setDesktopEnabled(true);
+                            pushToast({ message: "已开启桌面系统消息框提醒", tone: "success" });
+                          } else if (perm === "denied") {
+                            pushToast({
+                              message: "浏览器已阻止通知权限，请在地址栏右侧站点设置中手动允许通知。",
+                              tone: "warn",
+                            });
+                          }
+                        }}
+                        className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[11px] font-medium text-[#0F172A] hover:border-[#0E7490]"
+                      >
+                        {desktopEnabled && desktopPerm === "granted"
+                          ? "关闭桌面弹窗"
+                          : "授权并开启系统弹窗"}
+                      </button>
+                    )}
+
+                    {desktopEnabled && desktopPerm === "granted" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sent = showDesktopNotification({
+                            title: "OnCue 日程提醒测试",
+                            body: "到期前与前置就绪提醒将通过此系统消息框通知您。",
+                          });
+                          if (sent) {
+                            pushToast({ message: "已发送测试系统通知", tone: "success" });
+                          } else {
+                            pushToast({ message: "系统通知未能弹出，请检查系统勿扰模式", tone: "warn" });
+                          }
+                        }}
+                        className="rounded-lg bg-[#0E7490] px-3 py-1.5 text-[11px] font-medium text-white hover:bg-[#155E75]"
+                      >
+                        发送测试通知
+                      </button>
+                    )}
+                  </div>
+                </div>
 
                 <div className="flex justify-end">
                   <button
@@ -597,6 +769,7 @@ export function SettingsDialog({
                         quiet_end_min: timeToMins(quietEnd),
                         clear_quiet_hours: !quietStart && !quietEnd,
                         cooldown_minutes: cooldown,
+                        due_soon_minutes: dueSoonMinutes,
                       });
                       pushToast({ message: "偏好设置已保存", tone: "success" });
                       onChanged();
@@ -609,125 +782,264 @@ export function SettingsDialog({
               </div>
             )}
 
-            {/* TAB 2: LLM BYOK */}
-            {settingsTab === "llm" && (
-              <div className="flex flex-col gap-3">
-                <div className="rounded-xl bg-[#F4F7FA] p-3 text-[#475569]">
-                  填写任意兼容 OpenAI Chat Completions 接口的服务商（如 OpenAI、DeepSeek、Qwen、Ollama 等）。密钥将加密存于本地，绝不会自动启用任何模拟假数据。
-                </div>
+            {/* TAB 2: MANAGED AI SERVICE & OPTIONAL DEVELOPER BYOK */}
+            {settingsTab === "llm" && (() => {
+              const quota = aiQuota;
+              const tier: PlanTier = quota?.plan_tier ?? user.plan_tier ?? "free";
+              const dailyLimit = quota?.daily_limit ?? null;
+              const usedToday = quota?.used_today ?? 0;
+              const pct =
+                dailyLimit && dailyLimit > 0
+                  ? Math.min(100, Math.round((usedToday / dailyLimit) * 100))
+                  : 0;
+              return (
+                <div className="flex flex-col gap-4">
+                  <div className="rounded-xl border border-[#CBD5E1] bg-gradient-to-br from-[#F8FAFC] via-white to-[#ECFEFF]/55 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#ECFEFF] text-[#0E7490]">
+                          <Cpu className="h-4 w-4" />
+                        </span>
+                        <div>
+                          <div className="font-semibold text-[#0F172A]">官方托管 AI 编排服务</div>
+                          <div className="text-[11px] text-[#64748B]">
+                            由服务端统一调用大模型解析与协商，密钥与模型路由不暴露至浏览器前端。
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                          llmConfigured
+                            ? "bg-[#ECFDF5] text-[#047857]"
+                            : "bg-[#FFFBEB] text-[#B45309]"
+                        }`}
+                      >
+                        {llmConfigured
+                          ? llmSource === "user_byok"
+                            ? "已就绪 · 开发者覆盖"
+                            : "已就绪 · 官方托管"
+                          : "站点尚未配置模型"}
+                      </span>
+                    </div>
 
-                <label className="text-[#475569]">
-                  Base URL
-                  <input
-                    type="url"
-                    value={baseUrl}
-                    onChange={(e) => setBaseUrl(e.target.value)}
-                    placeholder="https://api.openai.com/v1"
-                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
-                  />
-                </label>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="text-[#475569]">
-                    默认模型（提取与日常解析）
-                    <input
-                      type="text"
-                      value={modelName}
-                      onChange={(e) => setModelName(e.target.value)}
-                      placeholder="gpt-4o-mini / deepseek-chat"
-                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
-                    />
-                  </label>
-                  <label className="text-[#475569]">
-                    API Key
-                    <input
-                      type="password"
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      placeholder={hasKey ? "已保存密钥（如需更换请重新输入）" : "sk-..."}
-                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
-                    />
-                  </label>
-                  <label className="text-[#475569]">
-                    规划拆分模型（可选）
-                    <input
-                      type="text"
-                      value={planningModel}
-                      onChange={(e) => setPlanningModel(e.target.value)}
-                      placeholder="留空则跟随默认模型"
-                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
-                    />
-                  </label>
-                  <label className="text-[#475569]">
-                    跨组协商模型（可选）
-                    <input
-                      type="text"
-                      value={negModel}
-                      onChange={(e) => setNegModel(e.target.value)}
-                      placeholder="留空则跟随默认模型"
-                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
-                    />
-                  </label>
-                </div>
+                    <div className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-[#E2E8F0] bg-white p-3.5 sm:grid-cols-2">
+                      <div>
+                        <div className="text-[11px] text-[#64748B]">当前方案</div>
+                        <div className="mt-1 flex items-center gap-2">
+                          <span className="text-sm font-semibold text-[#0F172A]">
+                            {PLAN_LABELS[tier]}
+                          </span>
+                          {quota?.unlimited_reason === "admin" && (
+                            <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
+                              管理员无限制
+                            </span>
+                          )}
+                          {quota?.unlimited_reason === "user_byok" && (
+                            <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
+                              使用个人 API Key
+                            </span>
+                          )}
+                        </div>
+                      </div>
 
-                {llmTestResult && (
-                  <div
-                    className={`rounded-lg px-3 py-2 ${
-                      llmTestResult.ok
-                        ? "bg-[#ECFDF5] text-[#047857]"
-                        : "bg-[#FEF2F2] text-[#DC2626]"
-                    }`}
-                  >
-                    {llmTestResult.msg}
+                      <div>
+                        <div className="text-[11px] text-[#64748B]">今日 AI 智能拆解与协商额度</div>
+                        {dailyLimit !== null ? (
+                          <div className="mt-1">
+                            <div className="flex items-center justify-between font-mono-num text-[11px] font-medium text-[#0F172A]">
+                              <span>
+                                已用 {usedToday} / {dailyLimit} 次
+                              </span>
+                              <span className="text-[#0E7490]">
+                                剩余 {quota?.remaining_today ?? Math.max(0, dailyLimit - usedToday)} 次
+                              </span>
+                            </div>
+                            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                              <div
+                                className="h-full rounded-full bg-[#0E7490] transition-all"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="mt-1 text-xs font-medium text-[#047857]">
+                            无每日调用次数限制
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
+                      <span>
+                        网页版默认由官方服务提供稳定额度；付费专业版与团队扩额通道将在后续云端版中提供自助开通。确定性“快速直建”不消耗任何额度。
+                      </span>
+                      {user.is_instance_admin && onOpenAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onOpenChange(false);
+                            onOpenAdmin();
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#A5F3FC] bg-white px-2.5 py-1 font-medium text-[#0E7490] hover:bg-[#ECFEFF]"
+                        >
+                          <span>去系统后台配置官方模型与额度</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                )}
 
-                <div className="mt-2 flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    disabled={testingLlm}
-                    onClick={async () => {
-                      setTestingLlm(true);
-                      setLlmTestResult(null);
-                      try {
-                        const res = await api.testLLMConfig();
-                        setLlmTestResult({
-                          ok: true,
-                          msg: `连接成功 (${res.model}, ${res.latency_ms} ms)：${res.preview}`,
-                        });
-                      } catch (err) {
-                        const msg = err instanceof ApiProblemError ? err.detail : "连通性验证失败";
-                        setLlmTestResult({ ok: false, msg });
-                      } finally {
-                        setTestingLlm(false);
-                      }
-                    }}
-                    className="rounded-lg border border-[#E2E8F0] px-3.5 py-2 font-medium text-[#0F172A] hover:border-[#0E7490]"
-                  >
-                    {testingLlm ? "验证中…" : "发送测试请求"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!baseUrl.trim() || !modelName.trim() || (!apiKey.trim() && !hasKey)}
-                    onClick={async () => {
-                      await api.putLLMConfig({
-                        base_url: baseUrl.trim(),
-                        model: modelName.trim(),
-                        api_key: apiKey.trim(),
-                        planning_model: planningModel.trim() || undefined,
-                        negotiation_model: negModel.trim() || undefined,
-                      });
-                      setHasKey(true);
-                      setApiKey("");
-                      pushToast({ message: "模型配置已更新", tone: "success" });
-                      onChanged();
-                    }}
-                    className="rounded-lg bg-[#0F172A] px-4 py-2 font-medium text-white disabled:opacity-40"
-                  >
-                    保存配置
-                  </button>
+                  {llmAllowByok && (
+                    <div className="flex flex-col gap-3 rounded-xl border border-[#E2E8F0] bg-white p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-semibold text-[#0F172A]">
+                            开发者高级选项 · 自定义个人 API (BYOK)
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[#64748B]">
+                            当前实例已允许开发者/桌面客户端覆盖个人模型配置。留空或清除后将回落至官方托管服务。
+                          </div>
+                        </div>
+                        {llmSource === "user_byok" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.deleteLLMConfig();
+                              setBaseUrl("");
+                              setModelName("");
+                              setPlanningModel("");
+                              setNegModel("");
+                              setHasKey(false);
+                              setApiKey("");
+                              setLlmSource("managed_official");
+                              pushToast({ message: "已清除个人覆盖，恢复使用官方托管模型", tone: "info" });
+                              onChanged();
+                            }}
+                            className="rounded border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1 text-[11px] font-medium text-[#DC2626]"
+                          >
+                            恢复官方默认
+                          </button>
+                        )}
+                      </div>
+
+                      <label className="text-[#475569]">
+                        Base URL
+                        <input
+                          type="url"
+                          value={baseUrl}
+                          onChange={(e) => setBaseUrl(e.target.value)}
+                          placeholder="https://api.openai.com/v1"
+                          className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
+                        />
+                      </label>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <label className="text-[#475569]">
+                          默认模型（提取与日常解析）
+                          <input
+                            type="text"
+                            value={modelName}
+                            onChange={(e) => setModelName(e.target.value)}
+                            placeholder="gpt-4o-mini / deepseek-chat"
+                            className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
+                          />
+                        </label>
+                        <label className="text-[#475569]">
+                          API Key
+                          <input
+                            type="password"
+                            value={apiKey}
+                            onChange={(e) => setApiKey(e.target.value)}
+                            placeholder={hasKey ? "已保存密钥（如需更换请重新输入）" : "sk-..."}
+                            className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
+                          />
+                        </label>
+                        <label className="text-[#475569]">
+                          规划拆分模型（可选）
+                          <input
+                            type="text"
+                            value={planningModel}
+                            onChange={(e) => setPlanningModel(e.target.value)}
+                            placeholder="留空则跟随默认模型"
+                            className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
+                          />
+                        </label>
+                        <label className="text-[#475569]">
+                          跨组协商模型（可选）
+                          <input
+                            type="text"
+                            value={negModel}
+                            onChange={(e) => setNegModel(e.target.value)}
+                            placeholder="留空则跟随默认模型"
+                            className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
+                          />
+                        </label>
+                      </div>
+
+                      {llmTestResult && (
+                        <div
+                          className={`rounded-lg px-3 py-2 ${
+                            llmTestResult.ok
+                              ? "bg-[#ECFDF5] text-[#047857]"
+                              : "bg-[#FEF2F2] text-[#DC2626]"
+                          }`}
+                        >
+                          {llmTestResult.msg}
+                        </div>
+                      )}
+
+                      <div className="mt-1 flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={testingLlm}
+                          onClick={async () => {
+                            setTestingLlm(true);
+                            setLlmTestResult(null);
+                            try {
+                              const res = await api.testLLMConfig();
+                              setLlmTestResult({
+                                ok: true,
+                                msg: `连接成功 (${res.model}, ${res.latency_ms} ms)：${res.preview}`,
+                              });
+                            } catch (err) {
+                              const msg =
+                                err instanceof ApiProblemError ? err.detail : "连通性验证失败";
+                              setLlmTestResult({ ok: false, msg });
+                            } finally {
+                              setTestingLlm(false);
+                            }
+                          }}
+                          className="rounded-lg border border-[#E2E8F0] px-3.5 py-2 font-medium text-[#0F172A] hover:border-[#0E7490]"
+                        >
+                          {testingLlm ? "验证中…" : "发送测试请求"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!baseUrl.trim() || !modelName.trim() || (!apiKey.trim() && !hasKey)}
+                          onClick={async () => {
+                            await api.putLLMConfig({
+                              base_url: baseUrl.trim(),
+                              model: modelName.trim(),
+                              api_key: apiKey.trim(),
+                              planning_model: planningModel.trim() || undefined,
+                              negotiation_model: negModel.trim() || undefined,
+                            });
+                            setHasKey(true);
+                            setApiKey("");
+                            setLlmSource("user_byok");
+                            setLlmConfigured(true);
+                            pushToast({ message: "开发者模型配置已更新", tone: "success" });
+                            onChanged();
+                          }}
+                          className="rounded-lg bg-[#0F172A] px-4 py-2 font-medium text-white disabled:opacity-40"
+                        >
+                          保存个人覆盖
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* TAB 3: SCOPES & MEMBERS */}
             {settingsTab === "scopes" && activeScope && (

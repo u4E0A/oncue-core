@@ -1,5 +1,5 @@
 import { ApiProblemError, getStoredToken } from "./api";
-import type { AdminAuditLogItem, AdminSettings, AdminStats, AdminUser } from "./types";
+import type { AdminAuditLogItem, AdminSettings, AdminStats, AdminUser, PlanTier } from "./types";
 
 // Keep short-lived admin Step-up token strictly in JS memory (paired with HttpOnly SameSite=Strict cookie on /api/v1/admin).
 let inMemoryAdminToken: string | null = null;
@@ -76,6 +76,7 @@ export const adminApi = {
       is_disabled?: boolean;
       is_instance_admin?: boolean;
       email_verified?: boolean;
+      plan_tier?: PlanTier;
     }
   ) =>
     adminRequest<{ user: AdminUser }>(`/users/${encodeURIComponent(userId)}`, {
@@ -104,6 +105,15 @@ export const adminApi = {
     smtp_from?: string;
     smtp_use_tls?: boolean;
     public_base_url?: string;
+    llm_base_url?: string;
+    llm_model?: string;
+    llm_planning_model?: string;
+    llm_negotiation_model?: string;
+    llm_api_key?: string;
+    clear_llm_api_key?: boolean;
+    allow_user_byok?: boolean;
+    free_daily_ai_limit?: number;
+    pro_daily_ai_limit?: number;
   }) =>
     adminRequest<{ settings: AdminSettings }>("/settings", {
       method: "PATCH",
@@ -114,6 +124,11 @@ export const adminApi = {
       method: "POST",
       body: JSON.stringify({ to_email }),
     }),
+  testLlm: () =>
+    adminRequest<{ ok: boolean; model: string; latency_ms: number; preview: string }>(
+      "/settings/test-llm",
+      { method: "POST" }
+    ),
   auditLogs: (limit = 50, action?: string) => {
     const qs = new URLSearchParams({ limit: String(limit) });
     if (action) qs.set("action", action);

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, Request
 
 from oncue import __version__
 from oncue.api.deps import AppContainer, extract_raw_token, get_container
+from oncue.api.schemas import quota_to_dto
 from oncue.domain.models import (
     MAX_CHECKLIST_ITEM_CHARS,
     MAX_CHECKLIST_ITEMS,
@@ -51,6 +52,11 @@ async def capabilities(
 
     llm = container.llm_provider.for_user(user_id)
     policy, smtp_configured = container.auth_service.get_instance_policy_summary()
+    quota_dto = (
+        quota_to_dto(container.auth_service.get_ai_quota_snapshot(user_id))
+        if user_id is not None
+        else None
+    )
     return {
         "api_version": "v1",
         "server_version": __version__,
@@ -60,8 +66,11 @@ async def capabilities(
         "email_verification_required": policy.email_verification_required,
         "smtp_configured": smtp_configured,
         "admin_enabled": container.settings.admin_enabled,
+        "allow_user_byok": policy.allow_user_byok,
         "storage_backend": "sqlite",
         "llm_configured": llm.is_configured("extraction"),
+        "llm_source": llm.resolve_source("extraction"),
+        "ai_quota": quota_dto,
         "llm_roles": {
             "extraction": llm.is_configured("extraction"),
             "planning": llm.is_configured("planning"),

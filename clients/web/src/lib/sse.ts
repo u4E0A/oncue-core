@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useUIStore } from "../store/uiStore";
 import { getStoredToken } from "./api";
+import { showDesktopNotification } from "./desktopNotifications";
 
 export function useRealtimeEvents(enabled: boolean) {
   const qc = useQueryClient();
   const [reconnecting, setReconnecting] = useState(false);
   const [liveStage, setLiveStage] = useState<{ run_id: string; stage: string } | null>(null);
   const lastEventIdRef = useRef<string | null>(null);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!enabled) return;
@@ -39,6 +42,7 @@ export function useRealtimeEvents(enabled: boolean) {
         try {
           const parsed = JSON.parse(ev.data) as {
             event_type?: string;
+            occurred_at?: string;
             payload?: Record<string, unknown>;
           };
           if (parsed.event_type === "run.stage_changed" && parsed.payload) {
@@ -53,6 +57,29 @@ export function useRealtimeEvents(enabled: boolean) {
             parsed.event_type === "run.interrupted"
           ) {
             setLiveStage(null);
+          } else if (parsed.event_type === "notification.dispatched" && parsed.payload) {
+            const notifId = String(parsed.payload.notif_id || ev.lastEventId || "");
+            const occurredMs = parsed.occurred_at ? new Date(parsed.occurred_at).getTime() : Date.now();
+            const isRecent = !Number.isNaN(occurredMs) && Date.now() - occurredMs < 5 * 60_000;
+            if (isRecent && (!notifId || !seenNotifIdsRef.current.has(notifId))) {
+              if (notifId) seenNotifIdsRef.current.add(notifId);
+              const title = String(parsed.payload.title || "OnCue 日程提醒");
+              const body = String(parsed.payload.body || "");
+              const taskId = String(parsed.payload.task_id || "");
+              const store = useUIStore.getState();
+              store.pushToast({
+                message: body ? `${title} · ${body}` : title,
+                tone: "info",
+              });
+              showDesktopNotification({
+                title,
+                body,
+                tag: notifId || undefined,
+                onClick: () => {
+                  if (taskId) useUIStore.getState().openInspector(taskId);
+                },
+              });
+            }
           }
         } catch {
           // ignore parse error

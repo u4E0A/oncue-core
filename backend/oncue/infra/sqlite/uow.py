@@ -6,7 +6,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -25,6 +25,7 @@ from oncue.domain.models import (
     MemberStatus,
     MissingSlot,
     PendingNotification,
+    PlanTier,
     RebalanceStatus,
     RebalanceTransaction,
     RegistrationMode,
@@ -195,9 +196,9 @@ class SQLiteUserRepository(_BaseRepo):
             """
             INSERT INTO users (
               user_id, username, email, display_name, password_hash,
-              platform_uids_json, created_at, is_instance_admin, is_disabled, email_verified_at
+              platform_uids_json, created_at, is_instance_admin, is_disabled, email_verified_at, plan_tier
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
               username = excluded.username,
               email = excluded.email,
@@ -206,7 +207,8 @@ class SQLiteUserRepository(_BaseRepo):
               platform_uids_json = excluded.platform_uids_json,
               is_instance_admin = excluded.is_instance_admin,
               is_disabled = excluded.is_disabled,
-              email_verified_at = excluded.email_verified_at
+              email_verified_at = excluded.email_verified_at,
+              plan_tier = excluded.plan_tier
             """,
             (
                 user.user_id,
@@ -219,6 +221,7 @@ class SQLiteUserRepository(_BaseRepo):
                 1 if user.is_instance_admin else 0,
                 1 if user.is_disabled else 0,
                 _dt_to_str(user.email_verified_at),
+                user.plan_tier,
             ),
         )
 
@@ -393,6 +396,10 @@ class SQLiteUserRepository(_BaseRepo):
     @staticmethod
     def _to_user(row: sqlite3.Row) -> User:
         cols = set(row.keys())
+        raw_tier = str(row["plan_tier"] or "free") if "plan_tier" in cols else "free"
+        plan_tier: PlanTier = (
+            "pro" if raw_tier == "pro" else ("unlimited" if raw_tier == "unlimited" else "free")
+        )
         return User(
             user_id=row["user_id"],
             username=row["username"],
@@ -406,6 +413,7 @@ class SQLiteUserRepository(_BaseRepo):
             email_verified_at=(
                 _str_to_dt(row["email_verified_at"]) if "email_verified_at" in cols else None
             ),
+            plan_tier=plan_tier,
         )
 
 
@@ -839,6 +847,28 @@ class SQLiteTaskRepository(_BaseRepo):
         sql += " ORDER BY COALESCE(due_at, '9999'), created_at"
         rows = self._conn.execute(sql, (user_id,)).fetchall()
         return [self._hydrate_task(r) for r in rows]
+
+    def list_due_soon_candidates(self, now: datetime, max_horizon_minutes: int = 1440) -> list[TaskCard]:
+        rows = self._conn.execute(
+            """
+            SELECT * FROM tasks
+            WHERE state IN ('READY', 'PENDING_CONFIRM')
+              AND time_mode = 'EXACT'
+              AND due_at IS NOT NULL
+              AND assignee_id != 'UNASSIGNED'
+            ORDER BY due_at ASC
+            """
+        ).fetchall()
+        horizon = now + timedelta(minutes=max_horizon_minutes)
+        candidates: list[TaskCard] = []
+        for r in rows:
+            task = self._hydrate_task(r)
+            if task.due_at is None:
+                continue
+            due = task.due_at if task.due_at.tzinfo is not None else task.due_at.replace(tzinfo=now.tzinfo)
+            if now < due <= horizon:
+                candidates.append(task)
+        return candidates
 
     def list_downstream_tasks(self, upstream_task_id: str, *, include_done: bool = False) -> list[TaskCard]:
         sql = """
@@ -1492,24 +1522,46 @@ class SQLiteNotificationRepository(_BaseRepo):
         rows = self._conn.execute(
             """
             SELECT * FROM pending_notifications
-            WHERE cancelled_at IS NULL AND dispatched_at IS NULL AND scheduled_after <= ?
-            ORDER BY scheduled_after ASC LIMIT ?
-            """,
-            (now.isoformat(), limit),
+            WHERE cancelled_at IS NULL AND dispatched_at IS NULL
+            ORDER BY scheduled_after ASC
+            """
         ).fetchall()
-        return [
-            PendingNotification(
-                notif_id=r["notif_id"],
-                user_id=r["user_id"],
-                task_id=r["task_id"],
-                trigger_kind=r["trigger_kind"],
-                title=r["title"],
-                body=r["body"],
-                scheduled_after=datetime.fromisoformat(r["scheduled_after"]),
-                created_at=datetime.fromisoformat(r["created_at"]),
+        due: list[PendingNotification] = []
+        for r in rows:
+            sched = datetime.fromisoformat(r["scheduled_after"])
+            sched_cmp = sched if sched.tzinfo is not None else sched.replace(tzinfo=now.tzinfo)
+            if sched_cmp > now:
+                continue
+            due.append(
+                PendingNotification(
+                    notif_id=r["notif_id"],
+                    user_id=r["user_id"],
+                    task_id=r["task_id"],
+                    trigger_kind=r["trigger_kind"],
+                    title=r["title"],
+                    body=r["body"],
+                    scheduled_after=sched,
+                    created_at=datetime.fromisoformat(r["created_at"]),
+                )
             )
-            for r in rows
-        ]
+            if len(due) >= limit:
+                break
+        return due
+
+    def has_recent_notification(self, task_id: str, trigger_kind: str, since: datetime) -> bool:
+        rows = self._conn.execute(
+            """
+            SELECT created_at, cancelled_at FROM pending_notifications
+            WHERE task_id = ? AND trigger_kind = ? AND cancelled_at IS NULL
+            """,
+            (task_id, trigger_kind),
+        ).fetchall()
+        for r in rows:
+            created = datetime.fromisoformat(r["created_at"])
+            created_cmp = created if created.tzinfo is not None else created.replace(tzinfo=since.tzinfo)
+            if created_cmp >= since:
+                return True
+        return False
 
     def mark_dispatched(self, notif_id: str, dispatched_at: datetime) -> None:
         self._begin_write()
@@ -1780,6 +1832,7 @@ class SQLiteAdminRepository(_BaseRepo):
         row = self._conn.execute("SELECT * FROM instance_settings WHERE singleton_id = 1").fetchone()
         if not row:
             return InstanceSettings()
+        cols = set(row.keys())
         return InstanceSettings(
             registration_mode=cast(RegistrationMode, str(row["registration_mode"])),
             email_verification_required=bool(row["email_verification_required"]),
@@ -1790,6 +1843,14 @@ class SQLiteAdminRepository(_BaseRepo):
             smtp_from=str(row["smtp_from"] or ""),
             smtp_use_tls=bool(row["smtp_use_tls"]),
             public_base_url=str(row["public_base_url"] or ""),
+            llm_base_url=str(row["llm_base_url"] or "") if "llm_base_url" in cols else "",
+            llm_model=str(row["llm_model"] or "") if "llm_model" in cols else "",
+            llm_planning_model=str(row["llm_planning_model"] or "") if "llm_planning_model" in cols else "",
+            llm_negotiation_model=str(row["llm_negotiation_model"] or "") if "llm_negotiation_model" in cols else "",
+            llm_api_key_encrypted=str(row["llm_api_key_encrypted"] or "") if "llm_api_key_encrypted" in cols else "",
+            allow_user_byok=bool(row["allow_user_byok"]) if "allow_user_byok" in cols else False,
+            free_daily_ai_limit=int(row["free_daily_ai_limit"]) if "free_daily_ai_limit" in cols else 20,
+            pro_daily_ai_limit=int(row["pro_daily_ai_limit"]) if "pro_daily_ai_limit" in cols else 200,
             updated_at=_str_to_dt(row["updated_at"]),
         )
 
@@ -1801,8 +1862,11 @@ class SQLiteAdminRepository(_BaseRepo):
             INSERT INTO instance_settings (
               singleton_id, registration_mode, email_verification_required,
               smtp_host, smtp_port, smtp_username, smtp_password_encrypted,
-              smtp_from, smtp_use_tls, public_base_url, updated_at
-            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              smtp_from, smtp_use_tls, public_base_url,
+              llm_base_url, llm_model, llm_planning_model, llm_negotiation_model,
+              llm_api_key_encrypted, allow_user_byok, free_daily_ai_limit, pro_daily_ai_limit,
+              updated_at
+            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(singleton_id) DO UPDATE SET
               registration_mode = excluded.registration_mode,
               email_verification_required = excluded.email_verification_required,
@@ -1813,6 +1877,14 @@ class SQLiteAdminRepository(_BaseRepo):
               smtp_from = excluded.smtp_from,
               smtp_use_tls = excluded.smtp_use_tls,
               public_base_url = excluded.public_base_url,
+              llm_base_url = excluded.llm_base_url,
+              llm_model = excluded.llm_model,
+              llm_planning_model = excluded.llm_planning_model,
+              llm_negotiation_model = excluded.llm_negotiation_model,
+              llm_api_key_encrypted = excluded.llm_api_key_encrypted,
+              allow_user_byok = excluded.allow_user_byok,
+              free_daily_ai_limit = excluded.free_daily_ai_limit,
+              pro_daily_ai_limit = excluded.pro_daily_ai_limit,
               updated_at = excluded.updated_at
             """,
             (
@@ -1825,6 +1897,14 @@ class SQLiteAdminRepository(_BaseRepo):
                 settings.smtp_from,
                 1 if settings.smtp_use_tls else 0,
                 settings.public_base_url,
+                settings.llm_base_url,
+                settings.llm_model,
+                settings.llm_planning_model,
+                settings.llm_negotiation_model,
+                settings.llm_api_key_encrypted,
+                1 if settings.allow_user_byok else 0,
+                settings.free_daily_ai_limit,
+                settings.pro_daily_ai_limit,
                 updated,
             ),
         )
@@ -2030,6 +2110,31 @@ class SQLiteAdminRepository(_BaseRepo):
             )
             for r in rows
         ]
+
+    def get_daily_ai_usage(self, user_id: str, usage_date: str) -> int:
+        row = self._conn.execute(
+            "SELECT call_count FROM ai_usage_daily WHERE user_id = ? AND usage_date = ?",
+            (user_id, usage_date),
+        ).fetchone()
+        return int(row["call_count"]) if row else 0
+
+    def increment_daily_ai_usage(self, user_id: str, usage_date: str, now: datetime) -> int:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO ai_usage_daily (user_id, usage_date, call_count, updated_at)
+            VALUES (?, ?, 1, ?)
+            ON CONFLICT(user_id, usage_date) DO UPDATE SET
+              call_count = ai_usage_daily.call_count + 1,
+              updated_at = excluded.updated_at
+            """,
+            (user_id, usage_date, now.isoformat()),
+        )
+        row = self._conn.execute(
+            "SELECT call_count FROM ai_usage_daily WHERE user_id = ? AND usage_date = ?",
+            (user_id, usage_date),
+        ).fetchone()
+        return int(row["call_count"]) if row else 1
 
     def collect_stats(self, now: datetime, db_path: Path | None = None) -> InstanceStats:
         now_iso = now.isoformat()

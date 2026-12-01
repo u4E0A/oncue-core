@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from typing import Any, TypeVar, cast
+from typing import Any, Literal, TypeVar, cast
 from urllib.parse import urlparse
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -30,11 +30,13 @@ class OpenAICompatibleLLMProvider:
         uow_factory: Callable[[], UnitOfWork],
         cipher: SecretCipher,
         user_id: str | None = None,
+        force_instance: bool = False,
     ) -> None:
         self._settings = settings
         self._uow_factory = uow_factory
         self._cipher = cipher
         self._user_id = user_id
+        self._force_instance = force_instance
 
     def for_user(self, user_id: str | None) -> OpenAICompatibleLLMProvider:
         return OpenAICompatibleLLMProvider(
@@ -42,44 +44,97 @@ class OpenAICompatibleLLMProvider:
             uow_factory=self._uow_factory,
             cipher=self._cipher,
             user_id=user_id,
+            force_instance=False,
+        )
+
+    def for_instance(self) -> OpenAICompatibleLLMProvider:
+        return OpenAICompatibleLLMProvider(
+            settings=self._settings,
+            uow_factory=self._uow_factory,
+            cipher=self._cipher,
+            user_id=None,
+            force_instance=True,
         )
 
     def is_configured(self, role: LLMRole = "extraction") -> bool:
         try:
-            self._resolve_endpoint(role)
+            self._resolve_endpoint_with_origin(role)
             return True
         except LLMNotConfiguredError:
             return False
 
-    def _resolve_endpoint(self, role: LLMRole) -> tuple[str, str, str]:
-        base_url = self._settings.llm_base_url.strip()
-        api_key = self._settings.llm_api_key.strip()
-        model = self._settings.llm_model.strip()
+    def resolve_source(self, role: LLMRole = "extraction") -> Literal["user_byok", "managed_official", "none"]:
+        try:
+            _, _, _, origin = self._resolve_endpoint_with_origin(role)
+            return "user_byok" if origin == "user_byok" else "managed_official"
+        except LLMNotConfiguredError:
+            return "none"
 
-        if self._user_id:
-            with self._uow_factory() as uow:
-                rec = uow.users.get_llm_config(self._user_id)
-                if rec is not None:
-                    base_url = rec.base_url.strip()
-                    decrypted = self._cipher.decrypt(rec.api_key_encrypted)
-                    if decrypted:
-                        api_key = decrypted
-                    if role == "planning" and rec.planning_model:
-                        model = rec.planning_model.strip()
-                    elif role == "negotiation" and rec.negotiation_model:
-                        model = rec.negotiation_model.strip()
-                    else:
-                        model = rec.model.strip()
+    def resolve_admin_source(self, role: LLMRole = "extraction") -> Literal["admin_db", "env", "none"]:
+        try:
+            _, _, _, origin = self.for_instance()._resolve_endpoint_with_origin(role)
+            if origin == "admin_db":
+                return "admin_db"
+            if origin == "env":
+                return "env"
+            return "none"
+        except LLMNotConfiguredError:
+            return "none"
+
+    def _resolve_endpoint(self, role: LLMRole) -> tuple[str, str, str]:
+        base_url, api_key, model, _ = self._resolve_endpoint_with_origin(role)
+        return base_url, api_key, model
+
+    def _resolve_endpoint_with_origin(
+        self, role: LLMRole
+    ) -> tuple[str, str, str, Literal["user_byok", "admin_db", "env"]]:
+        base_url = ""
+        api_key = ""
+        model = ""
+        origin: Literal["user_byok", "admin_db", "env"] = "env"
+
+        with self._uow_factory() as uow:
+            inst = uow.admin.get_settings()
+            rec = (
+                uow.users.get_llm_config(self._user_id)
+                if (self._user_id and not self._force_instance and inst.allow_user_byok)
+                else None
+            )
+
+        if rec is not None:
+            origin = "user_byok"
+            base_url = rec.base_url.strip().rstrip("/")
+            api_key = self._cipher.decrypt(rec.api_key_encrypted)
+            if role == "planning" and rec.planning_model:
+                model = rec.planning_model.strip()
+            elif role == "negotiation" and rec.negotiation_model:
+                model = rec.negotiation_model.strip()
+            else:
+                model = rec.model.strip()
+        elif inst.llm_base_url.strip() and inst.llm_model.strip():
+            origin = "admin_db"
+            base_url = inst.llm_base_url.strip().rstrip("/")
+            api_key = self._cipher.decrypt(inst.llm_api_key_encrypted) if inst.llm_api_key_encrypted else ""
+            if role == "planning" and inst.llm_planning_model.strip():
+                model = inst.llm_planning_model.strip()
+            elif role == "negotiation" and inst.llm_negotiation_model.strip():
+                model = inst.llm_negotiation_model.strip()
+            else:
+                model = inst.llm_model.strip()
         else:
+            origin = "env"
+            base_url = self._settings.llm_base_url.strip().rstrip("/")
+            api_key = self._settings.llm_api_key.strip()
             if role == "planning" and self._settings.llm_planning_model.strip():
                 model = self._settings.llm_planning_model.strip()
             elif role == "negotiation" and self._settings.llm_negotiation_model.strip():
                 model = self._settings.llm_negotiation_model.strip()
+            else:
+                model = self._settings.llm_model.strip()
 
         if not base_url or not model:
             raise LLMNotConfiguredError(
-                "尚未配置可用大模型（Base URL 或 Model 为空）。"
-                "请在「设置 → AI 模型」配置真实模型，或使用确定性结构化直建。"
+                "尚未配置可用服务端大模型，请联系管理员在系统后台配置，或使用确定性快速直建。"
             )
 
         host = (urlparse(base_url).hostname or "").lower()
@@ -88,9 +143,11 @@ class OpenAICompatibleLLMProvider:
             if is_local:
                 api_key = "ollama"
             else:
-                raise LLMNotConfiguredError("尚未配置外部大模型 API Key。请在「设置 → AI 模型」中填写有效密钥。")
+                raise LLMNotConfiguredError(
+                    "尚未配置服务端大模型 API Key，请联系管理员在系统后台完善配置。"
+                )
 
-        return base_url, api_key, model
+        return base_url, api_key, model, origin
 
     def _build_client(self, role: LLMRole, temperature: float, timeout_seconds: float) -> tuple[ChatOpenAI, str]:
         base_url, api_key, model = self._resolve_endpoint(role)

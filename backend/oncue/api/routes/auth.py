@@ -18,6 +18,7 @@ from oncue.api.schemas import (
     RegisterRequest,
     ResendVerificationRequest,
     VerifyEmailRequest,
+    quota_to_dto,
     token_to_dto,
     user_to_dto,
 )
@@ -306,6 +307,7 @@ async def patch_preferences(
         quiet_end_min=body.quiet_end_min,
         clear_quiet_hours=body.clear_quiet_hours,
         cooldown_minutes=body.cooldown_minutes,
+        due_soon_minutes=body.due_soon_minutes,
     )
     return {"user": user_to_dto(user, prefs)}
 
@@ -317,26 +319,45 @@ async def get_llm_config(
 ) -> dict[str, Any]:
     if not principal.user_id or principal.principal_type != "user":
         raise ForbiddenScopeError("仅交互式用户会话可查看大模型配置。")
-    rec = container.auth_service.get_llm_config(principal.user_id)
+    policy, _ = container.auth_service.get_instance_policy_summary()
+    quota_dto = quota_to_dto(container.auth_service.get_ai_quota_snapshot(principal.user_id))
     llm = container.llm_provider.for_user(principal.user_id)
+    configured = llm.is_configured()
+    if not policy.allow_user_byok:
+        return {
+            "configured": configured,
+            "source": "managed_official" if configured else "none",
+            "allow_user_byok": False,
+            "base_url": "",
+            "model": "",
+            "planning_model": "",
+            "negotiation_model": "",
+            "has_api_key": False,
+            "ai_quota": quota_dto,
+        }
+    rec = container.auth_service.get_llm_config(principal.user_id)
     if rec is None:
         return {
-            "configured": llm.is_configured(),
-            "source": "global_env" if llm.is_configured() else "none",
-            "base_url": container.settings.llm_base_url or "",
-            "model": container.settings.llm_model or "",
-            "planning_model": container.settings.llm_planning_model or "",
-            "negotiation_model": container.settings.llm_negotiation_model or "",
-            "has_api_key": bool(container.settings.llm_api_key),
+            "configured": configured,
+            "source": "managed_official" if configured else "none",
+            "allow_user_byok": True,
+            "base_url": "",
+            "model": "",
+            "planning_model": "",
+            "negotiation_model": "",
+            "has_api_key": False,
+            "ai_quota": quota_dto,
         }
     return {
-        "configured": llm.is_configured(),
+        "configured": configured,
         "source": "user_byok",
+        "allow_user_byok": True,
         "base_url": rec.base_url,
         "model": rec.model,
         "planning_model": rec.planning_model or "",
         "negotiation_model": rec.negotiation_model or "",
         "has_api_key": bool(rec.api_key_encrypted),
+        "ai_quota": quota_dto,
     }
 
 
@@ -381,6 +402,12 @@ async def test_llm_config(
 ) -> dict[str, Any]:
     if not principal.user_id or principal.principal_type != "user":
         raise ForbiddenScopeError("仅交互式用户会话可执行模型连通测试。")
+    policy, _ = container.auth_service.get_instance_policy_summary()
+    if not policy.allow_user_byok:
+        raise ForbiddenScopeError(
+            "当前站点使用服务端统一 AI 服务，未开放个人自定义 API Key 测试。",
+            code="USER_BYOK_DISABLED",
+        )
     return await container.llm_provider.for_user(principal.user_id).test_connection()
 
 

@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Check,
   Copy,
+  Cpu,
   KeyRound,
   LogOut,
   Mail,
@@ -16,7 +17,14 @@ import {
 } from "lucide-react";
 import { adminApi } from "../lib/adminApi";
 import { ApiProblemError } from "../lib/api";
-import type { AdminAuditLogItem, AdminSettings, AdminStats, AdminUser, User } from "../lib/types";
+import type {
+  AdminAuditLogItem,
+  AdminSettings,
+  AdminStats,
+  AdminUser,
+  PlanTier,
+  User,
+} from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 
 interface AdminConsoleProps {
@@ -27,7 +35,7 @@ interface AdminConsoleProps {
   onGoLogin: () => void;
 }
 
-type AdminNav = "overview" | "users" | "auth" | "mail" | "audit";
+type AdminNav = "overview" | "users" | "auth" | "ai" | "mail" | "audit";
 
 const REG_LABELS: Record<AdminSettings["registration_mode"], string> = {
   open: "开放注册",
@@ -35,10 +43,18 @@ const REG_LABELS: Record<AdminSettings["registration_mode"], string> = {
   closed: "关闭注册",
 };
 
+const PLAN_LABELS: Record<PlanTier, string> = {
+  free: "免费版",
+  pro: "专业版",
+  unlimited: "无限额",
+};
+
 const ACTION_LABELS: Record<string, string> = {
   "admin.step_up_login": "后台登录",
   "settings.updated": "策略变更",
   "settings.smtp_tested": "邮件测试",
+  "settings.llm_tested": "模型测试",
+  "settings.llm_test_failed": "模型测试失败",
   "user.updated": "账号变更",
   "user.password_reset": "重置密码",
   "user.sessions_revoked": "注销会话",
@@ -126,6 +142,20 @@ export function AdminConsole({
   const [testEmailTo, setTestEmailTo] = useState("");
   const [testingSmtp, setTestingSmtp] = useState(false);
 
+  // Official AI & Quota form
+  const [llmBaseUrl, setLlmBaseUrl] = useState("");
+  const [llmModel, setLlmModel] = useState("");
+  const [llmPlanningModel, setLlmPlanningModel] = useState("");
+  const [llmNegModel, setLlmNegModel] = useState("");
+  const [llmApiKey, setLlmApiKey] = useState("");
+  const [clearLlmApiKey, setClearLlmApiKey] = useState(false);
+  const [allowUserByok, setAllowUserByok] = useState(false);
+  const [freeDailyAiLimit, setFreeDailyAiLimit] = useState("20");
+  const [proDailyAiLimit, setProDailyAiLimit] = useState("200");
+  const [savingAi, setSavingAi] = useState(false);
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+
   const syncSettingsForms = useCallback((s: AdminSettings) => {
     setSettings(s);
     setRegMode(s.registration_mode);
@@ -138,6 +168,15 @@ export function AdminConsole({
     setClearSmtpPassword(false);
     setSmtpFrom(s.smtp_from);
     setSmtpUseTls(s.smtp_use_tls);
+    setLlmBaseUrl(s.llm_base_url || "");
+    setLlmModel(s.llm_model || "");
+    setLlmPlanningModel(s.llm_planning_model || "");
+    setLlmNegModel(s.llm_negotiation_model || "");
+    setLlmApiKey("");
+    setClearLlmApiKey(false);
+    setAllowUserByok(Boolean(s.allow_user_byok));
+    setFreeDailyAiLimit(String(s.free_daily_ai_limit ?? 20));
+    setProDailyAiLimit(String(s.pro_daily_ai_limit ?? 200));
   }, []);
 
   const loadConsoleData = useCallback(async () => {
@@ -236,6 +275,18 @@ export function AdminConsole({
       smtpPassword.trim().length > 0 ||
       clearSmtpPassword);
 
+  const aiDirty =
+    settings !== null &&
+    (llmBaseUrl.trim().replace(/\/+$/, "") !== (settings.llm_base_url || "") ||
+      llmModel.trim() !== (settings.llm_model || "") ||
+      llmPlanningModel.trim() !== (settings.llm_planning_model || "") ||
+      llmNegModel.trim() !== (settings.llm_negotiation_model || "") ||
+      llmApiKey.trim().length > 0 ||
+      clearLlmApiKey ||
+      allowUserByok !== Boolean(settings.allow_user_byok) ||
+      (Number(freeDailyAiLimit) || 0) !== (settings.free_daily_ai_limit ?? 20) ||
+      (Number(proDailyAiLimit) || 0) !== (settings.pro_daily_ai_limit ?? 200));
+
   const handleSaveAuthPolicy = async () => {
     setSavingAuth(true);
     try {
@@ -273,6 +324,31 @@ export function AdminConsole({
       pushToast({ message: err instanceof ApiProblemError ? err.detail : "保存失败", tone: "warn" });
     } finally {
       setSavingMail(false);
+    }
+  };
+
+  const handleSaveAi = async () => {
+    setSavingAi(true);
+    setAiTestResult(null);
+    try {
+      const res = await adminApi.patchSettings({
+        llm_base_url: llmBaseUrl,
+        llm_model: llmModel,
+        llm_planning_model: llmPlanningModel,
+        llm_negotiation_model: llmNegModel,
+        llm_api_key: llmApiKey.trim() || undefined,
+        clear_llm_api_key: clearLlmApiKey,
+        allow_user_byok: allowUserByok,
+        free_daily_ai_limit: Math.max(0, Number(freeDailyAiLimit) || 0),
+        pro_daily_ai_limit: Math.max(0, Number(proDailyAiLimit) || 0),
+      });
+      syncSettingsForms(res.settings);
+      await loadConsoleData();
+      pushToast({ message: "官方 AI 模型与额度设置已保存", tone: "success" });
+    } catch (err) {
+      pushToast({ message: err instanceof ApiProblemError ? err.detail : "保存失败", tone: "warn" });
+    } finally {
+      setSavingAi(false);
     }
   };
 
@@ -390,6 +466,7 @@ export function AdminConsole({
     { id: "overview", label: "概览", icon: Activity },
     { id: "users", label: "用户", icon: Users, badge: String(userTotal) },
     { id: "auth", label: "注册与认证", icon: ShieldCheck },
+    { id: "ai", label: "AI 模型与额度", icon: Cpu },
     { id: "mail", label: "邮件服务", icon: Mail },
     { id: "audit", label: "审计日志", icon: ScrollText },
   ];
@@ -583,6 +660,38 @@ export function AdminConsole({
                       </button>
                     </div>
                   </div>
+                  <div className="flex items-center justify-between px-4 py-3">
+                    <span className="text-[#6B7280]">官方 AI 模型</span>
+                    <div className="flex items-center gap-4">
+                      <span className="font-mono-num text-[#111827]">
+                        {settings.llm_configured
+                          ? `${settings.llm_model || "环境变量"} (${settings.llm_source === "admin_db" ? "后台托管" : "环境默认"})`
+                          : "未配置"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setNav("ai")}
+                        className="text-[#0E7490] hover:underline"
+                      >
+                        配置
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between px-4 py-3">
+                    <span className="text-[#6B7280]">客户端自定义 API Key (BYOK)</span>
+                    <div className="flex items-center gap-4">
+                      <span className="font-medium text-[#111827]">
+                        {settings.allow_user_byok ? "已开放" : "已关闭（仅官方托管）"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setNav("ai")}
+                        className="text-[#0E7490] hover:underline"
+                      >
+                        配置
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </section>
 
@@ -721,7 +830,10 @@ export function AdminConsole({
                             )}
                           </td>
                           <td className="px-4 py-3 text-[#4B5563]">
-                            {u.is_instance_admin ? "管理员" : "成员"}
+                            <div>{u.is_instance_admin ? "管理员" : "成员"}</div>
+                            <div className="text-[11px] text-[#6B7280]">
+                              {PLAN_LABELS[u.plan_tier || "free"]}
+                            </div>
                           </td>
                           <td className="px-4 py-3">
                             <span className="inline-flex items-center gap-1.5">
@@ -857,6 +969,211 @@ export function AdminConsole({
                 >
                   <Check className="h-3.5 w-3.5" />
                   {savingAuth ? "保存中…" : "保存更改"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* OFFICIAL AI & QUOTA */}
+          {nav === "ai" && (
+            <div className="flex max-w-2xl flex-col gap-6 text-xs">
+              <section>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#111827]">官方服务端大模型路由</h2>
+                    <p className="mt-0.5 text-[#6B7280]">
+                      由后端统一持有 API Key 并驱动 LangGraph 解析与协商；留空且未清除时回落至环境变量。
+                    </p>
+                  </div>
+                  {settings.has_llm_api_key && !clearLlmApiKey && (
+                    <span className="text-[11px] text-[#047857]">已加密存储服务端密钥</span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 rounded-lg border border-[#E5E7EB] p-4 sm:grid-cols-2">
+                  <label className="text-[#374151] sm:col-span-2">
+                    Base URL
+                    <input
+                      type="url"
+                      value={llmBaseUrl}
+                      onChange={(e) => setLlmBaseUrl(e.target.value)}
+                      placeholder="https://api.openai.com/v1"
+                      className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
+                    />
+                  </label>
+                  <label className="text-[#374151]">
+                    默认模型（提取与日常解析）
+                    <input
+                      type="text"
+                      value={llmModel}
+                      onChange={(e) => setLlmModel(e.target.value)}
+                      placeholder="gpt-4o-mini / deepseek-chat"
+                      className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
+                    />
+                  </label>
+                  <label className="text-[#374151]">
+                    服务端 API Key
+                    <input
+                      type="password"
+                      value={llmApiKey}
+                      onChange={(e) => {
+                        setLlmApiKey(e.target.value);
+                        setClearLlmApiKey(false);
+                      }}
+                      placeholder={settings.has_llm_api_key ? "留空保持原密钥" : "sk-..."}
+                      className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
+                    />
+                  </label>
+                  <label className="text-[#374151]">
+                    规划拆分模型（可选）
+                    <input
+                      type="text"
+                      value={llmPlanningModel}
+                      onChange={(e) => setLlmPlanningModel(e.target.value)}
+                      placeholder="留空跟随默认模型"
+                      className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
+                    />
+                  </label>
+                  <label className="text-[#374151]">
+                    跨组协商模型（可选）
+                    <input
+                      type="text"
+                      value={llmNegModel}
+                      onChange={(e) => setLlmNegModel(e.target.value)}
+                      placeholder="留空跟随默认模型"
+                      className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
+                    />
+                  </label>
+                </div>
+
+                {aiTestResult && (
+                  <div
+                    className={`mt-3 rounded-md px-3 py-2 ${
+                      aiTestResult.ok
+                        ? "bg-[#ECFDF5] text-[#047857]"
+                        : "bg-[#FEF2F2] text-[#B91C1C]"
+                    }`}
+                  >
+                    {aiTestResult.msg}
+                  </div>
+                )}
+
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    {settings.has_llm_api_key && !clearLlmApiKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClearLlmApiKey(true);
+                          setLlmApiKey("");
+                        }}
+                        className="text-[#6B7280] hover:text-[#B91C1C]"
+                      >
+                        清除已保存密钥
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={testingAi || !settings.llm_configured}
+                      onClick={async () => {
+                        setTestingAi(true);
+                        setAiTestResult(null);
+                        try {
+                          const res = await adminApi.testLlm();
+                          setAiTestResult({
+                            ok: true,
+                            msg: `连通正常 (${res.model}, ${res.latency_ms} ms)：${res.preview}`,
+                          });
+                        } catch (err) {
+                          setAiTestResult({
+                            ok: false,
+                            msg: err instanceof ApiProblemError ? err.detail : "模型测试失败",
+                          });
+                        } finally {
+                          setTestingAi(false);
+                        }
+                      }}
+                      className="rounded-md border border-[#D1D5DB] bg-white px-3 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
+                    >
+                      {testingAi ? "测试中…" : "测试官方模型连通"}
+                    </button>
+                  </div>
+                  <span className="text-[11px] text-[#6B7280]">
+                    当前来源：{settings.llm_source === "admin_db" ? "后台托管配置" : settings.llm_source === "env" ? "环境变量默认值" : "未配置"}
+                  </span>
+                </div>
+              </section>
+
+              <section className="border-t border-[#E5E7EB] pt-6">
+                <h2 className="mb-1 text-sm font-semibold text-[#111827]">配额与客户端覆盖策略</h2>
+                <p className="mb-3 text-[#6B7280]">
+                  控制网页端与桌面客户端的权限边界，以及不同套餐等级的每日 AI 调用限额（管理员账号默认无限制）。
+                </p>
+
+                <div className="flex flex-col gap-4 rounded-lg border border-[#E5E7EB] p-4">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <div className="font-medium text-[#111827]">
+                        允许客户端 / 开发者自带个人 API Key (BYOK)
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-[#6B7280]">
+                        默认关闭：网页端用户仅可使用官方后端 AI 服务，个人设置中不显示 API Key 表单；开启后可在“开发者高级选项”中覆盖。
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={allowUserByok}
+                      aria-label="允许用户自定义个人 API Key"
+                      onClick={() => setAllowUserByok((v) => !v)}
+                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                        allowUserByok ? "bg-[#111827]" : "bg-[#D1D5DB]"
+                      }`}
+                    >
+                      <span
+                        className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow-2xs transition-transform ${
+                          allowUserByok ? "translate-x-4.5" : "translate-x-0.5"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 border-t border-[#E5E7EB] pt-4 sm:grid-cols-2">
+                    <label className="text-[#374151]">
+                      免费版每日 AI 额度（次/天）
+                      <input
+                        type="number"
+                        min={0}
+                        max={100000}
+                        value={freeDailyAiLimit}
+                        onChange={(e) => setFreeDailyAiLimit(e.target.value)}
+                        className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
+                      />
+                    </label>
+                    <label className="text-[#374151]">
+                      专业版每日 AI 额度（次/天）
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000000}
+                        value={proDailyAiLimit}
+                        onChange={(e) => setProDailyAiLimit(e.target.value)}
+                        className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </section>
+
+              <div className="flex items-center justify-end gap-3 border-t border-[#E5E7EB] pt-4">
+                <button
+                  type="button"
+                  disabled={!aiDirty || savingAi}
+                  onClick={() => void handleSaveAi()}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-4 py-2 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {savingAi ? "保存中…" : "保存 AI 配置"}
                 </button>
               </div>
             </div>
@@ -1232,6 +1549,44 @@ export function AdminConsole({
                         }`}
                       />
                     </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 border-t border-[#F3F4F6] pt-3">
+                    <div>
+                      <div className="font-medium text-[#111827]">AI 服务套餐</div>
+                      <div className="text-[11px] text-[#6B7280]">调整该账号每日官方 AI 编排额度</div>
+                    </div>
+                    <select
+                      aria-label="用户 AI 套餐等级"
+                      disabled={busyDrawerAction}
+                      value={selectedUser.plan_tier || "free"}
+                      onChange={async (e) => {
+                        const nextTier = e.target.value as PlanTier;
+                        setBusyDrawerAction(true);
+                        try {
+                          await adminApi.patchUser(selectedUser.user_id, {
+                            plan_tier: nextTier,
+                          });
+                          await loadConsoleData();
+                          pushToast({
+                            message: `已将 AI 套餐调整为「${PLAN_LABELS[nextTier]}」`,
+                            tone: "success",
+                          });
+                        } catch (err) {
+                          pushToast({
+                            message: err instanceof ApiProblemError ? err.detail : "操作失败",
+                            tone: "warn",
+                          });
+                        } finally {
+                          setBusyDrawerAction(false);
+                        }
+                      }}
+                      className="rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs text-[#111827]"
+                    >
+                      <option value="free">免费版</option>
+                      <option value="pro">专业版</option>
+                      <option value="unlimited">无限额</option>
+                    </select>
                   </div>
                 </div>
               </section>
