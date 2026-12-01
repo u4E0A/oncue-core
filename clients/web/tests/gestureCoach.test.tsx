@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ShortcutsModal } from "../src/components/ShortcutsModal";
 import { WeekGridView } from "../src/components/WeekGridView";
 import {
   COACH_FAIL_WINDOW_MS,
@@ -253,5 +254,24 @@ describe("GestureCoach engine & targeted contextual replay", () => {
       expect(screen.getByText("拖卡片改期 · 停顿显涟漪")).toBeInTheDocument();
     });
     expect(getCoachState("week_drag_reschedule").seenCount).toBe(1);
+  });
+
+  it("renders ShortcutsModal gallery scenes with fixed-geometry stages, grabbing/pointer cursors, and WeekDragDemo card", () => {
+    render(<ShortcutsModal open={true} onOpenChange={vi.fn()} />);
+
+    const stages = screen.getAllByTestId("gesture-demo-stage");
+    expect(stages).toHaveLength(4);
+
+    const cursors = screen.getAllByTestId("demo-cursor");
+    expect(cursors).toHaveLength(4);
+
+    expect(screen.getByTestId("demo-drag-card")).toHaveTextContent("联调接口");
+    expect(screen.getByText("下游发布")).toBeInTheDocument();
+
+    expect(document.body.querySelector('[data-cursor-mode="grab"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-cursor-mode="resize-y"]')).not.toBeNull();
+    expect(document.body.querySelectorAll('[data-cursor-shape="pointer"]').length).toBe(4);
+    expect(document.body.querySelector('[data-cursor-state="grab"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-cursor-state="resize-y"]')).not.toBeNull();
   });
 });

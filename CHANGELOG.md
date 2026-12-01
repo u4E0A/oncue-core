@@ -45,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Fixed `suggest_free_slots` forward 30-minute boundary rounding (`10:00:15` rounds up to `10:30:00`) and `work_end_min=1440` boundary handling in [`time_resolver.py`](backend/oncue/domain/rules/time_resolver.py).
 - Fixed topological ordering for diamond dependency graphs in `simulate_ripple` ([`dag.py`](backend/oncue/domain/rules/dag.py)) and UTC timestamp conversion + RFC 5545 escaping in `.ics` calendar exports.
 - Fixed `InboxView` cross-team rebalance handoff candidate dropdown to query `rb.team_a_scope_id` instead of `rb.team_b_scope_id`, preventing guaranteed 422 handoff rejections.
+- Fixed [`GestureCoach.tsx`](clients/web/src/components/GestureCoach.tsx) & [`ShortcutsModal.tsx`](clients/web/src/components/ShortcutsModal.tsx) help animations losing cursor/card translation on Windows systems with `prefers-reduced-motion: reduce` (`<MotionConfig reducedMotion="never">` scoped inside `GestureDemoScene`), synchronized shared `times` keyframes between `DemoCursor` (pointer arrow, grabbing hand, and vertical resize cursor states + Petrol click ripples) and dragged task cards on fixed `224 × 96` stages, and widened `ShortcutsModal` gallery tiles to prevent clipping.
 
 ---
 
