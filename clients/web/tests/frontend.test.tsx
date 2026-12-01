@@ -1512,4 +1512,52 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     expect(screen.getByRole("button", { name: /申请改期/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /取消此任务/ })).toBeInTheDocument();
   });
+
+  it("shows plain-language stage copy and elapsed wait reassurance inside Composer after 3s and 6s", () => {
+    vi.useFakeTimers();
+    try {
+      const ref = createRef<HTMLTextAreaElement>();
+      render(
+        <Composer
+          scopes={SCOPES}
+          membersByScope={MEMBERS}
+          capabilities={{
+            api_version: "1",
+            server_version: "0.2.0",
+            initialized: true,
+            registration_open: true,
+            email_verification_required: false,
+            llm_configured: true,
+            llm_source: "managed_official",
+            allow_user_byok: false,
+            admin_enabled: true,
+            storage_backend: "sqlite",
+            llm_roles: { extraction: true, planning: true, negotiation: true },
+          }}
+          currentUserId="u_me"
+          liveStage={{ run_id: "run_wait_1", stage: "extracting" }}
+          textareaRef={ref}
+          onCreatedTask={vi.fn()}
+          onRunStarted={vi.fn()}
+        />
+      );
+
+      expect(screen.getByRole("status")).toHaveTextContent("正在逐条整理待办事项…");
+      expect(screen.queryByText(/已等待/)).not.toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(3100);
+      });
+      expect(screen.getByText("已等待 3 秒")).toBeInTheDocument();
+      expect(screen.queryByText(/无需重复点击/)).not.toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(screen.getByText("已等待 6 秒")).toBeInTheDocument();
+      expect(screen.getByText(/内容较丰富，正在耐心梳理中/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

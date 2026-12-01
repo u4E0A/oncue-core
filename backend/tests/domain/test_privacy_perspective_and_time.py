@@ -379,3 +379,118 @@ def test_multi_user_alias_surname_ambiguity_and_anchor_resolution(fixed_clock: F
         )
         == "u_zhou"
     )
+
+
+def test_vocative_help_delegation_flexible_promotion_and_overlap_guard(fixed_clock: FixedClock) -> None:
+    from oncue.domain.models import Scope
+
+    members = [
+        ScopeMember("s1", "u_lin", "林希", ["老林"], MemberStatus.ACTIVE, username="linxi"),
+        ScopeMember("s1", "u_zhou", "周越", ["小周"], MemberStatus.ACTIVE, username="zhouyue"),
+    ]
+    full_voice = (
+        "那个小周啊明天早上不对后天吧后天大清早帮我把体检报告去医院打一下单子"
+        "噢对了我儿子说上午九点半要带我去复查血压那个就先别冲突了"
+        "还有下午三四点钟记得给居委会王大姐回个电话问下社保卡啥时候能领顺便帮我买两斤鸡蛋回家"
+    )
+    # Vocative phrase '那个小周啊...帮我...' resolves to 周越 even if source_excerpt starts after '小周'
+    assert (
+        resolve_deterministic_assignee(
+            text="后天大清早帮我把体检报告去医院打一下单子",
+            candidate_assignee="u_lin",
+            perspective=PerspectiveMeta("u_lin", None, "self_composer"),
+            scope_members=members,
+            is_personal_scope=False,
+            full_raw_text=full_voice,
+        )
+        == "u_zhou"
+    )
+    # Topic delimiter '顺便' prevents '小周' from leaking into later clauses with '帮我'
+    assert (
+        resolve_deterministic_assignee(
+            text="顺便帮我买两斤鸡蛋回家",
+            candidate_assignee="u_lin",
+            perspective=PerspectiveMeta("u_lin", None, "self_composer"),
+            scope_members=members,
+            is_personal_scope=False,
+            full_raw_text=full_voice,
+        )
+        == "u_lin"
+    )
+
+    scope = Scope("s1", "家务群", None, "u_lin", default_work_preset=WorkPreset.STANDARD_9_18)
+    anchor_dt = datetime(2026, 12, 3, 9, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    fixed_dt = datetime(2026, 12, 3, 9, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
+    overlap_dt = datetime(2026, 12, 3, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    reconciled = reconcile_draft_proposals(
+        proposals=[
+            DraftTaskProposal(
+                draft_id="d_flex",
+                title="缴纳物业费",
+                checklist=[],
+                deliverable=None,
+                assignee_id="u_lin",
+                time_mode=TimeMode.TBD,
+                exact_datetime=None,
+                anchor_date=None,
+                anchor=None,
+                duration_minutes=30,
+                source_excerpt="还有 物业费 这月底之前 交了 就行，啥时候有空啥时候弄",
+            ),
+            DraftTaskProposal(
+                draft_id="d_early_anchor",
+                title="打体检单",
+                checklist=[],
+                deliverable=None,
+                assignee_id="u_lin",
+                time_mode=TimeMode.EXACT,
+                exact_datetime=anchor_dt,
+                anchor_date="2026-12-03",
+                anchor=TimeAnchor.WORK_START,
+                duration_minutes=90,
+                source_excerpt="后天大清早打体检单",
+            ),
+            DraftTaskProposal(
+                draft_id="d_fixed",
+                title="复查血压",
+                checklist=[],
+                deliverable=None,
+                assignee_id="u_lin",
+                time_mode=TimeMode.EXACT,
+                exact_datetime=fixed_dt,
+                anchor_date=None,
+                anchor=None,
+                duration_minutes=60,
+                source_excerpt="上午九点半复查血压",
+            ),
+            DraftTaskProposal(
+                draft_id="d_clash",
+                title="领体检报告",
+                checklist=[],
+                deliverable=None,
+                assignee_id="u_lin",
+                time_mode=TimeMode.EXACT,
+                exact_datetime=overlap_dt,
+                anchor_date=None,
+                anchor=None,
+                duration_minutes=30,
+                source_excerpt="上午十点领体检报告",
+            ),
+        ],
+        raw_text="综合排期",
+        perspective=PerspectiveMeta("u_lin", None, "self_composer"),
+        scope=scope,
+        scope_members=members,
+        prefs_by_user={},
+        is_personal_scope=False,
+        valid_fact_ids=set(),
+        now=fixed_clock.now(),
+    )
+    by_id = {d.draft_id: d for d in reconciled}
+    # Month-end phrase promotes TBD -> FLEXIBLE with Dec 31 deadline anchor
+    assert by_id["d_flex"].time_mode == TimeMode.FLEXIBLE
+    assert by_id["d_flex"].anchor_date == "2026-12-31"
+    # Anchor draft (09:00, 90m) is trimmed cleanly to 30m before explicit 09:30 task
+    assert by_id["d_early_anchor"].duration_minutes == 30
+    # Unresolvable explicit overlap (09:30 60m vs 10:00) flags missing_slots clearly
+    assert "与同日日程时间重叠" in by_id["d_clash"].missing_slots

@@ -39,12 +39,12 @@ const SLASH_COMMANDS = [
 ];
 
 const STAGE_LABEL: Record<string, string> = {
-  starting: "准备中…",
-  reading_context: "正在按空间权限梳理上下文…",
-  extracting: "正在拆解四要素微卡片…",
-  planning: "正在推演任务 DAG 草案…",
-  verifying: "正在扫描硬冲突并修正排期…",
-  checking_conflicts: "正在交叉核验成员忙闲雷达…",
+  starting: "已收到，准备整理…",
+  reading_context: "正在对照已有安排与资料…",
+  extracting: "正在逐条整理待办事项…",
+  planning: "正在为您安排先后顺序…",
+  verifying: "正在检查时间是否撞车…",
+  checking_conflicts: "正在核对日程冲突…",
 };
 
 const SPEAKER_HEADER_RE = /(^|\n)\s*[\w\u4e00-\u9fff]{1,20}\s*(\d{1,2}:\d{2})?\s*[:：]/m;
@@ -83,6 +83,7 @@ export function Composer({
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [llmPromptVisible, setLlmPromptVisible] = useState(false);
 
   // Quick structured deterministic creation Popover (works 100% zero-LLM)
@@ -390,6 +391,19 @@ export function Composer({
   };
 
   const activeStage = liveStage?.stage || (submitting ? "starting" : null);
+  const isWaitingStage = Boolean(activeStage);
+
+  useEffect(() => {
+    if (!isWaitingStage) {
+      setElapsedSec(0);
+      return;
+    }
+    setElapsedSec(0);
+    const timer = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isWaitingStage]);
   const hardConflict = radarData?.snapshot.blocks.find((b) => b.rigidity === "HARD_LOCK");
   const nextFreeSlot = radarData?.snapshot.suggested_slots[0];
   const activeSlashCmd = useMemo(() => {
@@ -612,24 +626,47 @@ export function Composer({
           <AnimatePresence>
             {activeStage && (
               <motion.div
+                role="status"
+                aria-live="polite"
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: "auto" }}
                 exit={{ opacity: 0, height: 0 }}
-                className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-[#A5F3FC] bg-[#ECFEFF]/75 px-3 py-1.5 text-xs text-[#164E63]"
+                className="mt-2 overflow-hidden rounded-lg border border-[#A5F3FC] bg-[#ECFEFF]/80 text-xs text-[#164E63]"
               >
-                <span className="flex items-center gap-2">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0E7490]" />
-                  <span>{STAGE_LABEL[activeStage] || "正在处理…"}</span>
-                </span>
-                {runningId && (
-                  <button
-                    type="button"
-                    onClick={() => void api.cancelRun(runningId)}
-                    className="text-[11px] text-[#475569] underline hover:text-[#0F172A]"
-                  >
-                    取消
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0E7490]" />
+                    <span className="font-medium">
+                      {STAGE_LABEL[activeStage] || "正在为您整理中…"}
+                    </span>
+                    {elapsedSec >= 3 && (
+                      <span className="font-mono-num rounded bg-white/80 px-1.5 py-0.5 text-[11px] text-[#0E7490]">
+                        已等待 {elapsedSec} 秒
+                      </span>
+                    )}
+                    {elapsedSec >= 6 && (
+                      <span className="text-[11px] text-[#155E75]">
+                        内容较丰富，正在耐心梳理中，请稍候，无需重复点击
+                      </span>
+                    )}
+                  </span>
+                  {runningId && (
+                    <button
+                      type="button"
+                      onClick={() => void api.cancelRun(runningId)}
+                      className="text-[11px] text-[#475569] underline hover:text-[#0F172A]"
+                    >
+                      取消
+                    </button>
+                  )}
+                </div>
+                <div className="h-[2px] w-full overflow-hidden bg-[#CFFAFE]">
+                  <motion.div
+                    className="h-full w-1/3 rounded-full bg-[#0E7490]/75"
+                    animate={{ x: ["-100%", "320%"] }}
+                    transition={{ duration: 1.4, repeat: Infinity, ease: "easeInOut" }}
+                  />
+                </div>
               </motion.div>
             )}
           </AnimatePresence>
@@ -909,9 +946,13 @@ export function Composer({
                 }
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E7490] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#155E75] disabled:opacity-60"
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>添加</span>
-                {text.trim().length > 0 && (
+                {submitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span>{submitting ? "整理中…" : "添加"}</span>
+                {!submitting && text.trim().length > 0 && (
                   <kbd className="font-mono-num hidden rounded bg-white/20 px-1 py-0.2 text-[10px] text-white/95 sm:inline">
                     ⌘↵
                   </kbd>

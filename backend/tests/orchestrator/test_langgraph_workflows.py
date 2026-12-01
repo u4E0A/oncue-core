@@ -32,6 +32,7 @@ from oncue.infra.event_bus import HybridEventBus
 from oncue.infra.llm.openai_compatible import OpenAICompatibleLLMProvider, _extract_json_payload
 from oncue.infra.sqlite.checkpointer import ManagedSQLiteCheckpointer
 from oncue.orchestrator.ingest_graph import should_plan_archive_lookup
+from oncue.orchestrator.planner_graph import enforce_dag_chronology
 from oncue.orchestrator.runner import GraphRunner
 from oncue.orchestrator.schemas import (
     ArchiveQueryPlan,
@@ -424,6 +425,108 @@ async def test_openai_compatible_extract_json_payload_and_plain_fallback(
     )
     assert len(res.tasks) == 1
     assert res.tasks[0].title == "接口联调"
+
+
+@pytest.mark.asyncio
+async def test_planner_graph_self_perspective_and_enforce_dag_chronology(
+    tmp_path: Path, sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    fixed = enforce_dag_chronology(
+        [
+            {
+                "draft_id": "d_1",
+                "title": "执行上线压测",
+                "time_mode": "EXACT",
+                "exact_datetime": "2026-12-03T09:00:00+08:00",
+                "duration_minutes": 60,
+                "depends_on_draft_ids": [],
+            },
+            {
+                "draft_id": "d_2",
+                "title": "上线前终检",
+                "time_mode": "EXACT",
+                "exact_datetime": "2026-12-02T18:00:00+08:00",
+                "anchor_date": "2026-12-02",
+                "anchor": "WORK_END",
+                "duration_minutes": 60,
+                "depends_on_draft_ids": ["d_1"],
+            },
+        ]
+    )
+    assert fixed[1]["exact_datetime"].startswith("2026-12-03T10:00:00")
+    assert fixed[1]["anchor_date"] is None
+    assert fixed[1]["anchor"] is None
+
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
+    task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
+    fact_svc = FactService(sqlite_uow_factory, fixed_clock, id_gen)
+    reb_svc = RebalanceService(sqlite_uow_factory, fixed_clock, id_gen)
+
+    u_chen, _ = auth.register_user(username="chen_p", display_name="老陈", password="password123")
+    p_chen = Principal("user", u_chen.user_id, None, ALL_USER_PERMISSIONS)
+    scope = scope_svc.create_scope(p_chen, name="家庭计划", scope_id="scope_home")
+
+    # Even if LLM leaves assignee_id UNASSIGNED in self_composer, PlannerGraph attributes "我要..." to actor_id
+    driver = DriverForLangGraphTests(
+        [
+            IngestExtractionOutput(
+                tasks=[
+                    ExtractedTaskItem(
+                        draft_id="d_prep",
+                        title="准备材料",
+                        assignee_id="UNASSIGNED",
+                        time_mode="EXACT",
+                        exact_iso="2026-12-03T11:00:00+08:00",
+                        duration_minutes=60,
+                        source_excerpt="我明早先准备材料",
+                    ),
+                    ExtractedTaskItem(
+                        draft_id="d_review",
+                        title="终审材料",
+                        assignee_id="UNASSIGNED",
+                        time_mode="EXACT",
+                        exact_iso="2026-12-03T09:00:00+08:00",  # earlier than upstream d_prep!
+                        duration_minutes=30,
+                        depends_on_draft_ids=["d_prep"],
+                        source_excerpt="之后我终审材料",
+                    ),
+                ]
+            )
+        ]
+    )
+
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    ckpt = ManagedSQLiteCheckpointer(tmp_path / "planner_persp.db")
+    saver = await ckpt.open()
+    try:
+        runner = GraphRunner(
+            uow_factory=sqlite_uow_factory,
+            clock=fixed_clock,
+            id_gen=id_gen,
+            llm_factory=lambda _uid: driver,
+            llm_configured_fn=lambda _uid: True,
+            task_service=task_svc,
+            fact_service=fact_svc,
+            rebalance_service=reb_svc,
+            event_bus=bus,
+            checkpointer=saver,
+        )
+        run = await runner.start_ingest(
+            p_chen,
+            scope.scope_id,
+            raw_text="规划一下我明早准备材料和之后终审的安排",
+            mode="plan",
+            perspective=PerspectiveMeta(u_chen.user_id, None, "self_composer"),
+        )
+        assert run.status == "WAITING_HUMAN"
+        drafts = run.interrupt_payload["drafts"]
+        assert drafts[0]["assignee_id"] == u_chen.user_id
+        assert drafts[1]["assignee_id"] == u_chen.user_id
+        # Downstream draft pushed chronologically to >= d_prep end (12:00)
+        assert drafts[1]["exact_datetime"].startswith("2026-12-03T12:00:00")
+    finally:
+        await ckpt.close()
 
 
 @pytest.mark.live_llm

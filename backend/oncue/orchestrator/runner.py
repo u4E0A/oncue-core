@@ -153,6 +153,11 @@ class GraphRunner:
                             sorted(principal.allowed_scope_ids) if principal.allowed_scope_ids is not None else None
                         ),
                         "goal_text": raw_text,
+                        "perspective": {
+                            "speaker_id": perspective.speaker_id,
+                            "addressee_id": perspective.addressee_id,
+                            "input_mode": perspective.input_mode,
+                        },
                     },
                     config=config,
                 )

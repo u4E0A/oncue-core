@@ -15,7 +15,9 @@ _LINE_SPEAKER_PATTERN = re.compile(
 )
 _SECOND_PERSON_PATTERN = re.compile(r"(你|你们)")
 _FIRST_PERSON_PATTERN = re.compile(r"(我|咱|咱们)")
-_DELEGATION_PATTERN = re.compile(r"(?:让|叫|请|安排|通知|由|交给)\s*([\w\u4e00-\u9fff]{2,10})")
+_DELEGATION_PATTERN = re.compile(r"(?:让|叫|请|安排|通知|由|交给|麻烦|拜托)\s*([\w\u4e00-\u9fff]{2,10})")
+_VOCATIVE_HELP_CUES_RE = re.compile(r"(?:帮我|帮忙|帮着|麻烦|拜托)")
+_TOPIC_SPLIT_RE = re.compile(r"(?:[。！？\n]|噢对了|对了|还有|顺便)")
 
 _HONORIFIC_PREFIXES = ("小", "老", "阿", "大")
 _HONORIFIC_SUFFIXES = ("工", "总", "哥", "姐", "师", "叔")
@@ -184,6 +186,57 @@ def _match_delegated_member(text: str, members: list[ScopeMember]) -> str | None
     return "OUTSIDER"
 
 
+def _local_clause_window(text: str, full_raw_text: str | None) -> str:
+    """Include up to 36 chars before `text` in `full_raw_text` (clipped at sentence/topic splits)."""
+    if not full_raw_text:
+        return text
+    target = text.strip()
+    if not target:
+        return text
+    pos = full_raw_text.find(target)
+    if pos <= 0:
+        return text
+    prefix = full_raw_text[max(0, pos - 36) : pos]
+    splits = list(_TOPIC_SPLIT_RE.finditer(prefix))
+    if splits:
+        prefix = prefix[splits[-1].end() :]
+    return f"{prefix}{text}"
+
+
+def _match_vocative_request(
+    text: str,
+    full_raw_text: str | None,
+    members: list[ScopeMember],
+    *,
+    speaker_id: str,
+) -> str | None:
+    """Resolve vocative/help requests like '那个小周啊...帮我...' to the addressed member."""
+    if not _VOCATIVE_HELP_CUES_RE.search(text):
+        return None
+    window = _local_clause_window(text, full_raw_text)
+    if _has_ambiguous_name_reference(window, members):
+        return "AMBIGUOUS"
+
+    _, in_slice_uids, slice_dup = _strip_explicit_unique_names(text.lower(), members)
+    if slice_dup:
+        return "AMBIGUOUS"
+    slice_non_speaker = in_slice_uids - {speaker_id}
+    if len(slice_non_speaker) == 1:
+        return next(iter(slice_non_speaker))
+    if len(slice_non_speaker) > 1:
+        return "AMBIGUOUS"
+
+    _, window_uids, win_dup = _strip_explicit_unique_names(window.lower(), members)
+    if win_dup:
+        return "AMBIGUOUS"
+    win_non_speaker = window_uids - {speaker_id}
+    if len(win_non_speaker) == 1:
+        return next(iter(win_non_speaker))
+    if len(win_non_speaker) > 1:
+        return "AMBIGUOUS"
+    return None
+
+
 def resolve_deterministic_assignee(
     *,
     text: str,
@@ -218,10 +271,21 @@ def resolve_deterministic_assignee(
         # Scenario 1: "我"/subjectless imperative -> speaker; "你..." without @ -> UNASSIGNED
         if _SECOND_PERSON_PATTERN.search(text):
             return "UNASSIGNED"
+        vocative = _match_vocative_request(
+            text, full_raw_text, scope_members, speaker_id=perspective.speaker_id
+        )
+        if vocative == "AMBIGUOUS":
+            return "UNASSIGNED"
+        if vocative in allowed_ids:
+            return vocative
         if resolved_candidate in allowed_ids:
             named_member = next((m for m in scope_members if m.user_id == resolved_candidate), None)
-            text_lower = text.lower()
-            if named_member and any(name in text_lower for name in _member_names_lower(named_member)):
+            haystack = (
+                _local_clause_window(text, full_raw_text).lower()
+                if (resolved_candidate != perspective.speaker_id and _VOCATIVE_HELP_CUES_RE.search(text))
+                else text.lower()
+            )
+            if named_member and any(name in haystack for name in _member_names_lower(named_member)):
                 return resolved_candidate
         delegated = _match_delegated_member(text, scope_members)
         if delegated == "AMBIGUOUS" or delegated == "OUTSIDER":
