@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, BookMarked, Plus, RefreshCw, Search } from "lucide-react";
 import type { CanonicalFact, Scope } from "../lib/types";
+import { CueSelect } from "./ui/CueSelect";
 
 interface FactsViewProps {
   facts: CanonicalFact[];
@@ -118,17 +119,17 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="text-xs text-[#475569]">
               所属工作区
-              <select
+              <CueSelect
+                ariaLabel="所属工作区"
+                className="mt-1 w-full"
                 value={newScopeId}
-                onChange={(e) => setNewScopeId(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-1.5 text-xs text-[#0F172A]"
-              >
-                {scopes.map((s) => (
-                  <option key={s.scope_id} value={s.scope_id}>
-                    {s.effective_tier === "PERSONAL" ? "私事（仅自己）" : s.name}
-                  </option>
-                ))}
-              </select>
+                onValueChange={setNewScopeId}
+                options={scopes.map((s) => ({
+                  value: s.scope_id,
+                  label: s.effective_tier === "PERSONAL" ? "私事（仅自己）" : s.name,
+                  dotColor: s.accent_color || "#0E7490",
+                }))}
+              />
             </label>
             <label className="text-xs text-[#475569]">
               资料名称
@@ -137,7 +138,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                 value={newLabel}
                 onChange={(e) => setNewLabel(e.target.value)}
                 placeholder="例如：沙龙场地 / 预算上限"
-                className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs text-[#0F172A]"
+                className="cue-field mt-1 w-full rounded-lg px-2.5 py-1.5 text-xs"
               />
             </label>
             <label className="text-xs text-[#475569]">
@@ -147,7 +148,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                 value={newVal}
                 onChange={(e) => setNewVal(e.target.value)}
                 placeholder="例如：漕河泾 3 楼路演厅"
-                className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs text-[#0F172A]"
+                className="cue-field mt-1 w-full rounded-lg px-2.5 py-1.5 text-xs"
               />
             </label>
             <label className="text-xs text-[#475569]">
@@ -157,7 +158,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                 value={newDef}
                 onChange={(e) => setNewDef(e.target.value)}
                 placeholder="例如：含投影与 60 人坐席，不含餐饮"
-                className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs text-[#0F172A]"
+                className="cue-field mt-1 w-full rounded-lg px-2.5 py-1.5 text-xs"
               />
             </label>
           </div>
@@ -277,7 +278,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                         type="text"
                         value={editValue}
                         onChange={(e) => setEditValue(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs text-[#0F172A]"
+                        className="cue-field mt-1 w-full rounded-lg px-2.5 py-1.5 text-xs"
                       />
                     </label>
 
@@ -288,7 +289,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                           type="text"
                           value={editDef}
                           onChange={(e) => setEditDef(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs text-[#0F172A]"
+                          className="cue-field mt-1 w-full rounded-lg px-2.5 py-1.5 text-xs"
                         />
                       </label>
                     )}

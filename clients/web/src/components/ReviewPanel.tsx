@@ -5,6 +5,7 @@ import { useGestureCoach } from "../lib/gestureCoach";
 import { SPRING_GENTLE } from "../lib/motion";
 import type { DraftProposal, RunRecord, ScopeMember } from "../lib/types";
 import { GestureCoachPopover } from "./GestureCoach";
+import { CueSelect } from "./ui/CueSelect";
 
 interface ReviewPanelProps {
   run: RunRecord;
@@ -186,13 +187,15 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <input
-                      type="text"
-                      maxLength={15}
-                      value={d.title}
-                      onChange={(e) => updateDraft(d.draft_id, { title: e.target.value })}
-                      className="w-full bg-transparent text-[13px] font-semibold text-[#0F172A] outline-none"
-                    />
+                    <div className="cue-inline-title flex-1 rounded px-1.5 py-0.5">
+                      <input
+                        type="text"
+                        maxLength={15}
+                        value={d.title}
+                        onChange={(e) => updateDraft(d.draft_id, { title: e.target.value })}
+                        className="w-full bg-transparent text-[13px] font-semibold text-[#0F172A] outline-none"
+                      />
+                    </div>
                     <button
                       type="button"
                       onClick={() =>
@@ -205,29 +208,28 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                   </div>
 
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                    <select
-                      aria-label="选择负责人"
+                    <CueSelect
+                      ariaLabel="选择负责人"
+                      size="sm"
+                      variant={d.assignee_id === "UNASSIGNED" ? "warning" : "subtle"}
                       value={d.assignee_id}
-                      onChange={(e) => updateDraft(d.draft_id, { assignee_id: e.target.value })}
-                      className={`rounded-md border px-2 py-0.5 text-xs ${
-                        d.assignee_id === "UNASSIGNED"
-                          ? "border-dashed border-[#F59E0B] bg-[#FFFBEB] text-[#B45309]"
-                          : "border-[#E2E8F0] bg-[#F4F7FA] text-[#0F172A]"
-                      }`}
-                    >
-                      <option value="UNASSIGNED">待指定 ▾</option>
-                      {members.map((m) => (
-                        <option key={m.user_id} value={m.user_id}>
-                          {formatMemberOption(m)}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={(val) => updateDraft(d.draft_id, { assignee_id: val })}
+                      options={[
+                        { value: "UNASSIGNED", label: "待指定" },
+                        ...members.map((m) => ({
+                          value: m.user_id,
+                          label: formatMemberOption(m),
+                          avatarText: m.display_name.slice(0, 1),
+                        })),
+                      ]}
+                    />
 
-                    <select
-                      aria-label="快速选定时间"
+                    <CueSelect
+                      ariaLabel="快速选定时间"
+                      size="sm"
+                      variant="subtle"
                       value={d.time_mode}
-                      onChange={(e) => {
-                        const mode = e.target.value as "EXACT" | "FLEXIBLE" | "TBD";
+                      onValueChange={(mode) => {
                         let dt = d.exact_datetime;
                         if (mode === "EXACT" && !dt) {
                           const tmr = new Date();
@@ -237,21 +239,22 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                         }
                         updateDraft(d.draft_id, { time_mode: mode, exact_datetime: dt });
                       }}
-                      className="rounded-md border border-[#E2E8F0] bg-[#F4F7FA] px-2 py-0.5 text-xs text-[#475569]"
-                    >
-                      <option value="EXACT">
-                        {d.exact_datetime
-                          ? new Date(d.exact_datetime).toLocaleString("zh-CN", {
-                              month: "numeric",
-                              day: "numeric",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })
-                          : "明天 10:00"}
-                      </option>
-                      <option value="FLEXIBLE">本周弹性待办</option>
-                      <option value="TBD">待定时间</option>
-                    </select>
+                      options={[
+                        {
+                          value: "EXACT",
+                          label: d.exact_datetime
+                            ? new Date(d.exact_datetime).toLocaleString("zh-CN", {
+                                month: "numeric",
+                                day: "numeric",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })
+                            : "明天 10:00",
+                        },
+                        { value: "FLEXIBLE", label: "本周弹性待办" },
+                        { value: "TBD", label: "待定时间" },
+                      ]}
+                    />
                   </div>
 
                   {d.missing_slots.length > 0 && (

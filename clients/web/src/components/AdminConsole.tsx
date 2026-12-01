@@ -26,6 +26,7 @@ import type {
   User,
 } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
+import { CueSelect } from "./ui/CueSelect";
 
 interface AdminConsoleProps {
   user: User | null;
@@ -1556,12 +1557,12 @@ export function AdminConsole({
                       <div className="font-medium text-[#111827]">AI 服务套餐</div>
                       <div className="text-[11px] text-[#6B7280]">调整该账号每日官方 AI 编排额度</div>
                     </div>
-                    <select
-                      aria-label="用户 AI 套餐等级"
+                    <CueSelect
+                      ariaLabel="用户 AI 套餐等级"
+                      size="sm"
                       disabled={busyDrawerAction}
-                      value={selectedUser.plan_tier || "free"}
-                      onChange={async (e) => {
-                        const nextTier = e.target.value as PlanTier;
+                      value={(selectedUser.plan_tier || "free") as PlanTier}
+                      onValueChange={async (nextTier) => {
                         setBusyDrawerAction(true);
                         try {
                           await adminApi.patchUser(selectedUser.user_id, {
@@ -1581,12 +1582,14 @@ export function AdminConsole({
                           setBusyDrawerAction(false);
                         }
                       }}
-                      className="rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs text-[#111827]"
-                    >
-                      <option value="free">免费版</option>
-                      <option value="pro">专业版</option>
-                      <option value="unlimited">无限额</option>
-                    </select>
+                      options={[
+                        { value: "free", label: "免费版" },
+                        { value: "pro", label: "专业版" },
+                        { value: "unlimited", label: "无限额" },
+                      ]}
+                      className="w-28"
+                      align="end"
+                    />
                   </div>
                 </div>
               </section>

@@ -39,6 +39,7 @@ import type {
   User,
 } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
+import { CueSelect } from "./ui/CueSelect";
 
 interface SettingsDialogProps {
   open: boolean;
@@ -336,7 +337,7 @@ export function SettingsDialog({
                           type="text"
                           value={profileUsername}
                           onChange={(e) => setProfileUsername(e.target.value)}
-                          className="w-full rounded-lg border border-[#E2E8F0] py-2 pl-6 pr-2.5 font-mono-num text-[#0F172A]"
+                          className="cue-field w-full rounded-lg py-2 pl-6 pr-2.5 font-mono-num"
                         />
                       </div>
                     </label>
@@ -346,7 +347,7 @@ export function SettingsDialog({
                         type="text"
                         value={profileDisplayName}
                         onChange={(e) => setProfileDisplayName(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-[#0F172A]"
+                        className="cue-field mt-1 w-full rounded-lg px-2.5 py-2"
                       />
                     </label>
                     <label className="text-[#475569]">
@@ -356,7 +357,7 @@ export function SettingsDialog({
                         value={profileEmail}
                         onChange={(e) => setProfileEmail(e.target.value)}
                         placeholder="未绑定邮箱"
-                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-[#0F172A]"
+                        className="cue-field mt-1 w-full rounded-lg px-2.5 py-2"
                       />
                     </label>
                   </div>
@@ -401,7 +402,7 @@ export function SettingsDialog({
                         type="password"
                         value={currentPw}
                         onChange={(e) => setCurrentPw(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2"
+                        className="cue-field mt-1 w-full rounded-lg px-2.5 py-2"
                       />
                     </label>
                     <label className="text-[#475569]">
@@ -410,7 +411,7 @@ export function SettingsDialog({
                         type="password"
                         value={newPw}
                         onChange={(e) => setNewPw(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2"
+                        className="cue-field mt-1 w-full rounded-lg px-2.5 py-2"
                       />
                     </label>
                     <label className="text-[#475569]">
@@ -419,7 +420,7 @@ export function SettingsDialog({
                         type="password"
                         value={confirmNewPw}
                         onChange={(e) => setConfirmNewPw(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2"
+                        className="cue-field mt-1 w-full rounded-lg px-2.5 py-2"
                       />
                     </label>
                   </div>
@@ -557,10 +558,11 @@ export function SettingsDialog({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="text-[#475569]">
                     默认作息节奏
-                    <select
+                    <CueSelect
+                      ariaLabel="默认作息节奏"
+                      className="mt-1 w-full"
                       value={preset}
-                      onChange={(e) => {
-                        const v = e.target.value as typeof preset;
+                      onValueChange={(v) => {
                         setPreset(v);
                         if (v === "STANDARD_9_18") {
                           setWorkStart("09:00");
@@ -570,26 +572,22 @@ export function SettingsDialog({
                           setWorkEnd("20:00");
                         }
                       }}
-                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-2 text-[#0F172A]"
-                    >
-                      <option value="STANDARD_9_18">朝九晚六（09:00–18:00）</option>
-                      <option value="DEV_10_20">弹性研发（10:00–20:00）</option>
-                      <option value="CUSTOM">自定义起止时间</option>
-                    </select>
+                      options={[
+                        { value: "STANDARD_9_18", label: "朝九晚六（09:00–18:00）" },
+                        { value: "DEV_10_20", label: "弹性研发（10:00–20:00）" },
+                        { value: "CUSTOM", label: "自定义起止时间" },
+                      ]}
+                    />
                   </label>
                   <label className="text-[#475569]">
                     本地时区
-                    <select
+                    <CueSelect
+                      ariaLabel="本地时区"
+                      className="mt-1 w-full"
                       value={timezone}
-                      onChange={(e) => setTimezone(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-2 text-[#0F172A]"
-                    >
-                      {TIMEZONE_OPTIONS.map((tz) => (
-                        <option key={tz} value={tz}>
-                          {tz}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={setTimezone}
+                      options={TIMEZONE_OPTIONS.map((tz) => ({ value: tz, label: tz }))}
+                    />
                   </label>
                   <label className="text-[#475569]">
                     工作开始
@@ -600,7 +598,7 @@ export function SettingsDialog({
                         setPreset("CUSTOM");
                         setWorkStart(e.target.value);
                       }}
-                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 font-mono-num"
+                      className="cue-field font-mono-num mt-1 w-full rounded-lg px-2.5 py-2"
                     />
                   </label>
                   <label className="text-[#475569]">
@@ -612,7 +610,7 @@ export function SettingsDialog({
                         setPreset("CUSTOM");
                         setWorkEnd(e.target.value);
                       }}
-                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 font-mono-num"
+                      className="cue-field font-mono-num mt-1 w-full rounded-lg px-2.5 py-2"
                     />
                   </label>
                   <label className="text-[#475569]">
@@ -621,7 +619,7 @@ export function SettingsDialog({
                       type="time"
                       value={quietStart}
                       onChange={(e) => setQuietStart(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 font-mono-num"
+                      className="cue-field font-mono-num mt-1 w-full rounded-lg px-2.5 py-2"
                     />
                   </label>
                   <label className="text-[#475569]">
@@ -630,7 +628,7 @@ export function SettingsDialog({
                       type="time"
                       value={quietEnd}
                       onChange={(e) => setQuietEnd(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 font-mono-num"
+                      className="cue-field font-mono-num mt-1 w-full rounded-lg px-2.5 py-2"
                     />
                   </label>
                 </div>
@@ -644,24 +642,25 @@ export function SettingsDialog({
                       max={1440}
                       value={cooldown}
                       onChange={(e) => setCooldown(Number(e.target.value) || 0)}
-                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 font-mono-num"
+                      className="cue-field font-mono-num mt-1 w-full rounded-lg px-2.5 py-2"
                     />
                   </label>
                   <label className="text-[#475569]">
                     到期前提醒提前量
-                    <select
-                      aria-label="到期前提醒提前量"
-                      value={dueSoonMinutes}
-                      onChange={(e) => setDueSoonMinutes(Number(e.target.value))}
-                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-2 text-[#0F172A]"
-                    >
-                      <option value={0}>关闭到期前提醒</option>
-                      <option value={15}>到期前 15 分钟</option>
-                      <option value={30}>到期前 30 分钟</option>
-                      <option value={60}>到期前 1 小时</option>
-                      <option value={120}>到期前 2 小时</option>
-                      <option value={240}>到期前 4 小时</option>
-                    </select>
+                    <CueSelect
+                      ariaLabel="到期前提醒提前量"
+                      className="mt-1 w-full"
+                      value={String(dueSoonMinutes)}
+                      onValueChange={(v) => setDueSoonMinutes(Number(v))}
+                      options={[
+                        { value: "0", label: "关闭到期前提醒" },
+                        { value: "15", label: "到期前 15 分钟" },
+                        { value: "30", label: "到期前 30 分钟" },
+                        { value: "60", label: "到期前 1 小时" },
+                        { value: "120", label: "到期前 2 小时" },
+                        { value: "240", label: "到期前 4 小时" },
+                      ]}
+                    />
                   </label>
                 </div>
 
@@ -929,7 +928,7 @@ export function SettingsDialog({
                           value={baseUrl}
                           onChange={(e) => setBaseUrl(e.target.value)}
                           placeholder="https://api.openai.com/v1"
-                          className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
+                          className="cue-field font-mono-num mt-1 w-full rounded-lg px-3 py-2"
                         />
                       </label>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -940,7 +939,7 @@ export function SettingsDialog({
                             value={modelName}
                             onChange={(e) => setModelName(e.target.value)}
                             placeholder="gpt-4o-mini / deepseek-chat"
-                            className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
+                            className="cue-field font-mono-num mt-1 w-full rounded-lg px-3 py-2"
                           />
                         </label>
                         <label className="text-[#475569]">
@@ -950,7 +949,7 @@ export function SettingsDialog({
                             value={apiKey}
                             onChange={(e) => setApiKey(e.target.value)}
                             placeholder={hasKey ? "已保存密钥（如需更换请重新输入）" : "sk-..."}
-                            className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
+                            className="cue-field font-mono-num mt-1 w-full rounded-lg px-3 py-2"
                           />
                         </label>
                         <label className="text-[#475569]">
@@ -960,7 +959,7 @@ export function SettingsDialog({
                             value={planningModel}
                             onChange={(e) => setPlanningModel(e.target.value)}
                             placeholder="留空则跟随默认模型"
-                            className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
+                            className="cue-field font-mono-num mt-1 w-full rounded-lg px-3 py-2"
                           />
                         </label>
                         <label className="text-[#475569]">
@@ -970,7 +969,7 @@ export function SettingsDialog({
                             value={negModel}
                             onChange={(e) => setNegModel(e.target.value)}
                             placeholder="留空则跟随默认模型"
-                            className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
+                            className="cue-field font-mono-num mt-1 w-full rounded-lg px-3 py-2"
                           />
                         </label>
                       </div>
@@ -1045,21 +1044,22 @@ export function SettingsDialog({
             {settingsTab === "scopes" && activeScope && (
               <div className="flex flex-col gap-5">
                 <div className="flex items-center justify-between gap-2">
-                  <select
+                  <CueSelect
+                    ariaLabel="选择管理的工作区"
+                    variant="subtle"
                     value={activeScope.scope_id}
-                    onChange={(e) => {
-                      setSelectedScopeId(e.target.value);
+                    onValueChange={(val) => {
+                      setSelectedScopeId(val);
                       setGeneratedInvite(null);
                       setCreatedBridgeSecret(null);
                     }}
-                    className="rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-3 py-1.5 font-medium text-[#0F172A]"
-                  >
-                    {scopes.map((s) => (
-                      <option key={s.scope_id} value={s.scope_id}>
-                        {s.effective_tier === "PERSONAL" ? "个人私有空间" : s.name}
-                      </option>
-                    ))}
-                  </select>
+                    options={scopes.map((s) => ({
+                      value: s.scope_id,
+                      label: s.effective_tier === "PERSONAL" ? "个人私有空间" : s.name,
+                      dotColor: s.accent_color || "#0E7490",
+                    }))}
+                    className="min-w-[180px]"
+                  />
                   <button
                     type="button"
                     onClick={async () => {
@@ -1147,21 +1147,22 @@ export function SettingsDialog({
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <span className="font-semibold text-[#0F172A]">搜索已注册账号并直接拉入团队</span>
                         {activeMembers.some((m) => m.status === "SHADOW") && (
-                          <select
-                            aria-label="可选替换待认领席位"
+                          <CueSelect
+                            ariaLabel="可选替换待认领席位"
+                            size="sm"
                             value={claimShadowId}
-                            onChange={(e) => setClaimShadowId(e.target.value)}
-                            className="rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] text-[#475569]"
-                          >
-                            <option value="">直接作为新成员加入</option>
-                            {activeMembers
-                              .filter((m) => m.status === "SHADOW")
-                              .map((sh) => (
-                                <option key={sh.user_id} value={sh.user_id}>
-                                  接管待认领席位「{sh.display_name}」
-                                </option>
-                              ))}
-                          </select>
+                            onValueChange={setClaimShadowId}
+                            options={[
+                              { value: "", label: "直接作为新成员加入" },
+                              ...activeMembers
+                                .filter((m) => m.status === "SHADOW")
+                                .map((sh) => ({
+                                  value: sh.user_id,
+                                  label: `接管待认领席位「${sh.display_name}」`,
+                                })),
+                            ]}
+                            align="end"
+                          />
                         )}
                       </div>
                       <div className="relative">
@@ -1171,7 +1172,7 @@ export function SettingsDialog({
                           value={memberSearchQ}
                           onChange={(e) => setMemberSearchQ(e.target.value)}
                           placeholder="输入 @账号ID、昵称或完整绑定邮箱搜索…"
-                          className="w-full rounded-lg border border-[#E2E8F0] bg-white py-1.5 pl-8 pr-3 text-xs text-[#0F172A] outline-none focus:border-[#0E7490]"
+                          className="cue-field w-full rounded-lg py-1.5 pl-8 pr-3 text-xs"
                         />
                       </div>
                       {memberSearchQ.trim() && (
@@ -1254,14 +1255,14 @@ export function SettingsDialog({
                       value={shadowName}
                       onChange={(e) => setShadowName(e.target.value)}
                       placeholder="新成员名称"
-                      className="flex-1 min-w-[120px] rounded-lg border border-[#E2E8F0] px-2.5 py-1.5"
+                      className="cue-field flex-1 min-w-[120px] rounded-lg px-2.5 py-1.5"
                     />
                     <input
                       type="text"
                       value={shadowAliases}
                       onChange={(e) => setShadowAliases(e.target.value)}
                       placeholder="别名（逗号分隔，选填）"
-                      className="flex-1 min-w-[140px] rounded-lg border border-[#E2E8F0] px-2.5 py-1.5"
+                      className="cue-field flex-1 min-w-[140px] rounded-lg px-2.5 py-1.5"
                     />
                     <button
                       type="button"
@@ -1294,29 +1295,31 @@ export function SettingsDialog({
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[#64748B]">对目标空间</span>
-                      <select
+                      <CueSelect
+                        ariaLabel="目标关联空间"
+                        size="sm"
                         value={linkTargetScope}
-                        onChange={(e) => setLinkTargetScope(e.target.value)}
-                        className="rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-1.5"
-                      >
-                        <option value="">选择空间…</option>
-                        {scopes
+                        onValueChange={setLinkTargetScope}
+                        placeholder="选择空间…"
+                        options={scopes
                           .filter((s) => s.scope_id !== activeScope.scope_id)
-                          .map((s) => (
-                            <option key={s.scope_id} value={s.scope_id}>
-                              {s.name}
-                            </option>
-                          ))}
-                      </select>
-                      <select
+                          .map((s) => ({
+                            value: s.scope_id,
+                            label: s.name,
+                            dotColor: s.accent_color || "#0E7490",
+                          }))}
+                      />
+                      <CueSelect
+                        ariaLabel="隐私分级"
+                        size="sm"
                         value={linkTier}
-                        onChange={(e) => setLinkTier(e.target.value as ScopeTier)}
-                        className="rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-1.5"
-                      >
-                        <option value="SHARED">共享详情（同级团队）</option>
-                        <option value="SCOPED">仅交换空闲窗口（隔离层）</option>
-                        <option value="FEDERATED">外部桥接（脱敏里程碑）</option>
-                      </select>
+                        onValueChange={setLinkTier}
+                        options={[
+                          { value: "SHARED", label: "共享详情（同级团队）" },
+                          { value: "SCOPED", label: "仅交换空闲窗口（隔离层）" },
+                          { value: "FEDERATED", label: "外部桥接（脱敏里程碑）" },
+                        ]}
+                      />
                       <button
                         type="button"
                         disabled={!linkTargetScope}
@@ -1343,7 +1346,7 @@ export function SettingsDialog({
                       value={bridgeTitle}
                       onChange={(e) => setBridgeTitle(e.target.value)}
                       placeholder="例如：外包设计团队 - 视觉终稿交付桥接"
-                      className="flex-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1.5"
+                      className="cue-field flex-1 rounded-lg px-2.5 py-1.5"
                     />
                     <button
                       type="button"
@@ -1380,20 +1383,22 @@ export function SettingsDialog({
                     个人访问令牌与机器人凭据（PAT / Bot Token）
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <select
+                    <CueSelect
+                      ariaLabel="令牌类型"
+                      size="sm"
                       value={newTokenType}
-                      onChange={(e) => setNewTokenType(e.target.value as "pat" | "bot")}
-                      className="rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-1.5"
-                    >
-                      <option value="pat">个人 PAT</option>
-                      <option value="bot">Webhook / IM Bot</option>
-                    </select>
+                      onValueChange={setNewTokenType}
+                      options={[
+                        { value: "pat", label: "个人 PAT" },
+                        { value: "bot", label: "Webhook / IM Bot" },
+                      ]}
+                    />
                     <input
                       type="text"
                       value={newTokenName}
                       onChange={(e) => setNewTokenName(e.target.value)}
                       placeholder="用途名称，如 CLI / 飞书同步器"
-                      className="flex-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1.5"
+                      className="cue-field flex-1 rounded-lg px-2.5 py-1.5"
                     />
                     <button
                       type="button"
@@ -1484,7 +1489,7 @@ export function SettingsDialog({
                       value={webhookUrl}
                       onChange={(e) => setWebhookUrl(e.target.value)}
                       placeholder="https://your-service.example.com/hooks/oncue"
-                      className="flex-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 font-mono-num"
+                      className="cue-field font-mono-num flex-1 rounded-lg px-2.5 py-1.5"
                     />
                     <button
                       type="button"

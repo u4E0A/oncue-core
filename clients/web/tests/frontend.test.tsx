@@ -1,16 +1,18 @@
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AdminConsole } from "../src/components/AdminConsole";
 import { AppShell } from "../src/components/AppShell";
 import { AuthScreen } from "../src/components/AuthScreen";
 import { Composer } from "../src/components/Composer";
 import { InboxView } from "../src/components/InboxView";
+import { InspectorDrawer } from "../src/components/InspectorDrawer";
 import { MemberFilterBar } from "../src/components/MemberFilterBar";
 import { SettingsDialog } from "../src/components/SettingsDialog";
 import { TaskCardRow } from "../src/components/TaskCardRow";
 import { TimelineView } from "../src/components/TimelineView";
 import { ToastStack } from "../src/components/ToastStack";
+import { CueSelect } from "../src/components/ui/CueSelect";
 import { useKeyboardShortcuts } from "../src/hooks/useKeyboardShortcuts";
 import { adminApi } from "../src/lib/adminApi";
 import { api, ApiProblemError } from "../src/lib/api";
@@ -663,7 +665,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     });
   });
 
-  it("populates InboxView rebalance handoff dropdown from team_a_scope_id and guards TaskCardRow accept action", () => {
+  it("populates InboxView rebalance handoff dropdown from team_a_scope_id and guards TaskCardRow accept action", async () => {
     const membersByScope: Record<string, ScopeMember[]> = {
       team_a: [
         {
@@ -731,10 +733,11 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       />
     );
 
-    const handoffSelect = screen.getByLabelText("选择转交同事") as HTMLSelectElement;
-    const optionTexts = Array.from(handoffSelect.options).map((o) => o.textContent);
-    expect(optionTexts).toContain("TeamA队友");
-    expect(optionTexts).not.toContain("TeamB成员");
+    const handoffTrigger = screen.getByRole("combobox", { name: "选择转交同事" });
+    fireEvent.click(handoffTrigger);
+    const handoffList = await screen.findByRole("listbox", { name: "选择转交同事" });
+    expect(within(handoffList).getByRole("option", { name: "TeamA队友" })).toBeInTheDocument();
+    expect(within(handoffList).queryByRole("option", { name: "TeamB成员" })).not.toBeInTheDocument();
 
     cleanup();
 
@@ -1160,10 +1163,12 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     expect(screen.queryByPlaceholderText("https://api.openai.com/v1")).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText("sk-...")).not.toBeInTheDocument();
 
-    // Switch to prefs tab and save due_soon_minutes = 60
+    // Switch to prefs tab and save due_soon_minutes = 60 via CueSelect
     fireEvent.click(screen.getByRole("button", { name: "工作节奏与偏好" }));
-    const dueSelect = await screen.findByLabelText("到期前提醒提前量");
-    fireEvent.change(dueSelect, { target: { value: "60" } });
+    const dueCombo = await screen.findByRole("combobox", { name: "到期前提醒提前量" });
+    fireEvent.click(dueCombo);
+    const dueOption = await screen.findByRole("option", { name: "到期前 1 小时" });
+    fireEvent.click(dueOption);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "保存偏好" }));
     });
@@ -1347,13 +1352,15 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       expect.objectContaining({ free_daily_ai_limit: 35 })
     );
 
-    // Check Users drawer plan_tier selector
+    // Check Users drawer plan_tier CueSelect
     fireEvent.click(screen.getByRole("button", { name: /^用户/ }));
     const manageBtn = await screen.findByRole("button", { name: "管理" });
     fireEvent.click(manageBtn);
-    const tierSelect = await screen.findByLabelText("用户 AI 套餐等级");
+    const tierCombo = await screen.findByRole("combobox", { name: "用户 AI 套餐等级" });
+    fireEvent.click(tierCombo);
+    const proOption = await screen.findByRole("option", { name: "专业版" });
     await act(async () => {
-      fireEvent.change(tierSelect, { target: { value: "pro" } });
+      fireEvent.click(proOption);
     });
     expect(patchUserSpy).toHaveBeenCalledWith("u_free", { plan_tier: "pro" });
   });
@@ -1395,5 +1402,114 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         value: origNotif,
       });
     }
+  });
+
+  it("supports keyboard navigation and custom option selection on CueSelect", async () => {
+    const onValueChange = vi.fn();
+    render(
+      <CueSelect
+        ariaLabel="测试时长"
+        value="60"
+        onValueChange={onValueChange}
+        options={[
+          { value: "30", label: "30 分钟", badge: "短" },
+          { value: "60", label: "1 小时" },
+          { value: "90", label: "1.5 小时" },
+        ]}
+      />
+    );
+
+    const trigger = screen.getByRole("combobox", { name: "测试时长" });
+    expect(trigger).toHaveTextContent("1 小时");
+
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    await screen.findByRole("listbox", { name: "测试时长" });
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(onValueChange).toHaveBeenCalledWith("90");
+  });
+
+  it("renders InspectorDrawer with inline ghost checklist row, CueSegmented, CueSelect, header overflow menu, and sticky save bar", async () => {
+    vi.spyOn(api, "taskHistory").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "ripplePreview").mockResolvedValue({
+      task_id: "t_insp",
+      proposed_due_at: new Date(2026, 11, 2, 10, 0, 0).toISOString(),
+      proposed_duration_minutes: 60,
+      has_hard_conflict: false,
+      has_negotiable_conflict: false,
+      causes_cascade: false,
+      conflicting_blocks: [],
+      downstream_impacts: [],
+    });
+    vi.spyOn(api, "radar").mockResolvedValue({
+      user_id: "u_zhou",
+      active_task_count: 1,
+      blocks: [],
+      suggested_slots: [],
+    });
+
+    const sampleTask = makeTask({
+      task_id: "t_insp",
+      title: "设计评审会",
+      checklist: ["核对周网格样式"],
+      deliverable: "评审纪要.md",
+      time_mode: "EXACT",
+      due_at: new Date(2026, 11, 2, 10, 0, 0).toISOString(),
+      duration_minutes: 60,
+    });
+    const onPatchTask = vi.fn().mockResolvedValue(undefined);
+    useUIStore.setState({ inspectedTaskId: "t_insp" });
+
+    render(
+      <InspectorDrawer
+        task={sampleTask}
+        scope={SCOPES[0]}
+        members={MEMBERS.default}
+        currentUserId="u_me"
+        onPatchTask={onPatchTask}
+        onAction={vi.fn()}
+        onAckFact={vi.fn()}
+      />
+    );
+
+    // Wait for async taskHistory / ripple effects inside InspectorDrawer
+    expect(await screen.findByText("无关联下游任务，可放心调整。")).toBeInTheDocument();
+
+    // "+ 加一条" button is gone; replaced by direct inline dashed ghost row
+    expect(screen.queryByRole("button", { name: /\+ 加一条/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "保存修改" })).not.toBeInTheDocument();
+
+    const ghostInput = screen.getByLabelText("添加执行步骤") as HTMLInputElement;
+    fireEvent.change(ghostInput, { target: { value: "检查浏览器适配" } });
+    fireEvent.keyDown(ghostInput, { key: "Enter" });
+
+    // Adding step immediately shows numbered item & slides in sticky Save footer
+    expect(screen.getByDisplayValue("检查浏览器适配")).toBeInTheDocument();
+    const saveBtn = await screen.findByRole("button", { name: /保存更改/ });
+    await act(async () => {
+      fireEvent.click(saveBtn);
+    });
+    expect(onPatchTask).toHaveBeenCalledWith(
+      "t_insp",
+      expect.objectContaining({
+        checklist: ["核对周网格样式", "检查浏览器适配"],
+      }),
+      1
+    );
+
+    // Segmented mode control + custom CueSelect duration
+    expect(screen.getByRole("radiogroup", { name: "时间模式" })).toBeInTheDocument();
+    const durCombo = screen.getByRole("combobox", { name: "预估时长" });
+    fireEvent.click(durCombo);
+    const opt90 = await screen.findByRole("option", { name: "1.5 小时" });
+    fireEvent.click(opt90);
+    expect(durCombo).toHaveTextContent("1.5 小时");
+
+    // Secondary actions stay tucked in the header overflow menu until opened
+    expect(screen.queryByRole("button", { name: /完结并接力/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "更多任务操作" }));
+    expect(await screen.findByRole("button", { name: /完结并接力/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /申请改期/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /取消此任务/ })).toBeInTheDocument();
   });
 });

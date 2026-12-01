@@ -14,6 +14,8 @@ import { formatShortDateTime } from "../lib/dateUtils";
 import { SPRING_GENTLE } from "../lib/motion";
 import type { Capabilities, RadarSnapshot, RunRecord, Scope, ScopeMember } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
+import { CueSegmented } from "./ui/CueSegmented";
+import { CueSelect } from "./ui/CueSelect";
 
 interface ComposerProps {
   scopes: Scope[];
@@ -134,6 +136,7 @@ export function Composer({
       scopes.map((s) => ({
         id: s.scope_id,
         label: s.effective_tier === "PERSONAL" ? "私事（仅自己）" : s.name,
+        dotColor: s.accent_color || "#0E7490",
       })),
     [scopes]
   );
@@ -447,19 +450,18 @@ export function Composer({
                     我发给他人
                   </button>
                   {perspectiveMode === "from_me" && scopeMembers.length > 0 && (
-                    <select
-                      aria-label="选择接收对象"
+                    <CueSelect
+                      ariaLabel="选择接收对象"
+                      size="sm"
                       value={fromMeTarget}
-                      onChange={(e) => setFromMeTarget(e.target.value)}
-                      className="rounded-md border border-[#A5F3FC] bg-white px-2 py-1 text-xs text-[#0F172A]"
-                    >
-                      <option value="">选择对象…</option>
-                      {scopeMembers.map((m) => (
-                        <option key={m.user_id} value={m.user_id}>
-                          {m.display_name}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={setFromMeTarget}
+                      placeholder="选择对象…"
+                      options={scopeMembers.map((m) => ({
+                        value: m.user_id,
+                        label: m.display_name,
+                        avatarText: m.display_name.slice(0, 1),
+                      }))}
+                    />
                   )}
                   <button
                     type="button"
@@ -687,18 +689,18 @@ export function Composer({
           {/* Minimal Footer */}
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#E2E8F0] pt-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="目标空间"
+              <CueSelect
+                ariaLabel="目标空间"
+                size="sm"
+                variant="subtle"
                 value={targetScope}
-                onChange={(e) => setTargetScope(e.target.value)}
-                className="rounded-lg border border-[#E2E8F0] bg-[#F1F5F9] px-2.5 py-1 text-xs font-medium text-[#0F172A] outline-none"
-              >
-                {selectableScopes.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+                onValueChange={setTargetScope}
+                options={selectableScopes.map((s) => ({
+                  value: s.id,
+                  label: s.label,
+                  dotColor: s.dotColor,
+                }))}
+              />
 
               {activeSlashCmd && (
                 <span className="rounded-md border border-[#A5F3FC] bg-[#ECFEFF] px-2 py-0.5 text-[11px] font-medium text-[#155E75]">
@@ -797,100 +799,92 @@ export function Composer({
                             }
                           }}
                           placeholder="例如：测场地投影仪"
-                          className="w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs outline-none focus:border-[#0E7490]"
+                          className="cue-field w-full rounded-lg px-2.5 py-1.5 text-xs"
                         />
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {[
-                          {
-                            label: "今天 18:00",
-                            apply: () => {
-                              const d = new Date();
-                              const p = (n: number) => String(n).padStart(2, "0");
-                              setQTimeMode("EXACT");
-                              setQDueLocal(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T18:00`);
-                            },
-                          },
-                          {
-                            label: "明天 10:00",
-                            apply: () => {
-                              const d = new Date();
-                              d.setDate(d.getDate() + 1);
-                              const p = (n: number) => String(n).padStart(2, "0");
-                              setQTimeMode("EXACT");
-                              setQDueLocal(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T10:00`);
-                            },
-                          },
-                          {
-                            label: "本周弹性",
-                            apply: () => {
-                              setQTimeMode("FLEXIBLE");
-                            },
-                          },
-                        ].map((chip) => (
-                          <button
-                            key={chip.label}
-                            type="button"
-                            onClick={chip.apply}
-                            className="rounded-md bg-[#F1F5F9] px-2 py-0.5 text-[11px] text-[#475569] transition-colors hover:bg-[#ECFEFF] hover:text-[#0E7490]"
-                          >
-                            {chip.label}
-                          </button>
-                        ))}
                       </div>
                       <textarea
                         rows={2}
                         value={qChecklist}
                         onChange={(e) => setQChecklist(e.target.value)}
                         placeholder="执行清单（最多 3 行，可留空）"
-                        className="w-full resize-none rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs outline-none focus:border-[#0E7490]"
+                        className="cue-field w-full resize-none rounded-lg px-2.5 py-1.5 text-xs"
                       />
-                      <div className="grid grid-cols-2 gap-2">
-                        <select
-                          aria-label="时间模式"
+                      <div className="flex flex-col gap-2">
+                        <CueSegmented
+                          ariaLabel="时间模式"
+                          size="sm"
                           value={qTimeMode}
-                          onChange={(e) =>
-                            setQTimeMode(e.target.value as "EXACT" | "FLEXIBLE" | "TBD")
-                          }
-                          className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs"
-                        >
-                          <option value="EXACT">精确时间</option>
-                          <option value="FLEXIBLE">弹性待办</option>
-                          <option value="TBD">待定时间</option>
-                        </select>
-                        {scopeMembers.length > 0 ? (
-                          <select
-                            aria-label="执行成员"
-                            value={qAssignee}
-                            onChange={(e) => setQAssignee(e.target.value)}
-                            className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs"
-                          >
-                            {scopeMembers.map((m) => (
-                              <option key={m.user_id} value={m.user_id}>
-                                {m.display_name}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <div className="flex items-center px-2 text-[11px] text-[#64748B]">
-                            指派给自己
+                          onValueChange={setQTimeMode}
+                          options={[
+                            { value: "EXACT", label: "精确时间" },
+                            { value: "FLEXIBLE", label: "弹性待办" },
+                            { value: "TBD", label: "待定" },
+                          ]}
+                        />
+                        {qTimeMode === "EXACT" && (
+                          <div className="flex flex-col gap-1.5">
+                            <input
+                              type="datetime-local"
+                              aria-label="截止时间"
+                              value={qDueLocal}
+                              onChange={(e) => setQDueLocal(e.target.value)}
+                              className="cue-field font-mono-num w-full rounded-lg px-2.5 py-1.5 text-xs"
+                            />
+                            <div className="flex items-center gap-2 text-[11px] text-[#64748B]">
+                              <span>快捷填充：</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const d = new Date();
+                                  const p = (n: number) => String(n).padStart(2, "0");
+                                  setQDueLocal(
+                                    `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T18:00`
+                                  );
+                                }}
+                                className="text-[#0E7490] hover:underline"
+                              >
+                                今天 18:00
+                              </button>
+                              <span className="text-[#CBD5E1]">·</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const d = new Date();
+                                  d.setDate(d.getDate() + 1);
+                                  const p = (n: number) => String(n).padStart(2, "0");
+                                  setQDueLocal(
+                                    `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T10:00`
+                                  );
+                                }}
+                                className="text-[#0E7490] hover:underline"
+                              >
+                                明天 10:00
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>
-                      {qTimeMode === "EXACT" && (
-                        <input
-                          type="datetime-local"
-                          value={qDueLocal}
-                          onChange={(e) => setQDueLocal(e.target.value)}
-                          className="w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs"
+                      {scopeMembers.length > 0 ? (
+                        <CueSelect
+                          ariaLabel="执行成员"
+                          size="sm"
+                          value={qAssignee}
+                          onValueChange={setQAssignee}
+                          options={scopeMembers.map((m) => ({
+                            value: m.user_id,
+                            label: m.display_name,
+                            avatarText: m.display_name.slice(0, 1),
+                          }))}
                         />
+                      ) : (
+                        <div className="px-1 text-[11px] text-[#64748B]">指派给自己</div>
                       )}
                       <input
                         type="text"
                         value={qDeliverable}
                         onChange={(e) => setQDeliverable(e.target.value)}
                         placeholder="交付物（可选）"
-                        className="w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs"
+                        className="cue-field w-full rounded-lg px-2.5 py-1.5 text-xs"
                       />
                       <button
                         type="button"

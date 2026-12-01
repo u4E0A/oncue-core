@@ -4,6 +4,7 @@ import { AlertTriangle, Check, Clock, ShieldCheck, Undo2, UserCheck, XCircle } f
 import { formatShortDateTime } from "../lib/dateUtils";
 import { SPRING_SNAPPY } from "../lib/motion";
 import type { RebalanceItem, Scope, ScopeMember, TaskAction, TaskCard } from "../lib/types";
+import { CueSelect } from "./ui/CueSelect";
 import { useUIStore } from "../store/uiStore";
 
 interface InboxViewProps {
@@ -219,21 +220,20 @@ export function InboxView({
                     </button>
 
                     {candidates.length > 0 && (
-                      <div className="flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1">
-                        <select
-                          aria-label="选择转交同事"
+                      <div className="flex items-center gap-1.5">
+                        <CueSelect
+                          ariaLabel="选择转交同事"
+                          size="sm"
                           value={selectedHandoff}
-                          onChange={(e) =>
-                            setHandoffTargets((p) => ({ ...p, [rb.rebalance_id]: e.target.value }))
+                          onValueChange={(val) =>
+                            setHandoffTargets((p) => ({ ...p, [rb.rebalance_id]: val }))
                           }
-                          className="bg-transparent text-xs text-[#0F172A] outline-none"
-                        >
-                          {candidates.map((c) => (
-                            <option key={c.user_id} value={c.user_id}>
-                              {c.display_name}
-                            </option>
-                          ))}
-                        </select>
+                          options={candidates.map((c) => ({
+                            value: c.user_id,
+                            label: c.display_name,
+                            avatarText: c.display_name.slice(0, 1),
+                          }))}
+                        />
                         <button
                           type="button"
                           disabled={!selectedHandoff || busyId === rb.rebalance_id}
@@ -248,7 +248,7 @@ export function InboxView({
                               setBusyId(null);
                             }
                           }}
-                          className="rounded bg-[#F1F5F9] px-2 py-0.5 text-xs font-medium text-[#0F172A] hover:bg-[#E2E8F0]"
+                          className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#0F172A] hover:border-[#0E7490] hover:text-[#0E7490]"
                         >
                           转交同事
                         </button>
@@ -263,7 +263,7 @@ export function InboxView({
                         setDeclineReasons((p) => ({ ...p, [rb.rebalance_id]: e.target.value }))
                       }
                       placeholder="说明原因（选填）"
-                      className="w-32 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-xs outline-none focus:border-[#0E7490]"
+                      className="cue-field w-32 rounded-lg px-2 py-1 text-xs"
                     />
                     <button
                       type="button"

@@ -1,12 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import * as Popover from "@radix-ui/react-popover";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
   ArrowRightLeft,
+  Calendar,
+  CalendarClock,
+  CheckCircle2,
   ChevronDown,
+  Clock,
+  FileText,
   Lock,
+  MoreHorizontal,
+  Pencil,
+  Plus,
   SlidersHorizontal,
+  Trash2,
   Unlock,
   X,
 } from "lucide-react";
@@ -29,6 +39,8 @@ import type {
   TaskCard,
 } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
+import { CueSegmented } from "./ui/CueSegmented";
+import { CueSelect } from "./ui/CueSelect";
 
 interface InspectorDrawerProps {
   task: TaskCard | null;
@@ -67,6 +79,14 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   request_slot_fill: "请求发起人补充",
 };
 
+const DURATION_OPTIONS = [
+  { value: "30", label: "30 分钟" },
+  { value: "60", label: "1 小时" },
+  { value: "90", label: "1.5 小时" },
+  { value: "120", label: "2 小时" },
+  { value: "180", label: "3 小时" },
+];
+
 export function InspectorDrawer({
   task,
   scope,
@@ -80,13 +100,15 @@ export function InspectorDrawer({
 
   const [title, setTitle] = useState("");
   const [checklist, setChecklist] = useState<string[]>([]);
+  const [draftStep, setDraftStep] = useState("");
   const [deliverable, setDeliverable] = useState("");
   const [timeMode, setTimeMode] = useState<"EXACT" | "FLEXIBLE" | "TBD">("TBD");
   const [dueLocal, setDueLocal] = useState("");
   const [durationMin, setDurationMin] = useState(60);
   const [ripple, setRipple] = useState<RippleImpact | null>(null);
 
-  // Sub-panels inside inspector
+  // Sub-panels inside inspector (opened via header overflow menu)
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [relayOpen, setRelayOpen] = useState(false);
   const [relayAssignee, setRelayAssignee] = useState("");
   const [relayTitle, setRelayTitle] = useState("");
@@ -100,15 +122,23 @@ export function InspectorDrawer({
     Array<{ audit_id: string; action: string; created_at: string }>
   >([]);
 
+  const ghostInputRef = useRef<HTMLInputElement | null>(null);
+
+  const resetFormFromTask = (src: TaskCard) => {
+    setTitle(src.title);
+    setChecklist(src.checklist);
+    setDraftStep("");
+    setDeliverable(src.deliverable || "");
+    setTimeMode(src.time_mode);
+    setDueLocal(toDatetimeLocalValue(src.due_at));
+    setDurationMin(src.duration_minutes);
+    setHandoffTarget(src.assignee_id);
+  };
+
   useEffect(() => {
     if (!task) return;
-    setTitle(task.title);
-    setChecklist(task.checklist);
-    setDeliverable(task.deliverable || "");
-    setTimeMode(task.time_mode);
-    setDueLocal(toDatetimeLocalValue(task.due_at));
-    setDurationMin(task.duration_minutes);
-    setHandoffTarget(task.assignee_id);
+    resetFormFromTask(task);
+    setMoreMenuOpen(false);
     setRelayOpen(false);
     setRescheduleOpen(false);
     setCancelConfirmOpen(false);
@@ -140,7 +170,12 @@ export function InspectorDrawer({
 
   // Pre-check target member radar on handoff selection
   useEffect(() => {
-    if (!task || !handoffTarget || handoffTarget === task.assignee_id || task.scope_id.startsWith("personal/")) {
+    if (
+      !task ||
+      !handoffTarget ||
+      handoffTarget === task.assignee_id ||
+      task.scope_id.startsWith("personal/")
+    ) {
       setHandoffRadar(null);
       return;
     }
@@ -158,6 +193,11 @@ export function InspectorDrawer({
   const meta = (task && STATE_META[task.state]) || STATE_META.READY;
   const accent = scope?.accent_color || "#0E7490";
 
+  const effectiveChecklist = useMemo(() => {
+    const merged = [...checklist, ...(draftStep.trim() ? [draftStep.trim()] : [])];
+    return merged.map((c) => c.trim()).filter(Boolean).slice(0, 3);
+  }, [checklist, draftStep]);
+
   const isDirty =
     !!task &&
     (title.trim() !== task.title ||
@@ -165,8 +205,7 @@ export function InspectorDrawer({
       timeMode !== task.time_mode ||
       durationMin !== task.duration_minutes ||
       (timeMode === "EXACT" && dueLocal !== toDatetimeLocalValue(task.due_at)) ||
-      JSON.stringify(checklist.map((c) => c.trim()).filter(Boolean)) !==
-        JSON.stringify(task.checklist));
+      JSON.stringify(effectiveChecklist) !== JSON.stringify(task.checklist));
 
   const saveEdits = async () => {
     if (!task) return;
@@ -175,7 +214,7 @@ export function InspectorDrawer({
       task.task_id,
       {
         title: title.trim(),
-        checklist: checklist.map((c) => c.trim()).filter(Boolean).slice(0, 3),
+        checklist: effectiveChecklist,
         deliverable: deliverable.trim() || null,
         clear_deliverable: !deliverable.trim(),
         time_mode: timeMode,
@@ -185,7 +224,34 @@ export function InspectorDrawer({
       },
       task.version
     );
+    setDraftStep("");
   };
+
+  const commitDraftStep = () => {
+    const clean = draftStep.trim();
+    if (!clean || checklist.length >= 3) return;
+    setChecklist((prev) => [...prev, clean.slice(0, 25)]);
+    setDraftStep("");
+  };
+
+  const hasSecondaryActions =
+    !!task &&
+    ((task.state === "READY" && !isPersonal) ||
+      (["PENDING_CONFIRM", "READY", "WAITING"].includes(task.state) && !isPersonal) ||
+      (task.state !== "DONE" && task.state !== "CANCELLED_NOTICE"));
+
+  const memberOptions = useMemo(
+    () =>
+      members.map((m) => ({
+        value: m.user_id,
+        label: m.display_name,
+        avatarText: m.display_name.slice(0, 1),
+        badge: m.status === "SHADOW" ? "未关联" : undefined,
+      })),
+    [members]
+  );
+
+  const selectedHandoffMember = members.find((m) => m.user_id === handoffTarget);
 
   return (
     <Dialog.Root open={isOpen} onOpenChange={(open) => !open && closeInspector()}>
@@ -208,560 +274,355 @@ export function InspectorDrawer({
                 exit={{ x: "100%" }}
                 transition={SPRING_DRAWER}
                 onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && !e.nativeEvent.isComposing) {
+                  if (
+                    (e.metaKey || e.ctrlKey) &&
+                    e.key.toLowerCase() === "s" &&
+                    !e.nativeEvent.isComposing
+                  ) {
                     e.preventDefault();
                     if (isDirty) void saveEdits();
                   }
                 }}
-                className="fixed bottom-0 right-0 top-0 z-50 flex w-full max-w-[430px] flex-col border-l border-[#E2E8F0] bg-[#F8FAFC] shadow-[-8px_0_30px_rgba(15,23,42,0.12)] outline-none"
+                className="fixed bottom-0 right-0 top-0 z-50 flex w-full max-w-[436px] flex-col border-l border-[#E2E8F0] bg-[#F8FAFC] shadow-[-8px_0_30px_rgba(15,23,42,0.12)] outline-none"
               >
-            {/* Header */}
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-white px-5 py-3.5">
-              <div className="flex items-center gap-2 text-xs text-[#64748B]">
-                <SlidersHorizontal className="h-3.5 w-3.5 text-[#0E7490]" />
-                <Dialog.Title className="m-0 text-xs font-medium text-[#475569]">
-                  任务详情
-                </Dialog.Title>
-              </div>
-              <button
-                type="button"
-                aria-label="关闭详情"
-                onClick={closeInspector}
-                className="rounded-md p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
-              {/* Space + State + Title */}
-              <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-2xs">
-                <div className="mb-1.5 flex items-center gap-2 text-xs">
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: accent }} />
-                  <span className="font-medium" style={{ color: accent }}>
-                    {isPersonal ? "私事" : scope?.name || task.scope_id}
-                  </span>
-                  <span className="text-[#94A3B8]">·</span>
-                  <span className={`font-medium ${meta.textClass}`}>{meta.label}</span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    maxLength={15}
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    className="w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-lg font-semibold text-[#0F172A] outline-none hover:border-[#E2E8F0] focus:border-[#0E7490]"
-                  />
-                  <span className="font-mono-num shrink-0 text-[10px] text-[#64748B]">
-                    {title.length}/15
-                  </span>
-                </div>
-                {members.length > 0 && !isPersonal && (
-                  (() => {
-                    const m = members.find((x) => x.user_id === task.assignee_id);
-                    if (!m) return null;
-                    return (
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#475569]">
-                        <span>负责人：{m.display_name}</span>
-                        {m.status === "SHADOW" && (
-                          <>
-                            <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] text-[#92400E]">
-                              未关联账号
-                            </span>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  const inv = await api.createInvite(task.scope_id, m.user_id);
-                                  const url = `${window.location.origin}/?invite=${inv.invite_code}`;
-                                  await navigator.clipboard?.writeText(url).catch(() => {});
-                                  pushToast({
-                                    message: `已复制「${m.display_name}」专属认领链接：${url}`,
-                                    tone: "success",
-                                  });
-                                } catch (err) {
-                                  const msg = err instanceof ApiProblemError ? err.detail : "生成邀请失败";
-                                  pushToast({ message: msg, tone: "warn" });
-                                }
-                              }}
-                              className="text-[11px] font-medium text-[#0E7490] hover:underline"
-                            >
-                              生成认领邀请链接
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    );
-                  })()
-                )}
-
-                {task.locked_fields.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#64748B]">
-                    <span>
-                      已人工锁定：
-                      {task.locked_fields.map((f) => DIFF_FIELD_LABELS[f] || f).join("、")}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void onPatchTask(
-                          task.task_id,
-                          { unlock_fields: task.locked_fields },
-                          task.version
-                        )
-                      }
-                      className="underline hover:text-[#0F172A]"
-                    >
-                      解除锁定
-                    </button>
+                {/* Header with Secondary Overflow Menu */}
+                <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-white px-5 py-3">
+                  <div className="flex items-center gap-2 text-xs text-[#64748B]">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#0E7490]" />
+                    <Dialog.Title className="m-0 text-xs font-medium text-[#475569]">
+                      任务详情
+                    </Dialog.Title>
                   </div>
-                )}
-              </div>
 
-              {/* Substantive Diff Alert */}
-              {task.pending_diff.length > 0 && (
-                <div className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/70 p-3 text-xs">
-                  <div className="mb-1.5 font-semibold text-[#3B5BDB]">
-                    需求有实质变更，请核对后重新确认
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    {task.pending_diff.map((d) => (
-                      <div key={d.field_name} className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] font-medium text-[#475569]">
-                          {DIFF_FIELD_LABELS[d.field_name] || d.field_name}:
-                        </span>
-                        <span className="text-[#B91C1C] line-through">{String(d.before)}</span>
-                        <span>→</span>
-                        <span className="font-medium text-[#157347]">{String(d.after)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Context-Sensitive Actions Bar */}
-              <div className="flex flex-wrap gap-2">
-                {task.state === "READY" && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await onAction(task, "complete");
-                        closeInspector();
-                      }}
-                      className="rounded-lg bg-[#157347] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#115E3A]"
-                    >
-                      标记完成
-                    </button>
-                    {!isPersonal && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRelayAssignee(members[0]?.user_id || "");
-                          setRelayOpen((v) => !v);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#F1F5F9]"
-                      >
-                        <ArrowRightLeft className="h-3.5 w-3.5" />
-                        完结并接力
-                      </button>
-                    )}
-                  </>
-                )}
-
-                {task.state === "PENDING_CONFIRM" &&
-                  (canAccept ? (
-                    <button
-                      type="button"
-                      onClick={() => void onAction(task, "accept")}
-                      className="rounded-lg bg-[#0F172A] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
-                    >
-                      接受安排
-                    </button>
-                  ) : (
-                    <span className="rounded-lg border border-[#E2E8F0] bg-[#F1F5F9] px-3 py-1.5 text-xs font-medium text-[#64748B]">
-                      等待对方确认
-                    </span>
-                  ))}
-
-                {task.state === "CANCELLED_NOTICE" && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await onAction(task, "ack_cancel");
-                      closeInspector();
-                    }}
-                    className="rounded-lg bg-[#B45309] px-3.5 py-1.5 text-xs font-medium text-white"
-                  >
-                    确认知晓取消
-                  </button>
-                )}
-
-                {(isAssignee || isPersonal) &&
-                  task.state !== "DONE" &&
-                  task.state !== "CANCELLED_NOTICE" && (
-                    <button
-                      type="button"
-                      onClick={() => void onAction(task, "toggle_rigidity")}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#475569] hover:bg-[#F4F7FA]"
-                    >
-                      {task.rigidity === "HARD_LOCK" ? (
-                        <>
-                          <Lock className="h-3.5 w-3.5 text-[#0F172A]" />
-                          <span>已锁定时间</span>
-                        </>
-                      ) : (
-                        <>
-                          <Unlock className="h-3.5 w-3.5" />
-                          <span>锁定时间</span>
-                        </>
-                      )}
-                    </button>
-                  )}
-
-                {["PENDING_CONFIRM", "READY", "WAITING"].includes(task.state) && !isPersonal && (
-                  <button
-                    type="button"
-                    onClick={() => setRescheduleOpen((v) => !v)}
-                    className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#475569] hover:bg-[#F4F7FA]"
-                  >
-                    申请改期
-                  </button>
-                )}
-              </div>
-
-              {/* Relay Sub-Form */}
-              {relayOpen && (
-                <div className="flex flex-col gap-2 rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3 text-xs">
-                  <div className="font-semibold text-[#0F172A]">完结当前任务并接力下一棒</div>
-                  <select
-                    value={relayAssignee}
-                    onChange={(e) => setRelayAssignee(e.target.value)}
-                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    {members.map((m) => (
-                      <option key={m.user_id} value={m.user_id}>
-                        接力给 @{m.display_name}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    maxLength={15}
-                    value={relayTitle}
-                    onChange={(e) => setRelayTitle(e.target.value)}
-                    placeholder="下一棒任务标题（≤ 15 字）"
-                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setRelayOpen(false)}
-                      className="text-[#64748B]"
-                    >
-                      取消
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!relayTitle.trim() || !relayAssignee}
-                      onClick={async () => {
-                        await onAction(task, "complete_and_relay", {
-                          next_assignee_id: relayAssignee,
-                          next_title: relayTitle.trim(),
-                        });
-                        closeInspector();
-                      }}
-                      className="rounded-lg bg-[#0F172A] px-3 py-1 font-medium text-white disabled:opacity-50"
-                    >
-                      确认完结并接力
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Reschedule Request Sub-Form */}
-              {rescheduleOpen && (
-                <div className="flex flex-col gap-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 text-xs">
-                  <div className="font-semibold text-[#78350F]">提交改期申请</div>
-                  <input
-                    type="text"
-                    value={rescheduleReason}
-                    onChange={(e) => setRescheduleReason(e.target.value)}
-                    placeholder="说明冲突或延后原因…"
-                    className="rounded-lg border border-[#FCD34D] bg-white px-2.5 py-1.5 text-xs"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setRescheduleOpen(false)}>
-                      取消
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await onAction(task, "request_reschedule", {
-                          reason: rescheduleReason.trim() || "申请调整排期",
-                        });
-                        setRescheduleOpen(false);
-                      }}
-                      className="rounded-lg bg-[#B45309] px-3 py-1 font-medium text-white"
-                    >
-                      提交申请
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Checklist & Deliverable */}
-              <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
-                <div className="flex items-center justify-between text-[#64748B]">
-                  <span className="font-medium">执行清单（≤ 3 条）</span>
-                  {checklist.length < 3 && (
-                    <button
-                      type="button"
-                      onClick={() => setChecklist((c) => [...c, ""])}
-                      className="text-[11px] text-[#0E7490] hover:underline"
-                    >
-                      + 加一条
-                    </button>
-                  )}
-                </div>
-                {checklist.map((item, idx) => (
-                  <div key={idx} className="flex items-center gap-1.5">
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#CBD5E1]" />
-                    <input
-                      type="text"
-                      maxLength={25}
-                      value={item}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setChecklist((prev) => prev.map((x, i) => (i === idx ? val : x)));
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.nativeEvent.isComposing && checklist.length < 3) {
-                          e.preventDefault();
-                          setChecklist((prev) => [...prev, ""]);
-                        } else if (e.key === "Backspace" && item === "" && checklist.length > 0) {
-                          e.preventDefault();
-                          setChecklist((prev) => prev.filter((_, i) => i !== idx));
-                        }
-                      }}
-                      className="flex-1 rounded border border-[#E2E8F0] px-2 py-1 text-xs outline-none focus:border-[#0E7490]"
-                    />
-                  </div>
-                ))}
-
-                <label className="mt-1 font-medium text-[#64748B]">交付物</label>
-                <input
-                  type="text"
-                  value={deliverable}
-                  onChange={(e) => setDeliverable(e.target.value)}
-                  placeholder="可填写文档链接或交付物要求…"
-                  className="rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs outline-none focus:border-[#0E7490]"
-                />
-              </div>
-
-              {/* Time & Live Ripple Preview */}
-              <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <label className="font-medium text-[#64748B]">时间与涟漪预览</label>
                   <div className="flex items-center gap-1">
-                    {(() => {
-                      const presets = getQuickTimePresetDates(
-                        fromDatetimeLocalValue(dueLocal) || task.due_at
-                      );
-                      return (
-                        <>
+                    {hasSecondaryActions && (
+                      <Popover.Root open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
+                        <Popover.Trigger asChild>
                           <button
                             type="button"
-                            onClick={() => {
-                              setTimeMode("EXACT");
-                              setDueLocal(toDatetimeLocalValue(presets.plusOneHour.toISOString()));
-                            }}
-                            className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569] hover:bg-[#ECFEFF] hover:text-[#0E7490]"
+                            aria-label="更多任务操作"
+                            className="rounded-md p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
                           >
-                            +1小时
+                            <MoreHorizontal className="h-4 w-4" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTimeMode("EXACT");
-                              setDueLocal(toDatetimeLocalValue(presets.tomorrowMorning.toISOString()));
-                            }}
-                            className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569] hover:bg-[#ECFEFF] hover:text-[#0E7490]"
+                        </Popover.Trigger>
+                        <Popover.Portal>
+                          <Popover.Content
+                            align="end"
+                            sideOffset={6}
+                            onOpenAutoFocus={(e) => e.preventDefault()}
+                            className="pointer-events-auto z-[90] flex w-44 flex-col gap-0.5 rounded-xl border border-[#CBD5E1] bg-white p-1.5 text-xs shadow-[0_12px_32px_rgba(15,23,42,0.14)] outline-none"
                           >
-                            明天 10:00
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setTimeMode("FLEXIBLE")}
-                            className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569] hover:bg-[#ECFEFF] hover:text-[#0E7490]"
-                          >
-                            本周弹性
-                          </button>
-                        </>
-                      );
-                    })()}
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={timeMode}
-                    onChange={(e) =>
-                      setTimeMode(e.target.value as "EXACT" | "FLEXIBLE" | "TBD")
-                    }
-                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="EXACT">精确时间</option>
-                    <option value="FLEXIBLE">弹性待办</option>
-                    <option value="TBD">待定时间</option>
-                  </select>
-                  <select
-                    value={durationMin}
-                    onChange={(e) => setDurationMin(Number(e.target.value))}
-                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <option value={30}>30 分钟</option>
-                    <option value={60}>1 小时</option>
-                    <option value={90}>1.5 小时</option>
-                    <option value={120}>2 小时</option>
-                    <option value={180}>3 小时</option>
-                  </select>
-                </div>
-                {timeMode === "EXACT" && (
-                  <input
-                    type="datetime-local"
-                    value={dueLocal}
-                    onChange={(e) => setDueLocal(e.target.value)}
-                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#0E7490]"
-                  />
-                )}
+                            {task.state === "READY" && !isPersonal && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMoreMenuOpen(false);
+                                  setRelayAssignee(members[0]?.user_id || "");
+                                  setRelayOpen(true);
+                                  setRescheduleOpen(false);
+                                  setCancelConfirmOpen(false);
+                                }}
+                                className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#0F172A] hover:bg-[#F1F5F9]"
+                              >
+                                <ArrowRightLeft className="h-3.5 w-3.5 text-[#0E7490]" />
+                                <span>完结并接力…</span>
+                              </button>
+                            )}
+                            {["PENDING_CONFIRM", "READY", "WAITING"].includes(task.state) &&
+                              !isPersonal && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setMoreMenuOpen(false);
+                                    setRescheduleOpen(true);
+                                    setRelayOpen(false);
+                                    setCancelConfirmOpen(false);
+                                  }}
+                                  className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#0F172A] hover:bg-[#F1F5F9]"
+                                >
+                                  <CalendarClock className="h-3.5 w-3.5 text-[#64748B]" />
+                                  <span>申请改期…</span>
+                                </button>
+                              )}
+                            {task.state !== "DONE" && task.state !== "CANCELLED_NOTICE" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMoreMenuOpen(false);
+                                  setCancelConfirmOpen(true);
+                                  setRelayOpen(false);
+                                  setRescheduleOpen(false);
+                                }}
+                                className="flex items-center gap-2 rounded-lg border-t border-[#F1F5F9] px-2.5 pt-2 pb-1.5 text-left text-[#DC2626] hover:bg-[#FEF2F2]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>取消此任务</span>
+                              </button>
+                            )}
+                          </Popover.Content>
+                        </Popover.Portal>
+                      </Popover.Root>
+                    )}
 
-                {ripple && (
-                  <div
-                    className={`rounded-lg border border-dashed px-3 py-2 text-xs ${
-                      ripple.has_hard_conflict
-                        ? "border-[#D97706] bg-[#FFFBEB] text-[#78350F]"
-                        : ripple.causes_cascade
-                          ? "border-[#FCD34D] bg-[#FFFBEB] text-[#78350F]"
-                          : "border-[#A7F3D0] bg-[#ECFDF5]/60 text-[#065F46]"
-                    }`}
-                  >
-                    {ripple.has_hard_conflict
-                      ? "警告：目标时段撞上刚性锁定，保存将被拦截。"
-                      : ripple.downstream_impacts.length === 0
-                        ? "无关联下游任务，可放心调整。"
-                        : ripple.causes_cascade
-                          ? `提示：将影响 ${ripple.downstream_impacts.filter((d) => d.requires_shift).length} 项下游顺延。`
-                          : `余量充足：下游 ${ripple.downstream_impacts.length} 项任务无需顺延。`}
-                  </div>
-                )}
-
-                <div className="mt-1 flex items-center justify-end gap-2">
-                  {isDirty && (
-                    <span className="text-[11px] font-medium text-[#0E7490]">
-                      有未保存修改 (⌘S)
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    disabled={!isDirty}
-                    onClick={() => void saveEdits()}
-                    className={`rounded-lg px-4 py-1.5 text-xs font-medium text-white transition-colors ${
-                      isDirty
-                        ? "bg-[#0E7490] hover:bg-[#155E75]"
-                        : "cursor-default bg-[#0F172A] opacity-40"
-                    }`}
-                  >
-                    保存修改
-                  </button>
-                </div>
-              </div>
-
-              {/* Handoff Section */}
-              {!isPersonal && !task.contract_bridge_id && members.length > 0 && (
-                <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
-                  <label className="font-medium text-[#64748B]">转派负责人</label>
-                  <div className="flex gap-2">
-                    <select
-                      value={handoffTarget}
-                      onChange={(e) => setHandoffTarget(e.target.value)}
-                      className="flex-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
-                    >
-                      {members.map((m) => (
-                        <option key={m.user_id} value={m.user_id}>
-                          {m.display_name}
-                          {m.status === "SHADOW" ? "（未入驻）" : ""}
-                        </option>
-                      ))}
-                    </select>
                     <button
                       type="button"
-                      disabled={!handoffTarget || handoffTarget === task.assignee_id}
-                      onClick={() =>
-                        void onAction(task, "handoff", { to_user_id: handoffTarget })
-                      }
-                      className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 font-medium text-[#0F172A] hover:bg-[#F4F7FA] disabled:opacity-45"
+                      aria-label="关闭详情"
+                      onClick={closeInspector}
+                      className="rounded-md p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
                     >
-                      转派
+                      <X className="h-4 w-4" />
                     </button>
                   </div>
-                  {handoffRadar && (
-                    <div className="rounded-lg bg-[#F4F7FA] px-2.5 py-1.5 text-[11px] text-[#475569]">
-                      对方当前进行中 {handoffRadar.active_task_count} 项
-                      {handoffRadar.suggested_slots[0] &&
-                        ` · 最近空档 ${formatShortDateTime(handoffRadar.suggested_slots[0].start_at)}`}
-                    </div>
-                  )}
                 </div>
-              )}
 
-              {/* Linked Facts */}
-              {task.linked_facts.length > 0 && (
-                <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
-                  <div className="font-medium text-[#64748B]">关联项目资料</div>
-                  {task.linked_facts.map((f) => (
-                    <div
-                      key={f.fact_id}
-                      className="rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] p-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-[#0F172A]">
-                          {f.label}{" "}
-                          <span className="font-mono-num text-[10px] text-[#94A3B8]">
-                            v{f.version}
-                          </span>
+                {/* Scrollable Body */}
+                <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+                  {/* Space + State + Unmistakably Editable Title Card */}
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-2xs">
+                    <div className="mb-1.5 flex items-center gap-2 text-xs">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: accent }} />
+                      <span className="font-medium" style={{ color: accent }}>
+                        {isPersonal ? "私事" : scope?.name || task.scope_id}
+                      </span>
+                      <span className="text-[#94A3B8]">·</span>
+                      <span className={`font-medium ${meta.textClass}`}>{meta.label}</span>
+                    </div>
+
+                    <div className="cue-inline-title group flex items-center gap-2 rounded-lg px-2 py-1">
+                      <input
+                        type="text"
+                        aria-label="任务标题"
+                        maxLength={15}
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        className="min-w-0 flex-1 bg-transparent text-lg font-semibold text-[#0F172A] outline-none"
+                      />
+                      <Pencil className="h-3.5 w-3.5 shrink-0 text-[#94A3B8] transition-all group-hover:text-[#0E7490] group-focus-within:hidden" />
+                      <span className="font-mono-num shrink-0 text-[10px] text-[#64748B] opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                        {title.length}/15
+                      </span>
+                    </div>
+
+                    {members.length > 0 && !isPersonal && (
+                      (() => {
+                        const m = members.find((x) => x.user_id === task.assignee_id);
+                        if (!m) return null;
+                        return (
+                          <div className="mt-2 flex flex-wrap items-center gap-2 px-1 text-xs text-[#475569]">
+                            <span>负责人：{m.display_name}</span>
+                            {m.status === "SHADOW" && (
+                              <>
+                                <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] text-[#92400E]">
+                                  未关联账号
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const inv = await api.createInvite(task.scope_id, m.user_id);
+                                      const url = `${window.location.origin}/?invite=${inv.invite_code}`;
+                                      await navigator.clipboard?.writeText(url).catch(() => {});
+                                      pushToast({
+                                        message: `已复制「${m.display_name}」专属认领链接：${url}`,
+                                        tone: "success",
+                                      });
+                                    } catch (err) {
+                                      const msg =
+                                        err instanceof ApiProblemError ? err.detail : "生成邀请失败";
+                                      pushToast({ message: msg, tone: "warn" });
+                                    }
+                                  }}
+                                  className="text-[11px] font-medium text-[#0E7490] hover:underline"
+                                >
+                                  生成认领邀请链接
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })()
+                    )}
+
+                    {task.locked_fields.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 px-1 text-[10px] text-[#64748B]">
+                        <span>
+                          已人工锁定：
+                          {task.locked_fields.map((f) => DIFF_FIELD_LABELS[f] || f).join("、")}
                         </span>
-                        {f.semantic_change_pending && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onPatchTask(
+                              task.task_id,
+                              { unlock_fields: task.locked_fields },
+                              task.version
+                            )
+                          }
+                          className="underline hover:text-[#0F172A]"
+                        >
+                          解除锁定
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Calm 2-Element Primary CTA + Lock Switch */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      {task.state === "READY" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onAction(task, "complete");
+                            closeInspector();
+                          }}
+                          className="rounded-lg bg-[#157347] px-4 py-1.5 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#115E3A]"
+                        >
+                          标记完成
+                        </button>
+                      )}
+
+                      {task.state === "PENDING_CONFIRM" &&
+                        (canAccept ? (
                           <button
                             type="button"
-                            onClick={() => void onAckFact(task.task_id, f.fact_id)}
-                            className="rounded bg-[#D97706] px-2 py-0.5 text-[10px] font-medium text-white"
+                            onClick={() => void onAction(task, "accept")}
+                            className="rounded-lg bg-[#0F172A] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
                           >
-                            确认已核对
+                            接受安排
                           </button>
-                        )}
-                      </div>
-                      <div className="font-mono-num mt-1 break-all text-[11px] text-[#475569]">
-                        {f.value}
+                        ) : (
+                          <span className="inline-block rounded-lg border border-[#E2E8F0] bg-[#F1F5F9] px-3 py-1.5 text-xs font-medium text-[#64748B]">
+                            等待对方确认
+                          </span>
+                        ))}
+
+                      {task.state === "CANCELLED_NOTICE" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onAction(task, "ack_cancel");
+                            closeInspector();
+                          }}
+                          className="rounded-lg bg-[#B45309] px-4 py-1.5 text-xs font-medium text-white"
+                        >
+                          确认知晓取消
+                        </button>
+                      )}
+                    </div>
+
+                    {(isAssignee || isPersonal) &&
+                      task.state !== "DONE" &&
+                      task.state !== "CANCELLED_NOTICE" && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={task.rigidity === "HARD_LOCK"}
+                          aria-label="切换时间锁定状态"
+                          onClick={() => void onAction(task, "toggle_rigidity")}
+                          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                            task.rigidity === "HARD_LOCK"
+                              ? "bg-[#0F172A] text-white hover:bg-[#1E293B]"
+                              : "border border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]"
+                          }`}
+                        >
+                          {task.rigidity === "HARD_LOCK" ? (
+                            <>
+                              <Lock className="h-3 w-3" />
+                              <span>已锁定</span>
+                            </>
+                          ) : (
+                            <>
+                              <Unlock className="h-3 w-3" />
+                              <span>可协商</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                  </div>
+
+                  {/* Secondary Contextual Sub-Forms triggered from Header `···` */}
+                  {relayOpen && (
+                    <div className="flex flex-col gap-2.5 rounded-xl border border-[#CBD5E1] bg-white p-3.5 text-xs shadow-2xs">
+                      <div className="font-semibold text-[#0F172A]">完结当前任务并接力下一棒</div>
+                      <CueSelect
+                        ariaLabel="接力执行人"
+                        value={relayAssignee}
+                        onValueChange={setRelayAssignee}
+                        options={memberOptions}
+                        placeholder="选择下一棒同事…"
+                      />
+                      <input
+                        type="text"
+                        maxLength={15}
+                        value={relayTitle}
+                        onChange={(e) => setRelayTitle(e.target.value)}
+                        placeholder="输入下一棒任务标题（≤ 15 字）"
+                        className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setRelayOpen(false)}
+                          className="rounded-md px-2.5 py-1 text-[#64748B] hover:bg-[#F1F5F9]"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!relayTitle.trim() || !relayAssignee}
+                          onClick={async () => {
+                            await onAction(task, "complete_and_relay", {
+                              next_assignee_id: relayAssignee,
+                              next_title: relayTitle.trim(),
+                            });
+                            closeInspector();
+                          }}
+                          className="rounded-lg bg-[#0E7490] px-3 py-1 font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
+                        >
+                          确认完结并接力
+                        </button>
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
+                  )}
 
-              {/* Cancel Danger Zone */}
-              {task.state !== "DONE" && task.state !== "CANCELLED_NOTICE" && (
-                <div className="border-t border-[#E2E8F0] pt-3.5 text-xs">
-                  {!cancelConfirmOpen ? (
-                    <button
-                      type="button"
-                      onClick={() => setCancelConfirmOpen(true)}
-                      className="text-xs text-[#B91C1C] hover:underline"
-                    >
-                      取消此任务
-                    </button>
-                  ) : (
-                    <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3">
+                  {rescheduleOpen && (
+                    <div className="flex flex-col gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3.5 text-xs">
+                      <div className="font-semibold text-[#78350F]">提交改期申请</div>
+                      <input
+                        type="text"
+                        value={rescheduleReason}
+                        onChange={(e) => setRescheduleReason(e.target.value)}
+                        placeholder="说明冲突或延后原因…"
+                        className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setRescheduleOpen(false)}
+                          className="rounded-md px-2.5 py-1 text-[#78350F] hover:bg-[#FEF3C7]"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onAction(task, "request_reschedule", {
+                              reason: rescheduleReason.trim() || "申请调整排期",
+                            });
+                            setRescheduleOpen(false);
+                          }}
+                          className="rounded-lg bg-[#B45309] px-3 py-1 font-medium text-white"
+                        >
+                          提交申请
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {cancelConfirmOpen && task.state !== "DONE" && task.state !== "CANCELLED_NOTICE" && (
+                    <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-xs">
                       <div className="flex items-center gap-1.5 font-semibold text-[#991B1B]">
                         <AlertTriangle className="h-3.5 w-3.5" />
                         <span>
@@ -770,11 +631,11 @@ export function InspectorDrawer({
                             : "确认归档取消此任务？"}
                         </span>
                       </div>
-                      <div className="mt-2 flex justify-end gap-2">
+                      <div className="mt-2.5 flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => setCancelConfirmOpen(false)}
-                          className="rounded px-2 py-1 text-[#475569]"
+                          className="rounded-md px-2.5 py-1 text-[#475569] hover:bg-white/70"
                         >
                           再想想
                         </button>
@@ -790,48 +651,392 @@ export function InspectorDrawer({
                               }
                             }
                           }}
-                          className="rounded-lg bg-[#DC2626] px-3 py-1 font-medium text-white"
+                          className="rounded-lg bg-[#DC2626] px-3 py-1 font-medium text-white hover:bg-[#B91C1C]"
                         >
                           确认取消
                         </button>
                       </div>
                     </div>
                   )}
-                </div>
-              )}
 
-              {/* Collapsible Source & Audit Trail */}
-              <div className="border-t border-[#E2E8F0] pt-3.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setShowSource((v) => !v)}
-                  className="flex w-full items-center justify-between text-[#64748B] hover:text-[#0F172A]"
-                >
-                  <span className="font-medium">原始记录与操作日志</span>
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 transition-transform ${showSource ? "rotate-180" : ""}`}
-                  />
-                </button>
-                {showSource && (
-                  <div className="mt-2.5 flex flex-col gap-2">
-                    <blockquote className="m-0 rounded-lg border-l-2 border-[#0E7490] bg-[#F1F5F9] px-3 py-2 text-xs text-[#475569]">
-                      {task.source_text || "通过结构化创建"}
-                    </blockquote>
-                    <div className="flex flex-col gap-1 text-[11px] text-[#64748B]">
-                      {audits.slice(0, 6).map((a) => (
-                        <div key={a.audit_id} className="flex justify-between">
-                          <span>{AUDIT_ACTION_LABELS[a.action] || a.action}</span>
-                          <span className="font-mono-num">{formatShortDateTime(a.created_at)}</span>
+                  {/* Substantive Diff Alert */}
+                  {task.pending_diff.length > 0 && (
+                    <div className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/70 p-3 text-xs">
+                      <div className="mb-1.5 font-semibold text-[#3B5BDB]">
+                        需求有实质变更，请核对后重新确认
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        {task.pending_diff.map((d) => (
+                          <div key={d.field_name} className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-medium text-[#475569]">
+                              {DIFF_FIELD_LABELS[d.field_name] || d.field_name}:
+                            </span>
+                            <span className="text-[#B91C1C] line-through">{String(d.before)}</span>
+                            <span>→</span>
+                            <span className="font-medium text-[#157347]">{String(d.after)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Figurative Checklist Card (Zero "+ 加一条" Button) & Deliverable */}
+                  <div className="flex flex-col gap-3 border-t border-[#E2E8F0] pt-3.5 text-xs">
+                    <div className="flex items-center justify-between text-[#475569]">
+                      <span className="font-medium">执行清单</span>
+                      <span className="font-mono-num text-[11px] text-[#94A3B8]">
+                        {effectiveChecklist.length}/3
+                      </span>
+                    </div>
+
+                    <div className="overflow-hidden rounded-xl border border-[#CBD5E1] bg-white shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)] divide-y divide-[#F1F5F9]">
+                      {checklist.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="group/step flex items-center gap-2.5 px-3 py-2 transition-colors focus-within:bg-[#F8FAFC]/80 hover:bg-[#F8FAFC]/60"
+                        >
+                          <span className="font-mono-num flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[10px] font-semibold text-[#475569]">
+                            {idx + 1}
+                          </span>
+                          <input
+                            type="text"
+                            aria-label={`执行步骤 ${idx + 1}`}
+                            maxLength={25}
+                            value={item}
+                            placeholder="输入执行步骤…"
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setChecklist((prev) => prev.map((x, i) => (i === idx ? val : x)));
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                                e.preventDefault();
+                                ghostInputRef.current?.focus();
+                              } else if (
+                                e.key === "Backspace" &&
+                                item === "" &&
+                                checklist.length > 0
+                              ) {
+                                e.preventDefault();
+                                setChecklist((prev) => prev.filter((_, i) => i !== idx));
+                              }
+                            }}
+                            className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`删除步骤 ${idx + 1}`}
+                            onClick={() =>
+                              setChecklist((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="rounded p-0.5 text-[#94A3B8] opacity-60 transition-opacity hover:bg-[#F1F5F9] hover:text-[#DC2626] group-hover/step:opacity-100 sm:opacity-0 sm:focus:opacity-100"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+
+                      {checklist.length < 3 && (
+                        <div className="flex items-center gap-2.5 bg-[#F8FAFC]/60 px-3 py-2 focus-within:bg-white">
+                          <span
+                            aria-hidden="true"
+                            className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border border-dashed border-[#94A3B8] text-[#64748B]"
+                          >
+                            <Plus className="h-2.5 w-2.5" />
+                          </span>
+                          <input
+                            ref={ghostInputRef}
+                            type="text"
+                            aria-label="添加执行步骤"
+                            maxLength={25}
+                            value={draftStep}
+                            onChange={(e) => setDraftStep(e.target.value)}
+                            onBlur={commitDraftStep}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                                e.preventDefault();
+                                commitDraftStep();
+                              }
+                            }}
+                            placeholder="输入新步骤，按 Enter 添加…"
+                            className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="inspector-deliverable" className="font-medium text-[#475569]">
+                        交付物
+                      </label>
+                      <div className="cue-field flex items-center gap-2 rounded-xl px-3 py-2">
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+                        <input
+                          id="inspector-deliverable"
+                          type="text"
+                          value={deliverable}
+                          onChange={(e) => setDeliverable(e.target.value)}
+                          placeholder="填写交付物名称或文档链接…"
+                          className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
+                        />
+                        {deliverable.trim().length > 0 && (
+                          <button
+                            type="button"
+                            aria-label="清空交付物"
+                            onClick={() => setDeliverable("")}
+                            className="rounded p-0.5 text-[#94A3B8] hover:text-[#0F172A]"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Time & Live Ripple Preview */}
+                  <div className="flex flex-col gap-2.5 border-t border-[#E2E8F0] pt-3.5 text-xs">
+                    <span className="font-medium text-[#475569]">时间与排期</span>
+
+                    <CueSegmented
+                      ariaLabel="时间模式"
+                      value={timeMode}
+                      onValueChange={setTimeMode}
+                      options={[
+                        { value: "EXACT", label: "精确时间" },
+                        { value: "FLEXIBLE", label: "本周弹性" },
+                        { value: "TBD", label: "待定" },
+                      ]}
+                    />
+
+                    {timeMode === "EXACT" && (
+                      <>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_118px]">
+                          <div className="cue-field flex items-center gap-2 rounded-lg px-2.5 py-1.5">
+                            <Calendar className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+                            <input
+                              type="datetime-local"
+                              aria-label="截止时间"
+                              value={dueLocal}
+                              onChange={(e) => setDueLocal(e.target.value)}
+                              className="font-mono-num min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] outline-none"
+                            />
+                          </div>
+                          <CueSelect
+                            ariaLabel="预估时长"
+                            leadingIcon={<Clock className="h-3.5 w-3.5" />}
+                            value={String(durationMin)}
+                            onValueChange={(v) => setDurationMin(Number(v))}
+                            options={DURATION_OPTIONS}
+                            align="end"
+                          />
+                        </div>
+
+                        {(() => {
+                          const presets = getQuickTimePresetDates(
+                            fromDatetimeLocalValue(dueLocal) || task.due_at
+                          );
+                          return (
+                            <div className="flex items-center gap-2 px-0.5 text-[11px] text-[#64748B]">
+                              <span>快捷调整：</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDueLocal(
+                                    toDatetimeLocalValue(presets.plusOneHour.toISOString())
+                                  )
+                                }
+                                className="text-[#0E7490] hover:underline"
+                              >
+                                推迟 1 小时
+                              </button>
+                              <span className="text-[#CBD5E1]">·</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDueLocal(
+                                    toDatetimeLocalValue(presets.tomorrowMorning.toISOString())
+                                  )
+                                }
+                                className="text-[#0E7490] hover:underline"
+                              >
+                                明天 10:00
+                              </button>
+                            </div>
+                          );
+                        })()}
+                      </>
+                    )}
+
+                    {ripple && (
+                      <div
+                        className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+                          ripple.has_hard_conflict || ripple.causes_cascade
+                            ? "border-[#FCD34D] bg-[#FFFBEB] text-[#78350F]"
+                            : "border-[#A7F3D0] bg-[#ECFDF5]/70 text-[#065F46]"
+                        }`}
+                      >
+                        {ripple.has_hard_conflict || ripple.causes_cascade ? (
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                        ) : (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#059669]" />
+                        )}
+                        <span>
+                          {ripple.has_hard_conflict
+                            ? "警告：目标时段撞上刚性锁定，保存将被拦截。"
+                            : ripple.downstream_impacts.length === 0
+                              ? "无关联下游任务，可放心调整。"
+                              : ripple.causes_cascade
+                                ? `提示：将影响 ${
+                                    ripple.downstream_impacts.filter((d) => d.requires_shift).length
+                                  } 项下游顺延。`
+                                : `余量充足：下游 ${ripple.downstream_impacts.length} 项任务无需顺延。`}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Streamlined Assignee Selector (Handoff Confirm appears only on change) */}
+                  {!isPersonal && !task.contract_bridge_id && members.length > 0 && (
+                    <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
+                      <span className="font-medium text-[#475569]">负责人与转派</span>
+                      <CueSelect
+                        ariaLabel="负责人与转派"
+                        value={handoffTarget}
+                        onValueChange={setHandoffTarget}
+                        options={memberOptions}
+                        placeholder="选择成员…"
+                      />
+                      {handoffTarget && handoffTarget !== task.assignee_id && (
+                        <div className="rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/75 p-2.5 text-xs">
+                          <div className="text-[#164E63]">
+                            {handoffRadar
+                              ? `${selectedHandoffMember?.display_name || "对方"}当前进行中 ${handoffRadar.active_task_count} 项${
+                                  handoffRadar.suggested_slots[0]
+                                    ? ` · 最近空档 ${formatShortDateTime(handoffRadar.suggested_slots[0].start_at)}`
+                                    : ""
+                                }`
+                              : `准备转派给「${selectedHandoffMember?.display_name || handoffTarget}」`}
+                          </div>
+                          <div className="mt-2 flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setHandoffTarget(task.assignee_id)}
+                              className="rounded-md px-2.5 py-1 text-[#475569] hover:bg-white"
+                            >
+                              取消
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onAction(task, "handoff", { to_user_id: handoffTarget })
+                              }
+                              className="rounded-lg bg-[#0E7490] px-3 py-1 font-medium text-white hover:bg-[#155E75]"
+                            >
+                              确认转派给 {selectedHandoffMember?.display_name || "对方"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Linked Facts */}
+                  {task.linked_facts.length > 0 && (
+                    <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
+                      <div className="font-medium text-[#475569]">关联项目资料</div>
+                      {task.linked_facts.map((f) => (
+                        <div
+                          key={f.fact_id}
+                          className="rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] p-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-[#0F172A]">
+                              {f.label}{" "}
+                              <span className="font-mono-num text-[10px] text-[#94A3B8]">
+                                v{f.version}
+                              </span>
+                            </span>
+                            {f.semantic_change_pending && (
+                              <button
+                                type="button"
+                                onClick={() => void onAckFact(task.task_id, f.fact_id)}
+                                className="rounded bg-[#D97706] px-2 py-0.5 text-[10px] font-medium text-white"
+                              >
+                                确认已核对
+                              </button>
+                            )}
+                          </div>
+                          <div className="font-mono-num mt-1 break-all text-[11px] text-[#475569]">
+                            {f.value}
+                          </div>
                         </div>
                       ))}
                     </div>
+                  )}
+
+                  {/* Collapsible Source & Audit Trail */}
+                  <div className="border-t border-[#E2E8F0] pt-3.5 pb-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setShowSource((v) => !v)}
+                      className="flex w-full items-center justify-between text-[#64748B] hover:text-[#0F172A]"
+                    >
+                      <span className="font-medium">原始记录与操作日志</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${showSource ? "rotate-180" : ""}`}
+                      />
+                    </button>
+                    {showSource && (
+                      <div className="mt-2.5 flex flex-col gap-2">
+                        <blockquote className="m-0 rounded-lg border-l-2 border-[#0E7490] bg-[#F1F5F9] px-3 py-2 text-xs text-[#475569]">
+                          {task.source_text || "通过结构化创建"}
+                        </blockquote>
+                        <div className="flex flex-col gap-1 text-[11px] text-[#64748B]">
+                          {audits.slice(0, 6).map((a) => (
+                            <div key={a.audit_id} className="flex justify-between">
+                              <span>{AUDIT_ACTION_LABELS[a.action] || a.action}</span>
+                              <span className="font-mono-num">{formatShortDateTime(a.created_at)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            </div>
-          </motion.aside>
-        </Dialog.Content>
-      </Dialog.Portal>
+                </div>
+
+                {/* Sticky Contextual Save Footer (Appears only when dirty) */}
+                <AnimatePresence initial={false}>
+                  {isDirty && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 12 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 12 }}
+                      transition={{ duration: 0.14 }}
+                      className="flex items-center justify-between gap-2 border-t border-[#CBD5E1] bg-white px-5 py-3 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
+                    >
+                      <span className="text-[11px] font-medium text-[#0E7490]">有未保存修改</span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => resetFormFromTask(task)}
+                          className="rounded-lg px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9]"
+                        >
+                          放弃
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void saveEdits()}
+                          className="rounded-lg bg-[#0E7490] px-4 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-[#155E75]"
+                        >
+                          保存更改 (⌘S)
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.aside>
+            </Dialog.Content>
+          </Dialog.Portal>
         )}
       </AnimatePresence>
     </Dialog.Root>
