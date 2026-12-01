@@ -410,11 +410,11 @@ export function GestureCoachPopover({
               {isStruggle ? (
                 <RotateCcw className="h-3 w-3 shrink-0 text-[#D97706]" />
               ) : (
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#4F46E5]" />
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]" />
               )}
               <span
                 className={`truncate text-[11px] font-medium ${
-                  isStruggle ? "text-[#92400E]" : "text-[#18181B]"
+                  isStruggle ? "text-[#92400E]" : "text-[#1C1917]"
                 }`}
               >
                 {isStruggle ? meta.retryCaption : meta.caption}
@@ -424,7 +424,7 @@ export function GestureCoachPopover({
               type="button"
               aria-label="收起操作演示"
               onClick={coach.dismiss}
-              className="rounded p-0.5 text-[#A1A1AA] transition-colors hover:bg-[#F4F4F5] hover:text-[#18181B]"
+              className="rounded p-0.5 text-[#A8A29E] transition-colors hover:bg-[#F4F1EA] hover:text-[#1C1917]"
             >
               <X className="h-3 w-3" />
             </button>
@@ -449,10 +449,10 @@ export function GestureCoachGallery() {
       {items.map((item) => (
         <div
           key={item.id}
-          className="flex flex-col gap-1.5 rounded-xl border border-[#EAEAEF] bg-[#FAFAFB] p-2.5"
+          className="flex flex-col gap-1.5 rounded-xl border border-[#E6E1D6] bg-[#FBF9F5] p-2.5"
         >
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#18181B]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#4F46E5]" />
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#1C1917]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" />
             <span>{item.title}</span>
           </div>
           <GestureDemoScene id={item.id} />

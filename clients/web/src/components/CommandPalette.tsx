@@ -39,7 +39,7 @@ export function CommandPalette({
   const [searchResults, setSearchResults] = useState<{
     tasks: TaskCard[];
     facts: CanonicalFact[];
-    members: Array<{ user_id: string; display_name: string; scope_id: string }>;
+    members: Array<{ user_id: string; username?: string | null; display_name: string; scope_id: string }>;
   }>({ tasks: [], facts: [], members: [] });
   const [searching, setSearching] = useState(false);
   const composingRef = useRef(false);
@@ -103,11 +103,12 @@ export function CommandPalette({
         });
       }
       for (const m of searchResults.members) {
+        const spaceName = scopes.find((s) => s.scope_id === m.scope_id)?.name || m.scope_id;
         out.push({
           id: `m:${m.scope_id}:${m.user_id}`,
           group: "工作区成员",
-          title: m.display_name,
-          subtitle: scopes.find((s) => s.scope_id === m.scope_id)?.name || m.scope_id,
+          title: m.username ? `${m.display_name} (@${m.username})` : m.display_name,
+          subtitle: spaceName,
           run: () => {
             onSelectNav(`team:${m.scope_id}`);
             onOpenChange(false);
@@ -218,23 +219,23 @@ export function CommandPalette({
   }, [items.length]);
 
   const getIcon = (group: string) => {
-    if (group === "任务卡片") return <CheckSquare className="h-3.5 w-3.5 text-[#4F46E5]" />;
-    if (group === "项目资料") return <BookMarked className="h-3.5 w-3.5 text-[#10B981]" />;
-    if (group === "团队空间" || group === "工作区成员") return <Users className="h-3.5 w-3.5 text-[#71717A]" />;
-    if (group === "快速动作") return <PlusCircle className="h-3.5 w-3.5 text-[#4F46E5]" />;
-    if (group === "设置与扩展") return <Settings className="h-3.5 w-3.5 text-[#71717A]" />;
-    if (group === "视图切换") return <Calendar className="h-3.5 w-3.5 text-[#71717A]" />;
-    return <Compass className="h-3.5 w-3.5 text-[#71717A]" />;
+    if (group === "任务卡片") return <CheckSquare className="h-3.5 w-3.5 text-[#C84B31]" />;
+    if (group === "项目资料") return <BookMarked className="h-3.5 w-3.5 text-[#157347]" />;
+    if (group === "团队空间" || group === "工作区成员") return <Users className="h-3.5 w-3.5 text-[#78716C]" />;
+    if (group === "快速动作") return <PlusCircle className="h-3.5 w-3.5 text-[#C84B31]" />;
+    if (group === "设置与扩展") return <Settings className="h-3.5 w-3.5 text-[#78716C]" />;
+    if (group === "视图切换") return <Calendar className="h-3.5 w-3.5 text-[#78716C]" />;
+    return <Compass className="h-3.5 w-3.5 text-[#78716C]" />;
   };
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/20 backdrop-blur-[1px]" />
-        <Dialog.Content className="fixed left-1/2 top-[16vh] z-50 w-[92vw] max-w-lg -translate-x-1/2 overflow-hidden rounded-2xl border border-[#EAEAEF] bg-white shadow-2xl">
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#1C1917]/20 backdrop-blur-[1px]" />
+        <Dialog.Content className="fixed left-1/2 top-[16vh] z-50 w-[92vw] max-w-lg -translate-x-1/2 overflow-hidden rounded-2xl border border-[#E6E1D6] bg-white shadow-2xl">
           <Dialog.Title className="sr-only">全局命令与搜索</Dialog.Title>
-          <div className="flex items-center gap-2 border-b border-[#EAEAEF] px-4 py-3">
-            <Search className="h-4 w-4 text-[#A1A1AA]" />
+          <div className="flex items-center gap-2 border-b border-[#E6E1D6] px-4 py-3">
+            <Search className="h-4 w-4 text-[#A8A29E]" />
             <input
               autoFocus
               type="text"

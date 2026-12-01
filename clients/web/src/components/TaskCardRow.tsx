@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import * as Popover from "@radix-ui/react-popover";
-import { Check, FileCheck2, Link2, Lock, PanelRightOpen, Unlock } from "lucide-react";
-import { formatTimeRange, STATE_META } from "../lib/dateUtils";
+import { Check, Clock, FileCheck2, Link2, Lock, PanelRightOpen, Unlock } from "lucide-react";
+import { canAcceptTask, formatTimeRange, getQuickTimePresetDates, STATE_META } from "../lib/dateUtils";
 import { useGestureCoach } from "../lib/gestureCoach";
 import { SPRING_SNAPPY } from "../lib/motion";
 import type { Scope, ScopeMember, TaskAction, TaskCard } from "../lib/types";
@@ -16,7 +16,10 @@ interface TaskCardRowProps {
   membersMap: Record<string, ScopeMember>;
   currentUserId: string;
   showAssignee: boolean;
+  isFirstInGroup?: boolean;
+  isLastInGroup?: boolean;
   onAction: (task: TaskCard, action: TaskAction, payload?: Record<string, unknown>) => Promise<void>;
+  onQuickReschedule?: (task: TaskCard, newDueIso: string, newDurationMin: number) => Promise<void>;
 }
 
 export function TaskCardRow({
@@ -26,21 +29,38 @@ export function TaskCardRow({
   membersMap,
   currentUserId,
   showAssignee,
+  isFirstInGroup = true,
+  isLastInGroup = true,
   onAction,
+  onQuickReschedule,
 }: TaskCardRowProps) {
   const { openInspector, focusedTaskId } = useUIStore();
   const [slotPopoverId, setSlotPopoverId] = useState<string | null>(null);
   const [slotValue, setSlotValue] = useState("");
   const [saveAsFact, setSaveAsFact] = useState(true);
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [lockPulse, setLockPulse] = useState(0);
+  const rowRef = useRef<HTMLDivElement | null>(null);
   const lockCoach = useGestureCoach("task_lock_guard", { autoShow: false });
 
   const meta = STATE_META[task.state] || STATE_META.READY;
-  const accent = scope?.accent_color || "#4F46E5";
+  const accent = scope?.accent_color || "#C84B31";
   const isWaiting = task.state === "WAITING";
   const isFocused = focusedTaskId === task.task_id;
   const canToggleLock =
     task.assignee_id === currentUserId || task.scope_id.startsWith("personal/");
+  const canAccept = canAcceptTask(task, currentUserId, membersMap);
+  const canQuickReschedule =
+    Boolean(onQuickReschedule) &&
+    canToggleLock &&
+    task.state !== "DONE" &&
+    task.state !== "CANCELLED_NOTICE";
+
+  useEffect(() => {
+    if (isFocused) {
+      rowRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+  }, [isFocused]);
 
   const upstreamTasks = task.depends_on.map((id) => allTasksById[id]).filter(Boolean);
   const doneDeps = upstreamTasks.filter((u) => u.state === "DONE").length;
@@ -54,30 +74,34 @@ export function TaskCardRow({
   };
 
   let timingHint: { text: string; cls: string } | null = null;
+  let isUrgent = false;
   if (task.due_at && task.time_mode === "EXACT" && task.state !== "DONE" && task.state !== "CANCELLED_NOTICE") {
     const diffMs = new Date(task.due_at).getTime() - Date.now();
     if (diffMs < 0) {
       timingHint = { text: "已逾期", cls: "bg-[#FFFBEB] text-[#B45309]" };
+      isUrgent = true;
     } else if (diffMs <= 2 * 60 * 60 * 1000) {
-      timingHint = { text: "即将到期", cls: "bg-[#EEF2FF] text-[#4F46E5]" };
+      timingHint = { text: "即将到期", cls: "bg-[#FDF1EE] text-[#C84B31]" };
+      isUrgent = true;
     }
   }
 
   return (
     <motion.div
+      ref={rowRef}
       layout
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, height: 0, marginBottom: 0 }}
       transition={SPRING_SNAPPY}
-      className="flex flex-col items-stretch gap-1.5 sm:flex-row sm:gap-4"
+      className="group/row flex flex-col items-stretch gap-1.5 sm:flex-row sm:gap-2"
     >
       {/* Left Time + State Column */}
-      <div className="flex shrink-0 items-center justify-between pt-1 sm:w-[108px] sm:flex-col sm:items-end sm:justify-start sm:gap-0.5 sm:pt-2.5">
+      <div className="flex shrink-0 items-center justify-between pt-2 sm:w-[98px] sm:flex-col sm:items-end sm:justify-start sm:gap-0.5 sm:pt-4">
         <button
           type="button"
           onClick={() => openInspector(task.task_id)}
-          className="font-mono-num text-xs font-medium text-[#52525B] hover:text-[#4F46E5]"
+          className="font-mono-num text-xs font-medium text-[#57534E] hover:text-[#C84B31]"
         >
           {formatTimeRange(task.due_at, task.duration_minutes, task.time_mode)}
         </button>
@@ -87,13 +111,37 @@ export function TaskCardRow({
         </span>
       </div>
 
+      {/* Continuous Vertical Time-Cue Rail (Desktop / sm+) */}
+      <div className="relative hidden w-5 shrink-0 flex-col items-center self-stretch sm:flex" aria-hidden="true">
+        <span
+          className={`h-[20px] w-px shrink-0 ${
+            isFirstInGroup ? "bg-transparent" : "bg-[#E6E1D6]"
+          }`}
+        />
+        <span
+          className={`h-2.5 w-2.5 shrink-0 rounded-full border-2 transition-transform group-hover/row:scale-110 ${
+            isWaiting
+              ? "border-[#A8A29E] bg-[#FBF9F5]"
+              : "border-[#FBF9F5]"
+          } ${isUrgent ? "ring-4 ring-[#C84B31]/15" : ""}`}
+          style={{
+            backgroundColor: isWaiting ? "#FBF9F5" : meta.dot,
+          }}
+        />
+        <span
+          className={`w-px flex-1 ${
+            isLastInGroup ? "bg-transparent" : "bg-[#E6E1D6]"
+          }`}
+        />
+      </div>
+
       {/* Main 4-Element Micro Card */}
       <article
-        className={`flex min-w-0 flex-1 overflow-hidden rounded-xl border transition-all ${
+        className={`my-1 flex min-w-0 flex-1 overflow-hidden rounded-xl border transition-all ${
           isFocused
-            ? "border-[#4F46E5] ring-2 ring-[#4F46E5]/15"
-            : "border-[#EAEAEF] hover:border-[#D4D4D8] hover:shadow-[0_2px_10px_rgba(24,24,27,0.05)]"
-        } ${isWaiting ? "bg-[#FAFAFB] opacity-75" : "bg-white"}`}
+            ? "border-[#C84B31] ring-2 ring-[#C84B31]/15"
+            : "border-[#E6E1D6] hover:border-[#CFC8B9] hover:shadow-[0_3px_12px_rgba(28,25,23,0.05)]"
+        } ${isWaiting ? "bg-[#F7F4EE]/85 opacity-85" : "bg-white"}`}
       >
         <div className="w-1 shrink-0" style={{ backgroundColor: accent }} />
         <div className="flex min-w-0 flex-1 flex-col gap-2 px-4 py-3">
@@ -107,7 +155,7 @@ export function TaskCardRow({
               }}
               className="min-w-0 flex-1 cursor-pointer"
             >
-              <div className="mb-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#71717A]">
+              <div className="mb-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#78716C]">
                 <span className="font-semibold" style={{ color: accent }}>
                   {scope?.effective_tier === "PERSONAL" ? "私事" : scope?.name || task.scope_id}
                 </span>
@@ -116,7 +164,7 @@ export function TaskCardRow({
                     membersMap[task.assignee_id]?.status === "SHADOW")) && (
                   <>
                     <span>·</span>
-                    <strong className="text-[#18181B]">{getUserLabel(task.assignee_id)}</strong>
+                    <strong className="text-[#1C1917]">{getUserLabel(task.assignee_id)}</strong>
                     {membersMap[task.assignee_id]?.status === "SHADOW" && (
                       <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] text-[#92400E]">
                         未关联账号
@@ -125,7 +173,7 @@ export function TaskCardRow({
                   </>
                 )}
                 {task.pending_handoff_to && (
-                  <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] text-[#4F46E5]">
+                  <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] text-[#3B5BDB]">
                     转派待 {getUserLabel(task.pending_handoff_to)} 确认
                   </span>
                 )}
@@ -144,8 +192,8 @@ export function TaskCardRow({
                     }}
                     className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors ${
                       task.rigidity === "HARD_LOCK"
-                        ? "bg-[#F4F4F5] font-medium text-[#18181B]"
-                        : "text-[#A1A1AA] hover:bg-[#F7F7F8] hover:text-[#18181B]"
+                        ? "bg-[#F4F1EA] font-medium text-[#1C1917]"
+                        : "text-[#A8A29E] hover:bg-[#F7F4EE] hover:text-[#1C1917]"
                     }`}
                   >
                     {task.rigidity === "HARD_LOCK" ? (
@@ -164,7 +212,7 @@ export function TaskCardRow({
                         e.stopPropagation();
                         lockCoach.recordFailure();
                       }}
-                      className="inline-flex items-center rounded px-1 py-0.5 text-[11px] text-[#D4D4D8] transition-colors hover:text-[#A1A1AA]"
+                      className="inline-flex items-center rounded px-1 py-0.5 text-[11px] text-[#D5CEC0] transition-colors hover:text-[#78716C]"
                     >
                       {task.rigidity === "HARD_LOCK" ? (
                         <Lock className="h-3 w-3" />
@@ -180,34 +228,39 @@ export function TaskCardRow({
                   <GestureCoachPopover coach={lockCoach} />
                 </div>
               )}
-              <h3 className="m-0 text-sm font-semibold text-[#18181B] hover:text-[#4F46E5]">
+              <h3 className="m-0 text-sm font-semibold text-[#1C1917] transition-colors hover:text-[#C84B31]">
                 {task.title}
               </h3>
             </div>
 
-            {/* Single Primary Action per Card */}
+            {/* Single Primary Action per Card + Quick-Defer Trigger */}
             <div className="flex shrink-0 items-center gap-1.5">
               {timingHint && (
                 <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${timingHint.cls}`}>
                   {timingHint.text}
                 </span>
               )}
-              {task.state === "PENDING_CONFIRM" && (
-                <motion.button
-                  whileTap={{ scale: 0.96 }}
-                  type="button"
-                  onClick={() => void onAction(task, "accept")}
-                  className="rounded-lg bg-[#18181B] px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
-                >
-                  接受
-                </motion.button>
-              )}
+              {task.state === "PENDING_CONFIRM" &&
+                (canAccept ? (
+                  <motion.button
+                    whileTap={{ scale: 0.96 }}
+                    type="button"
+                    onClick={() => void onAction(task, "accept")}
+                    className="rounded-lg bg-[#1C1917] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#292524]"
+                  >
+                    接受
+                  </motion.button>
+                ) : (
+                  <span className="rounded-md bg-[#F4F1EA] px-2 py-1 text-[11px] font-medium text-[#78716C]">
+                    待对方确认
+                  </span>
+                ))}
               {task.state === "READY" && (
                 <motion.button
                   whileTap={{ scale: 0.96 }}
                   type="button"
                   onClick={() => void onAction(task, "complete")}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#F7F7F8] px-2.5 py-1.5 text-xs font-medium text-[#18181B] transition-colors hover:bg-[#ECFDF5] hover:text-[#047857]"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#F4F1EA] px-2.5 py-1.5 text-xs font-medium text-[#1C1917] transition-colors hover:bg-[#ECFDF5] hover:text-[#157347]"
                 >
                   <Check className="h-3.5 w-3.5" />
                   完成
@@ -217,16 +270,69 @@ export function TaskCardRow({
                 <button
                   type="button"
                   onClick={() => void onAction(task, "ack_cancel")}
-                  className="rounded-lg bg-[#B45309] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#92400E]"
+                  className="rounded-lg bg-[#C84B31] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#AD3D26]"
                 >
                   确认知晓
                 </button>
+              )}
+              {canQuickReschedule && onQuickReschedule && (
+                <Popover.Root open={rescheduleOpen} onOpenChange={setRescheduleOpen}>
+                  <Popover.Trigger asChild>
+                    <button
+                      type="button"
+                      aria-label="快捷改期"
+                      title="快捷改期"
+                      className="rounded-md p-1.5 text-[#A8A29E] opacity-75 transition-all hover:bg-[#F4F1EA] hover:text-[#C84B31] sm:opacity-0 sm:group-hover/row:opacity-100 focus:opacity-100"
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                    </button>
+                  </Popover.Trigger>
+                  <Popover.Portal>
+                    <Popover.Content
+                      align="end"
+                      sideOffset={6}
+                      className="z-50 flex w-44 flex-col gap-1 rounded-xl border border-[#E6E1D6] bg-white p-1.5 text-xs shadow-lg"
+                    >
+                      <div className="px-2 py-1 text-[10px] font-medium text-[#78716C]">
+                        快捷顺延
+                      </div>
+                      {(() => {
+                        const presets = getQuickTimePresetDates(task.due_at);
+                        return [
+                          { label: "推迟 1 小时", date: presets.plusOneHour },
+                          { label: "今天 18:00", date: presets.todayEvening },
+                          { label: "明天 10:00", date: presets.tomorrowMorning },
+                        ].map((opt) => (
+                          <button
+                            key={opt.label}
+                            type="button"
+                            onClick={async () => {
+                              setRescheduleOpen(false);
+                              await onQuickReschedule(
+                                task,
+                                opt.date.toISOString(),
+                                task.duration_minutes
+                              );
+                            }}
+                            className="flex items-center justify-between rounded-lg px-2 py-1.5 text-left text-[#1C1917] transition-colors hover:bg-[#FDF1EE] hover:text-[#C84B31]"
+                          >
+                            <span>{opt.label}</span>
+                            <span className="font-mono-num text-[10px] text-[#78716C]">
+                              {String(opt.date.getHours()).padStart(2, "0")}:
+                              {String(opt.date.getMinutes()).padStart(2, "0")}
+                            </span>
+                          </button>
+                        ));
+                      })()}
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
               )}
               <button
                 type="button"
                 aria-label="展开右侧详情抽屉"
                 onClick={() => openInspector(task.task_id)}
-                className="rounded-md p-1.5 text-[#A1A1AA] hover:bg-[#F7F7F8] hover:text-[#18181B]"
+                className="rounded-md p-1.5 text-[#A8A29E] hover:bg-[#F4F1EA] hover:text-[#1C1917]"
               >
                 <PanelRightOpen className="h-3.5 w-3.5" />
               </button>
@@ -234,10 +340,10 @@ export function TaskCardRow({
           </div>
 
           {task.checklist.length > 0 && (
-            <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-xs text-[#52525B]">
+            <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-xs text-[#57534E]">
               {task.checklist.map((item, idx) => (
                 <li key={idx} className="flex items-center gap-1.5">
-                  <span className="h-1 w-1 rounded-full bg-[#D4D4D8]" />
+                  <span className="h-1 w-1 rounded-full bg-[#D5CEC0]" />
                   <span>{item}</span>
                 </li>
               ))}
@@ -248,13 +354,13 @@ export function TaskCardRow({
           {(task.deliverable || isWaiting || task.linked_facts.length > 0 || task.missing_slots.length > 0 || task.upstream_cancelled) && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               {task.deliverable && (
-                <span className="inline-flex max-w-[220px] items-center gap-1 truncate rounded-md bg-[#F7F7F8] px-2 py-0.5 text-[11px] text-[#52525B]">
-                  <FileCheck2 className="h-3 w-3 shrink-0 text-[#71717A]" />
+                <span className="inline-flex max-w-[220px] items-center gap-1 truncate rounded-md bg-[#F7F4EE] px-2 py-0.5 text-[11px] text-[#57534E]">
+                  <FileCheck2 className="h-3 w-3 shrink-0 text-[#78716C]" />
                   <span className="truncate">交付：{task.deliverable}</span>
                 </span>
               )}
               {task.upstream_cancelled && (
-                <span className="rounded bg-[#FEF2F2] px-2 py-0.5 text-[11px] font-medium text-[#B91C1C]">
+                <span className="rounded bg-[#FDF1EE] px-2 py-0.5 text-[11px] font-medium text-[#C84B31]">
                   前置已取消
                 </span>
               )}
@@ -264,7 +370,7 @@ export function TaskCardRow({
                   <Popover.Trigger asChild>
                     <button
                       type="button"
-                      className="rounded bg-[#F4F4F5] px-2 py-0.5 text-[11px] text-[#71717A] hover:text-[#18181B]"
+                      className="rounded bg-[#F4F1EA] px-2 py-0.5 text-[11px] text-[#78716C] hover:text-[#1C1917]"
                     >
                       等待 {pendingNames.join("、") || "前置"} ({doneDeps}/{task.depends_on.length})
                     </button>
@@ -272,14 +378,14 @@ export function TaskCardRow({
                   <Popover.Portal>
                     <Popover.Content
                       sideOffset={6}
-                      className="z-50 w-64 rounded-xl border border-[#EAEAEF] bg-white p-3 text-xs shadow-lg"
+                      className="z-50 w-64 rounded-xl border border-[#E6E1D6] bg-white p-3 text-xs shadow-lg"
                     >
-                      <div className="mb-1.5 font-semibold text-[#18181B]">前置任务进度</div>
+                      <div className="mb-1.5 font-semibold text-[#1C1917]">前置任务进度</div>
                       <div className="flex flex-col gap-1.5">
                         {upstreamTasks.map((u) => (
                           <div key={u.task_id} className="flex items-center justify-between gap-2">
-                            <span className="truncate text-[#52525B]">{u.title}</span>
-                            <span className="shrink-0 text-[11px] text-[#71717A]">
+                            <span className="truncate text-[#57534E]">{u.title}</span>
+                            <span className="shrink-0 text-[11px] text-[#78716C]">
                               {u.state === "DONE" ? "已完成" : getUserLabel(u.assignee_id)}
                             </span>
                           </div>
@@ -295,12 +401,12 @@ export function TaskCardRow({
                   <Popover.Trigger asChild>
                     <button
                       type="button"
-                      className="inline-flex items-center gap-1.5 rounded-md bg-[#F7F7F8] px-2 py-0.5 text-[11px] text-[#52525B] transition-colors hover:bg-[#EEF2FF] hover:text-[#4338CA]"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#F7F4EE] px-2 py-0.5 text-[11px] text-[#57534E] transition-colors hover:bg-[#FDF1EE] hover:text-[#C84B31]"
                     >
-                      <Link2 className="h-3 w-3 text-[#A1A1AA]" />
+                      <Link2 className="h-3 w-3 text-[#A8A29E]" />
                       <span>{f.label}</span>
                       {f.recently_updated && (
-                        <span className="font-semibold text-[#047857]">· 已更新</span>
+                        <span className="font-semibold text-[#157347]">· 已更新</span>
                       )}
                       {f.semantic_change_pending && (
                         <span className="font-semibold text-[#B45309]">· 说明已变更</span>
@@ -310,18 +416,18 @@ export function TaskCardRow({
                   <Popover.Portal>
                     <Popover.Content
                       sideOffset={6}
-                      className="z-50 w-72 rounded-xl border border-[#EAEAEF] bg-white p-3 text-xs shadow-lg"
+                      className="z-50 w-72 rounded-xl border border-[#E6E1D6] bg-white p-3 text-xs shadow-lg"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-[#18181B]">{f.label}</span>
-                        <span className="font-mono-num rounded bg-[#F4F4F5] px-1.5 py-0.5 text-[10px] text-[#71717A]">
+                        <span className="font-semibold text-[#1C1917]">{f.label}</span>
+                        <span className="font-mono-num rounded bg-[#F4F1EA] px-1.5 py-0.5 text-[10px] text-[#78716C]">
                           v{f.version}
                         </span>
                       </div>
-                      <div className="font-mono-num mt-1.5 rounded-md bg-[#F7F7F8] px-2.5 py-1.5 text-[11px] font-medium text-[#18181B]">
+                      <div className="font-mono-num mt-1.5 rounded-md bg-[#F7F4EE] px-2.5 py-1.5 text-[11px] font-medium text-[#1C1917]">
                         {f.value}
                       </div>
-                      <p className="mt-1.5 text-[11px] text-[#71717A]">{f.definition}</p>
+                      <p className="mt-1.5 text-[11px] text-[#78716C]">{f.definition}</p>
                     </Popover.Content>
                   </Popover.Portal>
                 </Popover.Root>
@@ -339,20 +445,20 @@ export function TaskCardRow({
                   <Popover.Trigger asChild>
                     <button
                       type="button"
-                      className="inline-flex items-center gap-1 rounded-md border border-dashed border-[#D4D4D8] bg-[#FAFAFA] px-2 py-0.5 text-[11px] text-[#52525B] transition-colors hover:border-[#4F46E5] hover:bg-[#EEF2FF] hover:text-[#4338CA]"
+                      className="inline-flex items-center gap-1 rounded-md border border-dashed border-[#D5CEC0] bg-[#FBF9F5] px-2 py-0.5 text-[11px] text-[#57534E] transition-colors hover:border-[#C84B31] hover:bg-[#FDF1EE] hover:text-[#AD3D26]"
                     >
                       <span>+ 补{slot.label}</span>
                       {slot.requested && (
-                        <span className="text-[10px] text-[#4F46E5]">· 已请求</span>
+                        <span className="text-[10px] text-[#C84B31]">· 已请求</span>
                       )}
                     </button>
                   </Popover.Trigger>
                   <Popover.Portal>
                     <Popover.Content
                       sideOffset={6}
-                      className="z-50 w-72 rounded-xl border border-[#EAEAEF] bg-white p-3.5 text-xs shadow-lg"
+                      className="z-50 w-72 rounded-xl border border-[#E6E1D6] bg-white p-3.5 text-xs shadow-lg"
                     >
-                      <div className="mb-2 font-semibold text-[#18181B]">
+                      <div className="mb-2 font-semibold text-[#1C1917]">
                         补充信息：{slot.label}
                       </div>
                       <input
@@ -360,15 +466,15 @@ export function TaskCardRow({
                         value={slotValue}
                         onChange={(e) => setSlotValue(e.target.value)}
                         placeholder={`填入${slot.label}…`}
-                        className="w-full rounded-lg border border-[#EAEAEF] px-2.5 py-1.5 text-xs outline-none focus:border-[#4F46E5]"
+                        className="w-full rounded-lg border border-[#E6E1D6] px-2.5 py-1.5 text-xs outline-none focus:border-[#C84B31]"
                       />
                       {!task.scope_id.startsWith("personal/") && (
-                        <label className="mt-2 flex cursor-pointer items-center gap-1.5 text-[11px] text-[#52525B]">
+                        <label className="mt-2 flex cursor-pointer items-center gap-1.5 text-[11px] text-[#57534E]">
                           <input
                             type="checkbox"
                             checked={saveAsFact}
                             onChange={(e) => setSaveAsFact(e.target.checked)}
-                            className="accent-[#4F46E5]"
+                            className="accent-[#C84B31]"
                           />
                           同时沉淀到项目资料
                         </label>
@@ -381,7 +487,7 @@ export function TaskCardRow({
                               await onAction(task, "request_slot_fill", { slot_id: slot.slot_id });
                               setSlotPopoverId(null);
                             }}
-                            className="rounded-md border border-[#EAEAEF] px-2.5 py-1 text-[11px] text-[#52525B] hover:bg-[#F7F7F8]"
+                            className="rounded-md border border-[#E6E1D6] px-2.5 py-1 text-[11px] text-[#57534E] hover:bg-[#F7F4EE]"
                           >
                             请求发起人补充
                           </button>
@@ -397,7 +503,7 @@ export function TaskCardRow({
                             });
                             setSlotPopoverId(null);
                           }}
-                          className="rounded-md bg-[#18181B] px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+                          className="rounded-md bg-[#1C1917] px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
                         >
                           填入卡片
                         </button>

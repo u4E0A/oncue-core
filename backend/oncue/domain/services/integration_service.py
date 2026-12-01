@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from oncue.domain.errors import (
@@ -331,9 +331,16 @@ class CalendarService:
             for t in tasks:
                 if t.due_at is None or t.time_mode != TimeMode.EXACT:
                     continue
-                start_utc = t.due_at.astimezone().strftime("%Y%m%dT%H%M%SZ")
-                end_utc = (t.due_at + timedelta(minutes=t.duration_minutes)).astimezone().strftime("%Y%m%dT%H%M%SZ")
-                summary = "BUSY" if privacy == "busy_only" or is_personal_scope(t.scope_id) else t.title
+                start_utc = t.due_at.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+                end_utc = (t.due_at + timedelta(minutes=t.duration_minutes)).astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+                raw_summary = "BUSY" if privacy == "busy_only" or is_personal_scope(t.scope_id) else t.title
+                summary = (
+                    raw_summary.replace("\\", "\\\\")
+                    .replace(";", "\\;")
+                    .replace(",", "\\,")
+                    .replace("\r\n", "\\n")
+                    .replace("\n", "\\n")
+                )
                 lines.extend(
                     [
                         "BEGIN:VEVENT",

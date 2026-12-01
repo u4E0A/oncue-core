@@ -24,6 +24,7 @@ from oncue.domain.models import DomainEvent, Principal
 from oncue.domain.ports import ExternalBusySlot, IngestionParser
 from oncue.domain.rules.perspective import needs_perspective_prompt
 from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access
+from oncue.domain.services.common import member_scope_ids_for_shared_links
 
 router = APIRouter(prefix="/api/v1")
 
@@ -92,7 +93,10 @@ async def stream_scope_events(
     with container.uow_factory() as uow:
         is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
         links = uow.scopes.list_links(scope_id)
-        ensure_scope_access(principal, scope_id, is_member=is_member, links=links, write=False)
+        member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+        ensure_scope_access(
+            principal, scope_id, is_member=is_member, links=links, member_scope_ids=member_scope_ids, write=False
+        )
 
     cursor_id = after_event_id
     if cursor_id is None and last_event_id and last_event_id.isdigit():

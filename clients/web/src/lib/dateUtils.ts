@@ -1,4 +1,4 @@
-import type { TaskCard } from "./types";
+import type { ScopeMember, TaskCard } from "./types";
 
 const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
@@ -129,39 +129,39 @@ export const STATE_META: Record<
 > = {
   PENDING_CONFIRM: {
     label: "待确认",
-    textClass: "text-[#4F46E5]",
-    badgeBg: "bg-[#EEF2FF] text-[#4F46E5]",
-    dot: "#4F46E5",
+    textClass: "text-[#3B5BDB]",
+    badgeBg: "bg-[#EEF2FF] text-[#3B5BDB]",
+    dot: "#3B5BDB",
   },
   WAITING: {
     label: "等待前置",
-    textClass: "text-[#A1A1AA]",
-    badgeBg: "bg-[#F4F4F5] text-[#71717A]",
-    dot: "#A1A1AA",
+    textClass: "text-[#8C857B]",
+    badgeBg: "bg-[#F4F1EA] text-[#78716C]",
+    dot: "#A8A29E",
   },
   READY: {
     label: "可执行",
-    textClass: "text-[#047857]",
-    badgeBg: "bg-[#ECFDF5] text-[#047857]",
-    dot: "#10B981",
+    textClass: "text-[#157347]",
+    badgeBg: "bg-[#ECFDF5] text-[#157347]",
+    dot: "#157347",
   },
   CONFLICT: {
     label: "排期冲突",
     textClass: "text-[#B45309]",
     badgeBg: "bg-[#FFFBEB] text-[#B45309]",
-    dot: "#F59E0B",
+    dot: "#D97706",
   },
   DONE: {
     label: "已完成",
-    textClass: "text-[#A1A1AA] line-through",
-    badgeBg: "bg-[#F4F4F5] text-[#A1A1AA]",
-    dot: "#D4D4D8",
+    textClass: "text-[#A8A29E] line-through",
+    badgeBg: "bg-[#F4F1EA] text-[#A8A29E]",
+    dot: "#D5CEC0",
   },
   CANCELLED_NOTICE: {
     label: "已取消",
-    textClass: "text-[#B45309]",
-    badgeBg: "bg-[#FEF2F2] text-[#B91C1C]",
-    dot: "#EF4444",
+    textClass: "text-[#C84B31]",
+    badgeBg: "bg-[#FDF1EE] text-[#AD3D26]",
+    dot: "#C84B31",
   },
 };
 
@@ -227,4 +227,36 @@ export function computeDayLanes(dayTasks: TaskCard[]): Map<string, DayLaneInfo> 
   }
 
   return result;
+}
+
+export function canAcceptTask(
+  task: TaskCard,
+  currentUserId: string,
+  membersMap: Record<string, ScopeMember>
+): boolean {
+  if (task.state !== "PENDING_CONFIRM") return false;
+  if (task.pending_handoff_to) {
+    return task.pending_handoff_to === currentUserId;
+  }
+  return (
+    task.assignee_id === currentUserId ||
+    task.assignee_id === "UNASSIGNED" ||
+    task.scope_id.startsWith("personal/") ||
+    membersMap[task.assignee_id]?.status === "SHADOW"
+  );
+}
+
+export function getQuickTimePresetDates(currentDueAt: string | null): {
+  plusOneHour: Date;
+  todayEvening: Date;
+  tomorrowMorning: Date;
+} {
+  const now = new Date();
+  const baseMs = currentDueAt ? Math.max(now.getTime(), new Date(currentDueAt).getTime()) : now.getTime();
+  const plusOneHour = new Date(baseMs + 60 * 60 * 1000);
+  plusOneHour.setSeconds(0, 0);
+
+  const todayEvening = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 18, 0, 0, 0);
+  const tomorrowMorning = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10, 0, 0, 0);
+  return { plusOneHour, todayEvening, tomorrowMorning };
 }

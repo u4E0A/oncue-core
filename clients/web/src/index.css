@@ -1,18 +1,22 @@
 @import "tailwindcss";
 
 :root {
-  --sidebar: #F7F7F8;
-  --canvas: #FFFFFF;
-  --hair: #EAEAEF;
-  --ink: #18181B;
-  --ink-sec: #52525B;
-  --ink-muted: #71717A;
-  --ink-faint: #A1A1AA;
-  --brand: #4F46E5;
-  --brand-hover: #4338CA;
-  --brand-soft: #EEF2FF;
-  --brand-border: #C7D2FE;
-  --ready: #047857;
+  --sidebar: #F4F1EA;
+  --canvas: #FBF9F5;
+  --surface: #FFFFFF;
+  --surface-subtle: #F7F4EE;
+  --hair: #E6E1D6;
+  --hair-strong: #D5CEC0;
+  --ink: #1C1917;
+  --ink-sec: #57534E;
+  --ink-muted: #78716C;
+  --ink-faint: #A8A29E;
+  --brand: #C84B31;
+  --brand-hover: #AD3D26;
+  --brand-soft: #FDF1EE;
+  --brand-border: #F2C9BE;
+  --confirm: #3B5BDB;
+  --ready: #157347;
   --warn: #B45309;
   --personal: #7C3AED;
   --sans: "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
@@ -54,6 +58,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+.cue-paper-dots {
+  background-color: var(--canvas);
+  background-image: radial-gradient(#DDD6C7 0.8px, transparent 0.8px);
+  background-size: 18px 18px;
+}
+
+.cue-hard-lock-stripe {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 5px,
+    rgba(28, 25, 23, 0.04) 5px,
+    rgba(28, 25, 23, 0.04) 10px
+  );
+}
+
 /* Smooth custom scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
@@ -63,9 +83,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #D4D4D8;
+  background: #D5CEC0;
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #A1A1AA;
+  background: #A8A29E;
 }

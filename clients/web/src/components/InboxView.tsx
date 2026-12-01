@@ -134,15 +134,15 @@ export function InboxView({
           </div>
 
           {myRebalances.map((rb) => {
-            const bMembers = (rb.team_b_scope_id && membersByScope[rb.team_b_scope_id]) || [];
-            const candidates = bMembers.filter((m) => m.user_id !== currentUserId);
+            const aMembers = (rb.team_a_scope_id && membersByScope[rb.team_a_scope_id]) || [];
+            const candidates = aMembers.filter((m) => m.user_id !== currentUserId);
             const selectedHandoff = handoffTargets[rb.rebalance_id] || candidates[0]?.user_id || "";
             const awaitingTeamA = rb.status === "AWAITING_TEAM_A";
 
             return (
               <div
                 key={rb.rebalance_id}
-                className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB]/60 p-4"
+                className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB]/65 p-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
@@ -255,35 +255,35 @@ export function InboxView({
                       </div>
                     )}
 
-                    <div className="ml-auto flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={declineReasons[rb.rebalance_id] || ""}
-                        onChange={(e) =>
-                          setDeclineReasons((p) => ({ ...p, [rb.rebalance_id]: e.target.value }))
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={declineReasons[rb.rebalance_id] || ""}
+                      onChange={(e) =>
+                        setDeclineReasons((p) => ({ ...p, [rb.rebalance_id]: e.target.value }))
+                      }
+                      placeholder="说明原因（选填）"
+                      className="w-32 rounded-lg border border-[#E6E1D6] bg-white px-2 py-1 text-xs outline-none focus:border-[#C84B31]"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyId === rb.rebalance_id}
+                      onClick={async () => {
+                        setBusyId(rb.rebalance_id);
+                        try {
+                          await onRebalanceDecide(rb.rebalance_id, {
+                            decision: "decline",
+                            reason: declineReasons[rb.rebalance_id] || undefined,
+                          });
+                        } finally {
+                          setBusyId(null);
                         }
-                        placeholder="说明原因（选填）"
-                        className="w-32 rounded-lg border border-[#EAEAEF] bg-white px-2 py-1 text-xs outline-none focus:border-[#4F46E5]"
-                      />
-                      <button
-                        type="button"
-                        disabled={busyId === rb.rebalance_id}
-                        onClick={async () => {
-                          setBusyId(rb.rebalance_id);
-                          try {
-                            await onRebalanceDecide(rb.rebalance_id, {
-                              decision: "decline",
-                              reason: declineReasons[rb.rebalance_id] || undefined,
-                            });
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
-                        className="rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1 text-xs text-[#71717A] hover:text-[#DC2626]"
-                      >
-                        无法调整
-                      </button>
-                    </div>
+                      }}
+                      className="rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1 text-xs text-[#78716C] hover:text-[#C84B31]"
+                    >
+                      无法调整
+                    </button>
+                  </div>
                   </div>
                 )}
               </div>
@@ -327,7 +327,7 @@ export function InboxView({
       {/* 3. 待确认任务 & Team A 审批 */}
       {(teamAApprovals.length > 0 || pendingConfirm.length > 0) && (
         <section className="flex flex-col gap-2.5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#4F46E5]">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#3B5BDB]">
             <UserCheck className="h-4 w-4" />
             <span>待确认事项 ({teamAApprovals.length + pendingConfirm.length})</span>
           </div>
@@ -338,16 +338,16 @@ export function InboxView({
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/50 px-4 py-3"
             >
               <div>
-                <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#4F46E5]">
+                <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#3B5BDB]">
                   下游顺延申请
                 </span>
-                <div className="mt-1 text-sm font-medium text-[#18181B]">
+                <div className="mt-1 text-sm font-medium text-[#1C1917]">
                   {rb.team_a_task_title || "下游任务"} → 申请改为{" "}
                   <span className="font-mono-num">
                     {formatShortDateTime(rb.proposed_new_start_at)}
                   </span>
                 </div>
-                <div className="mt-0.5 text-xs text-[#52525B]">
+                <div className="mt-0.5 text-xs text-[#57534E]">
                   {rb.sanitized_reason || "协调成员存在高优先级日程冲突"}（{rb.slack_summary}）
                 </div>
               </div>
@@ -355,14 +355,14 @@ export function InboxView({
                 <button
                   type="button"
                   onClick={() => void onRebalanceTeamARespond(rb.rebalance_id, "reject")}
-                  className="rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1.5 text-xs text-[#52525B] hover:text-[#DC2626]"
+                  className="rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1.5 text-xs text-[#57534E] hover:text-[#C84B31]"
                 >
                   不同意（退回协调）
                 </button>
                 <button
                   type="button"
                   onClick={() => void onRebalanceTeamARespond(rb.rebalance_id, "approve")}
-                  className="rounded-lg bg-[#4F46E5] px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+                  className="rounded-lg bg-[#3B5BDB] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#364FC7]"
                 >
                   同意新时间
                 </button>
@@ -372,28 +372,36 @@ export function InboxView({
 
           {pendingConfirm.map((task) => {
             const scope = scopesById[task.scope_id];
+            const isIncomingHandoff = task.pending_handoff_to === currentUserId;
             return (
               <div
                 key={task.task_id}
-                className="flex flex-col gap-2 rounded-xl border border-[#EAEAEF] bg-white px-4 py-3"
+                className="flex flex-col gap-2 rounded-xl border border-[#E6E1D6] bg-white px-4 py-3"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-medium text-[#4F46E5]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-medium text-[#3B5BDB]">
                         {scope?.name || "工作区"}
                       </span>
-                      <span className="text-[11px] text-[#71717A]">
-                        负责人：{getMemberName(task.assignee_id)}
+                      <span className="text-[11px] text-[#78716C]">
+                        {isIncomingHandoff
+                          ? `转派自 ${getMemberName(task.assignee_id)}`
+                          : `负责人：${getMemberName(task.assignee_id)}`}
                       </span>
+                      {!isIncomingHandoff && task.creator_id && task.creator_id !== currentUserId && (
+                        <span className="rounded bg-[#F4F1EA] px-1.5 py-0.5 text-[10px] text-[#57534E]">
+                          由 {getMemberName(task.creator_id)} 指派
+                        </span>
+                      )}
                     </div>
                     <h4
                       onClick={() => openInspector(task.task_id)}
-                      className="mt-0.5 cursor-pointer text-sm font-medium text-[#18181B] hover:text-[#4F46E5]"
+                      className="mt-0.5 cursor-pointer text-sm font-medium text-[#1C1917] hover:text-[#C84B31]"
                     >
                       {task.title}
                     </h4>
-                    <div className="mt-0.5 font-mono-num text-xs text-[#71717A]">
+                    <div className="mt-0.5 font-mono-num text-xs text-[#78716C]">
                       {formatShortDateTime(task.due_at)} · {task.duration_minutes} 分钟
                     </div>
                   </div>
@@ -401,14 +409,14 @@ export function InboxView({
                     <button
                       type="button"
                       onClick={() => openInspector(task.task_id)}
-                      className="rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1 text-xs text-[#52525B]"
+                      className="rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1 text-xs text-[#57534E] hover:bg-[#F4F1EA]"
                     >
                       调整 / 详查
                     </button>
                     <button
                       type="button"
                       onClick={() => void onTaskAction(task, "accept")}
-                      className="rounded-lg bg-[#18181B] px-3 py-1 text-xs font-medium text-white hover:bg-zinc-800"
+                      className="rounded-lg bg-[#1C1917] px-3 py-1 text-xs font-medium text-white hover:bg-[#292524]"
                     >
                       ✓ 确认排期
                     </button>
@@ -416,15 +424,15 @@ export function InboxView({
                 </div>
 
                 {task.pending_diff.length > 0 && (
-                  <div className="flex flex-wrap gap-2 rounded-lg bg-[#F7F7F8] px-3 py-2 text-[11px]">
-                    <span className="font-medium text-[#52525B]">本次变更对比：</span>
+                  <div className="flex flex-wrap gap-2 rounded-lg bg-[#F7F4EE] px-3 py-2 text-[11px]">
+                    <span className="font-medium text-[#57534E]">本次变更对比：</span>
                     {task.pending_diff.map((d, idx) => (
-                      <span key={idx} className="text-[#71717A]">
-                        <strong className="text-[#18181B]">
+                      <span key={idx} className="text-[#78716C]">
+                        <strong className="text-[#1C1917]">
                           {FIELD_LABEL[d.field_name] || d.field_name}
                         </strong>
                         ：{String(d.before ?? "空")} →{" "}
-                        <span className="text-[#4F46E5]">{String(d.after ?? "空")}</span>
+                        <span className="font-medium text-[#3B5BDB]">{String(d.after ?? "空")}</span>
                       </span>
                     ))}
                   </div>

@@ -408,7 +408,7 @@ function Workspace() {
       <>
         <Suspense
           fallback={
-            <div className="flex min-h-screen items-center justify-center bg-[#F7F7F8] text-xs text-[#71717A]">
+            <div className="flex min-h-screen items-center justify-center bg-[#FBF9F5] text-xs text-[#78716C]">
               正在载入系统管理后台…
             </div>
           }
@@ -428,7 +428,7 @@ function Workspace() {
 
   if (capQuery.isLoading || (meQuery.isLoading && !meQuery.error)) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F7F7F8] text-xs text-[#71717A]">
+      <div className="flex min-h-screen items-center justify-center bg-[#FBF9F5] text-xs text-[#78716C]">
         正在加载工作台…
       </div>
     );
@@ -460,12 +460,12 @@ function Workspace() {
 
   if (!user) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F7F7F8] text-xs text-[#71717A]">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#FBF9F5] text-xs text-[#78716C]">
         <p>无法连接到本地服务，请确认后端服务正在运行。</p>
         <button
           type="button"
           onClick={() => void qc.invalidateQueries()}
-          className="rounded-lg bg-[#18181B] px-3 py-1.5 text-white"
+          className="rounded-lg bg-[#1C1917] px-3 py-1.5 text-white hover:bg-[#292524]"
         >
           重试连接
         </button>
@@ -591,7 +591,7 @@ function Workspace() {
           {showCalendarToolbar && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               {/* Animated layoutId mode switcher */}
-              <div className="inline-flex rounded-xl border border-[#EAEAEF] bg-white p-1">
+              <div className="inline-flex rounded-xl border border-[#E6E1D6] bg-[#F4F1EA] p-1">
                 {(
                   [
                     { id: "timeline", label: "时间轴", key: "1" },
@@ -609,12 +609,12 @@ function Workspace() {
                       <motion.span
                         layoutId="cal-mode-pill"
                         transition={SPRING_SNAPPY}
-                        className="absolute inset-0 rounded-lg bg-[#18181B]"
+                        className="absolute inset-0 rounded-lg bg-[#1C1917] shadow-2xs"
                       />
                     )}
                     <span
                       className={`relative z-10 ${
-                        calMode === tab.id ? "text-white" : "text-[#71717A] hover:text-[#18181B]"
+                        calMode === tab.id ? "text-[#FBF9F5]" : "text-[#57534E] hover:text-[#1C1917]"
                       }`}
                     >
                       {tab.label}
@@ -630,10 +630,10 @@ function Workspace() {
                     <button
                       type="button"
                       onClick={() => setScopeFilter("ALL")}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                         scopeFilter === "ALL"
-                          ? "bg-[#18181B] text-white"
-                          : "bg-white text-[#71717A] hover:text-[#18181B]"
+                          ? "border-[#1C1917] bg-[#1C1917] text-white"
+                          : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
                       }`}
                     >
                       全部空间
@@ -643,10 +643,10 @@ function Workspace() {
                         key={s.scope_id}
                         type="button"
                         onClick={() => setScopeFilter(s.scope_id)}
-                        className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                           scopeFilter === s.scope_id
-                            ? "bg-[#18181B] text-white"
-                            : "bg-white text-[#71717A] hover:text-[#18181B]"
+                            ? "border-[#1C1917] bg-[#1C1917] text-white"
+                            : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
                         }`}
                       >
                         {s.effective_tier === "PERSONAL" ? "私事" : s.name}
@@ -661,10 +661,10 @@ function Workspace() {
                     <button
                       type="button"
                       onClick={() => setTeamMemberFilter("ALL")}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                         teamMemberFilter === "ALL"
-                          ? "bg-[#18181B] text-white"
-                          : "bg-white text-[#71717A]"
+                          ? "border-[#1C1917] bg-[#1C1917] text-white"
+                          : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
                       }`}
                     >
                       全部成员
@@ -674,10 +674,10 @@ function Workspace() {
                         key={m.user_id}
                         type="button"
                         onClick={() => setTeamMemberFilter(m.user_id)}
-                        className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                           teamMemberFilter === m.user_id
-                            ? "bg-[#18181B] text-white"
-                            : "bg-white text-[#71717A]"
+                            ? "border-[#1C1917] bg-[#1C1917] text-white"
+                            : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
                         }`}
                       >
                         {m.display_name}
@@ -687,7 +687,7 @@ function Workspace() {
                     <button
                       type="button"
                       onClick={() => openSettings("scopes")}
-                      className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#D4D4D8] bg-white px-2.5 py-1 text-[11px] text-[#52525B] hover:border-[#4F46E5] hover:text-[#4F46E5]"
+                      className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#D5CEC0] bg-white px-2.5 py-1 text-[11px] text-[#57534E] hover:border-[#C84B31] hover:text-[#C84B31]"
                     >
                       <UserPlus className="h-3 w-3" />
                       邀请 / 成员
@@ -699,10 +699,10 @@ function Workspace() {
                   <button
                     type="button"
                     onClick={toggleShowCompletedBoard}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       showCompletedBoard
-                        ? "border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5]"
-                        : "border-[#EAEAEF] bg-white text-[#71717A]"
+                        ? "border-[#F2C9BE] bg-[#FDF1EE] text-[#C84B31]"
+                        : "border-[#E6E1D6] bg-white text-[#57534E]"
                     }`}
                   >
                     显示已完成
@@ -712,10 +712,10 @@ function Workspace() {
                 <button
                   type="button"
                   onClick={toggleHideWaiting}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                     hideWaiting
-                      ? "border-[#4F46E5] bg-[#EEF2FF] text-[#4F46E5]"
-                      : "border-[#EAEAEF] bg-white text-[#71717A]"
+                      ? "border-[#F2C9BE] bg-[#FDF1EE] text-[#C84B31]"
+                      : "border-[#E6E1D6] bg-white text-[#57534E]"
                   }`}
                 >
                   仅看可执行 (E)
@@ -730,14 +730,14 @@ function Workspace() {
               {[0, 1, 2].map((idx) => (
                 <div
                   key={idx}
-                  className="flex items-center gap-4 rounded-xl border border-[#EAEAEF] bg-white p-4"
+                  className="flex items-center gap-4 rounded-xl border border-[#E6E1D6] bg-white p-4"
                 >
-                  <div className="hidden h-8 w-20 animate-pulse rounded-md bg-[#F4F4F5] sm:block" />
+                  <div className="hidden h-8 w-20 animate-pulse rounded-md bg-[#F4F1EA] sm:block" />
                   <div className="flex flex-1 flex-col gap-2">
-                    <div className="h-3 w-24 animate-pulse rounded bg-[#F4F4F5]" />
-                    <div className="h-4 w-56 animate-pulse rounded bg-[#EAEAEF]" />
+                    <div className="h-3 w-24 animate-pulse rounded bg-[#F4F1EA]" />
+                    <div className="h-4 w-56 animate-pulse rounded bg-[#EAE5DA]" />
                   </div>
-                  <div className="h-7 w-14 animate-pulse rounded-lg bg-[#F4F4F5]" />
+                  <div className="h-7 w-14 animate-pulse rounded-lg bg-[#F4F1EA]" />
                 </div>
               ))}
             </div>
@@ -831,6 +831,7 @@ function Workspace() {
                   currentUserId={user.user_id}
                   showAssignee={!!activeTeamScopeId}
                   onAction={handleTaskAction}
+                  onQuickReschedule={handleReschedule}
                 />
               ) : calMode === "week" ? (
                 <WeekGridView
@@ -847,6 +848,7 @@ function Workspace() {
                   tasks={visibleViewTasks}
                   scopesById={scopesById}
                   membersMap={membersMap}
+                  currentUserId={user.user_id}
                   showAssignee={!!activeTeamScopeId}
                   onAction={handleTaskAction}
                 />

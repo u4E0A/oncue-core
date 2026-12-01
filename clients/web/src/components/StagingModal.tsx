@@ -46,21 +46,21 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
   return (
     <Dialog.Root open onOpenChange={(open) => !open && void onCancel()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-[#18181B]/35 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[92vw] max-w-[560px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[#EAEAEF] bg-white shadow-[0_20px_50px_rgba(0,0,0,0.16)]">
-          <div className="flex items-center justify-between border-b border-[#EAEAEF] px-5 py-3.5">
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-[#1C1917]/35 backdrop-blur-[2px]" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[92vw] max-w-[560px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[#E6E1D6] bg-white shadow-[0_20px_50px_rgba(28,25,23,0.18)]">
+          <div className="flex items-center justify-between border-b border-[#E6E1D6] px-5 py-3.5">
             <div>
-              <Dialog.Title className="text-sm font-semibold text-[#18181B]">
+              <Dialog.Title className="text-sm font-semibold text-[#1C1917]">
                 批量导入暂存盒
               </Dialog.Title>
-              <Dialog.Description className="mt-0.5 text-xs text-[#71717A]">
+              <Dialog.Description className="mt-0.5 text-xs text-[#78716C]">
                 已自动分片去重，勾选需要入库的排期任务与公共资料
               </Dialog.Description>
             </div>
             <button
               type="button"
               onClick={() => void onCancel()}
-              className="rounded p-1 text-[#A1A1AA] hover:text-[#18181B]"
+              className="rounded p-1 text-[#A8A29E] hover:text-[#1C1917]"
             >
               <X className="h-4 w-4" />
             </button>

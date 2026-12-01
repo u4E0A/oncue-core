@@ -26,7 +26,12 @@ from oncue.domain.models import (
 )
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
 from oncue.domain.rules.dag import simulate_ripple
-from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access, sanitized_team_a_defer_reason
+from oncue.domain.rules.privacy import (
+    ensure_permission,
+    ensure_scope_access,
+    is_personal_scope,
+    sanitized_team_a_defer_reason,
+)
 from oncue.domain.rules.time_resolver import find_overlapping_blocks, suggest_free_slots
 from oncue.domain.services.common import emit_domain_event
 
@@ -83,6 +88,8 @@ class RebalanceService:
             team_a_task = uow.tasks.get_task(task_overlaps[0].source_id)
             if team_a_task is None:
                 raise NotFoundError("冲突关联的既有任务不存在。")
+            if is_personal_scope(team_a_task.scope_id):
+                raise HardLockConflictError("该时段存在个人私事日程，不可发起跨团队改期协商。")
 
             # Deterministically find earliest ripple-safe slot after team_b end
             all_a_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(team_a_task.scope_id, include_done=True)}

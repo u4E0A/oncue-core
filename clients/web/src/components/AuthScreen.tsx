@@ -3,6 +3,7 @@ import { CheckCircle2, Eye, EyeOff, Link2, MailCheck, Sparkles, UserCheck } from
 import { api, ApiProblemError, setStoredToken } from "../lib/api";
 import type { Capabilities, InvitePreview } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
+import { CueMark } from "./CueMark";
 
 interface AuthScreenProps {
   initialized: boolean;
@@ -231,20 +232,20 @@ export function AuthScreen({
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#F7F7F8] px-4 py-8">
-      <div className="w-full max-w-md rounded-2xl border border-[#EAEAEF] bg-white p-6 shadow-sm">
+    <div className="cue-paper-dots flex min-h-screen items-center justify-center px-4 py-8">
+      <div className="w-full max-w-md rounded-2xl border border-[#E6E1D6] bg-white p-6 shadow-[0_8px_30px_rgba(28,25,23,0.06)]">
         <div className="mb-4 flex items-center gap-2.5">
-          <span className="h-3.5 w-3.5 rounded-full bg-[#4F46E5]" />
-          <span className="text-base font-semibold tracking-tight text-[#18181B]">OnCue</span>
-          <span className="ml-auto text-xs text-[#71717A]">单人 / 团队统一排期工作台</span>
+          <CueMark className="h-6 w-6 shrink-0" />
+          <span className="text-base font-semibold tracking-tight text-[#1C1917]">OnCue</span>
+          <span className="ml-auto text-xs text-[#78716C]">单人 / 团队统一排期工作台</span>
         </div>
 
         {!initialized && (
-          <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/60 p-3 text-xs text-[#312E81]">
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#4F46E5]" />
+          <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#F2C9BE] bg-[#FDF1EE]/75 p-3 text-xs text-[#7A271A]">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" />
             <div>
               <div className="font-semibold">首次使用，创建你的首个系统管理员账号</div>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-[#4338CA]">
+              <p className="mt-0.5 text-[11px] leading-relaxed text-[#9A3412]">
                 首位注册成员自动拥有系统后台权限；个人可直接独立排期，随时可通过 @handle 搜索或邀请链接拉入协作者。
               </p>
             </div>
@@ -328,7 +329,7 @@ export function AuthScreen({
           </div>
         )}
 
-        <div className="mb-4 flex rounded-xl bg-[#F4F4F5] p-1 text-xs font-medium">
+        <div className="mb-4 flex rounded-xl bg-[#F4F1EA] p-1 text-xs font-medium">
           <button
             type="button"
             onClick={() => {
@@ -337,7 +338,7 @@ export function AuthScreen({
               setError(null);
             }}
             className={`flex-1 rounded-lg py-1.5 transition-colors ${
-              mode === "login" ? "bg-white text-[#18181B] shadow-2xs" : "text-[#71717A]"
+              mode === "login" ? "bg-white text-[#1C1917] shadow-2xs" : "text-[#78716C]"
             }`}
           >
             登录账号
@@ -350,7 +351,7 @@ export function AuthScreen({
               setError(null);
             }}
             className={`flex-1 rounded-lg py-1.5 transition-colors ${
-              mode === "register" ? "bg-white text-[#18181B] shadow-2xs" : "text-[#71717A]"
+              mode === "register" ? "bg-white text-[#1C1917] shadow-2xs" : "text-[#78716C]"
             }`}
           >
             注册新成员
@@ -385,7 +386,7 @@ export function AuthScreen({
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="linxi 或 you@company.com"
-                className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
+                className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#C84B31]"
               />
             </label>
           ) : (
@@ -407,7 +408,7 @@ export function AuthScreen({
                     }
                   }}
                   placeholder="you@company.com"
-                  className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
+                  className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#C84B31]"
                 />
               </label>
 
@@ -428,7 +429,7 @@ export function AuthScreen({
                         setUsername(e.target.value);
                       }}
                       placeholder="例如 linxi"
-                      className="w-full rounded-lg border border-[#EAEAEF] py-2 pl-7 pr-3 font-mono-num text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
+                      className="w-full rounded-lg border border-[#EAEAEF] py-2 pl-7 pr-3 font-mono-num text-sm text-[#18181B] outline-none focus:border-[#C84B31]"
                     />
                   </div>
                 </label>
@@ -441,7 +442,7 @@ export function AuthScreen({
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="例如 林希"
-                    className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
+                    className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#C84B31]"
                   />
                 </label>
               </div>
@@ -462,7 +463,7 @@ export function AuthScreen({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="至少 6 位"
-                className="w-full rounded-lg border border-[#EAEAEF] py-2 pl-3 pr-9 text-sm text-[#18181B] outline-none focus:border-[#4F46E5]"
+                className="w-full rounded-lg border border-[#EAEAEF] py-2 pl-3 pr-9 text-sm text-[#18181B] outline-none focus:border-[#C84B31]"
               />
               <button
                 type="button"
@@ -496,7 +497,7 @@ export function AuthScreen({
                   className={`w-full rounded-lg border py-2 pl-3 pr-9 text-sm text-[#18181B] outline-none ${
                     passwordMismatch
                       ? "border-[#DC2626] focus:border-[#DC2626]"
-                      : "border-[#EAEAEF] focus:border-[#4F46E5]"
+                      : "border-[#EAEAEF] focus:border-[#C84B31]"
                   }`}
                 />
                 <button
@@ -521,7 +522,7 @@ export function AuthScreen({
               value={inviteCode}
               onChange={(e) => setInviteCode(e.target.value)}
               placeholder="如收到邀请或认领链接请填写"
-              className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-xs text-[#18181B] outline-none focus:border-[#4F46E5]"
+              className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-xs text-[#18181B] outline-none focus:border-[#C84B31]"
             />
           </label>
 

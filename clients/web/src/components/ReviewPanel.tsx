@@ -82,17 +82,17 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -8 }}
       transition={SPRING_GENTLE}
-      className="relative rounded-xl border border-[#C7D2FE] bg-white"
+      className="relative rounded-xl border border-[#F2C9BE] bg-white"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-[#C7D2FE] bg-[#EEF2FF]/65 px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-[#F2C9BE] bg-[#FDF1EE]/75 px-4 py-2.5">
         <div className="flex items-center gap-2 text-xs">
-          <strong className="text-[#1E1B4B]">核对拆解结果</strong>
+          <strong className="text-[#7A271A]">核对拆解结果</strong>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => void onCancel()}
-            className="rounded-lg border border-[#EAEAEF] bg-white px-3 py-1 text-xs text-[#52525B] hover:bg-[#F7F7F8]"
+            className="rounded-lg border border-[#E6E1D6] bg-white px-3 py-1 text-xs text-[#57534E] hover:bg-[#F4F1EA]"
           >
             放弃
           </button>
@@ -107,7 +107,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                 setCommitting(false);
               }
             }}
-            className="rounded-lg bg-[#4F46E5] px-3 py-1 text-xs font-medium text-white hover:bg-[#4338CA] disabled:opacity-50"
+            className="rounded-lg bg-[#C84B31] px-3 py-1 text-xs font-medium text-white hover:bg-[#AD3D26] disabled:opacity-50"
           >
             确认添加 ({drafts.length})
           </button>

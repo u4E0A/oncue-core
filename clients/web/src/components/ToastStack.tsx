@@ -38,7 +38,7 @@ export function ToastStack() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.96 }}
             transition={SPRING_SNAPPY}
-            className="relative overflow-hidden rounded-[10px] bg-[#18181B] px-3.5 py-2.5 text-xs text-white shadow-[0_10px_28px_rgba(0,0,0,0.22)]"
+            className="relative overflow-hidden rounded-[10px] border border-[#292524] bg-[#1C1917] px-3.5 py-2.5 text-xs text-[#FBF9F5] shadow-[0_10px_28px_rgba(28,25,23,0.28)]"
           >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
@@ -55,7 +55,7 @@ export function ToastStack() {
                       void toast.onUndo?.();
                       dismissToast(toast.id);
                     }}
-                    className="font-semibold text-[#A5B4FC] underline underline-offset-2 hover:text-white"
+                    className="font-semibold text-[#F5B09F] underline underline-offset-2 hover:text-white"
                   >
                     {toast.undoLabel || "撤销"}
                   </button>
@@ -64,7 +64,7 @@ export function ToastStack() {
                   type="button"
                   aria-label="关闭通知"
                   onClick={() => dismissToast(toast.id)}
-                  className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                  className="rounded p-0.5 text-[#A8A29E] hover:bg-[#292524] hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -76,7 +76,7 @@ export function ToastStack() {
                 animate={{ scaleX: 0 }}
                 transition={{ duration: toast.durationMs / 1000, ease: "linear" }}
                 style={{ transformOrigin: "left" }}
-                className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#6366F1]"
+                className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#C84B31]"
               />
             )}
           </motion.div>

@@ -8,7 +8,7 @@ from oncue.domain.errors import NotFoundError, ValidationError
 from oncue.domain.models import CanonicalFact, DomainEvent, Principal, TaskCard
 from oncue.domain.ports import Clock, EventPublishFn, IdGenerator, UnitOfWork
 from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access
-from oncue.domain.services.common import emit_domain_event, get_parent_scope_chain
+from oncue.domain.services.common import emit_domain_event, get_parent_scope_chain, member_scope_ids_for_shared_links
 
 
 class FactService:
@@ -32,7 +32,10 @@ class FactService:
         with self._uow() as uow:
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             links = uow.scopes.list_links(scope_id)
-            ensure_scope_access(principal, scope_id, is_member=is_member, links=links, write=False)
+            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+            ensure_scope_access(
+                principal, scope_id, is_member=is_member, links=links, member_scope_ids=member_scope_ids, write=False
+            )
             parents = get_parent_scope_chain(uow, scope_id)
             return uow.facts.list_facts_in_scope(scope_id, include_parent_scopes=parents)
 
@@ -186,7 +189,15 @@ class FactService:
                 principal.user_id is not None and uow.scopes.get_member(fact.scope_id, principal.user_id) is not None
             )
             links = uow.scopes.list_links(fact.scope_id)
-            ensure_scope_access(principal, fact.scope_id, is_member=is_member, links=links, write=False)
+            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+            ensure_scope_access(
+                principal,
+                fact.scope_id,
+                is_member=is_member,
+                links=links,
+                member_scope_ids=member_scope_ids,
+                write=False,
+            )
             tasks = uow.tasks.list_tasks_referencing_fact(fact_id, include_done=True)
             visible: list[TaskCard] = []
             for t in tasks:

@@ -38,17 +38,17 @@ export function ShortcutsModal({ open, onOpenChange }: ShortcutsModalProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/20 backdrop-blur-[1px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[92vw] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-[#EAEAEF] bg-white p-5 shadow-2xl">
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#1C1917]/20 backdrop-blur-[1px]" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[92vw] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-[#E6E1D6] bg-white p-5 shadow-2xl">
           <div className="mb-4 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-1 rounded-lg bg-[#F7F7F8] p-0.5 text-xs">
+            <div className="flex items-center gap-1 rounded-lg bg-[#F4F1EA] p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setTab("demos")}
                 className={`rounded-md px-3 py-1 font-medium transition-colors ${
                   tab === "demos"
-                    ? "bg-white text-[#18181B] shadow-2xs"
-                    : "text-[#71717A] hover:text-[#18181B]"
+                    ? "bg-white text-[#1C1917] shadow-2xs"
+                    : "text-[#78716C] hover:text-[#1C1917]"
                 }`}
               >
                 手势演示
@@ -58,15 +58,15 @@ export function ShortcutsModal({ open, onOpenChange }: ShortcutsModalProps) {
                 onClick={() => setTab("keys")}
                 className={`rounded-md px-3 py-1 font-medium transition-colors ${
                   tab === "keys"
-                    ? "bg-white text-[#18181B] shadow-2xs"
-                    : "text-[#71717A] hover:text-[#18181B]"
+                    ? "bg-white text-[#1C1917] shadow-2xs"
+                    : "text-[#78716C] hover:text-[#1C1917]"
                 }`}
               >
                 键盘快捷键
               </button>
             </div>
             <Dialog.Title className="sr-only">操作演示与快捷键</Dialog.Title>
-            <Dialog.Close className="rounded-lg p-1 text-[#71717A] hover:bg-[#F4F4F5]">
+            <Dialog.Close className="rounded-lg p-1 text-[#78716C] hover:bg-[#F4F1EA]">
               <X className="h-4 w-4" />
             </Dialog.Close>
           </div>
@@ -77,15 +77,15 @@ export function ShortcutsModal({ open, onOpenChange }: ShortcutsModalProps) {
             <div className="flex flex-col gap-4">
               {SHORTCUT_GROUPS.map((g) => (
                 <div key={g.title}>
-                  <div className="mb-2 text-[11px] font-semibold text-[#71717A]">{g.title}</div>
+                  <div className="mb-2 text-[11px] font-semibold text-[#78716C]">{g.title}</div>
                   <div className="flex flex-col gap-1.5">
                     {g.items.map((it) => (
                       <div
                         key={it.keys}
-                        className="flex items-center justify-between rounded-lg bg-[#F7F7F8] px-3 py-1.5 text-xs"
+                        className="flex items-center justify-between rounded-lg bg-[#F7F4EE] px-3 py-1.5 text-xs"
                       >
-                        <span className="text-[#52525B]">{it.desc}</span>
-                        <kbd className="font-mono-num rounded border border-[#EAEAEF] bg-white px-2 py-0.5 text-[11px] font-medium text-[#18181B]">
+                        <span className="text-[#57534E]">{it.desc}</span>
+                        <kbd className="font-mono-num rounded border border-[#E6E1D6] bg-white px-2 py-0.5 text-[11px] font-medium text-[#1C1917]">
                           {it.keys}
                         </kbd>
                       </div>

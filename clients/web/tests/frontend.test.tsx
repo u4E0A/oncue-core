@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { AdminConsole } from "../src/components/AdminConsole";
 import { AuthScreen } from "../src/components/AuthScreen";
 import { Composer } from "../src/components/Composer";
+import { InboxView } from "../src/components/InboxView";
 import { SettingsDialog } from "../src/components/SettingsDialog";
 import { TaskCardRow } from "../src/components/TaskCardRow";
 import { ToastStack } from "../src/components/ToastStack";
@@ -648,5 +649,121 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         email_verification_required: true,
       });
     });
+  });
+
+  it("populates InboxView rebalance handoff dropdown from team_a_scope_id and guards TaskCardRow accept action", () => {
+    const membersByScope: Record<string, ScopeMember[]> = {
+      team_a: [
+        {
+          scope_id: "team_a",
+          user_id: "u_me",
+          display_name: "林希",
+          unique_aliases: [],
+          status: "ACTIVE",
+          role: "MEMBER",
+        },
+        {
+          scope_id: "team_a",
+          user_id: "u_a_colleague",
+          display_name: "TeamA队友",
+          unique_aliases: [],
+          status: "ACTIVE",
+          role: "MEMBER",
+        },
+      ],
+      team_b: [
+        {
+          scope_id: "team_b",
+          user_id: "u_b_colleague",
+          display_name: "TeamB成员",
+          unique_aliases: [],
+          status: "ACTIVE",
+          role: "MEMBER",
+        },
+      ],
+    };
+
+    render(
+      <InboxView
+        cancelledNotices={[]}
+        conflicts={[]}
+        pendingConfirm={[]}
+        slotRequests={[]}
+        myRebalances={[
+          {
+            rebalance_id: "rb_1",
+            viewer_role: "mediator",
+            user_id: "u_me",
+            team_a_task_id: "t_a_1",
+            team_a_task_title: "A组评审",
+            team_a_scope_id: "team_a",
+            team_b_scope_id: "team_b",
+            team_b_title: "B组应急",
+            proposed_new_start_at: "2026-12-03T16:00:00Z",
+            proposed_new_end_at: "2026-12-03T17:00:00Z",
+            slack_summary: "无雪崩",
+            status: "PENDING_USER",
+            attempt_count: 1,
+            version: 1,
+          },
+        ]}
+        teamAApprovals={[]}
+        scopesById={{}}
+        membersMap={{}}
+        membersByScope={membersByScope}
+        currentUserId="u_me"
+        onTaskAction={vi.fn()}
+        onRebalanceDecide={vi.fn()}
+        onRebalanceTeamARespond={vi.fn()}
+        onRebalanceWithdraw={vi.fn()}
+      />
+    );
+
+    const handoffSelect = screen.getByLabelText("选择转交同事") as HTMLSelectElement;
+    const optionTexts = Array.from(handoffSelect.options).map((o) => o.textContent);
+    expect(optionTexts).toContain("TeamA队友");
+    expect(optionTexts).not.toContain("TeamB成员");
+
+    cleanup();
+
+    const handoffToOther = makeTask({
+      task_id: "t_h_other",
+      title: "转派给周越",
+      state: "PENDING_CONFIRM",
+      assignee_id: "u_me",
+      pending_handoff_to: "u_zhou",
+    });
+    render(
+      <TaskCardRow
+        task={handoffToOther}
+        scope={SCOPES[0]}
+        allTasksById={{}}
+        membersMap={{
+          u_zhou: MEMBERS.default[1],
+        }}
+        currentUserId="u_me"
+        showAssignee={true}
+        onAction={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole("button", { name: "接受" })).not.toBeInTheDocument();
+    expect(screen.getByText("待对方确认")).toBeInTheDocument();
+
+    cleanup();
+
+    render(
+      <TaskCardRow
+        task={handoffToOther}
+        scope={SCOPES[0]}
+        allTasksById={{}}
+        membersMap={{
+          u_zhou: MEMBERS.default[1],
+        }}
+        currentUserId="u_zhou"
+        showAssignee={true}
+        onAction={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("button", { name: "接受" })).toBeInTheDocument();
   });
 });

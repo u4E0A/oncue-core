@@ -17,11 +17,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Optional admin-controlled registration email verification switch (`email_verification_required`, gated cleanly on valid SMTP configuration) with real `smtplib` delivery (`SmtpEmailSender`), `/verify-email` link activation, and manual admin verified-status override.
 
 ### Changed
+- Redesigned workspace visual identity with a cohesive **Studio Cue-Sheet** palette (`CueMark` SVG badge, warm alabaster `#F4F1EA` navigation rail with tactile elevated active pills and Cue Vermilion `#C84B31` accents, `.cue-paper-dots` auth/empty surfaces, `.cue-hard-lock-stripe` hard-lock block hatching, and warm obsidian toast notifications).
+- Upgraded human-computer interaction across core scheduling views: continuous vertical time-cue rail with live chronological `此刻 HH:MM` needle and per-day quick-add trigger in `TimelineView`; hover-reveal quick-reschedule popover (`推迟 1 小时` / `今天 18:00` / `明天 10:00`), `canAcceptTask` action guard, and automatic `J/K` keyboard focus `scrollIntoView` in `TaskCardRow`; active slash-command indicator and `⌘↵` hint in `Composer`; quick-time preset chips, localized diff/audit labels, and `canAcceptTask` guard in `InspectorDrawer`; exact `-translate-y-1/2` `HH:MM` time needle and drag target day header highlight in `WeekGridView`; `@username` display in `CommandPalette` search results.
 - Hardened `OpenAICompatibleLLMProvider` for reasoning models such as DeepSeek `deepseek-flash` (60s/30s timeouts, `reasoning_content` connection check handling, automatic `json_schema` structured fallback).
 - Fixed `reconcile_draft_proposals()` to resolve `(anchor_date, anchor)` deterministically regardless of whether an LLM outputs `time_mode="FLEXIBLE"` or `"EXACT"`.
 - Removed internal `user_id` exposure from user Account Settings (`SettingsDialog`) and `GET /api/v1/users/search`, tightened directory search to `UNIQUE`-indexed exact/prefix `@handle` and exact `email` matching (excluding disabled users and email-domain enumeration), and switched team member lookup-add to `target_username`.
 - Removed persistent `演示` canvas buttons from `WeekGridView` and `ReviewPanel`, deferred first-visit `GestureCoach` auto-play until a draggable card exists, auto-retired coaching popovers after completion/timeout, and stripped shared-scope `"我"` static alias leakage across `AuthService` & `ContextBuilder`.
 - Reorganized archived static prototype `oncue_ref.html` into [`docs/prototypes/oncue_ref.html`](docs/prototypes/oncue_ref.html) and root specification into [`docs/specs/spec.md`](docs/specs/spec.md).
+
+### Fixed
+- Fixed cross-scope `SHARED` link authorization in [`privacy.py`](backend/oncue/domain/rules/privacy.py) (`ensure_scope_access` / `ensure_task_readable`) to require actual membership in a `SHARED`-linked peer scope rather than allowing arbitrary non-members read access.
+- Fixed cross-team rebalance privacy leaks by stripping all Team A fields (`viewer_role="team_b_initiator"`) in `POST /api/v1/me/rebalance` when called by Team B's initiator and blocking cross-team rebalance against overlapping `personal/` schedule tasks (`HardLockConflictError`).
+- Fixed unscoped (`scope_id=None`) webhook delivery filtering in `HybridEventBus` so non-admin subscriptions only enqueue deliveries for scopes where the creator is a member or events targeting them directly.
+- Fixed `TaskService` FSM and block-sync bugs: enforced target assignee/handoff authorization on `ACCEPT`, cleared/reassigned `global_time_blocks` on `HANDOFF` and `CANCEL`, automatically recovered `CONFLICT` tasks on conflict-free schedule updates, validated `next_duration_minutes` (`1..1440`), and propagated `fact_ack_versions` on `COMPLETE_AND_RELAY`.
+- Fixed `ScheduleService` outgoing handoff routing in `get_my_inbox` (`pending_handoff_to` takes precedence over `assignee_id`) and added `@username` matching to `Cmd+K` search (`ScheduleService.search`).
+- Fixed `suggest_free_slots` forward 30-minute boundary rounding (`10:00:15` rounds up to `10:30:00`) and `work_end_min=1440` boundary handling in [`time_resolver.py`](backend/oncue/domain/rules/time_resolver.py).
+- Fixed topological ordering for diamond dependency graphs in `simulate_ripple` ([`dag.py`](backend/oncue/domain/rules/dag.py)) and UTC timestamp conversion + RFC 5545 escaping in `.ics` calendar exports.
+- Fixed `InboxView` cross-team rebalance handoff candidate dropdown to query `rb.team_a_scope_id` instead of `rb.team_b_scope_id`, preventing guaranteed 422 handoff rejections.
 
 ---
 

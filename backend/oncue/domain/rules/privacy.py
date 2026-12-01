@@ -31,12 +31,30 @@ def ensure_permission(principal: Principal, perm: str) -> None:
         )
 
 
+def _has_shared_peer_access(
+    scope_id: str,
+    links: list[ScopeLink] | None,
+    member_scope_ids: set[str] | None,
+) -> bool:
+    """Return True only if the principal belongs to a peer scope linked as SHARED."""
+    if not links or not member_scope_ids:
+        return False
+    for link in links:
+        if link.tier != ScopeTier.SHARED:
+            continue
+        peer_id = link.target_scope_id if link.source_scope_id == scope_id else link.source_scope_id
+        if peer_id in member_scope_ids:
+            return True
+    return False
+
+
 def ensure_scope_access(
     principal: Principal,
     scope_id: str,
     *,
     is_member: bool,
     links: list[ScopeLink] | None = None,
+    member_scope_ids: set[str] | None = None,
     write: bool = False,
 ) -> None:
     """Enforce personal isolation, token scope pinning, and 3-tier scope boundaries."""
@@ -60,12 +78,11 @@ def ensure_scope_access(
     if is_member:
         return
 
-    # Non-member access only allowed in read mode if a SHARED link connects an authorized scope
+    # Non-member access only allowed in read mode when principal is a member of a SHARED-linked peer scope
     if (
         not write
-        and links
         and principal.allowed_scope_ids is None
-        and any(link.tier == ScopeTier.SHARED for link in links)
+        and _has_shared_peer_access(scope_id, links, member_scope_ids)
     ):
         return
 
@@ -81,6 +98,7 @@ def ensure_task_readable(
     *,
     is_scope_member: bool,
     links: list[ScopeLink] | None = None,
+    member_scope_ids: set[str] | None = None,
 ) -> None:
     if principal.principal_type == "bridge":
         if task.contract_bridge_id != principal.bridge_id:
@@ -91,6 +109,7 @@ def ensure_task_readable(
         task.scope_id,
         is_member=is_scope_member,
         links=links,
+        member_scope_ids=member_scope_ids,
         write=False,
     )
 

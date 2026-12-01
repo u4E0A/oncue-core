@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from oncue.domain.errors import (
+    ForbiddenScopeError,
     HardLockConflictError,
     InvalidStateTransitionError,
     NotFoundError,
@@ -47,7 +48,7 @@ from oncue.domain.rules.state_machine import (
     validate_task_invariants,
 )
 from oncue.domain.rules.time_resolver import find_overlapping_blocks, suggest_free_slots
-from oncue.domain.services.common import emit_domain_event
+from oncue.domain.services.common import emit_domain_event, member_scope_ids_for_shared_links
 
 
 class TaskService:
@@ -69,7 +70,10 @@ class TaskService:
                 principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
             )
             links = uow.scopes.list_links(task.scope_id)
-            ensure_task_readable(principal, task, is_scope_member=is_member, links=links)
+            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+            ensure_task_readable(
+                principal, task, is_scope_member=is_member, links=links, member_scope_ids=member_scope_ids
+            )
             return task
 
     def get_by_external_ref(self, principal: Principal, system: str, external_id: str) -> TaskCard:
@@ -100,7 +104,10 @@ class TaskService:
                 principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
             )
             links = uow.scopes.list_links(task.scope_id)
-            ensure_task_readable(principal, task, is_scope_member=is_member, links=links)
+            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+            ensure_task_readable(
+                principal, task, is_scope_member=is_member, links=links, member_scope_ids=member_scope_ids
+            )
             return uow.tasks.list_audits(task_id)
 
     def create_task(
@@ -378,9 +385,12 @@ class TaskService:
                 for uf in unlock_fields:
                     task.locked_fields.discard(uf)
 
-            # Check hard lock conflict when changing scheduled time
+            # Check hard lock conflict when changing scheduled time or restoring EXACT schedule
+            schedule_edited = (
+                due_at is not None or clear_due_at or time_mode is not None or duration_minutes is not None
+            )
             if (
-                (due_at is not None or duration_minutes is not None)
+                schedule_edited
                 and task.time_mode == TimeMode.EXACT
                 and task.due_at is not None
                 and task.assignee_id != "UNASSIGNED"
@@ -431,8 +441,25 @@ class TaskService:
                     task.state = TaskState.PENDING_CONFIRM
                     task.pending_diff = diffs
 
+            # Recover from CONFLICT when schedule fields were updated cleanly past hard-lock checks
+            if task.state == TaskState.CONFLICT and schedule_edited:
+                is_self_or_shadow = (
+                    is_personal_scope(task.scope_id)
+                    or principal.user_id == task.assignee_id
+                    or task.assignee_id == "UNASSIGNED"
+                )
+                if not is_self_or_shadow:
+                    member = uow.scopes.get_member(task.scope_id, task.assignee_id)
+                    is_self_or_shadow = member is not None and member.status == MemberStatus.SHADOW
+                if not is_self_or_shadow and diffs:
+                    task.state = TaskState.PENDING_CONFIRM
+                    task.pending_diff = diffs
+                else:
+                    all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
+                    task.state = TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING
+
             # Recompute READY vs WAITING if deps changed while active
-            if task.state in {TaskState.READY, TaskState.WAITING}:
+            elif task.state in {TaskState.READY, TaskState.WAITING}:
                 all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
                 if not are_all_upstream_done(task, all_tasks):
                     task.state = TaskState.WAITING
@@ -508,9 +535,22 @@ class TaskService:
             extra_result: dict[str, Any] = {}
 
             if action == TaskAction.ACCEPT:
-                if task.pending_handoff_to and principal.user_id == task.pending_handoff_to:
+                if task.pending_handoff_to:
+                    if principal.user_id != task.pending_handoff_to:
+                        raise ForbiddenScopeError("仅目标接手人可确认接受此转派任务。")
                     task.assignee_id = task.pending_handoff_to
                     task.pending_handoff_to = None
+                elif not is_personal_scope(task.scope_id):
+                    if task.assignee_id == "UNASSIGNED":
+                        if principal.user_id:
+                            task.assignee_id = principal.user_id
+                    else:
+                        assignee_member = uow.scopes.get_member(task.scope_id, task.assignee_id)
+                        if (
+                            (assignee_member is None or assignee_member.status != MemberStatus.SHADOW)
+                            and principal.user_id != task.assignee_id
+                        ):
+                            raise ForbiddenScopeError("仅任务负责人本人可确认接受该安排。")
                 all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
                 task.state = TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING
                 task.pending_diff = []
@@ -644,6 +684,7 @@ class TaskService:
                 task.version += 1
                 task.updated_at = now
                 uow.tasks.update_task(task, expected_version=expected_version or prev_version)
+                self._sync_time_block(uow, task)
                 events.append(
                     emit_domain_event(
                         uow,
@@ -680,11 +721,27 @@ class TaskService:
                 uow.tasks.update_task(task, expected_version=expected_version or prev_version)
                 self._sync_time_block(uow, task)
 
+                try:
+                    next_dur = int(data.get("next_duration_minutes", 60))
+                except (TypeError, ValueError) as exc:
+                    raise ValidationError("接力任务时长必须为整数分钟。") from exc
+                if next_dur < 1 or next_dur > 1440:
+                    raise ValidationError("接力任务时长需在 1 至 1440 分钟之间。")
+
                 next_due: datetime | None = None
                 if data.get("next_due_at"):
                     next_due = datetime.fromisoformat(str(data["next_due_at"]))
                     if next_due.tzinfo is None:
                         next_due = next_due.replace(tzinfo=now.tzinfo)
+
+                relay_fact_refs = list(task.fact_refs)
+                relay_fact_acks: dict[str, int] = {}
+                for fid in relay_fact_refs:
+                    f_obj = uow.facts.get_fact(fid)
+                    if f_obj is not None:
+                        relay_fact_acks[fid] = f_obj.semantic_version
+                    elif fid in task.fact_ack_versions:
+                        relay_fact_acks[fid] = task.fact_ack_versions[fid]
 
                 relay_task = TaskCard(
                     task_id=self._id_gen.new_id("task"),
@@ -699,10 +756,11 @@ class TaskService:
                     title=next_title,
                     checklist=[str(c).strip() for c in data.get("next_checklist", []) if str(c).strip()],
                     due_at=next_due,
-                    duration_minutes=int(data.get("next_duration_minutes", 60)),
+                    duration_minutes=next_dur,
                     time_mode=TimeMode.EXACT if next_due else TimeMode.TBD,
                     depends_on=[task.task_id],
-                    fact_refs=list(task.fact_refs),
+                    fact_refs=relay_fact_refs,
+                    fact_ack_versions=relay_fact_acks,
                     version=1,
                     created_at=now,
                     updated_at=now,
@@ -771,12 +829,12 @@ class TaskService:
                 if prev_state in {TaskState.PENDING_CONFIRM, TaskState.WAITING, TaskState.CONFLICT}:
                     # Silent archive if not yet READY
                     task.state = TaskState.DONE
-                    uow.availability.delete_blocks_by_source("task", task.task_id)
                 else:  # TaskState.READY -> CANCELLED_NOTICE high-priority alert
                     task.state = TaskState.CANCELLED_NOTICE
                 task.version += 1
                 task.updated_at = now
                 uow.tasks.update_task(task, expected_version=expected_version or prev_version)
+                self._sync_time_block(uow, task)
                 if task.state == TaskState.CANCELLED_NOTICE and task.assignee_id != "UNASSIGNED":
                     prefs = uow.users.get_preferences(task.assignee_id)
                     scope = uow.scopes.get_scope(task.scope_id)
@@ -872,6 +930,7 @@ class TaskService:
                 task.version += 1
                 task.updated_at = now
                 uow.tasks.update_task(task, expected_version=expected_version or prev_version)
+                self._sync_time_block(uow, task)
                 events.append(
                     emit_domain_event(
                         uow,
@@ -962,7 +1021,10 @@ class TaskService:
                 principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
             )
             links = uow.scopes.list_links(task.scope_id)
-            ensure_task_readable(principal, task, is_scope_member=is_member, links=links)
+            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+            ensure_task_readable(
+                principal, task, is_scope_member=is_member, links=links, member_scope_ids=member_scope_ids
+            )
 
             if proposed_due_at.tzinfo is None:
                 proposed_due_at = proposed_due_at.replace(tzinfo=now.tzinfo)

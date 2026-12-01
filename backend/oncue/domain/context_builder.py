@@ -63,7 +63,14 @@ class ContextBuilder:
             ensure_scope_access(principal, scope_id, is_member=False, write=False)
         is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
         links = uow.scopes.list_links(scope_id)
-        ensure_scope_access(principal, scope_id, is_member=is_member, links=links, write=False)
+        member_scope_ids = (
+            {s.scope_id for s in uow.scopes.list_scopes_for_user(principal.user_id)}
+            if (not is_member and links and principal.user_id)
+            else None
+        )
+        ensure_scope_access(
+            principal, scope_id, is_member=is_member, links=links, member_scope_ids=member_scope_ids, write=False
+        )
 
         members_list: list[ScopeMember] = list(uow.scopes.list_members(scope_id))
         fact_scope_ids: list[str] = [scope_id]

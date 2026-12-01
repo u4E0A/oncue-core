@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends
 
@@ -17,9 +17,24 @@ from oncue.api.schemas import (
     run_to_dto,
 )
 from oncue.domain.errors import ValidationError
-from oncue.domain.models import PerspectiveMeta, Principal
+from oncue.domain.models import PerspectiveMeta, Principal, RebalanceTransaction
 
 router = APIRouter(prefix="/api/v1")
+
+
+def _serialize_rebalance_for_caller(
+    container: AppContainer,
+    tx: RebalanceTransaction,
+    principal: Principal,
+) -> dict[str, Any]:
+    role: Literal["mediator", "team_b_initiator"] = (
+        "mediator" if principal.user_id == tx.user_id else "team_b_initiator"
+    )
+    t_a = None
+    if role == "mediator":
+        with container.uow_factory() as uow:
+            t_a = uow.tasks.get_task(tx.team_a_task_id)
+    return {"rebalance": rebalance_to_dto(tx, viewer_role=role, team_a_task=t_a)}
 
 
 @router.post("/scopes/{scope_id:path}/ingest")
@@ -100,9 +115,7 @@ async def initiate_rebalance(
         team_b_duration_minutes=body.team_b_duration_minutes,
     )
     await container.event_bus.publish(events)
-    with container.uow_factory() as uow:
-        t_a = uow.tasks.get_task(tx.team_a_task_id)
-    return {"rebalance": rebalance_to_dto(tx, viewer_role="mediator", team_a_task=t_a)}
+    return _serialize_rebalance_for_caller(container, tx, principal)
 
 
 @router.post("/rebalance/{rebalance_id}/decide")
@@ -120,9 +133,7 @@ async def rebalance_decide(
         reason=body.reason,
     )
     await container.event_bus.publish(events)
-    with container.uow_factory() as uow:
-        t_a = uow.tasks.get_task(tx.team_a_task_id)
-    return {"rebalance": rebalance_to_dto(tx, viewer_role="mediator", team_a_task=t_a)}
+    return _serialize_rebalance_for_caller(container, tx, principal)
 
 
 @router.post("/rebalance/{rebalance_id}/team-a-respond")
@@ -152,6 +163,4 @@ async def rebalance_withdraw(
 ) -> dict[str, Any]:
     tx, events = container.rebalance_service.withdraw(principal, rebalance_id)
     await container.event_bus.publish(events)
-    with container.uow_factory() as uow:
-        t_a = uow.tasks.get_task(tx.team_a_task_id)
-    return {"rebalance": rebalance_to_dto(tx, viewer_role="mediator", team_a_task=t_a)}
+    return _serialize_rebalance_for_caller(container, tx, principal)

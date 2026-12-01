@@ -90,13 +90,13 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative flex-1 min-w-[200px] max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#A1A1AA]" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#A8A29E]" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索地点、预算、人数口径或版本号…"
-            className="w-full rounded-lg border border-[#EAEAEF] bg-white py-1.5 pl-8 pr-3 text-xs text-[#18181B] outline-none focus:border-[#4F46E5]"
+            className="w-full rounded-lg border border-[#E6E1D6] bg-white py-1.5 pl-8 pr-3 text-xs text-[#1C1917] outline-none focus:border-[#C84B31]"
           />
         </div>
         <button
@@ -105,7 +105,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
             if (!scopesById[newScopeId] && scopes[0]) setNewScopeId(scopes[0].scope_id);
             setCreating((v) => !v);
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1C1917] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#292524]"
         >
           <Plus className="h-3.5 w-3.5" />
           新增项目资料
@@ -196,33 +196,33 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
             return (
               <div
                 key={fact.fact_id}
-                className="flex flex-col justify-between rounded-xl border border-[#EAEAEF] bg-white p-4 transition-colors hover:border-[#D4D4D8]"
+                className="flex flex-col justify-between rounded-xl border border-[#E6E1D6] bg-white p-4 transition-colors hover:border-[#CFC8B9]"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <span className="text-[11px] font-medium text-[#71717A]">
+                      <span className="text-[11px] font-medium text-[#78716C]">
                         {scope?.effective_tier === "PERSONAL" ? "私事" : scope?.name || fact.scope_id}
                       </span>
-                      <h4 className="text-sm font-semibold text-[#18181B]">{fact.label}</h4>
+                      <h4 className="text-sm font-semibold text-[#1C1917]">{fact.label}</h4>
                     </div>
-                    <div className="flex items-center gap-1.5 font-mono-num text-[11px] text-[#71717A]">
-                      <span className="rounded bg-[#F4F4F5] px-1.5 py-0.5">v{fact.version}</span>
+                    <div className="flex items-center gap-1.5 font-mono-num text-[11px] text-[#78716C]">
+                      <span className="rounded bg-[#F4F1EA] px-1.5 py-0.5">v{fact.version}</span>
                       {typeof fact.reference_count === "number" && (
-                        <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[#4F46E5]">
+                        <span className="rounded bg-[#FDF1EE] px-1.5 py-0.5 text-[#C84B31]">
                           {fact.reference_count} 个任务引用
                         </span>
                       )}
                     </div>
                   </div>
-                  <div className="mt-2 rounded-lg bg-[#F7F7F8] px-3 py-2 font-mono-num text-xs font-medium text-[#18181B]">
+                  <div className="mt-2 rounded-lg bg-[#F7F4EE] px-3 py-2 font-mono-num text-xs font-medium text-[#1C1917]">
                     {fact.value}
                   </div>
-                  <p className="mt-2 text-xs text-[#71717A]">{fact.definition}</p>
+                  <p className="mt-2 text-xs text-[#78716C]">{fact.definition}</p>
                 </div>
 
                 {!isEditing ? (
-                  <div className="mt-3 flex items-center justify-end gap-2 border-t border-[#F4F4F5] pt-2.5">
+                  <div className="mt-3 flex items-center justify-end gap-2 border-t border-[#F4F1EA] pt-2.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -231,7 +231,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                         setEditValue(fact.value);
                         setEditDef(fact.definition);
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#EAEAEF] px-2.5 py-1 text-xs text-[#52525B] hover:border-[#4F46E5] hover:text-[#4F46E5]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E6E1D6] px-2.5 py-1 text-xs text-[#57534E] hover:border-[#C84B31] hover:text-[#C84B31]"
                     >
                       <RefreshCw className="h-3 w-3" />
                       更新内容 / 改口径

@@ -105,15 +105,19 @@ def suggest_free_slots(
     step = timedelta(minutes=30)
     duration = timedelta(minutes=duration_minutes)
 
+    clamped_start = max(0, min(work_start_min, 24 * 60 - 1))
+    clamped_end = max(clamped_start + 1, min(work_end_min, 24 * 60))
+
     for day_offset in range(horizon_days):
         day = local_start.date() + timedelta(days=day_offset)
-        day_start = datetime.combine(day, time(work_start_min // 60, work_start_min % 60), tzinfo=tz)
-        day_end = datetime.combine(day, time(work_end_min // 60, work_end_min % 60), tzinfo=tz)
+        day_midnight = datetime.combine(day, time(0, 0), tzinfo=tz)
+        day_start = day_midnight + timedelta(minutes=clamped_start)
+        day_end = day_midnight + timedelta(minutes=clamped_end)
         cursor = max(day_start, local_start)
-        # Align cursor up to 30-min boundary
+        # Align cursor strictly upward to 30-min boundary without rounding backward
         rem = cursor.minute % 30
         if rem != 0 or cursor.second != 0 or cursor.microsecond != 0:
-            cursor = cursor.replace(second=0, microsecond=0) + timedelta(minutes=(30 - rem if rem else 0))
+            cursor = cursor.replace(second=0, microsecond=0) + timedelta(minutes=(30 - rem))
 
         while cursor + duration <= day_end:
             candidate_end = cursor + duration

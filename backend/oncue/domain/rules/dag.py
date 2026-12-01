@@ -99,7 +99,8 @@ def simulate_ripple(
     has_hard = any(b.rigidity.value == "HARD_LOCK" for b in overlapping)
     has_neg = any(b.rigidity.value == "NEGOTIABLE" for b in overlapping)
 
-    # Topological BFS through downstream dependents
+    # Collect reachable subgraph from root_task and traverse in topological order
+    # so diamond dependencies (e.g. A -> D and A -> B -> D) see all shifted parents first.
     children_map: dict[str, list[TaskCard]] = {}
     for t in tasks_by_id.values():
         if t.state in {TaskState.DONE, TaskState.CANCELLED_NOTICE}:
@@ -107,17 +108,42 @@ def simulate_ripple(
         for dep_id in t.depends_on:
             children_map.setdefault(dep_id, []).append(t)
 
+    reachable: dict[str, TaskCard] = {}
+    bfs_queue: list[TaskCard] = list(children_map.get(root_task.task_id, []))
+    while bfs_queue:
+        node = bfs_queue.pop(0)
+        if node.task_id == root_task.task_id or node.task_id in reachable:
+            continue
+        reachable[node.task_id] = node
+        bfs_queue.extend(children_map.get(node.task_id, []))
+
+    in_degree: dict[str, int] = {
+        tid: sum(1 for dep_id in t.depends_on if dep_id in reachable)
+        for tid, t in reachable.items()
+    }
+    topo_queue: list[TaskCard] = [reachable[tid] for tid, deg in in_degree.items() if deg == 0]
+    ordered_nodes: list[TaskCard] = []
+    visited_topo: set[str] = set()
+    while topo_queue:
+        cur = topo_queue.pop(0)
+        if cur.task_id in visited_topo:
+            continue
+        visited_topo.add(cur.task_id)
+        ordered_nodes.append(cur)
+        for ch in children_map.get(cur.task_id, []):
+            if ch.task_id in in_degree:
+                in_degree[ch.task_id] -= 1
+                if in_degree[ch.task_id] <= 0 and ch.task_id not in visited_topo:
+                    topo_queue.append(ch)
+    # Fallback append for any anomalous cyclic nodes
+    for tid, node in reachable.items():
+        if tid not in visited_topo:
+            ordered_nodes.append(node)
+
     projected_end_by_id: dict[str, datetime] = {root_task.task_id: proposed_end}
     downstream_items: list[RippleDownstreamItem] = []
-    queue: list[TaskCard] = list(children_map.get(root_task.task_id, []))
-    seen: set[str] = set()
 
-    while queue:
-        child = queue.pop(0)
-        if child.task_id in seen:
-            continue
-        seen.add(child.task_id)
-
+    for child in ordered_nodes:
         earliest_dep_end: datetime | None = None
         for dep_id in child.depends_on:
             dep_end = projected_end_by_id.get(dep_id)
@@ -157,7 +183,6 @@ def simulate_ripple(
                 requires_shift=requires_shift,
             )
         )
-        queue.extend(children_map.get(child.task_id, []))
 
     causes_cascade = any(item.requires_shift for item in downstream_items)
     return RippleImpact(

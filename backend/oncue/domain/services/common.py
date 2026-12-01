@@ -7,7 +7,7 @@ import secrets
 from datetime import datetime
 from typing import Any
 
-from oncue.domain.models import DomainEvent, ScopeLink, ScopeTier, User
+from oncue.domain.models import DomainEvent, Principal, ScopeLink, ScopeTier, User
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
 
 
@@ -71,6 +71,21 @@ def get_parent_scope_chain(uow: UnitOfWork, scope_id: str) -> list[str]:
 
 def is_scope_readable_via_links(links: list[ScopeLink]) -> bool:
     return any(link.tier == ScopeTier.SHARED for link in links)
+
+
+def member_scope_ids_for_shared_links(
+    uow: UnitOfWork,
+    principal: Principal,
+    *,
+    is_member: bool,
+    links: list[ScopeLink],
+) -> set[str] | None:
+    """Resolve principal's joined scopes only when checking non-member SHARED link reads."""
+    if is_member or not links or not principal.user_id:
+        return None
+    if not any(link.tier == ScopeTier.SHARED for link in links):
+        return None
+    return {s.scope_id for s in uow.scopes.list_scopes_for_user(principal.user_id)}
 
 
 def normalize_utc_or_aware(dt: datetime | None, default_tz_dt: datetime) -> datetime | None:

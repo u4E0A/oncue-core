@@ -18,7 +18,12 @@ from oncue.domain.models import (
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
 from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access, is_personal_scope
 from oncue.domain.rules.time_resolver import preset_bounds
-from oncue.domain.services.common import emit_domain_event, generate_raw_token, hash_token_sha256
+from oncue.domain.services.common import (
+    emit_domain_event,
+    generate_raw_token,
+    hash_token_sha256,
+    member_scope_ids_for_shared_links,
+)
 
 
 class ScopeService:
@@ -124,7 +129,10 @@ class ScopeService:
                 raise NotFoundError(f"空间 '{scope_id}' 不存在。")
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             links = uow.scopes.list_links(scope_id)
-            ensure_scope_access(principal, scope_id, is_member=is_member, links=links, write=False)
+            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+            ensure_scope_access(
+                principal, scope_id, is_member=is_member, links=links, member_scope_ids=member_scope_ids, write=False
+            )
             # FEDERATED strictly hides external member roster
             if not is_member and any(lk.tier == ScopeTier.FEDERATED for lk in links):
                 return []

@@ -525,7 +525,7 @@ def task_to_dto(
 def rebalance_to_dto(
     tx: RebalanceTransaction,
     *,
-    viewer_role: Literal["mediator", "team_a_creator"] = "mediator",
+    viewer_role: Literal["mediator", "team_a_creator", "team_b_initiator"] = "mediator",
     team_a_task: TaskCard | None = None,
 ) -> dict[str, Any]:
     if viewer_role == "team_a_creator":
@@ -543,6 +543,22 @@ def rebalance_to_dto(
                 f"因突发高优排期冲突，申请顺延至 {tx.proposed_new_start_at.strftime('%m/%d %H:%M')}"
                 f"（{tx.slack_summary}）。"
             ),
+            "status": tx.status.value,
+            "attempt_count": tx.attempt_count,
+            "version": tx.version,
+        }
+
+    if viewer_role == "team_b_initiator":
+        # Strictly NEVER expose Team A task title, scope, due_at, or mediator calendar slack to Team B initiator!
+        return {
+            "rebalance_id": tx.rebalance_id,
+            "viewer_role": "team_b_initiator",
+            "user_id": tx.user_id,
+            "team_b_scope_id": tx.team_b_scope_id,
+            "team_b_title": tx.team_b_title,
+            "team_b_checklist": tx.team_b_checklist,
+            "team_b_start_at": tx.team_b_start_at.isoformat(),
+            "team_b_duration_minutes": tx.team_b_duration_minutes,
             "status": tx.status.value,
             "attempt_count": tx.attempt_count,
             "version": tx.version,

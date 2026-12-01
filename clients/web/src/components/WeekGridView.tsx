@@ -293,6 +293,9 @@ export function WeekGridView({
   const totalH = HOURS.length * PX_PER_HOUR;
   const weekRangeLabel = `${days[0].dateLabel} – ${days[6].dateLabel}`;
   const currentLineTop = ((nowMinutes - START_HOUR * 60) / 60) * PX_PER_HOUR;
+  const nowStamp = `${String(Math.floor(nowMinutes / 60)).padStart(2, "0")}:${String(
+    nowMinutes % 60
+  ).padStart(2, "0")}`;
 
   const probeBlockedDrag = (e: React.PointerEvent, task: TaskCard) => {
     e.stopPropagation();
@@ -338,14 +341,14 @@ export function WeekGridView({
             type="button"
             aria-label="上一周"
             onClick={() => shiftWeek(-1)}
-            className="rounded-lg border border-[#EAEAEF] bg-white p-1.5 text-[#52525B] hover:bg-[#F7F7F8]"
+            className="rounded-lg border border-[#E6E1D6] bg-white p-1.5 text-[#57534E] hover:bg-[#F4F1EA]"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={resetWeek}
-            className="rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1 text-xs font-medium text-[#18181B] hover:bg-[#F7F7F8]"
+            className="rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1 text-xs font-medium text-[#1C1917] hover:bg-[#F4F1EA]"
           >
             本周
           </button>
@@ -353,11 +356,11 @@ export function WeekGridView({
             type="button"
             aria-label="下一周"
             onClick={() => shiftWeek(1)}
-            className="rounded-lg border border-[#EAEAEF] bg-white p-1.5 text-[#52525B] hover:bg-[#F7F7F8]"
+            className="rounded-lg border border-[#E6E1D6] bg-white p-1.5 text-[#57534E] hover:bg-[#F4F1EA]"
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
-          <span className="font-mono-num ml-2 text-xs text-[#71717A]">{weekRangeLabel}</span>
+          <span className="font-mono-num ml-2 text-xs text-[#78716C]">{weekRangeLabel}</span>
         </div>
       </div>
 
@@ -366,41 +369,46 @@ export function WeekGridView({
         className="absolute right-0 top-9 z-40"
       />
 
-      <div className="overflow-x-auto rounded-xl border border-[#EAEAEF] bg-white">
+      <div className="overflow-x-auto rounded-xl border border-[#E6E1D6] bg-white shadow-[0_2px_10px_rgba(28,25,23,0.03)]">
         <div className="min-w-[680px]">
           {/* 7-Day Column Header */}
-          <div className="grid grid-cols-[52px_repeat(7,minmax(0,1fr))] border-b border-[#EAEAEF] bg-[#F7F7F8] text-xs">
-            <div className="font-mono-num px-1.5 py-2 text-right text-[10px] text-[#A1A1AA]">
+          <div className="grid grid-cols-[52px_repeat(7,minmax(0,1fr))] border-b border-[#E6E1D6] bg-[#F4F1EA] text-xs">
+            <div className="font-mono-num px-1.5 py-2 text-right text-[10px] text-[#78716C]">
               时间
             </div>
-            {days.map((d) => (
-              <div
-                key={d.isoDate}
-                className="flex items-center justify-between border-l border-[#EAEAEF] px-1.5 py-2"
-              >
-                <strong className={d.isToday ? "text-[#4F46E5]" : "text-[#18181B]"}>
-                  {d.shortLabel}
-                </strong>
-                <span
-                  className={`font-mono-num text-[11px] ${
-                    d.isToday
-                      ? "rounded-md bg-[#4F46E5] px-1.5 py-0.5 text-white"
-                      : "text-[#A1A1AA]"
+            {days.map((d, dayIdx) => {
+              const isDragTarget = Boolean(drag?.moved && drag.currentDayIdx === dayIdx);
+              return (
+                <div
+                  key={d.isoDate}
+                  className={`flex items-center justify-between border-l border-[#E6E1D6] px-1.5 py-2 transition-colors ${
+                    isDragTarget ? "bg-[#FDF1EE]" : d.isToday ? "bg-[#FDF1EE]/50" : ""
                   }`}
                 >
-                  {d.dateLabel}
-                </span>
-              </div>
-            ))}
+                  <strong className={d.isToday || isDragTarget ? "text-[#C84B31]" : "text-[#1C1917]"}>
+                    {d.shortLabel}
+                  </strong>
+                  <span
+                    className={`font-mono-num text-[11px] ${
+                      d.isToday
+                        ? "rounded-md bg-[#C84B31] px-1.5 py-0.5 font-medium text-white"
+                        : "text-[#78716C]"
+                    }`}
+                  >
+                    {d.dateLabel}
+                  </span>
+                </div>
+              );
+            })}
           </div>
 
           {/* 7-Day Time Canvas */}
           <div className="relative grid grid-cols-[52px_1fr]" style={{ height: totalH }}>
-            <div className="relative bg-white">
+            <div className="relative bg-[#FBF9F5]">
               {HOURS.map((h, i) => (
                 <div
                   key={h}
-                  className="font-mono-num absolute right-2 text-[10px] text-[#A1A1AA]"
+                  className="font-mono-num absolute right-2 text-[10px] text-[#A8A29E]"
                   style={{ top: Math.max(2, i * PX_PER_HOUR - 7) }}
                 >
                   {String(h).padStart(2, "0")}:00
@@ -417,9 +425,19 @@ export function WeekGridView({
                     toLocalDateKey(new Date(t.due_at)) === d.isoDate
                 );
                 const lanesMap = computeDayLanes(dayTasks);
+                const isDragTargetCol = Boolean(drag?.moved && drag.currentDayIdx === dayIdx);
 
                 return (
-                  <div key={d.isoDate} className="relative border-l border-[#EAEAEF]">
+                  <div
+                    key={d.isoDate}
+                    className={`relative border-l border-[#E6E1D6] ${
+                      isDragTargetCol
+                        ? "bg-[#FDF1EE]/35"
+                        : d.isToday
+                          ? "bg-[#FDF1EE]/20"
+                          : "bg-white"
+                    }`}
+                  >
                     {HOURS.map((h) => {
                       const hh = String(h).padStart(2, "0");
                       const slotDueLocal = `${d.isoDate}T${hh}:00`;
@@ -443,7 +461,7 @@ export function WeekGridView({
                               });
                             }
                           }}
-                          className="group/slot flex w-full items-start justify-start border-b border-[#EAEAEF]/65 px-1.5 pt-1 text-[10px] text-transparent transition-colors hover:bg-[#EEF2FF]/50 hover:text-[#4F46E5]"
+                          className="group/slot flex w-full items-start justify-start border-b border-[#EFECE4] px-1.5 pt-1 text-[10px] text-transparent transition-colors hover:bg-[#FDF1EE]/65 hover:text-[#C84B31]"
                           style={{ height: PX_PER_HOUR }}
                         >
                           <span className="font-mono-num pointer-events-none">+ {hh}:00</span>
@@ -451,14 +469,16 @@ export function WeekGridView({
                       );
                     })}
 
-                    {/* Live Current Time Line on Today */}
+                    {/* Live Current Time Cue Needle on Today */}
                     {d.isToday && currentLineTop >= 0 && currentLineTop <= totalH && (
                       <div
-                        className="pointer-events-none absolute left-0 right-0 z-10 flex items-center"
+                        className="pointer-events-none absolute left-0 right-0 z-20 flex -translate-y-1/2 items-center"
                         style={{ top: currentLineTop }}
                       >
-                        <span className="-ml-1 h-2 w-2 rounded-full bg-[#4F46E5]" />
-                        <div className="h-[1.5px] flex-1 bg-[#4F46E5]" />
+                        <span className="font-mono-num -ml-0.5 rounded bg-[#C84B31] px-1 py-0.5 text-[9px] font-semibold leading-none text-white shadow-2xs">
+                          {nowStamp}
+                        </span>
+                        <div className="h-[1.5px] flex-1 bg-[#C84B31]" />
                       </div>
                     )}
 
@@ -472,7 +492,7 @@ export function WeekGridView({
                       const leftPct = (laneInfo.lane / laneInfo.laneCount) * 100;
                       const widthPct = 100 / laneInfo.laneCount;
                       const sc = scopesById[t.scope_id];
-                      const accent = sc?.accent_color || "#4F46E5";
+                      const accent = sc?.accent_color || "#C84B31";
                       const canDrag =
                         t.state !== "DONE" &&
                         t.state !== "CANCELLED_NOTICE" &&
@@ -514,15 +534,17 @@ export function WeekGridView({
                               borderLeftWidth: 3,
                               borderLeftColor: accent,
                             }}
-                            className={`group absolute z-10 flex select-none flex-col justify-between overflow-hidden rounded-lg border border-[#EAEAEF] px-2 py-1 text-left leading-tight shadow-2xs transition-shadow hover:shadow-md ${
+                            className={`group absolute z-10 flex select-none flex-col justify-between overflow-hidden rounded-lg border border-[#E6E1D6] px-2 py-1 text-left leading-tight shadow-2xs transition-shadow hover:shadow-md ${
                               canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
                             } ${
                               isBeingDragged
-                                ? "border-dashed border-[#A1A1AA] bg-[#F7F7F8]/60 opacity-45"
+                                ? "border-dashed border-[#A8A29E] bg-[#F4F1EA]/70 opacity-45"
                                 : t.state === "WAITING"
-                                  ? "bg-[#F7F7F8] opacity-75"
-                                  : "bg-white"
-                            }`}
+                                  ? "bg-[#F4F1EA]/85 opacity-80"
+                                  : canDrag
+                                    ? "bg-white"
+                                    : "bg-[#F7F4EE]"
+                            } ${t.rigidity === "HARD_LOCK" ? "cue-hard-lock-stripe" : ""}`}
                           >
                             <div className="min-w-0">
                               <div
@@ -537,12 +559,12 @@ export function WeekGridView({
                                 </span>
                                 {t.rigidity === "HARD_LOCK" && <Lock className="h-2.5 w-2.5 shrink-0" />}
                               </div>
-                              <div className="mt-0.5 truncate text-[11px] font-semibold leading-snug text-[#18181B]">
+                              <div className="mt-0.5 truncate text-[11px] font-semibold leading-snug text-[#1C1917]">
                                 {t.title}
                               </div>
                             </div>
 
-                            <div className="font-mono-num flex items-center justify-between text-[10px] leading-none text-[#A1A1AA]">
+                            <div className="font-mono-num flex items-center justify-between text-[10px] leading-none text-[#78716C]">
                               <span>{formatTimeRange(t.due_at, t.duration_minutes, t.time_mode)}</span>
                               <span className={STATE_META[t.state]?.textClass}>
                                 {STATE_META[t.state]?.label}
@@ -574,7 +596,7 @@ export function WeekGridView({
                                 ),
                                 height,
                               }}
-                              className="pointer-events-none absolute left-1 right-1 z-20 flex flex-col justify-between rounded-lg border border-dashed border-[#D97706] bg-[#FFFBEB]/90 px-2 py-1 text-[10px] text-[#92400E]"
+                              className="pointer-events-none absolute left-1 right-1 z-20 flex flex-col justify-between rounded-lg border border-dashed border-[#D97706] bg-[#FFFBEB]/92 px-2 py-1 text-[10px] text-[#92400E]"
                             >
                               <span className="font-semibold">顺延预览：{t.title}</span>
                               <span className="font-mono-num">
@@ -607,11 +629,14 @@ export function WeekGridView({
                         className={`pointer-events-none absolute left-1 right-1 z-30 flex flex-col justify-between rounded-lg border-2 px-2 py-1.5 text-left shadow-lg ${
                           ripple?.has_hard_conflict
                             ? "border-[#D97706] bg-[#FFFBEB] text-[#92400E]"
-                            : "border-[#4F46E5] bg-[#EEF2FF] text-[#1E1B4B]"
+                            : "border-[#C84B31] bg-[#FDF1EE] text-[#7A271A]"
                         }`}
                       >
-                        <div className="truncate text-[11px] font-semibold">
-                          {drag.task.title}
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-[11px] font-semibold">{drag.task.title}</span>
+                          <span className="font-mono-num shrink-0 text-[10px] opacity-80">
+                            {drag.currentDurationMin}m
+                          </span>
                         </div>
                         <div className="font-mono-num flex items-center justify-between text-[10px]">
                           <span>

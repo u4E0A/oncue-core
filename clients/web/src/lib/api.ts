@@ -270,7 +270,7 @@ export const api = {
     request<{
       tasks: TaskCard[];
       facts: CanonicalFact[];
-      members: Array<{ user_id: string; display_name: string; scope_id: string }>;
+      members: Array<{ user_id: string; username?: string | null; display_name: string; scope_id: string }>;
     }>(`/api/v1/me/search?q=${encodeURIComponent(q)}`),
 
   radar: (scopeId: string, uid: string, fromIso?: string, durationMinutes = 60) => {

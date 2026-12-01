@@ -22,7 +22,7 @@ from oncue.domain.rules.privacy import (
     sanitize_time_blocks,
 )
 from oncue.domain.rules.time_resolver import suggest_free_slots
-from oncue.domain.services.common import list_accessible_scope_ids
+from oncue.domain.services.common import list_accessible_scope_ids, member_scope_ids_for_shared_links
 
 
 class ScheduleService:
@@ -106,7 +106,10 @@ class ScheduleService:
                 raise NotFoundError("空间不存在。")
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             links = uow.scopes.list_links(scope_id)
-            ensure_scope_access(principal, scope_id, is_member=is_member, links=links, write=False)
+            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+            ensure_scope_access(
+                principal, scope_id, is_member=is_member, links=links, member_scope_ids=member_scope_ids, write=False
+            )
             tasks = uow.tasks.list_tasks_in_scope(scope_id, include_done=include_done)
             if not is_member and any(lk.tier == ScopeTier.FEDERATED for lk in links):
                 tasks = [t for t in tasks if t.contract_bridge_id is not None]
@@ -133,7 +136,8 @@ class ScheduleService:
             pending_confirm = [
                 t
                 for t in my_tasks
-                if t.state == TaskState.PENDING_CONFIRM and (t.assignee_id == uid or t.pending_handoff_to == uid)
+                if t.state == TaskState.PENDING_CONFIRM
+                and ((t.pending_handoff_to == uid) if t.pending_handoff_to else (t.assignee_id == uid))
             ]
 
             slot_requests: list[TaskCard] = []
@@ -178,7 +182,10 @@ class ScheduleService:
                 raise NotFoundError("空间不存在。")
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             links = uow.scopes.list_links(scope_id)
-            ensure_scope_access(principal, scope_id, is_member=is_member, links=links, write=False)
+            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+            ensure_scope_access(
+                principal, scope_id, is_member=is_member, links=links, member_scope_ids=member_scope_ids, write=False
+            )
             if not is_member and any(lk.tier == ScopeTier.FEDERATED for lk in links):
                 raise ForbiddenScopeError("FEDERATED 外部空间严禁查询成员排期雷达。")
 
@@ -258,16 +265,24 @@ class ScheduleService:
                 for f in uow.facts.list_all_accessible_facts([s for s in scope_ids if not is_personal_scope(s)])
                 if q.lower() in f.label.lower() or q.lower() in f.definition.lower() or q.lower() in f.value.lower()
             ][:10]
-            seen_members: dict[str, dict[str, str]] = {}
+            seen_members: dict[str, dict[str, Any]] = {}
+            q_member = q.lstrip("@").lower()
             for sid in scope_ids:
                 if is_personal_scope(sid):
                     continue
                 for m in uow.scopes.list_members(sid):
-                    if q.lower() in m.display_name.lower() or any(q.lower() in a.lower() for a in m.unique_aliases):
+                    if not q_member:
+                        continue
+                    if (
+                        q_member in m.display_name.lower()
+                        or (m.username and q_member in m.username.lower())
+                        or any(q_member in a.lower() for a in m.unique_aliases)
+                    ):
                         seen_members.setdefault(
                             m.user_id,
                             {
                                 "user_id": m.user_id,
+                                "username": m.username,
                                 "display_name": m.display_name,
                                 "scope_id": sid,
                             },
