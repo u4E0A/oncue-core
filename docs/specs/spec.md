@@ -104,7 +104,7 @@
 
 * `task_id: str`、`scope_id: str`、`creator_id: str`、`assignee_id: str | Literal["UNASSIGNED"]`、`pending_handoff_to: str | None`
 * `state: Literal["PENDING_CONFIRM", "WAITING", "READY", "CONFLICT", "DONE", "CANCELLED_NOTICE"]`
-* **要素 1（做什么）**：`title: str`（动词开头，≤ 15 字）、`checklist: list[str]`（≤ 3 条，每条 ≤ 25 字）。
+* **要素 1（做什么）**：`title: str`（动词开头，按 Unicode 东亚视觉宽度上限 **`30` 视觉单位**，即 `<= 15` 汉字或 `<= 30` 英文字符，保持与用户输入同语种输出）、`checklist: list[str]`（`<= 3` 条，每条 `<= 50` 视觉单位，即 `<= 25` 汉字或 `<= 50` 英文字符）。
 * **要素 2（交什么与时间）**：`deliverable: str | None`、`due_at: datetime | None`、`duration_minutes: int = 60`、`time_mode: Literal["EXACT", "FLEXIBLE", "TBD"]`、`flex_window_end: datetime | None`、`rigidity: Literal["HARD_LOCK", "NEGOTIABLE"]`。
 * **要素 3（上下游与资料锚点）**：`depends_on: list[str]`（硬 AND 前置，入库强检有向无环）、`fact_refs: list[str]`、`missing_slots: list[MissingSlot]`（≤ 2 个虚线空槽位）。
 * **控制、并发、溯源与开放扩展字段**：
@@ -175,8 +175,8 @@
 | ----- | ----- | ----- |
 | **1. 自己对着输入条打字** | `speaker = Me, addressee = System` | “我”与无主语祈使句（如 `明天测投影仪`）**100% 归属为 `Me`**；明确 `@人` 归该人；出现“你去…”且无 `@人` 落 `UNASSIGNED`。 |
 | **2. IM Adapter 私聊消息** | 平台原生 `sender_uid` / `receiver_uid` | 直接按平台 UID 硬映射（说话人的“我”= 发送者，“你”= 接收者）。 |
-| **3. 手动粘贴他人私聊片段** | 前端检测含“你/你们”且无发言人头时，浮现 1 行视角胶囊 | 默认高亮 `[他人发给我：“你”=我]`，可一键切换 `[我发给他人：选对象▾]` 或 `[多人混聊]`，补齐硬元数据后再送内核。 |
-| **4. 群聊/纪要指代不明** | 无唯一归属人或重名 | LLM 仅允许从当前 Scope 权限白名单枚举 `Literal[user_ids..., "UNASSIGNED"]` 中选择；**凡歧义一律落 `UNASSIGNED`**，交由人在核对视图 1 秒点选。 |
+| **3. 手动粘贴他人私聊片段** | 前端检测含第二人称代词（`你/你们/您/you/your/あなた`）且无发言人头时，浮现 1 行视角胶囊 | 默认高亮 `[他人发给我：“你”=我]`，可一键切换 `[我发给他人：选对象▾]` 或 `[多人混聊]`，补齐硬元数据后再送内核。 |
+| **4. 群聊/多语种/指代不明** | LLM 输出结构化 `assignee_relation`（`self`/`addressee`/`delegated_member`/`outsider`/`ambiguous`/`unspecified`）及成员候选 ID | 由 `domain/` 确定性内核核验白名单、原文提及证据（`_is_member_grounded`）、同姓/重名歧义（`_has_ambiguous_name_reference`）与外部人员拒绝兜底；**凡歧义或成员外委派一律收敛为 `UNASSIGNED`**，交由人在核对视图 1 秒点选。 |
 
 ### 5.2 时间确定性换算
 
@@ -202,11 +202,13 @@
 
 ### 6.2 LangGraph 三张独立编排图（位于 `orchestrator/`）
 
-所有图均通过调用 `domain/` 暴露的 Service/Tools 读写数据，互不耦合；若系统与当前用户未配置可用真实 LLM，编排入口直接返回 `503 LLM_NOT_CONFIGURED`（**绝不执行 Mock 伪拆解**）：
+所有图均通过调用 `domain/` 暴露的 Service/Tools 读写数据，且系统 Prompt 均源自数据库版本化模板（[`domain/prompts.py`](../../backend/oncue/domain/prompts.py) 注册表 + `prompt_templates` 表，支持管理后台热更新与回滚），互不耦合；若系统与当前用户未配置可用真实 LLM，编排入口直接返回 `503 LLM_NOT_CONFIGURED`（**绝不执行 Mock 伪拆解**）：
 
-1. **`IngestGraph`（摄入拆解与按需检索图）**：
-   * 处理杂乱单段或批量会议纪要（`> 2,000` 字或多文件走 Map-Reduce 分片 + 时间线去重，结果进暂存盒）；
-   * 内置 **冷库检索子图（Tool-Use Loop）**：当输入引用历史归档或跨组事实时，LLM 自主调用 `domain.search_archive_tasks` / `domain.lookup_fact` 补齐上下文，随后进入受限 Pydantic Schema 抽取与 `domain.reconcile()` 确定性校验（任何未授权成员或擅自估算时刻均被覆盖回 `UNASSIGNED` / `TBD`）。
+1. **`IngestGraph`（摄入拆解、按需检索与意图分流图）**：
+   * 处理中/英/日及混合语种口语输入、短记录或超长会议纪要（`mode="batch"` 或 `> 2,000` 字符走 `ArchiveQueryPlan` + Map-Reduce 分片去重，结果进暂存盒）；
+   * **按需工具回路（On-Demand `tool_requests`）**：短/常规输入不再前置额外大模型检索规划轮次，而是在 `extract_tasks` 中按需输出 `search_archive_tasks` / `lookup_fact` 请求进入有界 1 轮 `execute_tools -> extract_tasks` 回路，节省零引用场景 1 次往返延迟；
+   * **跨语种自动意图分流（`mode="auto"`）**：依据模型结构化 `detected_intent`（`extract` / `plan`）而非硬编码中文关键词切换至 `PlannerGraph`，并在 `SqliteSaver` 使用 `{run_id}:{graph_name}` 隔离检查点；
+   * **神经符号收敛校验（`domain.reconcile()`）**：核验 `assignee_relation`、同姓/重名与外部人员拒绝、`flex_window_end` 确定性 `TBD -> FLEXIBLE` 升级以及 30/50 视觉宽度裁剪。
 2. **`PlannerGraph`（模糊目标自检规划图）**：
    * 当发起人输入高层模糊目标（如“规划下周五 50 人沙龙分工”）时触发；
    * 执行 **Plan → Verify → Fix 闭环**：LLM 生成初始 DAG 草案 → 调用 `domain.check_conflicts()` 自检成员忙闲与时间依赖冲突 → 若存在硬冲突自动调整排期重算，直至零硬冲突后通过 `interrupt()` 提交发起人核对确认。

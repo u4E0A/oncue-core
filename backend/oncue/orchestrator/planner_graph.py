@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import datetime, timedelta
@@ -16,7 +17,6 @@ from oncue.domain.models import PerspectiveMeta, Principal, TimeMode
 from oncue.domain.ports import Clock, LLMProvider, UnitOfWork
 from oncue.domain.rules.perspective import (
     _has_ambiguous_name_reference,
-    _match_delegated_member,
     resolve_deterministic_assignee,
 )
 from oncue.domain.rules.reconcile import reconcile_draft_proposals
@@ -26,6 +26,8 @@ from oncue.orchestrator.ingest_graph import (
     _proposal_to_dict,
     format_calendar_reference,
     format_member_roster,
+    load_rendered_prompt,
+    parse_flex_window_end_dt,
 )
 from oncue.orchestrator.schemas import IngestExtractionOutput, PlannerFixOutput
 from oncue.orchestrator.tools import DomainTools
@@ -131,8 +133,8 @@ def build_planner_graph(
             prefs_map = {m.user_id: p for m in members if (p := uow.users.get_preferences(m.user_id)) is not None}
             valid_facts = {f.fact_id for f in uow.facts.list_facts_in_scope(state["scope_id"])}
 
-        # First reconcile via group_chat rules so explicit valid member assignments (even without literal excerpt name)
-        # remain intact; then promote unattributed self_composer items ("我"/no outsider/no ambiguity) to speaker_id.
+        # Reconcile under group_chat rules first so explicit member assignments (even without literal excerpt name)
+        # stay intact; then promote unattributed self_composer items ('self'/'unspecified') unless outsider/ambiguous.
         reconciled = reconcile_draft_proposals(
             proposals=[_item_to_proposal(it) for it in items],
             raw_text=state["goal_text"],
@@ -148,10 +150,10 @@ def build_planner_graph(
             for d in reconciled:
                 if d.assignee_id != "UNASSIGNED":
                     continue
+                if d.assignee_relation in ("outsider", "ambiguous", "addressee"):
+                    continue
                 slice_text = d.source_excerpt or state["goal_text"]
                 if _has_ambiguous_name_reference(slice_text, members):
-                    continue
-                if _match_delegated_member(slice_text, members) in ("OUTSIDER", "AMBIGUOUS"):
                     continue
                 d.assignee_id = resolve_deterministic_assignee(
                     text=slice_text,
@@ -160,6 +162,7 @@ def build_planner_graph(
                     scope_members=members,
                     is_personal_scope=state["scope_id"].startswith("personal/"),
                     full_raw_text=state["goal_text"],
+                    assignee_relation=d.assignee_relation,
                 )
         return enforce_dag_chronology([_proposal_to_dict(p) for p in reconciled])
 
@@ -181,27 +184,25 @@ def build_planner_graph(
             to_at=now + timedelta(days=10),
         )
         hard_locks = [b for b in radar.get("blocks", []) if b.get("rigidity") == "HARD_LOCK"]
+        sys_prompt = load_rendered_prompt(
+            uow_factory,
+            "planner_generate",
+            {
+                "calendar_ref": cal_ref,
+                "scope_id": state["scope_id"],
+                "input_mode": persp.input_mode,
+                "speaker_id": persp.speaker_id,
+                "addressee_id": str(persp.addressee_id or "None"),
+                "roster_text": roster_text,
+                "canonical_facts": json.dumps(list(ctx.facts), ensure_ascii=False),
+                "hot_tasks": json.dumps(list(ctx.hot_tasks), ensure_ascii=False),
+                "hard_locks": json.dumps(hard_locks, ensure_ascii=False),
+            },
+        )
         out = await llm.generate_structured(
             role="planning",
             messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        f"{cal_ref}\n"
-                        f"Input perspective: mode={persp.input_mode}, speaker_id={persp.speaker_id}, "
-                        f"addressee_id={persp.addressee_id}.\n"
-                        f"Allowed members:\n{roster_text}\n"
-                        f"Facts: {list(ctx.facts)}\n"
-                        f"Existing active tasks (avoid duplicate titles/slots): {list(ctx.hot_tasks)}\n"
-                        f"Existing actor HARD_LOCK unavailable windows (already scheduled — DO NOT create duplicate tasks "
-                        f"for windows mentioned only as unavailable constraints; schedule around them): {hard_locks}\n"
-                        "Break the goal into an acyclic DAG of concise task cards (<=15 char verb-first titles). "
-                        "For assignee_id ONLY copy exact user_id from Allowed members or 'UNASSIGNED'. "
-                        "In self_composer, attribute first-person ('我'/'咱') or speaker tasks to speaker_id unless delegated. "
-                        "Include timezone-aware exact_iso (e.g. +08:00) or (anchor_date YYYY-MM-DD + anchor) per scheduled slot, "
-                        "or use time_mode='FLEXIBLE' with exact_iso=null for unscheduled flexible subtasks (e.g. '周六下午抽空')."
-                    ),
-                },
+                {"role": "system", "content": sys_prompt},
                 {"role": "user", "content": state["goal_text"]},
             ],
             output_schema=IngestExtractionOutput,
@@ -226,19 +227,16 @@ def build_planner_graph(
 
     async def fix_conflicts(state: PlannerState) -> dict[str, Any]:
         llm = llm_factory(state["actor_id"])
+        cal_ref = format_calendar_reference(clock.now())
+        sys_prompt = load_rendered_prompt(
+            uow_factory,
+            "planner_fix",
+            {"calendar_ref": cal_ref},
+        )
         out = await llm.generate_structured(
             role="planning",
             messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Some proposed tasks collide with HARD_LOCK member schedule blocks. "
-                        "Return the complete task list shifting conflicting tasks to one of the exact "
-                        "ISO8601 suggested_slots (and advance any downstream tasks in depends_on_draft_ids "
-                        "if needed so every downstream task starts no earlier than its prerequisites finish; "
-                        "preserve offset e.g. +08:00, set time_mode='EXACT', anchor_date=null, anchor=null)."
-                    ),
-                },
+                {"role": "system", "content": sys_prompt},
                 {
                     "role": "user",
                     "content": f"Drafts: {state.get('drafts', [])}\nConflicts: {state.get('conflicts', [])}",
@@ -268,6 +266,7 @@ def build_planner_graph(
     async def commit_plan(state: PlannerState) -> dict[str, Any]:
         principal = _principal_from_state(state)
         scope_id = state["scope_id"]
+        default_tz = clock.now().tzinfo
         drafts = list(state.get("drafts", []))
         draft_to_real_id: dict[str, str] = {}
         committed: list[str] = []
@@ -287,6 +286,7 @@ def build_planner_graph(
                     continue
                 resolved_deps = [draft_to_real_id[dd] for dd in dep_drafts if dd in draft_to_real_id]
                 due_dt = datetime.fromisoformat(d["exact_datetime"]) if d.get("exact_datetime") else None
+                flex_end_dt = parse_flex_window_end_dt(d, default_tz)
                 created, _ = task_service.create_task(
                     principal,
                     scope_id,
@@ -297,6 +297,7 @@ def build_planner_graph(
                     due_at=due_dt,
                     duration_minutes=int(d.get("duration_minutes", 60)),
                     time_mode=TimeMode(str(d.get("time_mode") or "TBD")),
+                    flex_window_end=flex_end_dt,
                     depends_on=resolved_deps,
                     fact_refs=[str(f) for f in d.get("fact_refs", [])],
                     missing_slots=[str(ms) for ms in d.get("missing_slots", [])],

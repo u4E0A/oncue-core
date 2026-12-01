@@ -30,6 +30,7 @@ import {
   toDatetimeLocalValue,
 } from "../lib/dateUtils";
 import { SPRING_DRAWER } from "../lib/motion";
+import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
 import type {
   RadarSnapshot,
   RippleImpact,
@@ -230,7 +231,7 @@ export function InspectorDrawer({
   const commitDraftStep = () => {
     const clean = draftStep.trim();
     if (!clean || checklist.length >= 3) return;
-    setChecklist((prev) => [...prev, clean.slice(0, 25)]);
+    setChecklist((prev) => [...prev, clean.slice(0, 50)]);
     setDraftStep("");
   };
 
@@ -393,14 +394,20 @@ export function InspectorDrawer({
                       <input
                         type="text"
                         aria-label="任务标题"
-                        maxLength={15}
+                        maxLength={30}
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
                         className="min-w-0 flex-1 bg-transparent text-lg font-semibold text-[#0F172A] outline-none"
                       />
                       <Pencil className="h-3.5 w-3.5 shrink-0 text-[#94A3B8] transition-all group-hover:text-[#0E7490] group-focus-within:hidden" />
-                      <span className="font-mono-num shrink-0 text-[10px] text-[#64748B] opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                        {title.length}/15
+                      <span
+                        className={`font-mono-num shrink-0 text-[10px] transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${
+                          visualWidth(title) > MAX_TITLE_VISUAL_UNITS
+                            ? "font-semibold text-[#E11D48] opacity-100"
+                            : "text-[#64748B] opacity-70"
+                        }`}
+                      >
+                        {visualWidth(title)}/{MAX_TITLE_VISUAL_UNITS}
                       </span>
                     </div>
 
@@ -555,10 +562,10 @@ export function InspectorDrawer({
                       />
                       <input
                         type="text"
-                        maxLength={15}
+                        maxLength={30}
                         value={relayTitle}
                         onChange={(e) => setRelayTitle(e.target.value)}
-                        placeholder="输入下一棒任务标题（≤ 15 字）"
+                        placeholder="输入下一棒任务标题（≤ 15 汉字 / 30 字符）"
                         className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
                       />
                       <div className="flex justify-end gap-2">
@@ -1025,8 +1032,9 @@ export function InspectorDrawer({
                         </button>
                         <button
                           type="button"
+                          disabled={visualWidth(title.trim()) > MAX_TITLE_VISUAL_UNITS || !title.trim()}
                           onClick={() => void saveEdits()}
-                          className="rounded-lg bg-[#0E7490] px-4 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-[#155E75]"
+                          className="rounded-lg bg-[#0E7490] px-4 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-[#155E75] disabled:opacity-45"
                         >
                           保存更改 (⌘S)
                         </button>

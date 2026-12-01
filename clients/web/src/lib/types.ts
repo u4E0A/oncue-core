@@ -304,6 +304,30 @@ export interface AdminAuditLogItem {
   created_at: string | null;
 }
 
+export interface AdminPromptVersion {
+  version: number;
+  content: string;
+  is_active: boolean;
+  change_note: string;
+  updated_by: string | null;
+  created_at: string | null;
+}
+
+export interface AdminPromptItem {
+  prompt_key: string;
+  title: string;
+  description: string;
+  role: string;
+  variables: string[];
+  default_content: string;
+  active_content: string;
+  active_version: number;
+  is_override: boolean;
+  updated_by: string | null;
+  updated_at: string | null;
+  versions: AdminPromptVersion[];
+}
+
 export interface InvitePreview {
   scope_id: string;
   scope_name: string;
@@ -327,10 +351,12 @@ export interface DraftProposal {
   checklist: string[];
   deliverable: string | null;
   assignee_id: string;
+  assignee_relation?: string;
   time_mode: TimeMode;
   exact_datetime: string | null;
   anchor_date: string | null;
   anchor: string | null;
+  flex_window_end?: string | null;
   duration_minutes: number;
   depends_on_draft_ids: string[];
   fact_refs: string[];

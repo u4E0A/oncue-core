@@ -122,7 +122,32 @@ curl -X POST http://127.0.0.1:8000/api/v1/runs/<run_id>/resume \
   -d '{"resume": {"approved_tasks": [...]}}'
 ```
 
-*(Note: Without a live LLM configured, `POST /scopes/{scope_id}/ingest` deterministically returns `503 LLM_NOT_CONFIGURED`.)*
+*(Notes: Without a live LLM configured, `POST /scopes/{scope_id}/ingest` deterministically returns `503 LLM_NOT_CONFIGURED`. In `mode="auto"`, `IngestGraph` classifies user intent language-agnostically via `detected_intent` (`extract` vs `plan`), runs a bounded 1-round `tool_requests` archive lookup loop when needed, and hands off seamlessly to `PlannerGraph` on isolated `{run_id}:planner` checkpoints. Title payloads on REST task/bridge/rebalance creation allow up to `30` characters to accommodate Latin/multilingual titles within the `30`-visual-unit invariant.)*
+
+### Instance Admin Prompt Versioning (`/api/v1/admin/prompts/*`)
+
+Authenticated instance administrators (after `POST /api/v1/admin/auth/step-up` with `X-Admin-Token` or HttpOnly cookie) can inspect, override, and roll back live LangGraph system prompt templates (`ingest_extract`, `ingest_archive_plan`, `planner_generate`, `planner_fix`, `negotiation_options`) with instant hot-reload:
+
+```bash
+# List all prompt keys with active version, declared {{variables}}, and history
+curl http://127.0.0.1:8000/api/v1/admin/prompts \
+  -H "Authorization: Bearer <session_token>" \
+  -H "X-Admin-Token: <admin_token>"
+
+# Save a new active prompt version (changes apply immediately to subsequent graph runs)
+curl -X PUT http://127.0.0.1:8000/api/v1/admin/prompts/ingest_extract \
+  -H "Authorization: Bearer <session_token>" \
+  -H "X-Admin-Token: <admin_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"content": "{{calendar_ref}}\n...", "change_note": "Add team jargon"}'
+
+# Roll back to a specific saved version (or {"version": 0} to reset to built-in defaults)
+curl -X POST http://127.0.0.1:8000/api/v1/admin/prompts/ingest_extract/rollback \
+  -H "Authorization: Bearer <session_token>" \
+  -H "X-Admin-Token: <admin_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"version": 0}'
+```
 
 ### Canonical Facts (`value_only` vs `semantic_definition`)
 

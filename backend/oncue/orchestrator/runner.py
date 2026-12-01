@@ -125,9 +125,7 @@ class GraphRunner:
         if self._quota_check_fn is not None:
             self._quota_check_fn(principal.user_id)
 
-        use_planner = mode == "plan" or (
-            mode == "auto" and any(kw in raw_text for kw in ("规划", "分工方案", "沙龙分工"))
-        )
+        use_planner = mode == "plan"
         graph_name: Literal["ingest", "planner"] = "planner" if use_planner else "ingest"
         run_id = self._id_gen.new_id("run")
         rec = RunRecord(
@@ -139,48 +137,39 @@ class GraphRunner:
             stage="starting",
         )
         self._runs[run_id] = rec
-        config = {"configurable": {"thread_id": run_id}}
+        persp_dict = {
+            "speaker_id": perspective.speaker_id,
+            "addressee_id": perspective.addressee_id,
+            "input_mode": perspective.input_mode,
+        }
+        common_state: dict[str, Any] = {
+            "run_id": run_id,
+            "scope_id": scope_id,
+            "actor_id": principal.user_id,
+            "permissions": sorted(principal.permissions),
+            "allowed_scope_ids": (
+                sorted(principal.allowed_scope_ids) if principal.allowed_scope_ids is not None else None
+            ),
+            "perspective": persp_dict,
+        }
 
         try:
             if use_planner:
                 out = await self._planner_graph.ainvoke(
-                    {
-                        "run_id": run_id,
-                        "scope_id": scope_id,
-                        "actor_id": principal.user_id,
-                        "permissions": sorted(principal.permissions),
-                        "allowed_scope_ids": (
-                            sorted(principal.allowed_scope_ids) if principal.allowed_scope_ids is not None else None
-                        ),
-                        "goal_text": raw_text,
-                        "perspective": {
-                            "speaker_id": perspective.speaker_id,
-                            "addressee_id": perspective.addressee_id,
-                            "input_mode": perspective.input_mode,
-                        },
-                    },
-                    config=config,
+                    {**common_state, "goal_text": raw_text},
+                    config={"configurable": {"thread_id": f"{run_id}:planner"}},
                 )
             else:
                 out = await self._ingest_graph.ainvoke(
-                    {
-                        "run_id": run_id,
-                        "scope_id": scope_id,
-                        "actor_id": principal.user_id,
-                        "permissions": sorted(principal.permissions),
-                        "allowed_scope_ids": (
-                            sorted(principal.allowed_scope_ids) if principal.allowed_scope_ids is not None else None
-                        ),
-                        "raw_text": raw_text,
-                        "mode": mode,
-                        "perspective": {
-                            "speaker_id": perspective.speaker_id,
-                            "addressee_id": perspective.addressee_id,
-                            "input_mode": perspective.input_mode,
-                        },
-                    },
-                    config=config,
+                    {**common_state, "raw_text": raw_text, "mode": mode},
+                    config={"configurable": {"thread_id": f"{run_id}:ingest"}},
                 )
+                if mode == "auto" and out.get("handoff_to_planner"):
+                    rec.graph_name = "planner"
+                    out = await self._planner_graph.ainvoke(
+                        {**common_state, "goal_text": raw_text},
+                        config={"configurable": {"thread_id": f"{run_id}:planner"}},
+                    )
             await self._finalize_invoke_output(rec, out)
         except Exception as exc:
             await self._record_failure(rec, exc)
@@ -211,7 +200,7 @@ class GraphRunner:
             stage="starting",
         )
         self._runs[run_id] = rec
-        config = {"configurable": {"thread_id": run_id}}
+        config = {"configurable": {"thread_id": f"{run_id}:negotiation"}}
         try:
             out = await self._negotiation_graph.ainvoke(
                 {
@@ -248,7 +237,7 @@ class GraphRunner:
             if rec.graph_name == "planner"
             else (self._negotiation_graph if rec.graph_name == "negotiation" else self._ingest_graph)
         )
-        config = {"configurable": {"thread_id": run_id}}
+        config = {"configurable": {"thread_id": f"{run_id}:{rec.graph_name}"}}
         rec.status = "RUNNING"
         effective_resume = resume_payload if resume_payload else {"confirmed": True}
         try:

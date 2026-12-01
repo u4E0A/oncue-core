@@ -78,13 +78,31 @@ class RebalanceStatus(StrEnum):
 SUBSTANTIVE_FIELDS: frozenset[str] = frozenset({"title", "checklist", "deliverable", "due_at", "depends_on"})
 
 MAX_TITLE_CHARS = 15
+MAX_TITLE_VISUAL_UNITS = 30
 MAX_CHECKLIST_ITEMS = 3
 MAX_CHECKLIST_ITEM_CHARS = 25
+MAX_CHECKLIST_ITEM_VISUAL_UNITS = 50
 MAX_MISSING_SLOTS = 2
 MAX_EXTENSIONS_BYTES = 16384
 UNDO_GRACE_SECONDS = 5
 DEFAULT_COOLDOWN_MINUTES = 240
 DEFAULT_DUE_SOON_MINUTES = 120
+
+AssigneeRelation = Literal[
+    "self",
+    "addressee",
+    "delegated_member",
+    "outsider",
+    "ambiguous",
+    "unspecified",
+]
+PromptKey = Literal[
+    "ingest_extract",
+    "ingest_archive_plan",
+    "planner_generate",
+    "planner_fix",
+    "negotiation_options",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -461,6 +479,8 @@ class DraftTaskProposal:
     anchor_date: str | None
     anchor: TimeAnchor | None
     duration_minutes: int
+    assignee_relation: AssigneeRelation = "unspecified"
+    flex_window_end: str | None = None
     depends_on_draft_ids: list[str] = field(default_factory=list)
     depends_on_task_ids: list[str] = field(default_factory=list)
     fact_refs: list[str] = field(default_factory=list)
@@ -539,6 +559,17 @@ class AdminAuditLog:
     target_id: str | None
     summary: str
     meta: dict[str, Any] = field(default_factory=dict)
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class PromptTemplateRecord:
+    prompt_key: PromptKey
+    version: int
+    content: str
+    is_active: bool
+    change_note: str = ""
+    updated_by: str | None = None
     created_at: datetime | None = None
 
 

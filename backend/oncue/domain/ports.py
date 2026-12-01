@@ -20,6 +20,8 @@ from oncue.domain.models import (
     InstanceStats,
     LLMConfigRecord,
     PendingNotification,
+    PromptKey,
+    PromptTemplateRecord,
     RebalanceTransaction,
     Rigidity,
     Scope,
@@ -290,6 +292,20 @@ class AdminRepository(Protocol):
     def get_daily_ai_usage(self, user_id: str, usage_date: str) -> int: ...
     def increment_daily_ai_usage(self, user_id: str, usage_date: str, now: datetime) -> int: ...
     def collect_stats(self, now: datetime, db_path: Path | None = None) -> InstanceStats: ...
+    def get_active_prompt(self, prompt_key: PromptKey) -> PromptTemplateRecord | None: ...
+    def list_active_prompts(self) -> list[PromptTemplateRecord]: ...
+    def list_prompt_versions(self, prompt_key: PromptKey, *, limit: int = 20) -> list[PromptTemplateRecord]: ...
+    def save_prompt_version(
+        self,
+        *,
+        prompt_key: PromptKey,
+        content: str,
+        change_note: str,
+        updated_by: str,
+        created_at: datetime,
+    ) -> PromptTemplateRecord: ...
+    def activate_prompt_version(self, prompt_key: PromptKey, version: int) -> PromptTemplateRecord | None: ...
+    def deactivate_prompt_overrides(self, prompt_key: PromptKey) -> int: ...
 
 
 class UnitOfWork(Protocol):

@@ -5,10 +5,13 @@ import {
   Check,
   Copy,
   Cpu,
+  FileCode2,
+  History,
   KeyRound,
   LogOut,
   Mail,
   RefreshCw,
+  RotateCcw,
   ScrollText,
   Search,
   ShieldCheck,
@@ -19,6 +22,7 @@ import { adminApi } from "../lib/adminApi";
 import { ApiProblemError } from "../lib/api";
 import type {
   AdminAuditLogItem,
+  AdminPromptItem,
   AdminSettings,
   AdminStats,
   AdminUser,
@@ -36,7 +40,7 @@ interface AdminConsoleProps {
   onGoLogin: () => void;
 }
 
-type AdminNav = "overview" | "users" | "auth" | "ai" | "mail" | "audit";
+type AdminNav = "overview" | "users" | "auth" | "ai" | "prompts" | "mail" | "audit";
 
 const REG_LABELS: Record<AdminSettings["registration_mode"], string> = {
   open: "开放注册",
@@ -56,6 +60,9 @@ const ACTION_LABELS: Record<string, string> = {
   "settings.smtp_tested": "邮件测试",
   "settings.llm_tested": "模型测试",
   "settings.llm_test_failed": "模型测试失败",
+  "prompt.updated": "Prompt 更新",
+  "prompt.rolled_back": "Prompt 回滚",
+  "prompt.reset_default": "Prompt 恢复默认",
   "user.updated": "账号变更",
   "user.password_reset": "重置密码",
   "user.sessions_revoked": "注销会话",
@@ -157,6 +164,15 @@ export function AdminConsole({
   const [testingAi, setTestingAi] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
 
+  // DB-versioned Prompt Strategy management (lazy-loaded on tab click)
+  const [prompts, setPrompts] = useState<AdminPromptItem[]>([]);
+  const [promptsLoading, setPromptsLoading] = useState(false);
+  const [selectedPromptKey, setSelectedPromptKey] = useState<string>("ingest_extract");
+  const [promptDraft, setPromptDraft] = useState("");
+  const [promptNote, setPromptNote] = useState("");
+  const [savingPrompt, setSavingPrompt] = useState(false);
+  const [showPromptHistory, setShowPromptHistory] = useState(true);
+
   const syncSettingsForms = useCallback((s: AdminSettings) => {
     setSettings(s);
     setRegMode(s.registration_mode);
@@ -243,6 +259,32 @@ export function AdminConsole({
       .then((res) => setAuditLogs(res.items))
       .catch(() => {});
   }, [auditFilter]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const loadPrompts = useCallback(async () => {
+    setPromptsLoading(true);
+    try {
+      const res = await adminApi.listPrompts();
+      setPrompts(res.items);
+      const current = res.items.find((p) => p.prompt_key === selectedPromptKey) || res.items[0];
+      if (current) {
+        setSelectedPromptKey(current.prompt_key);
+        setPromptDraft(current.active_content);
+      }
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiProblemError ? err.detail : "加载 Prompt 策略失败",
+        tone: "warn",
+      });
+    } finally {
+      setPromptsLoading(false);
+    }
+  }, [selectedPromptKey, pushToast]);
+
+  useEffect(() => {
+    if (nav === "prompts" && stats) {
+      void loadPrompts();
+    }
+  }, [nav, stats]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleStepUp = async (e: FormEvent) => {
     e.preventDefault();
@@ -463,11 +505,63 @@ export function AdminConsole({
     );
   }
 
+  const selectedPrompt = prompts.find((p) => p.prompt_key === selectedPromptKey) ?? prompts[0] ?? null;
+  const promptDirty = selectedPrompt !== null && promptDraft.trim() !== selectedPrompt.active_content.trim();
+
+  const applyUpdatedPrompt = (updated: AdminPromptItem) => {
+    setPrompts((prev) => prev.map((p) => (p.prompt_key === updated.prompt_key ? updated : p)));
+    setSelectedPromptKey(updated.prompt_key);
+    setPromptDraft(updated.active_content);
+    setPromptNote("");
+    adminApi
+      .auditLogs(100, auditFilter || undefined)
+      .then((res) => setAuditLogs(res.items))
+      .catch(() => {});
+  };
+
+  const handleSavePrompt = async () => {
+    if (!selectedPrompt || !promptDraft.trim()) return;
+    setSavingPrompt(true);
+    try {
+      const res = await adminApi.updatePrompt(selectedPrompt.prompt_key, {
+        content: promptDraft,
+        change_note: promptNote.trim(),
+      });
+      applyUpdatedPrompt(res.prompt);
+      pushToast({
+        message: `已保存 ${selectedPrompt.prompt_key} v${res.prompt.active_version}（立即生效）`,
+        tone: "success",
+      });
+    } catch (err) {
+      pushToast({ message: err instanceof ApiProblemError ? err.detail : "保存 Prompt 失败", tone: "warn" });
+    } finally {
+      setSavingPrompt(false);
+    }
+  };
+
+  const handleRollbackPrompt = async (version?: number) => {
+    if (!selectedPrompt) return;
+    setSavingPrompt(true);
+    try {
+      const res = await adminApi.rollbackPrompt(selectedPrompt.prompt_key, version ?? 0);
+      applyUpdatedPrompt(res.prompt);
+      pushToast({
+        message: version ? `已回滚至 v${version}` : "已恢复内置多语言默认模板",
+        tone: "success",
+      });
+    } catch (err) {
+      pushToast({ message: err instanceof ApiProblemError ? err.detail : "回滚失败", tone: "warn" });
+    } finally {
+      setSavingPrompt(false);
+    }
+  };
+
   const NAV_ITEMS: Array<{ id: AdminNav; label: string; icon: typeof Activity; badge?: string }> = [
     { id: "overview", label: "概览", icon: Activity },
     { id: "users", label: "用户", icon: Users, badge: String(userTotal) },
     { id: "auth", label: "注册与认证", icon: ShieldCheck },
     { id: "ai", label: "AI 模型与额度", icon: Cpu },
+    { id: "prompts", label: "Prompt 策略", icon: FileCode2 },
     { id: "mail", label: "邮件服务", icon: Mail },
     { id: "audit", label: "审计日志", icon: ScrollText },
   ];
@@ -1180,6 +1274,209 @@ export function AdminConsole({
             </div>
           )}
 
+          {/* PROMPTS */}
+          {nav === "prompts" && (
+            <div className="flex flex-col gap-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E5E7EB] bg-[#F8F9FA] px-4 py-3">
+                <div>
+                  <div className="font-semibold text-[#111827]">数据库版本化 Prompt 策略</div>
+                  <p className="mt-0.5 text-[#6B7280]">
+                    所有 LangGraph 提取与规划节点直接读取此处生效的版本，保存或回滚后热更新生效，无需重启服务。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadPrompts()}
+                  disabled={promptsLoading}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#374151] hover:bg-[#F9FAFB]"
+                >
+                  <RefreshCw className={`h-3 w-3 ${promptsLoading ? "animate-spin" : ""}`} />
+                  刷新模板
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
+                {/* Prompt key list */}
+                <div className="flex flex-col gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F8F9FA] p-2">
+                  {prompts.length === 0 ? (
+                    <div className="px-3 py-6 text-center text-[#9CA3AF]">
+                      {promptsLoading ? "加载 Prompt 策略中…" : "暂无可配置模板"}
+                    </div>
+                  ) : (
+                    prompts.map((item) => {
+                      const active = selectedPrompt?.prompt_key === item.prompt_key;
+                      return (
+                        <button
+                          key={item.prompt_key}
+                          type="button"
+                          onClick={() => {
+                            setSelectedPromptKey(item.prompt_key);
+                            setPromptDraft(item.active_content);
+                            setPromptNote("");
+                          }}
+                          className={`flex flex-col gap-1 rounded-md px-3 py-2 text-left transition-colors ${
+                            active
+                              ? "border border-[#D1D5DB] bg-white shadow-2xs"
+                              : "border border-transparent hover:bg-white/70"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-medium text-[#111827]">{item.title}</span>
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                item.is_override
+                                  ? "bg-[#FEF3C7] text-[#92400E]"
+                                  : "bg-[#E5E7EB]/70 text-[#4B5563]"
+                              }`}
+                            >
+                              {item.is_override ? `自定义 v${item.active_version}` : "内置默认"}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-[#6B7280]">
+                            <code className="font-mono-num">{item.prompt_key}</code>
+                            <span>{item.role}</span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Active prompt editor + version history */}
+                {selectedPrompt && (
+                  <div className="flex flex-col gap-4 rounded-lg border border-[#E5E7EB] bg-white p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#F3F4F6] pb-3">
+                      <div>
+                        <h2 className="text-sm font-semibold text-[#111827]">{selectedPrompt.title}</h2>
+                        <p className="mt-0.5 text-[#6B7280]">{selectedPrompt.description}</p>
+                      </div>
+                      <div className="text-right text-[11px] text-[#6B7280]">
+                        <div>
+                          当前生效：
+                          <span className="font-medium text-[#111827]">
+                            {selectedPrompt.is_override ? `v${selectedPrompt.active_version}` : "内置默认模板"}
+                          </span>
+                        </div>
+                        {selectedPrompt.updated_by && (
+                          <div className="font-mono-num">
+                            {selectedPrompt.updated_by} · {formatDateTime(selectedPrompt.updated_at)}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {selectedPrompt.variables.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-[#6B7280]">可用占位符（点击插入）：</span>
+                        {selectedPrompt.variables.map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => setPromptDraft((prev) => `${prev}\n{{${v}}}`)}
+                            className="font-mono-num rounded border border-[#E5E7EB] bg-[#F8F9FA] px-1.5 py-0.5 text-[11px] text-[#111827] hover:border-[#9CA3AF] hover:bg-white"
+                          >
+                            {`{{${v}}}`}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <textarea
+                      aria-label="Prompt 模板正文"
+                      rows={13}
+                      value={promptDraft}
+                      onChange={(e) => setPromptDraft(e.target.value)}
+                      className="font-mono-num w-full rounded-md border border-[#D1D5DB] bg-[#FCFCFD] p-3 text-[11px] leading-relaxed text-[#111827] outline-none focus:border-[#111827]"
+                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <input
+                        type="text"
+                        value={promptNote}
+                        onChange={(e) => setPromptNote(e.target.value)}
+                        placeholder="变更说明（可选，例如：强化日语敬语委派提示）"
+                        className="min-w-[200px] flex-1 rounded-md border border-[#D1D5DB] px-3 py-1.5 text-xs"
+                      />
+                      <div className="flex items-center gap-2">
+                        {selectedPrompt.is_override && (
+                          <button
+                            type="button"
+                            disabled={savingPrompt}
+                            onClick={() => void handleRollbackPrompt(0)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#D1D5DB] bg-white px-3 py-1.5 font-medium text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-40"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            恢复内置默认
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={savingPrompt || !promptDraft.trim() || !promptDirty}
+                          onClick={() => void handleSavePrompt()}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-4 py-1.5 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {savingPrompt ? "保存中…" : "保存新版本"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Version history */}
+                    <div className="border-t border-[#E5E7EB] pt-3">
+                      <button
+                        type="button"
+                        onClick={() => setShowPromptHistory((v) => !v)}
+                        className="inline-flex items-center gap-1.5 font-medium text-[#374151] hover:text-[#111827]"
+                      >
+                        <History className="h-3.5 w-3.5 text-[#6B7280]" />
+                        <span>版本历史（{selectedPrompt.versions.length}）</span>
+                      </button>
+                      {showPromptHistory && (
+                        <div className="mt-2.5 flex flex-col gap-1.5">
+                          {selectedPrompt.versions.length === 0 ? (
+                            <p className="text-[#9CA3AF]">当前使用系统内置多语言默认版本，尚无数据库覆盖历史。</p>
+                          ) : (
+                            selectedPrompt.versions.map((ver) => (
+                              <div
+                                key={ver.version}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-3 py-2"
+                              >
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono-num font-semibold text-[#111827]">
+                                    v{ver.version}
+                                  </span>
+                                  {ver.is_active && (
+                                    <span className="rounded bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-medium text-[#047857]">
+                                      当前生效
+                                    </span>
+                                  )}
+                                  <span className="text-[#4B5563]">{ver.change_note || "未填写备注"}</span>
+                                  <span className="font-mono-num text-[10px] text-[#9CA3AF]">
+                                    {ver.updated_by || "—"} · {formatDateTime(ver.created_at)}
+                                  </span>
+                                </div>
+                                {!ver.is_active && (
+                                  <button
+                                    type="button"
+                                    disabled={savingPrompt}
+                                    onClick={() => void handleRollbackPrompt(ver.version)}
+                                    className="rounded border border-[#D1D5DB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#111827] hover:bg-[#F9FAFB]"
+                                  >
+                                    回滚到此版本
+                                  </button>
+                                )}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* MAIL / SMTP */}
           {nav === "mail" && (
             <div className="flex max-w-2xl flex-col gap-6 text-xs">
@@ -1341,6 +1638,7 @@ export function AdminConsole({
                     { value: "", label: "全部" },
                     { value: "admin.", label: "后台登录" },
                     { value: "settings.", label: "策略与邮件" },
+                    { value: "prompt.", label: "Prompt 策略" },
                     { value: "user.", label: "账号管理" },
                     { value: "cli.", label: "CLI 操作" },
                   ].map((opt) => (

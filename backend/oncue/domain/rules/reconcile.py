@@ -1,16 +1,14 @@
-"""Deterministic post-LLM reconciliation (`domain.reconcile`) enforcing hard invariants."""
+"""Deterministic post-LLM reconciliation (`domain.reconcile`) enforcing language-agnostic hard invariants."""
 
 from __future__ import annotations
 
-import calendar
-import re
 from datetime import date, datetime, timedelta
 
 from oncue.domain.models import (
-    MAX_CHECKLIST_ITEM_CHARS,
+    MAX_CHECKLIST_ITEM_VISUAL_UNITS,
     MAX_CHECKLIST_ITEMS,
     MAX_MISSING_SLOTS,
-    MAX_TITLE_CHARS,
+    MAX_TITLE_VISUAL_UNITS,
     DraftTaskProposal,
     PerspectiveMeta,
     Scope,
@@ -19,25 +17,20 @@ from oncue.domain.models import (
     UserPreferences,
 )
 from oncue.domain.rules.perspective import resolve_deterministic_assignee
+from oncue.domain.rules.text_width import truncate_visual_width
 from oncue.domain.rules.time_resolver import resolve_anchor_datetime
 
-_FLEXIBLE_CUES_RE = re.compile(
-    r"(?:有空|抽空|找时间|随时|月底前|月底之前|这月底|本月底|这周内|本周内|下周内|顺便|啥时候.{0,6}啥时候)"
-)
 
-
-def _infer_flex_anchor_date(text: str, now: datetime) -> str | None:
-    """Infer concrete deadline window date for common Chinese flexible deadlines."""
-    if any(tok in text for tok in ("这月底", "本月底", "月底前", "月底之前")):
-        last_day = calendar.monthrange(now.year, now.month)[1]
-        return date(now.year, now.month, last_day).isoformat()
-    if "下周内" in text:
-        days_to_next_sun = (6 - now.weekday()) + 7
-        return (now.date() + timedelta(days=days_to_next_sun)).isoformat()
-    if any(tok in text for tok in ("这周内", "本周内")):
-        days_to_sun = 6 - now.weekday()
-        return (now.date() + timedelta(days=days_to_sun)).isoformat()
-    return None
+def _parse_iso_date(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    clean = raw.strip()
+    if not clean:
+        return None
+    try:
+        return date.fromisoformat(clean).isoformat()
+    except ValueError:
+        return None
 
 
 def reconcile_draft_proposals(
@@ -65,13 +58,16 @@ def reconcile_draft_proposals(
             scope_members=scope_members,
             is_personal_scope=is_personal_scope,
             full_raw_text=raw_text,
+            assignee_relation=p.assignee_relation,
         )
 
-        # Enforce 4-element length bounds cleanly
-        clean_title = p.title.strip()[:MAX_TITLE_CHARS] or "待整理任务"
-        clean_checklist = [item.strip()[:MAX_CHECKLIST_ITEM_CHARS] for item in p.checklist if item.strip()][
-            :MAX_CHECKLIST_ITEMS
-        ]
+        # Enforce 4-element visual-width bounds cleanly (30 units = 15 CJK / 30 Latin chars)
+        clean_title = truncate_visual_width(p.title.strip(), MAX_TITLE_VISUAL_UNITS) or "待整理任务"
+        clean_checklist = [
+            item_str
+            for item in p.checklist
+            if (item_str := truncate_visual_width(item.strip(), MAX_CHECKLIST_ITEM_VISUAL_UNITS))
+        ][:MAX_CHECKLIST_ITEMS]
         clean_slots = [s.strip()[:24] for s in p.missing_slots if s.strip()][:MAX_MISSING_SLOTS]
         clean_facts = [fid for fid in p.fact_refs if fid in valid_fact_ids]
         clean_deps = [did for did in p.depends_on_draft_ids if did in valid_draft_ids and did != p.draft_id]
@@ -79,38 +75,43 @@ def reconcile_draft_proposals(
         # Deterministic time resolution: whenever (anchor_date, anchor) exist, compute exact clock from user prefs
         resolved_dt: datetime | None = p.exact_datetime
         resolved_mode = p.time_mode
-        resolved_anchor_date = p.anchor_date
-        if p.anchor_date and p.anchor is not None:
-            try:
-                parsed_date = datetime.fromisoformat(p.anchor_date).date()
-                user_prefs = prefs_by_user.get(assignee_id)
-                resolved_dt = resolve_anchor_datetime(
-                    anchor_date=parsed_date,
-                    anchor=p.anchor,
-                    prefs=user_prefs,
-                    scope=scope,
-                )
-                resolved_mode = TimeMode.EXACT
-            except ValueError:
-                resolved_mode = TimeMode.TBD
-                resolved_dt = None
+        resolved_anchor = p.anchor
+        resolved_anchor_date = _parse_iso_date(p.anchor_date)
+        clean_flex_end = _parse_iso_date(p.flex_window_end)
+
+        if resolved_anchor_date and resolved_anchor is not None:
+            parsed_date = date.fromisoformat(resolved_anchor_date)
+            user_prefs = prefs_by_user.get(assignee_id)
+            resolved_dt = resolve_anchor_datetime(
+                anchor_date=parsed_date,
+                anchor=resolved_anchor,
+                prefs=user_prefs,
+                scope=scope,
+            )
+            resolved_mode = TimeMode.EXACT
+            clean_flex_end = None
         elif resolved_mode == TimeMode.EXACT and resolved_dt is None:
             resolved_mode = TimeMode.TBD
+            resolved_anchor = None
+            clean_flex_end = None
         elif resolved_mode == TimeMode.EXACT and resolved_dt is not None:
-            if resolved_dt.tzinfo is None:
-                # Never trust naive datetimes from LLM; drop to TBD
+            if resolved_dt.tzinfo is None or (resolved_dt < now and (now - resolved_dt).days > 365):
+                # Never trust naive or absurdly stale datetimes from LLM; drop to TBD
                 resolved_mode = TimeMode.TBD
                 resolved_dt = None
-            elif resolved_dt < now and (now - resolved_dt).days > 365:
-                resolved_mode = TimeMode.TBD
-                resolved_dt = None
+                resolved_anchor = None
+                clean_flex_end = None
+            else:
+                clean_flex_end = None
 
-        if resolved_mode == TimeMode.TBD and resolved_dt is None and _FLEXIBLE_CUES_RE.search(source_slice):
+        if resolved_mode == TimeMode.TBD and resolved_dt is None and clean_flex_end is not None:
             resolved_mode = TimeMode.FLEXIBLE
-            if not resolved_anchor_date:
-                resolved_anchor_date = _infer_flex_anchor_date(source_slice, now)
-        elif resolved_mode == TimeMode.FLEXIBLE and not resolved_anchor_date:
-            resolved_anchor_date = _infer_flex_anchor_date(source_slice, now)
+
+        if resolved_mode == TimeMode.FLEXIBLE:
+            resolved_dt = None
+            resolved_anchor = None
+            clean_flex_end = clean_flex_end or resolved_anchor_date
+            resolved_anchor_date = clean_flex_end
 
         reconciled.append(
             DraftTaskProposal(
@@ -122,8 +123,10 @@ def reconcile_draft_proposals(
                 time_mode=resolved_mode,
                 exact_datetime=resolved_dt,
                 anchor_date=resolved_anchor_date,
-                anchor=p.anchor,
+                anchor=resolved_anchor,
                 duration_minutes=max(15, min(8 * 60, p.duration_minutes or 60)),
+                assignee_relation=p.assignee_relation,
+                flex_window_end=clean_flex_end,
                 depends_on_draft_ids=clean_deps,
                 depends_on_task_ids=list(p.depends_on_task_ids),
                 fact_refs=clean_facts,
@@ -141,7 +144,7 @@ def reconcile_draft_proposals(
 
     for items in by_user.values():
         items.sort(key=lambda d: d.exact_datetime or now)
-        for prev, curr in zip(items, items[1:]):
+        for prev, curr in zip(items, items[1:], strict=False):
             assert prev.exact_datetime is not None and curr.exact_datetime is not None
             prev_end = prev.exact_datetime + timedelta(minutes=prev.duration_minutes)
             if prev_end <= curr.exact_datetime:

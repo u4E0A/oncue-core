@@ -1,11 +1,13 @@
-"""IngestGraph: cold-archive tool loop, Map-Reduce batch chunking, deterministic reconcile, and interrupt review."""
+"""IngestGraph: on-demand archive tool loop, Map-Reduce batch chunking, deterministic reconcile & review."""
 
 from __future__ import annotations
 
+import calendar
+import json
 import re
 from collections.abc import Callable
-from datetime import datetime, timedelta
-from typing import Any, TypedDict
+from datetime import date, datetime, timedelta, tzinfo
+from typing import Any, Literal, TypedDict, cast
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -13,14 +15,17 @@ from langgraph.types import interrupt
 
 from oncue.domain.context_builder import ContextBuilder
 from oncue.domain.models import (
+    AssigneeRelation,
     DraftTaskProposal,
     PerspectiveMeta,
     Principal,
+    PromptKey,
     SourceSpan,
     TimeAnchor,
     TimeMode,
 )
 from oncue.domain.ports import Clock, IdGenerator, LLMProvider, UnitOfWork
+from oncue.domain.prompts import PROMPT_SPECS, render_prompt_template
 from oncue.domain.rules.reconcile import reconcile_draft_proposals
 from oncue.domain.services import FactService, TaskService
 from oncue.orchestrator.schemas import ArchiveQueryPlan, ExtractedTaskItem, IngestExtractionOutput
@@ -40,6 +45,10 @@ class IngestState(TypedDict, total=False):
     archive_queries: list[str]
     archive_hits: list[dict[str, Any]]
     fact_hits: list[dict[str, Any]]
+    tool_round: int
+    pending_tool_requests: list[dict[str, Any]]
+    detected_intent: str
+    handoff_to_planner: bool
     is_batch: bool
     drafts: list[dict[str, Any]]
     source_spans: list[dict[str, Any]]
@@ -50,29 +59,30 @@ class IngestState(TypedDict, total=False):
     stage: str
 
 
-_WEEKDAY_ZH = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
-_ARCHIVE_LOOKUP_CUES_RE = re.compile(
-    r"(?:沿用|上次|之前|历史|归档|参考|旧版|继续|接着|前面|同上|群里|纪要|复用|对照|按照|依据|资料|口径|预算|地址|链接|文档|规范|老规矩)"
-)
+_WEEKDAY_EN = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
 def should_plan_archive_lookup(raw_text: str, mode: str = "auto") -> bool:
-    """Return True only when context/archive lookup adds value (saves 1 LLM round-trip on quick captures)."""
-    stripped = raw_text.strip()
-    if mode == "batch" or len(stripped) > 160:
-        return True
-    return bool(_ARCHIVE_LOOKUP_CUES_RE.search(stripped))
+    """Return True only for batch/long-document Map-Reduce runs (short inputs use on-demand tool_requests)."""
+    return mode == "batch" or len(raw_text.strip()) > 2000
 
 
 def format_calendar_reference(now: datetime, *, horizon_days: int = 14) -> str:
-    """Format current datetime and upcoming 14-day weekday lookup table for LLM prompts."""
-    today_wd = _WEEKDAY_ZH[now.weekday()]
+    """Format language-neutral ISO calendar, explicit boundary anchors, and 14-day lookup table."""
+    today_wd = _WEEKDAY_EN[now.weekday()]
+    days_to_sun = 6 - now.weekday()
+    this_week_end = (now.date() + timedelta(days=days_to_sun)).isoformat()
+    next_week_end = (now.date() + timedelta(days=days_to_sun + 7)).isoformat()
+    last_dom = calendar.monthrange(now.year, now.month)[1]
+    month_end = date(now.year, now.month, last_dom).isoformat()
     upcoming = [
-        f"{(now + timedelta(days=offset)).date().isoformat()}({_WEEKDAY_ZH[(now + timedelta(days=offset)).weekday()]})"
+        f"{(now + timedelta(days=offset)).date().isoformat()}({_WEEKDAY_EN[(now + timedelta(days=offset)).weekday()]})"
         for offset in range(horizon_days)
     ]
     return (
         f"Current datetime: {now.isoformat()} ({today_wd}).\n"
+        f"Boundary anchors: This week ends (Sun)={this_week_end}; "
+        f"Next week ends (Sun)={next_week_end}; End of current month={month_end}.\n"
         f"Upcoming dates calendar: {', '.join(upcoming)}."
     )
 
@@ -93,6 +103,32 @@ def format_member_roster(members: list[dict[str, Any]]) -> str:
             f"{alias_str} | status={status}"
         )
     return "\n".join(lines)
+
+
+def load_rendered_prompt(
+    uow_factory: Callable[[], UnitOfWork],
+    prompt_key: PromptKey,
+    variables: dict[str, str],
+) -> str:
+    """Load active DB prompt override if present (falling back to built-in default) and interpolate cleanly."""
+    with uow_factory() as uow:
+        override = uow.admin.get_active_prompt(prompt_key)
+    template = override.content if override is not None else PROMPT_SPECS[prompt_key].default_content
+    return render_prompt_template(template, variables)
+
+
+def parse_flex_window_end_dt(draft: dict[str, Any], default_tz: tzinfo | None) -> datetime | None:
+    """Parse YYYY-MM-DD flexible window deadline from draft dict into end-of-day tz-aware datetime."""
+    raw = draft.get("flex_window_end") or (
+        draft.get("anchor_date") if str(draft.get("time_mode") or "") == "FLEXIBLE" else None
+    )
+    if not raw:
+        return None
+    try:
+        parsed_d = date.fromisoformat(str(raw).strip())
+    except ValueError:
+        return None
+    return datetime(parsed_d.year, parsed_d.month, parsed_d.day, 23, 59, tzinfo=default_tz)
 
 
 def _split_chunks(text: str, chunk_size: int = 1600) -> list[str]:
@@ -136,6 +172,8 @@ def _item_to_proposal(item: ExtractedTaskItem) -> DraftTaskProposal:
         anchor_date=item.anchor_date,
         anchor=TimeAnchor(item.anchor) if item.anchor else None,
         duration_minutes=item.duration_minutes,
+        assignee_relation=cast(AssigneeRelation, item.assignee_relation),
+        flex_window_end=item.flex_window_end,
         depends_on_draft_ids=list(item.depends_on_draft_ids),
         fact_refs=list(item.fact_refs),
         missing_slots=list(item.missing_slots),
@@ -150,10 +188,12 @@ def _proposal_to_dict(p: DraftTaskProposal) -> dict[str, Any]:
         "checklist": p.checklist,
         "deliverable": p.deliverable,
         "assignee_id": p.assignee_id,
+        "assignee_relation": p.assignee_relation,
         "time_mode": p.time_mode.value,
         "exact_datetime": p.exact_datetime.isoformat() if p.exact_datetime else None,
         "anchor_date": p.anchor_date,
         "anchor": p.anchor.value if p.anchor else None,
+        "flex_window_end": p.flex_window_end,
         "duration_minutes": p.duration_minutes,
         "depends_on_draft_ids": p.depends_on_draft_ids,
         "depends_on_task_ids": p.depends_on_task_ids,
@@ -228,25 +268,27 @@ def build_ingest_graph(
         fact_hits: list[dict[str, Any]] = []
         if should_plan_archive_lookup(state["raw_text"], state.get("mode", "auto")):
             llm = llm_factory(state["actor_id"])
+            sys_plan = load_rendered_prompt(
+                uow_factory,
+                "ingest_archive_plan",
+                {"scope_id": state["scope_id"]},
+            )
             plan = await llm.generate_structured(
                 role="extraction",
                 messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "Decide whether the user text references historical completed tasks or "
-                            "project facts that need lookup before extraction. Keep queries concise."
-                        ),
-                    },
+                    {"role": "system", "content": sys_plan},
                     {"role": "user", "content": state["raw_text"][:1500]},
                 ],
                 output_schema=ArchiveQueryPlan,
             )
             archive_queries = plan.search_queries if plan.needs_archive_lookup else []
             if plan.fact_keywords:
-                fact_hits = [
-                    hit for kw in plan.fact_keywords for hit in tools.lookup_fact(state["scope_id"], kw)
-                ]
+                seen_fids: set[str] = set()
+                for kw in plan.fact_keywords:
+                    for hit in tools.lookup_fact(state["scope_id"], kw):
+                        if hit["fact_id"] not in seen_fids:
+                            seen_fids.add(hit["fact_id"])
+                            fact_hits.append(hit)
 
         return {
             "stage": "reading_context",
@@ -258,6 +300,10 @@ def build_ingest_graph(
             },
             "archive_queries": archive_queries,
             "fact_hits": fact_hits,
+            "archive_hits": [],
+            "tool_round": 0,
+            "pending_tool_requests": [],
+            "handoff_to_planner": False,
         }
 
     def route_archive(state: IngestState) -> str:
@@ -265,8 +311,8 @@ def build_ingest_graph(
 
     async def lookup_archive(state: IngestState) -> dict[str, Any]:
         principal = _principal_from_state(state)
-        hits: list[dict[str, Any]] = []
-        seen_ids: set[str] = set()
+        hits: list[dict[str, Any]] = list(state.get("archive_hits", []))
+        seen_ids = {str(h["task_id"]) for h in hits if "task_id" in h}
         for q in state.get("archive_queries", [])[:3]:
             for item in tools.search_archive_tasks(principal, state["scope_id"], q):
                 if item["task_id"] not in seen_ids:
@@ -279,52 +325,55 @@ def build_ingest_graph(
             await stage_callback(state["run_id"], "extracting")
         llm = llm_factory(state["actor_id"])
         raw_text = state["raw_text"]
-        is_batch = state.get("mode") == "batch" or len(raw_text) > 2000
+        mode = state.get("mode", "auto")
+        is_batch = mode == "batch" or len(raw_text) > 2000
         chunks = _split_chunks(raw_text) if is_batch else [raw_text]
         ctx = state.get("context_summary", {})
         now = clock.now()
+        tool_round = int(state.get("tool_round", 0))
+
+        persp_raw = state.get("perspective", {})
+        input_mode = str(persp_raw.get("input_mode") or "self_composer")
+        if input_mode not in ("self_composer", "im_dm", "pasted_dm_to_me", "pasted_dm_from_me", "group_chat"):
+            input_mode = "self_composer"
+        persp = PerspectiveMeta(
+            speaker_id=str(persp_raw.get("speaker_id") or state["actor_id"]),
+            addressee_id=persp_raw.get("addressee_id"),
+            input_mode=cast(
+                Literal["self_composer", "im_dm", "pasted_dm_to_me", "pasted_dm_from_me", "group_chat"],
+                input_mode,
+            ),
+        )
+        cal_ref = format_calendar_reference(now)
+        roster_text = format_member_roster(list(ctx.get("members", [])))
+        archive_context_obj = {
+            "archive_tasks": state.get("archive_hits", []),
+            "fact_hits": state.get("fact_hits", []),
+        }
+        canonical_facts_str = json.dumps(ctx.get("facts", []), ensure_ascii=False)
+        archive_context_str = json.dumps(archive_context_obj, ensure_ascii=False)
 
         raw_items: list[ExtractedTaskItem] = []
         fact_candidates: list[dict[str, Any]] = []
         obsolete_notes: list[str] = []
         seen_titles: set[str] = set()
-        persp_raw = state.get("perspective", {})
-        persp = PerspectiveMeta(
-            speaker_id=persp_raw.get("speaker_id", state["actor_id"]),
-            addressee_id=persp_raw.get("addressee_id"),
-            input_mode=persp_raw.get("input_mode", "self_composer"),
-        )
-        cal_ref = format_calendar_reference(now)
-        roster_text = format_member_roster(list(ctx.get("members", [])))
 
         for idx, chunk in enumerate(chunks):
-            sys_prompt = (
-                f"{cal_ref}\n"
-                f"Target scope: {state['scope_id']}.\n"
-                f"Input perspective: mode={persp.input_mode}, speaker_id={persp.speaker_id}, "
-                f"addressee_id={persp.addressee_id}.\n"
-                f"Allowed members:\n{roster_text}\n"
-                f"Canonical facts (ONLY valid fact_id values): {ctx.get('facts', [])}\n"
-                f"Archive context: {state.get('archive_hits', [])}\n"
-                "Strict extraction rules:\n"
-                "1. Title: concise verb-first title <= 15 chars; <= 3 checklist items (<= 25 chars); "
-                "<= 2 missing_slots.\n"
-                "2. assignee_id: MUST copy exact user_id from Allowed members OR 'UNASSIGNED'. "
-                "If a surname/honorific ('小王'/'老王') is ambiguous or names an outsider, output 'UNASSIGNED'. "
-                "For vocative or help requests addressing a team member ('小周帮我...', '那个小周啊...帮我...', "
-                "'麻烦周越...'), assign THAT addressed member (NOT speaker_id) and include their name in source_excerpt. "
-                "Otherwise for '我' in self_composer, assign speaker_id.\n"
-                "3. Time fields: resolve relative dates ('明天','周四','下周一') to YYYY-MM-DD using the calendar. "
-                "For anchors ('一早/上班前'->WORK_START, '中午前'->NOON, '下班前'->WORK_END, '晚上'->EVENING), "
-                "MUST set time_mode='EXACT', anchor_date='YYYY-MM-DD', anchor='...', exact_iso=null so the backend "
-                "resolves personal work hours. Only set exact_iso (+08:00) for explicit clock hours like 15:00. "
-                "For flexible deadlines/errands without an exact clock hour ('这周内','月底前','有空再弄','抽空','顺便'), "
-                "MUST set time_mode='FLEXIBLE', exact_iso=null, anchor=null (and set anchor_date='YYYY-MM-DD' to the window end if mentioned). "
-                "Otherwise use TBD.\n"
-                "4. fact_refs: ONLY copy existing fact_id strings from Canonical facts (never fake IDs like f_1); "
-                "put new discovered facts into fact_candidates.\n"
-                "5. source_excerpt: copy a verbatim contiguous substring per task, "
-                "preserving any speaker prefix ('老陈: ...')."
+            sys_prompt = load_rendered_prompt(
+                uow_factory,
+                "ingest_extract",
+                {
+                    "calendar_ref": cal_ref,
+                    "scope_id": state["scope_id"],
+                    "input_mode": persp.input_mode,
+                    "speaker_id": persp.speaker_id,
+                    "addressee_id": str(persp.addressee_id or "None"),
+                    "mode": mode,
+                    "roster_text": roster_text,
+                    "canonical_facts": canonical_facts_str,
+                    "archive_context": archive_context_str,
+                    "tool_round": str(tool_round),
+                },
             )
             extracted = await llm.generate_structured(
                 role="extraction",
@@ -334,6 +383,23 @@ def build_ingest_graph(
                 ],
                 output_schema=IngestExtractionOutput,
             )
+
+            if not is_batch:
+                if mode == "auto" and extracted.detected_intent == "plan":
+                    return {
+                        "detected_intent": "plan",
+                        "handoff_to_planner": True,
+                        "pending_tool_requests": [],
+                        "stage": "handoff_to_planner",
+                    }
+                if tool_round == 0 and extracted.tool_requests:
+                    return {
+                        "pending_tool_requests": [r.model_dump() for r in extracted.tool_requests[:3]],
+                        "tool_round": 1,
+                        "handoff_to_planner": False,
+                        "detected_intent": "extract",
+                    }
+
             for item in extracted.tasks:
                 norm_title = re.sub(r"\s+", "", item.title).lower()
                 if norm_title in seen_titles:
@@ -370,11 +436,52 @@ def build_ingest_graph(
         return {
             "stage": "awaiting_human",
             "is_batch": is_batch,
+            "detected_intent": "extract",
+            "handoff_to_planner": False,
+            "pending_tool_requests": [],
             "drafts": [_proposal_to_dict(d) for d in reconciled],
             "source_spans": spans,
             "fact_candidates": fact_candidates,
             "obsolete_notes": obsolete_notes,
         }
+
+    async def execute_tools(state: IngestState) -> dict[str, Any]:
+        if stage_callback:
+            await stage_callback(state["run_id"], "reading_context")
+        principal = _principal_from_state(state)
+        archive_hits = list(state.get("archive_hits", []))
+        seen_task_ids = {str(h["task_id"]) for h in archive_hits if "task_id" in h}
+        fact_hits = list(state.get("fact_hits", []))
+        seen_fact_ids = {str(h["fact_id"]) for h in fact_hits if "fact_id" in h}
+
+        for req in state.get("pending_tool_requests", [])[:3]:
+            tool_name = str(req.get("tool") or "")
+            query = str(req.get("query") or "").strip()
+            if not query:
+                continue
+            if tool_name == "search_archive_tasks":
+                for item in tools.search_archive_tasks(principal, state["scope_id"], query):
+                    if item["task_id"] not in seen_task_ids:
+                        seen_task_ids.add(item["task_id"])
+                        archive_hits.append(item)
+            elif tool_name == "lookup_fact":
+                for fitem in tools.lookup_fact(state["scope_id"], query):
+                    if fitem["fact_id"] not in seen_fact_ids:
+                        seen_fact_ids.add(fitem["fact_id"])
+                        fact_hits.append(fitem)
+
+        return {
+            "archive_hits": archive_hits,
+            "fact_hits": fact_hits,
+            "pending_tool_requests": [],
+        }
+
+    def route_after_extract(state: IngestState) -> str:
+        if state.get("handoff_to_planner"):
+            return "handoff_end"
+        if state.get("pending_tool_requests"):
+            return "execute_tools"
+        return "human_review"
 
     async def human_review(state: IngestState) -> dict[str, Any]:
         resume_val = interrupt(
@@ -399,6 +506,7 @@ def build_ingest_graph(
     async def commit_approved(state: IngestState) -> dict[str, Any]:
         principal = _principal_from_state(state)
         scope_id = state["scope_id"]
+        default_tz = clock.now().tzinfo
         committed_facts: list[str] = []
         for fc in state.get("fact_candidates", []):
             if not fc.get("label") or not fc.get("value"):
@@ -434,6 +542,7 @@ def build_ingest_graph(
                 resolved_deps = [draft_to_real_id[dd] for dd in dep_drafts if dd in draft_to_real_id]
                 resolved_deps.extend(str(x) for x in d.get("depends_on_task_ids", []))
                 due_dt = datetime.fromisoformat(d["exact_datetime"]) if d.get("exact_datetime") else None
+                flex_end_dt = parse_flex_window_end_dt(d, default_tz)
                 spans = []
                 if d.get("source_excerpt"):
                     spans.append(
@@ -454,6 +563,7 @@ def build_ingest_graph(
                     due_at=due_dt,
                     duration_minutes=int(d.get("duration_minutes", 60)),
                     time_mode=TimeMode(str(d.get("time_mode") or "TBD")),
+                    flex_window_end=flex_end_dt,
                     depends_on=resolved_deps,
                     fact_refs=[str(fid) for fid in d.get("fact_refs", [])],
                     missing_slots=[str(ms) for ms in d.get("missing_slots", [])],
@@ -478,6 +588,7 @@ def build_ingest_graph(
     builder.add_node("prepare_context", prepare_context)
     builder.add_node("lookup_archive", lookup_archive)
     builder.add_node("extract_tasks", extract_tasks)
+    builder.add_node("execute_tools", execute_tools)
     builder.add_node("human_review", human_review)
     builder.add_node("commit_approved", commit_approved)
 
@@ -488,7 +599,16 @@ def build_ingest_graph(
         {"lookup_archive": "lookup_archive", "extract_tasks": "extract_tasks"},
     )
     builder.add_edge("lookup_archive", "extract_tasks")
-    builder.add_edge("extract_tasks", "human_review")
+    builder.add_conditional_edges(
+        "extract_tasks",
+        route_after_extract,
+        {
+            "handoff_end": END,
+            "execute_tools": "execute_tools",
+            "human_review": "human_review",
+        },
+    )
+    builder.add_edge("execute_tools", "extract_tasks")
     builder.add_edge("human_review", "commit_approved")
     builder.add_edge("commit_approved", END)
 

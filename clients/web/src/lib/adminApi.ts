@@ -1,5 +1,12 @@
 import { ApiProblemError, getStoredToken } from "./api";
-import type { AdminAuditLogItem, AdminSettings, AdminStats, AdminUser, PlanTier } from "./types";
+import type {
+  AdminAuditLogItem,
+  AdminPromptItem,
+  AdminSettings,
+  AdminStats,
+  AdminUser,
+  PlanTier,
+} from "./types";
 
 // Keep short-lived admin Step-up token strictly in JS memory (paired with HttpOnly SameSite=Strict cookie on /api/v1/admin).
 let inMemoryAdminToken: string | null = null;
@@ -134,4 +141,15 @@ export const adminApi = {
     if (action) qs.set("action", action);
     return adminRequest<{ items: AdminAuditLogItem[] }>(`/audit-logs?${qs}`);
   },
+  listPrompts: () => adminRequest<{ items: AdminPromptItem[] }>("/prompts"),
+  updatePrompt: (promptKey: string, payload: { content: string; change_note?: string }) =>
+    adminRequest<{ prompt: AdminPromptItem }>(`/prompts/${encodeURIComponent(promptKey)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  rollbackPrompt: (promptKey: string, version?: number | null) =>
+    adminRequest<{ prompt: AdminPromptItem }>(`/prompts/${encodeURIComponent(promptKey)}/rollback`, {
+      method: "POST",
+      body: JSON.stringify({ version: version ?? 0 }),
+    }),
 };

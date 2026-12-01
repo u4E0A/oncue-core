@@ -190,7 +190,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                     <div className="cue-inline-title flex-1 rounded px-1.5 py-0.5">
                       <input
                         type="text"
-                        maxLength={15}
+                        maxLength={30}
                         value={d.title}
                         onChange={(e) => updateDraft(d.draft_id, { title: e.target.value })}
                         className="w-full bg-transparent text-[13px] font-semibold text-[#0F172A] outline-none"
@@ -251,7 +251,10 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                               })
                             : "明天 10:00",
                         },
-                        { value: "FLEXIBLE", label: "本周弹性待办" },
+                        {
+                          value: "FLEXIBLE",
+                          label: d.flex_window_end ? `弹性（${d.flex_window_end} 前）` : "本周弹性待办",
+                        },
                         { value: "TBD", label: "待定时间" },
                       ]}
                     />

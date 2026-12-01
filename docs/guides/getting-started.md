@@ -103,7 +103,8 @@ Alternatively, provide instance-wide fallback values via `.env` (`ONCUE_LLM_BASE
 
 ## 5. Interactive UI Highlights & Keyboard Shortcuts
 
-- **Composer (`C`)**: Auto-growing capture bar with CJK IME `isComposing` protection, `/plan` · `/notes` · `/batch` · `/private` command menu, `@member` autocomplete + 150ms sanitized radar bar, and automatic 1-line perspective bar when pasting unattributed `"你..."` DMs.
+- **Composer (`C`)**: Auto-growing multilingual capture bar (Chinese, English, Japanese, and mixed text) with CJK IME `isComposing` protection, `/plan` · `/notes` · `/batch` · `/private` command menu, `@member` autocomplete + 150ms sanitized radar bar, and automatic 1-line perspective bar when pasting unattributed DMs containing `"你"` / `"you"` / `"あなた"`.
+- **Admin Prompt Strategy (`/admin` -> `Prompt 策略`)**: Step-up authenticated instance admins can inspect all 5 LangGraph system prompt templates, insert declared `{{variables}}`, publish versioned overrides with hot-reload, or roll back any prompt to a historical version or the built-in multilingual default.
 - **7-Day Week Grid (`2`)**: Drag task blocks (15-min snap), resize bottom edge, pause 200ms to preview downstream ripple cascades, or click any empty hour slot to create. Visual **animated `GestureCoach`** cards demonstrate key gestures and automatically replay if repeated unsuccessful drags occur.
 - **5-Second Undo Toast (`Ctrl+Z` / `⌘Z`)**: Completing a task buffers downstream `READY` notifications for a 5-second grace window; undoing within 5 seconds cancels outbound cues cleanly.
 - **Calendar Subscription**: Copy your read-only `.ics` feed URL from **Settings -> Developer** (`GET /api/v1/me/calendar.ics`) to subscribe in Apple Calendar, Google Calendar, or Outlook.

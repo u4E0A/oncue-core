@@ -14,6 +14,8 @@ from oncue.api.deps import (
     require_admin_session,
 )
 from oncue.api.schemas import (
+    AdminPromptRollbackRequest,
+    AdminPromptUpdateRequest,
     AdminResetPasswordRequest,
     AdminSettingsPatchRequest,
     AdminStepUpRequest,
@@ -263,3 +265,45 @@ async def admin_list_audit_logs(
     _ensure_admin_enabled(container)
     logs = container.admin_service.list_audit_logs(action=action, limit=limit)
     return {"items": [admin_audit_to_dto(item) for item in logs]}
+
+
+@router.get("/prompts")
+async def admin_list_prompts(
+    _admin_user: User = Depends(require_admin_session),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    _ensure_admin_enabled(container)
+    return {"items": container.admin_service.list_prompts()}
+
+
+@router.put("/prompts/{prompt_key}")
+async def admin_update_prompt(
+    prompt_key: str,
+    body: AdminPromptUpdateRequest,
+    admin_user: User = Depends(require_admin_session),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    _ensure_admin_enabled(container)
+    prompt = container.admin_service.update_prompt(
+        admin_user,
+        prompt_key,
+        content=body.content,
+        change_note=body.change_note,
+    )
+    return {"prompt": prompt}
+
+
+@router.post("/prompts/{prompt_key}/rollback")
+async def admin_rollback_prompt(
+    prompt_key: str,
+    body: AdminPromptRollbackRequest,
+    admin_user: User = Depends(require_admin_session),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    _ensure_admin_enabled(container)
+    prompt = container.admin_service.rollback_prompt(
+        admin_user,
+        prompt_key,
+        version=body.version,
+    )
+    return {"prompt": prompt}

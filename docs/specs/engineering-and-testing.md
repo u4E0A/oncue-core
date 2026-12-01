@@ -73,11 +73,12 @@ OnCue/
 │   ├── pyproject.toml                  # Python 包定义、依赖、Entry-Point 声明与 ruff/mypy/pytest 配置
 │   ├── oncue/
 │   │   ├── domain/                     # 【层 1】纯 Python 确定性内核（零外部框架/LLM/SQL 依赖）
-│   │   │   ├── models/                 # User, Scope, ScopeLink, TaskCard, CanonicalFact, RebalanceTx, Principal
-│   │   │   ├── rules/                  # 状态机、DAG、时间锚点换算、视角对齐、脱敏、涟漪、冷却提醒
-│   │   │   ├── ports/                  # StorageRepository, UnitOfWork, Clock, IdGenerator, LLMProvider 协议
-│   │   │   ├── context_builder.py      # 三档空间隔离裁剪 + 热图谱 <=2K Token 上下文构建器
-│   │   │   └── services/               # 确定性领域服务（直通入口）
+│   │   │   ├── models.py                 # User, Scope, TaskCard, CanonicalFact, PromptTemplateRecord, Principal
+│   │   │   ├── prompts.py                # 5 大 Prompt 策略注册表与安全 {{var}} 渲染器
+│   │   │   ├── rules/                    # 状态机、视觉宽度(text_width)、DAG、时间锚点、Schema-First 视角对齐、脱敏、涟漪
+│   │   │   ├── ports.py                  # StorageRepository, UnitOfWork, Clock, IdGenerator, LLMProvider 协议
+│   │   │   ├── context_builder.py        # 三档空间隔离裁剪 + 热图谱 <=2K Token 上下文构建器
+│   │   │   └── services/                 # 确定性领域服务（直通入口 + AdminService Prompt 版本管理）
 │   │   ├── orchestrator/               # 【层 2】LangGraph 编排层（仅依赖 domain/ 与 langgraph）
 │   │   │   ├── tools.py                # 将 domain 只读检索/校验包装为受限 Agent Tools
 │   │   │   ├── ingest_graph.py         # IngestGraph（含冷库检索子图 & Map-Reduce 分片去重）
@@ -148,6 +149,7 @@ CI 与本地测试必须自动扫描 Python AST 强制校验以下硬约束，�
 | `webhook_subscriptions` & `webhook_deliveries` | Outbound Webhook 订阅配置、HMAC Secret（加密保存）、投递状态（`PENDING`/`DELIVERED`/`RETRYING`/`DEAD_LETTER`）、重试计数与响应体快照 |
 | `federation_bridges` | `bridge_id` PK、`scope_id`、`contract_task_id`、`bridge_token_hash`、`peer_endpoint_url`、`status` |
 | `idempotency_keys` | `(principal_key, method, path, idempotency_key)` PK、`request_sha256`、`response_status`、`response_body`、`expires_at` |
+| `prompt_templates` | `(prompt_key, version)` PK、`content`、`is_active`、`change_note`、`updated_by`、`created_at`（支持管理后台版本历史、热更新与回滚） |
 | `pending_notifications` | `notif_id` PK、`user_id`、`task_id`、`trigger_kind`、`scheduled_after`（默认创建时 `+5s` 撤销防抖窗，遇免打扰自动推迟至次日 `WORK_START`）、`cancelled_at`、`dispatched_at` |
 | `tasks_fts` | SQLite FTS5 虚表（索引 `task_id`, `scope_id`, `title`, `checklist_text`, `deliverable`, `source_text`），通过同事务仓储更新保持零漂移 |
 
@@ -170,7 +172,7 @@ CI 与本地测试必须自动扫描 Python AST 强制校验以下硬约束，�
 | **L0 静态边界与类型门禁** | `ruff` + `mypy --strict` + `test_architecture_boundaries.py` | 无 | AST 依赖方向检查、生产代码无 Mock 类检查、严格类型注解 |
 | **L1 领域确定性单元测试** | `backend/tests/domain/`（`pytest`，覆盖率目标 **≥ 90%**） | 注入测试专用的 `FixedClock` 与内存/临时 SQLite `UnitOfWork` | • 全部 6 状态与 11 动作合法/非法跃迁<br>• DAG 有向环拦截（`CYCLE_DETECTED`）与多对一硬 AND 汇聚<br>• `READY` 实质字段修改退回 `PENDING_CONFIRM` 与 Diff 生成；`locked_fields` 锁定保护<br>• 4 场景视角对齐规则矩阵<br>• 时间锚点（`WORK_START`/`NOON`/`WORK_END`/`EVENING`）跨时区与个人作息优先查表换算<br>• 全局忙闲雷达脱敏红线断言（零任务名/来源团队泄漏）<br>• 三档空间隔离（`SHARED`/`SCOPED`/`FEDERATED`）投影裁剪<br>• 跨团两阶段腾挪提交、团队 A 拒绝回滚与本人撤回<br>• 涟漪余量计算（有余量不顺延 vs 无余量顺延）<br>• 4 小时冷却 + 免打扰次日唤醒 + 5 秒撤销防抖窗取消通知<br>• 事实改 `value` 零 LLM 同步 vs 改 `definition` 精确标红未确认卡 |
 | **L2 API 与 SQLite 集成测试** | `backend/tests/api/`（`httpx.AsyncClient` + 每用例独立临时 SQLite） | 仅使用真实临时 SQLite 文件；无 LLM | • 统一账号注册/登录/资料/改密/多端会话注销、`GET /invites/{code}` 预览与 `SHADOW → ACTIVE` 原子认领<br>• `oc_pat_*` / `oc_bot_*` / `oc_brg_*` 权限点越权返回 `403 FORBIDDEN_SCOPE`，Bot 永不可读私事<br>• `ETag` / `If-Match` 碰撞返回 `409 VERSION_CONFLICT`<br>• `Idempotency-Key` 相同请求重放与冲突请求返回 `409 IDEMPOTENCY_CONFLICT`<br>• 未配 LLM 调用 `/ingest` 确定性返回 `503 LLM_NOT_CONFIGURED`<br>• SSE 连接、`Last-Event-ID` 断线重放与按用户权限过滤<br>• Outbound Webhook HMAC-SHA256 签名正确性、超时重试与死信重放<br>• `FederationBridge` 单卡同步与错误签名拦截（`401 BRIDGE_SIGNATURE_INVALID`） |
-| **L3 LangGraph 编排测试** | `backend/tests/orchestrator/`（`pytest` + 测试目录内专用的可控 ChatModel） | **测试目录内**使用 LangChain 结构化序列 ChatModel 驱动节点逻辑（严格禁用在 `oncue/` 内）；**另设 `@pytest.mark.live_llm` 真实模型验收组** | • `IngestGraph`：单段拆解、多段 Map-Reduce 去重、触发冷库检索 Tool-Use Loop、输出 `source_spans` 与 `domain.reconcile()` 二次兜底校验（验证 LLM 即使给出非法越权人或自己瞎算的时间也会被确定性规则拦截/标为 `UNASSIGNED` 或 `TBD`）<br>• `PlannerGraph`：初始方案撞上 `HARD_LOCK` 触发 `Verify → Fix` 重排直至零硬冲突并调用 `interrupt()`<br>• `NegotiationGraph`：团队 A 拒绝后重新试算备选方案并通过 `SqliteSaver` 持久化跨轮 `Command(resume=...)` 恢复<br>• **Live LLM Smoke**（手动/夜间 CI 传入真实 Key 运行）：验证真实 OpenAI-compatible / Ollama 端到端契约 |
+| **L3 LangGraph 编排与多语种评估** | `backend/tests/orchestrator/` & `backend/tests/evals/multilingual_cases.json` | **测试目录内**使用可控 Driver 驱动图逻辑；**另设 `@pytest.mark.live_llm` 真模型 10 场景多语种回归集** | • `IngestGraph`：按需 `tool_requests` 归档工具回路、大文本 Map-Reduce 去重、`mode="auto"` 跨语种意图识别切换 `PlannerGraph`（隔离 `{run_id}:{graph}` 检查点）与 `domain.reconcile()` 兜底<br>• `PlannerGraph`：`Verify → Fix` 重排与 `enforce_dag_chronology` 顺延<br>• `NegotiationGraph`：团队 A 拒绝重算与跨轮 `Command(resume=...)`<br>• **Multilingual Live Evals**（`@pytest.mark.live_llm`）：覆盖中文长辈口语自纠、同姓/外部人收敛、英文 EOD/FLEXIBLE、日文敬语/群聊、`code-switch` 及 `auto -> PlannerGraph` 自动转交 |
 | **L4 前端与 E2E 测试** | `clients/web/`（Vitest + Testing Library + Playwright） | API/SSE 测试对接本地真实 FastAPI + SQLite 测试服务器 | • Vitest：Composer 中文 IME 组合输入保护、`/` `@` 键盘导航、150ms 雷达防抖替换、5s 撤销 Toast 与乐观回滚<br>• Playwright：单用户开箱即用全链路；双浏览器多用户跨团两阶段腾挪（B 发起 → 本人选顺延 → A 拒绝回滚 → A 同意生效）；7 日周网格拖拽改期与涟漪预览；原文↔卡片双向高亮与空槽位回填沉淀公共事实；`prefers-reduced-motion` 与全键盘无障碍通测 |
 
 ### 4.2 发布前必过校验命令（标准入口）

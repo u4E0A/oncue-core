@@ -13,18 +13,36 @@ class ArchiveQueryPlan(BaseModel):
     fact_keywords: list[str] = Field(default_factory=list, max_length=3)
 
 
+class ArchiveToolRequest(BaseModel):
+    tool: Literal["search_archive_tasks", "lookup_fact"]
+    query: str = Field(min_length=1, max_length=120)
+
+
 class ExtractedTaskItem(BaseModel):
     draft_id: str = Field(description="Local draft identifier such as d_1, d_2")
-    title: str = Field(description="Verb-first short title <= 15 chars")
+    title: str = Field(
+        description=(
+            "Verb-first short title <= 30 visual units (<= 15 CJK chars or <= 30 Latin chars) in the input language"
+        )
+    )
     checklist: list[str] = Field(default_factory=list, max_length=3)
     deliverable: str | None = None
+    assignee_relation: Literal["self", "addressee", "delegated_member", "outsider", "ambiguous", "unspecified"] = (
+        Field(
+            default="unspecified",
+            description="Semantic ownership relation: self, addressee, delegated_member, outsider, ambiguous, etc.",
+        )
+    )
     assignee_id: str = Field(default="UNASSIGNED")
     time_mode: Literal["EXACT", "FLEXIBLE", "TBD"] = "TBD"
     exact_iso: str | None = Field(
-        default=None, description="ISO8601 datetime WITH timezone offset only if explicitly stated"
+        default=None, description="ISO8601 datetime WITH timezone offset only if an explicit clock hour is stated"
     )
     anchor_date: str | None = Field(default=None, description="YYYY-MM-DD when using an explicit work schedule anchor")
     anchor: Literal["WORK_START", "NOON", "WORK_END", "EVENING"] | None = None
+    flex_window_end: str | None = Field(
+        default=None, description="YYYY-MM-DD deadline window end ONLY for time_mode='FLEXIBLE', null otherwise"
+    )
     duration_minutes: int = Field(default=60, ge=15, le=480)
     depends_on_draft_ids: list[str] = Field(default_factory=list)
     fact_refs: list[str] = Field(default_factory=list)
@@ -39,6 +57,15 @@ class ExtractedFactCandidate(BaseModel):
 
 
 class IngestExtractionOutput(BaseModel):
+    detected_intent: Literal["extract", "plan"] = Field(
+        default="extract",
+        description="Set 'plan' ONLY when mode=='auto' and user asks to plan/schedule a multi-step goal",
+    )
+    tool_requests: list[ArchiveToolRequest] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Only request historical task/fact lookups in tool_round==0 when genuinely needed",
+    )
     tasks: list[ExtractedTaskItem] = Field(default_factory=list)
     fact_candidates: list[ExtractedFactCandidate] = Field(default_factory=list)
     obsolete_notes: list[str] = Field(default_factory=list)

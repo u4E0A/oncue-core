@@ -7,17 +7,18 @@ from typing import Any
 
 from oncue.domain.errors import InvalidStateTransitionError, ValidationError
 from oncue.domain.models import (
-    MAX_CHECKLIST_ITEM_CHARS,
+    MAX_CHECKLIST_ITEM_VISUAL_UNITS,
     MAX_CHECKLIST_ITEMS,
     MAX_EXTENSIONS_BYTES,
     MAX_MISSING_SLOTS,
-    MAX_TITLE_CHARS,
+    MAX_TITLE_VISUAL_UNITS,
     SUBSTANTIVE_FIELDS,
     SubstantiveFieldDiff,
     TaskAction,
     TaskCard,
     TaskState,
 )
+from oncue.domain.rules.text_width import visual_width
 
 ALLOWED_ACTIONS_BY_STATE: dict[TaskState, frozenset[TaskAction]] = {
     TaskState.PENDING_CONFIRM: frozenset(
@@ -83,15 +84,19 @@ def validate_task_invariants(task: TaskCard) -> None:
     field_errors: dict[str, str] = {}
     if not task.title.strip():
         field_errors["title"] = "任务标题不能为空。"
-    elif len(task.title.strip()) > MAX_TITLE_CHARS:
-        field_errors["title"] = f"任务标题不能超过 {MAX_TITLE_CHARS} 个字符。"
+    elif visual_width(task.title.strip()) > MAX_TITLE_VISUAL_UNITS:
+        field_errors["title"] = (
+            f"任务标题不能超过 {MAX_TITLE_VISUAL_UNITS} 个字符宽度（约 15 个汉字或 30 个英文字符）。"
+        )
 
     if len(task.checklist) > MAX_CHECKLIST_ITEMS:
         field_errors["checklist"] = f"检查清单最多 {MAX_CHECKLIST_ITEMS} 条。"
     else:
         for idx, item in enumerate(task.checklist):
-            if len(item.strip()) > MAX_CHECKLIST_ITEM_CHARS:
-                field_errors[f"checklist[{idx}]"] = f"单条清单不能超过 {MAX_CHECKLIST_ITEM_CHARS} 个字符。"
+            if visual_width(item.strip()) > MAX_CHECKLIST_ITEM_VISUAL_UNITS:
+                field_errors[f"checklist[{idx}]"] = (
+                    f"单条清单不能超过 {MAX_CHECKLIST_ITEM_VISUAL_UNITS} 个字符宽度（约 25 个汉字或 50 个英文字符）。"
+                )
 
     if len(task.missing_slots) > MAX_MISSING_SLOTS:
         field_errors["missing_slots"] = f"虚线空槽位最多 {MAX_MISSING_SLOTS} 个。"

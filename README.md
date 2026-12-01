@@ -45,8 +45,8 @@ Team work originates in messy channels—chat threads, forwarded DMs, and multi-
 
 OnCue separates **semantic work (~20%)** from **deterministic coordination (~80%)**:
 
-- **LangGraph handles strictly bounded language tasks** (archive query planning, structured 4-element card extraction, goal-to-DAG planning, and multi-round conflict proposals).
-- **A pure-Python domain kernel guarantees all invariants** (4-scenario identity/perspective matrix, same-surname ambiguity clamping, timezone-aware work-preset resolution, DAG acyclicity + hard AND unlocking, ripple slack simulation, sanitized availability radars, cooldown/quiet-hours suppression, and 5-second undo grace windows).
+- **Neuro-Symbolic Multilingual Semantics (`~20%`) & Deterministic Invariants (`~80%`)**: Prompt policies and semantic schemas (`assignee_relation`, `flex_window_end`, `detected_intent`, on-demand `tool_requests`) generalize naturally across Chinese, English, Japanese, and code-switched inputs, backed by SQLite-versioned hot-reloadable prompt templates (`/admin` `Prompt 策略` tab).
+- **A pure-Python domain kernel guarantees all invariants**: Schema-First identity validation, 4-scenario perspective matrix, shared-surname / shared-first-name ambiguity clamping, Unicode visual-width budgets (`30` units for titles = `15` CJK / `30` Latin chars), timezone-aware work-preset resolution, DAG acyclicity + hard AND unlocking, ripple slack simulation, sanitized availability radars, cooldown/quiet-hours suppression, and 5-second undo grace windows.
 - **Zero mock code in production**: If no BYOK model is configured, every deterministic capability works offline while AI endpoints fail explicitly with `503 LLM_NOT_CONFIGURED`.
 
 ---
@@ -54,11 +54,12 @@ OnCue separates **semantic work (~20%)** from **deterministic coordination (~80%
 ## Core Capabilities
 
 ### 1. Compact 4-Element Cards & Bidirectional Traceability
-Every extracted or created task card enforces a scannable 4-element budget (`title <= 15` chars verb-first, `<= 3` checklist items, deliverable + time mode, dependencies + facts + `<= 2` ghost slots). Long notes route through `IngestGraph`'s cold-archive lookup and interactive `ReviewPanel` / `StagingModal` with bidirectional source-span highlighting.
+Every extracted or created task card enforces a scannable 4-element visual budget (`title <= 30` visual units = `15` CJK / `30` Latin chars verb-first in the user's input language, `<= 3` checklist items `<= 50` visual units, deliverable + time mode, dependencies + facts + `<= 2` ghost slots). Captures use on-demand `tool_requests` or `>2000`-char Map-Reduce chunking in `IngestGraph` before interactive review in `ReviewPanel` / `StagingModal` with bidirectional source-span highlighting.
 
-### 2. Deterministic Multi-User Name & Perspective Alignment
-- **4-Scenario Perspective Matrix** (`self_composer`, `im_dm`, `pasted_dm_to_me`, `pasted_dm_from_me`, `group_chat`): Maps `"我"` / `"你"` deterministically using explicit `PerspectiveMeta` instead of LLM guessing.
-- **Ambiguity Safety Net**: Unique `@mentions`, display names, and scope-unique aliases resolve to opaque `user_id`s; shared-surname honorifics (e.g., `"小王"` / `"老王"` when `王伟` and `王磊` share a scope) and unknown outsiders deterministically clamp to `UNASSIGNED` for 1-click human selection.
+### 2. Multilingual Schema-First Name & Perspective Alignment
+- **4-Scenario Perspective Matrix** (`self_composer`, `im_dm`, `pasted_dm_to_me`, `pasted_dm_from_me`, `group_chat`): Detects 2nd-person pronouns across Chinese/English/Japanese (`你`/`you`/`あなた`) and maps ownership deterministically using explicit `PerspectiveMeta`.
+- **Schema-First Attribution & Ambiguity Safety Net**: LLMs emit semantic `assignee_relation` (`self`, `addressee`, `delegated_member`, `outsider`, `ambiguous`, `unspecified`) rather than relying on fragile language-specific regexes. Unique `@mentions`, display names, handles, aliases, and grounded member tokens resolve to opaque `user_id`s; external outsiders, shared CJK surnames (`小王`), and colliding Latin first names (`Alex Chen` & `Alex Kim`) deterministically clamp to `UNASSIGNED`.
+- **DB-Versioned Prompt Management (`/admin`)**: Admins can inspect, update, test, and roll back all 5 LangGraph system prompt templates in SQLite (`prompt_templates` + `/api/v1/admin/prompts/*`) without restarting the server.
 - **Speaker-Header Attribution**: Multi-speaker chat transcripts (`老陈: 我周五...`) preserve speaker identity per line across full raw logs.
 - **Deterministic Schedule Anchors**: Anchors (`WORK_START`, `NOON`, `WORK_END`, `EVENING`) resolve against each assignee's personal `UserPreferences` (`STANDARD_9_18`, `DEV_10_20`, or `CUSTOM`) and IANA timezone.
 

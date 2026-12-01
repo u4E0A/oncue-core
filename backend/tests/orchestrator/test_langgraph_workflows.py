@@ -35,7 +35,7 @@ from oncue.orchestrator.ingest_graph import should_plan_archive_lookup
 from oncue.orchestrator.planner_graph import enforce_dag_chronology
 from oncue.orchestrator.runner import GraphRunner
 from oncue.orchestrator.schemas import (
-    ArchiveQueryPlan,
+    ArchiveToolRequest,
     ExtractedTaskItem,
     IngestExtractionOutput,
     NegotiationOptionsOutput,
@@ -100,13 +100,16 @@ async def test_ingest_graph_cold_archive_reconcile_and_interrupt_resume(
 
     driver = DriverForLangGraphTests(
         [
-            ArchiveQueryPlan(needs_archive_lookup=True, search_queries=["沙龙场地"], fact_keywords=[]),
+            IngestExtractionOutput(
+                tool_requests=[ArchiveToolRequest(tool="search_archive_tasks", query="沙龙场地")]
+            ),
             IngestExtractionOutput(
                 tasks=[
                     ExtractedTaskItem(
                         draft_id="d_1",
                         title="测场地投影仪并贴签到码",
                         checklist=["测转接头", "贴二维码"],
+                        assignee_relation="delegated_member",
                         assignee_id=u_wang.user_id,
                         time_mode="EXACT",
                         anchor_date="2026-12-03",
@@ -117,6 +120,7 @@ async def test_ingest_graph_cold_archive_reconcile_and_interrupt_resume(
                     ExtractedTaskItem(
                         draft_id="d_2",
                         title="安排不明成员核对物料",
+                        assignee_relation="ambiguous",
                         assignee_id="hallucinated_outsider",
                         time_mode="EXACT",
                         exact_iso="2026-12-03T18:00:00",  # naive datetime -> reconcile clamps to TBD!
@@ -154,6 +158,8 @@ async def test_ingest_graph_cold_archive_reconcile_and_interrupt_resume(
         )
         assert rec.status == "WAITING_HUMAN"
         assert rec.interrupt_payload is not None
+        assert len(driver.calls) == 2
+        assert "确定沙龙场地租借" in driver.calls[1]["messages"][0]["content"]
         drafts = rec.interrupt_payload["drafts"]
         assert len(drafts) == 2
         # d_1 resolved WORK_END deterministically to 18:00+08:00
@@ -318,9 +324,9 @@ async def test_ingest_graph_skips_archive_plan_for_short_non_referential_text(
     tmp_path: Path, sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
 ) -> None:
     assert should_plan_archive_lookup("明天下午三点半和周越开联调会", "auto") is False
-    assert should_plan_archive_lookup("沿用上次接口规范，明天整理好", "auto") is True
+    assert should_plan_archive_lookup("沿用上次接口规范，明天整理好", "auto") is False
     assert should_plan_archive_lookup("短文本", "batch") is True
-    assert should_plan_archive_lookup("一" * 161, "auto") is True
+    assert should_plan_archive_lookup("一" * 2001, "auto") is True
 
     auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
     scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
@@ -384,7 +390,10 @@ async def test_ingest_graph_skips_archive_plan_for_short_non_referential_text(
 async def test_openai_compatible_extract_json_payload_and_plain_fallback(
     tmp_path: Path, sqlite_uow_factory, cipher, monkeypatch
 ) -> None:
-    fenced = 'Sure! Here is the structured JSON:\n```json\n{"needs_archive_lookup": true, "search_queries": ["接口"]}\n```\nDone.'
+    fenced = (
+        'Sure! Here is the structured JSON:\n```json\n'
+        '{"needs_archive_lookup": true, "search_queries": ["接口"]}\n```\nDone.'
+    )
     extracted = _extract_json_payload(fenced)
     assert extracted == '{"needs_archive_lookup": true, "search_queries": ["接口"]}'
     assert _extract_json_payload('  {"ok": 1}  ') == '{"ok": 1}'
@@ -525,6 +534,80 @@ async def test_planner_graph_self_perspective_and_enforce_dag_chronology(
         assert drafts[1]["assignee_id"] == u_chen.user_id
         # Downstream draft pushed chronologically to >= d_prep end (12:00)
         assert drafts[1]["exact_datetime"].startswith("2026-12-03T12:00:00")
+    finally:
+        await ckpt.close()
+
+
+@pytest.mark.asyncio
+async def test_auto_mode_hands_off_to_planner_with_isolated_checkpoint(
+    tmp_path: Path, sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
+    task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
+    fact_svc = FactService(sqlite_uow_factory, fixed_clock, id_gen)
+    reb_svc = RebalanceService(sqlite_uow_factory, fixed_clock, id_gen)
+
+    u_chen, _ = auth.register_user(username="chen_auto", display_name="Lin Xi", password="password123")
+    p_chen = Principal("user", u_chen.user_id, None, ALL_USER_PERMISSIONS)
+    scope = scope_svc.create_scope(p_chen, name="Launch Team", scope_id="scope_auto_plan")
+
+    driver = DriverForLangGraphTests(
+        [
+            # First call on ingest graph classifies intent as 'plan' -> clean handoff
+            IngestExtractionOutput(detected_intent="plan", tasks=[]),
+            # Second call runs on PlannerGraph with isolated thread_id `{run_id}:planner`
+            IngestExtractionOutput(
+                tasks=[
+                    ExtractedTaskItem(
+                        draft_id="p_en_1",
+                        title="Draft Q4 launch plan",
+                        assignee_relation="self",
+                        assignee_id=u_chen.user_id,
+                        time_mode="EXACT",
+                        exact_iso="2026-12-04T10:00:00+08:00",
+                        duration_minutes=60,
+                        source_excerpt="Plan Q4 launch rollout for tomorrow morning",
+                    )
+                ]
+            ),
+        ]
+    )
+
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    ckpt = ManagedSQLiteCheckpointer(tmp_path / "auto_handoff_ckpt.db")
+    saver = await ckpt.open()
+    try:
+        runner = GraphRunner(
+            uow_factory=sqlite_uow_factory,
+            clock=fixed_clock,
+            id_gen=id_gen,
+            llm_factory=lambda _uid: driver,
+            llm_configured_fn=lambda _uid: True,
+            task_service=task_svc,
+            fact_service=fact_svc,
+            rebalance_service=reb_svc,
+            event_bus=bus,
+            checkpointer=saver,
+        )
+        run = await runner.start_ingest(
+            p_chen,
+            scope.scope_id,
+            raw_text="Plan our Q4 launch rollout without schedule conflicts",
+            mode="auto",
+            perspective=PerspectiveMeta(u_chen.user_id, None, "self_composer"),
+        )
+        assert run.graph_name == "planner"
+        assert run.status == "WAITING_HUMAN"
+        assert run.interrupt_payload is not None
+        assert run.interrupt_payload["kind"] == "planner_dag"
+        assert len(driver.calls) == 2
+        assert driver.calls[0]["role"] == "extraction"
+        assert driver.calls[1]["role"] == "planning"
+
+        done = await runner.resume_run(p_chen, run.run_id, {})
+        assert done.status == "COMPLETED"
+        assert len(done.result["committed_task_ids"]) == 1
     finally:
         await ckpt.close()
 

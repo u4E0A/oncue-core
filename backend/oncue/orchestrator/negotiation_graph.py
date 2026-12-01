@@ -13,6 +13,7 @@ from langgraph.types import interrupt
 from oncue.domain.models import Principal
 from oncue.domain.ports import Clock, LLMProvider, UnitOfWork
 from oncue.domain.services import RebalanceService
+from oncue.orchestrator.ingest_graph import load_rendered_prompt
 from oncue.orchestrator.schemas import NegotiationOptionsOutput
 from oncue.orchestrator.tools import DomainTools
 
@@ -74,16 +75,11 @@ def build_negotiation_graph(
                 ripple_checks.append({"slot": slot, "ripple": rep})
 
         llm = llm_factory(state["actor_id"])
+        sys_prompt = load_rendered_prompt(uow_factory, "negotiation_options", {})
         proposed = await llm.generate_structured(
             role="negotiation",
             messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Generate 2-3 clear schedule negotiation options for the mediator user "
-                        "based strictly on sanitized suggested slots and ripple impacts. Never leak Team B info."
-                    ),
-                },
+                {"role": "system", "content": sys_prompt},
                 {
                     "role": "user",
                     "content": (

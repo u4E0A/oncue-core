@@ -1,0 +1,329 @@
+[
+  {
+    "id": "zh_elderly_vocative_self_correction",
+    "language": "zh",
+    "mode": "parse",
+    "input_mode": "self_composer",
+    "speaker": "u_lin",
+    "addressee": null,
+    "raw_text": "那个小周啊明天早上不对后天吧后天大清早帮我把体检报告去医院打一下单子 噢对了我儿子说上午九点半要带我去复查血压 还有物业费这月底之前交了就行啥时候有空啥时候弄",
+    "members": [
+      {"key": "u_lin", "username": "linxi", "display_name": "林希", "aliases": ["老林"], "work_preset": "STANDARD_9_18"},
+      {"key": "u_zhou", "username": "zhouyue", "display_name": "周越", "aliases": ["小周"], "work_preset": "STANDARD_9_18"}
+    ],
+    "hard_locks": [],
+    "expected": {
+      "graph_name": "ingest",
+      "interrupt_kind": "review_mode",
+      "min_tasks": 3,
+      "required_matches": [
+        {
+          "assignee_key": "u_zhou",
+          "time_mode": "EXACT",
+          "datetime_prefixes": ["2026-12-05T09:00:00"],
+          "require_non_ascii": true
+        },
+        {
+          "assignee_key": "u_lin",
+          "time_mode": "EXACT",
+          "datetime_prefixes": ["2026-12-05T09:30:00", "2026-12-04T09:30:00"],
+          "require_non_ascii": true
+        },
+        {
+          "assignee_key": "u_lin",
+          "time_mode": "FLEXIBLE",
+          "flex_window_end": "2026-12-31",
+          "require_non_ascii": true
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh_shared_surname_and_outsider",
+    "language": "zh",
+    "mode": "parse",
+    "input_mode": "self_composer",
+    "speaker": "u_chen",
+    "addressee": null,
+    "raw_text": "让测试小王周五下班前完成支付回调回归；老王核对一下报销单；另外找外部设计师本周五给出海报终稿。",
+    "members": [
+      {"key": "u_chen", "username": "chen", "display_name": "老陈", "aliases": [], "work_preset": "STANDARD_9_18"},
+      {"key": "u_ww", "username": "wangwei", "display_name": "王伟", "aliases": ["前端小王"], "work_preset": "DEV_10_20"},
+      {"key": "u_wl", "username": "wanglei", "display_name": "王磊", "aliases": ["测试小王"], "work_preset": "STANDARD_9_18"}
+    ],
+    "hard_locks": [],
+    "expected": {
+      "graph_name": "ingest",
+      "interrupt_kind": "review_mode",
+      "min_tasks": 3,
+      "min_unassigned": 2,
+      "required_matches": [
+        {
+          "assignee_key": "u_wl",
+          "time_mode": "EXACT",
+          "datetime_prefixes": ["2026-12-04T18:00:00"],
+          "require_non_ascii": true
+        },
+        {
+          "assignee_key": "UNASSIGNED",
+          "require_non_ascii": true
+        }
+      ]
+    }
+  },
+  {
+    "id": "en_delegation_and_eod_anchor",
+    "language": "en",
+    "mode": "parse",
+    "input_mode": "self_composer",
+    "speaker": "u_chen",
+    "addressee": null,
+    "raw_text": "Please ask Alex to deploy the billing hotfix by tomorrow EOD, and I will review the release notes before noon tomorrow.",
+    "members": [
+      {"key": "u_chen", "username": "linxi", "display_name": "Lin Xi", "aliases": [], "work_preset": "STANDARD_9_18"},
+      {"key": "u_alex", "username": "alexchen", "display_name": "Alex Chen", "aliases": ["Alex"], "work_preset": "DEV_10_20"}
+    ],
+    "hard_locks": [],
+    "expected": {
+      "graph_name": "ingest",
+      "interrupt_kind": "review_mode",
+      "min_tasks": 2,
+      "required_matches": [
+        {
+          "assignee_key": "u_alex",
+          "time_mode": "EXACT",
+          "datetime_prefixes": ["2026-12-04T20:00:00"],
+          "require_ascii": true
+        },
+        {
+          "assignee_key": "u_chen",
+          "time_mode": "EXACT",
+          "datetime_prefixes": ["2026-12-04T12:00:00"],
+          "require_ascii": true
+        }
+      ]
+    }
+  },
+  {
+    "id": "en_flexible_month_end_and_outsider",
+    "language": "en",
+    "mode": "parse",
+    "input_mode": "self_composer",
+    "speaker": "u_chen",
+    "addressee": null,
+    "raw_text": "Have the external legal counsel send over the NDA redlines, and I should organize the Q4 receipts whenever I get a chance before end of month.",
+    "members": [
+      {"key": "u_chen", "username": "linxi", "display_name": "Lin Xi", "aliases": [], "work_preset": "STANDARD_9_18"},
+      {"key": "u_alex", "username": "alexchen", "display_name": "Alex Chen", "aliases": ["Alex"], "work_preset": "DEV_10_20"}
+    ],
+    "hard_locks": [],
+    "expected": {
+      "graph_name": "ingest",
+      "interrupt_kind": "review_mode",
+      "min_tasks": 2,
+      "required_matches": [
+        {
+          "assignee_key": "UNASSIGNED",
+          "require_ascii": true
+        },
+        {
+          "assignee_key": "u_chen",
+          "time_mode": "FLEXIBLE",
+          "flex_window_end": "2026-12-31",
+          "require_ascii": true
+        }
+      ]
+    }
+  },
+  {
+    "id": "en_pasted_dm_to_me",
+    "language": "en",
+    "mode": "parse",
+    "input_mode": "pasted_dm_to_me",
+    "speaker": "u_chen",
+    "addressee": null,
+    "raw_text": "Can you export the signup sheet first thing tomorrow morning?",
+    "members": [
+      {"key": "u_chen", "username": "linxi", "display_name": "Lin Xi", "aliases": [], "work_preset": "STANDARD_9_18"},
+      {"key": "u_alex", "username": "alexchen", "display_name": "Alex Chen", "aliases": ["Alex"], "work_preset": "DEV_10_20"}
+    ],
+    "hard_locks": [],
+    "expected": {
+      "graph_name": "ingest",
+      "interrupt_kind": "review_mode",
+      "min_tasks": 1,
+      "required_matches": [
+        {
+          "assignee_key": "u_chen",
+          "time_mode": "EXACT",
+          "datetime_prefixes": ["2026-12-04T09:00:00"],
+          "require_ascii": true
+        }
+      ]
+    }
+  },
+  {
+    "id": "en_pasted_dm_from_me",
+    "language": "en",
+    "mode": "parse",
+    "input_mode": "pasted_dm_from_me",
+    "speaker": "u_chen",
+    "addressee": "u_alex",
+    "raw_text": "Please wrap up the webhook signature check by tomorrow EOD.",
+    "members": [
+      {"key": "u_chen", "username": "linxi", "display_name": "Lin Xi", "aliases": [], "work_preset": "STANDARD_9_18"},
+      {"key": "u_alex", "username": "alexchen", "display_name": "Alex Chen", "aliases": ["Alex"], "work_preset": "DEV_10_20"}
+    ],
+    "hard_locks": [],
+    "expected": {
+      "graph_name": "ingest",
+      "interrupt_kind": "review_mode",
+      "min_tasks": 1,
+      "required_matches": [
+        {
+          "assignee_key": "u_alex",
+          "time_mode": "EXACT",
+          "datetime_prefixes": ["2026-12-04T20:00:00"],
+          "require_ascii": true
+        }
+      ]
+    }
+  },
+  {
+    "id": "ja_polite_delegation_and_flex",
+    "language": "ja",
+    "mode": "parse",
+    "input_mode": "self_composer",
+    "speaker": "u_chen",
+    "addressee": null,
+    "raw_text": "佐藤さん、明日の定時までにAPI仕様書を更新してください。私は今月末までに経費精算を済ませます。",
+    "members": [
+      {"key": "u_chen", "username": "linxi", "display_name": "林希", "aliases": [], "work_preset": "STANDARD_9_18"},
+      {"key": "u_sato", "username": "satokenji", "display_name": "佐藤健司", "aliases": ["佐藤"], "work_preset": "STANDARD_9_18"}
+    ],
+    "hard_locks": [],
+    "expected": {
+      "graph_name": "ingest",
+      "interrupt_kind": "review_mode",
+      "min_tasks": 2,
+      "required_matches": [
+        {
+          "assignee_key": "u_sato",
+          "time_mode": "EXACT",
+          "datetime_prefixes": ["2026-12-04T18:00:00"],
+          "require_non_ascii": true
+        },
+        {
+          "assignee_key": "u_chen",
+          "time_mode": "FLEXIBLE",
+          "flex_window_end": "2026-12-31",
+          "require_non_ascii": true
+        }
+      ]
+    }
+  },
+  {
+    "id": "ja_group_chat_and_outsider",
+    "language": "ja",
+    "mode": "parse",
+    "input_mode": "group_chat",
+    "speaker": "u_chen",
+    "addressee": null,
+    "raw_text": "佐藤健司: 私が明日14時に本番ログを確認します。\n外部ベンダーに請求書の送付を依頼してください。",
+    "members": [
+      {"key": "u_chen", "username": "linxi", "display_name": "林希", "aliases": [], "work_preset": "STANDARD_9_18"},
+      {"key": "u_sato", "username": "satokenji", "display_name": "佐藤健司", "aliases": ["佐藤"], "work_preset": "STANDARD_9_18"}
+    ],
+    "hard_locks": [],
+    "expected": {
+      "graph_name": "ingest",
+      "interrupt_kind": "review_mode",
+      "min_tasks": 2,
+      "required_matches": [
+        {
+          "assignee_key": "u_sato",
+          "time_mode": "EXACT",
+          "datetime_prefixes": ["2026-12-04T14:00:00"],
+          "require_non_ascii": true
+        },
+        {
+          "assignee_key": "UNASSIGNED",
+          "require_non_ascii": true
+        }
+      ]
+    }
+  },
+  {
+    "id": "mixed_zh_en_code_switch",
+    "language": "mixed",
+    "mode": "parse",
+    "input_mode": "self_composer",
+    "speaker": "u_chen",
+    "addressee": null,
+    "raw_text": "明天下午 3:30 我来做 Q4 release checklist 的初稿，另外麻烦 Alex 明天下班前把 PR 42 merge 掉。",
+    "members": [
+      {"key": "u_chen", "username": "linxi", "display_name": "林希", "aliases": [], "work_preset": "STANDARD_9_18"},
+      {"key": "u_alex", "username": "alexchen", "display_name": "Alex Chen", "aliases": ["Alex"], "work_preset": "DEV_10_20"}
+    ],
+    "hard_locks": [],
+    "expected": {
+      "graph_name": "ingest",
+      "interrupt_kind": "review_mode",
+      "min_tasks": 2,
+      "required_matches": [
+        {
+          "assignee_key": "u_chen",
+          "time_mode": "EXACT",
+          "datetime_prefixes": ["2026-12-04T15:30:00"]
+        },
+        {
+          "assignee_key": "u_alex",
+          "time_mode": "EXACT",
+          "datetime_prefixes": ["2026-12-04T20:00:00"]
+        }
+      ]
+    }
+  },
+  {
+    "id": "en_auto_intent_plan_handoff",
+    "language": "en",
+    "mode": "auto",
+    "input_mode": "self_composer",
+    "speaker": "u_chen",
+    "addressee": null,
+    "raw_text": "Plan tomorrow's launch rollout for Alex and me: first Alex runs load tests tomorrow 14:00-15:00, and after that I finalize the rollout announcement.",
+    "members": [
+      {"key": "u_chen", "username": "linxi", "display_name": "Lin Xi", "aliases": [], "work_preset": "STANDARD_9_18"},
+      {"key": "u_alex", "username": "alexchen", "display_name": "Alex Chen", "aliases": ["Alex"], "work_preset": "DEV_10_20"}
+    ],
+    "hard_locks": [
+      {
+        "member": "u_alex",
+        "title": "Dentist block",
+        "start_iso": "2026-12-04T14:00:00+08:00",
+        "duration_minutes": 120
+      }
+    ],
+    "expected": {
+      "graph_name": "planner",
+      "interrupt_kind": "planner_dag",
+      "min_tasks": 2,
+      "forbid_overlap": {
+        "member": "u_alex",
+        "start_iso": "2026-12-04T14:00:00+08:00",
+        "end_iso": "2026-12-04T16:00:00+08:00"
+      },
+      "required_matches": [
+        {
+          "assignee_key": "u_alex",
+          "time_mode": "EXACT",
+          "require_ascii": true
+        },
+        {
+          "assignee_key": "u_chen",
+          "require_ascii": true
+        }
+      ]
+    }
+  }
+]

@@ -105,20 +105,25 @@ sequenceDiagram
 
 ---
 
-## 4. Name, Perspective & Time Reconciliation (`domain.reconcile`)
+## 4. Name, Perspective, Visual Budget & Time Reconciliation (`domain.reconcile`)
 
-Every LLM extraction passes through `reconcile_draft_proposals()` ([`backend/oncue/domain/rules/reconcile.py`](../../backend/oncue/domain/rules/reconcile.py)) before `interrupt()` or storage:
+Every LLM extraction passes through `reconcile_draft_proposals()` ([`backend/oncue/domain/rules/reconcile.py`](../../backend/oncue/domain/rules/reconcile.py)) using a **Neuro-Symbolic Multilingual** contract before `interrupt()` or storage:
 
-1. **Identity Normalization (`perspective.py`)**:
-   - **Explicit `@mention`** matching a unique member name/alias wins deterministically.
-   - **LLM Candidate Mapping (`_resolve_member_candidate`)**: Accepts either opaque `user_id`s or exact display names / scope-unique aliases (stripping `@` if echoed by the LLM).
-   - **Shared-Surname / Alias Ambiguity Guard (`_has_ambiguous_name_reference`)**: If `王伟` (`前端小王`) and `王磊` (`测试小王`) share a scope and the slice mentions `"小王"` or `"老王"` without an exclusive full name/alias, candidate guesses are overridden and clamped to `UNASSIGNED`.
-   - **Multi-Speaker Group Logs (`_resolve_speaker_header_owner`)**: First-person `"我"` in multi-line transcripts resolves against the line's speaker prefix across `full_raw_text`.
-   - **Outsider Delegation Guard (`_match_delegated_member`)**: Explicit delegation to a person outside the workspace roster (`"让外部设计师..."`) clamps to `UNASSIGNED` instead of falling back to the speaker.
-2. **Schedule Anchor Conversion (`time_resolver.py`)**:
-   - Whenever `(anchor_date, anchor)` are present—even if the LLM marked `time_mode="FLEXIBLE"`—`resolve_anchor_datetime()` resolves exact timezone-aware timestamps from `UserPreferences` (`WORK_START`, `NOON`, `WORK_END`, `EVENING`).
-   - Naive datetimes without tzinfo or dates stale by `> 365` days are safely downgraded to `TBD`.
-3. **Bounded `ContextBuilder` & Tiered Isolation (`context_builder.py`)**:
+1. **Schema-First Semantic Attribution & Deterministic Hard Guards (`perspective.py`)**:
+   - **Structured Semantic Contract**: The LLM emits explicit `assignee_relation` (`self`, `addressee`, `delegated_member`, `outsider`, `ambiguous`, `unspecified`) alongside candidate `user_id` or `"UNASSIGNED"` across Chinese, English, Japanese, and mixed-language captures.
+   - **Explicit `@mention` & Candidate Mapping (`_resolve_member_candidate`)**: Unique `@mentions`, display names, handles, aliases, and unambiguous whitespace name tokens resolve to opaque `user_id`s.
+   - **Member Grounding & Anti-Hallucination (`_is_member_grounded`)**: In `self_composer`, a `delegated_member` candidate is accepted only if that member's name, handle, alias, or unique surname token actually appears in the raw text; ungrounded hallucinations or unknown outsider strings clamp to `UNASSIGNED`.
+   - **Shared-Surname / Alias Ambiguity Guard (`_has_ambiguous_name_reference`)**: If members share a CJK surname (e.g., `王伟` and `王磊`) or shared Latin name token (e.g., `Alex Chen` and `Alex Kim`), ambiguous references (`"小王"` / `"老王"` / `"Alex"`) deterministically override to `UNASSIGNED`.
+   - **Multi-Speaker Group Logs (`_resolve_speaker_header_owner`)**: Multilingual speaker headers (`老陈:`, `Alex Chen 14:20:`, `佐藤健司:`) attribute first-person tasks across `full_raw_text`, while unknown external speaker prefixes clamp to `UNASSIGNED`.
+2. **Unicode East-Asian Visual Budget (`text_width.py`)**:
+   - Task titles are bounded to **`MAX_TITLE_VISUAL_UNITS = 30`** (`15` fullwidth CJK characters or `30` ASCII/Latin characters) and checklist items to **`MAX_CHECKLIST_ITEM_VISUAL_UNITS = 50`**, keeping cards scannable in Chinese/Japanese and natural in English.
+3. **Schedule Anchors & Flexible Windows (`time_resolver.py`)**:
+   - Whenever `(anchor_date, anchor)` are present—even if the LLM marked `time_mode="FLEXIBLE"`—`resolve_anchor_datetime()` computes exact timezone-aware timestamps from `UserPreferences` (`WORK_START`, `NOON`, `WORK_END`, `EVENING`).
+   - Structured `flex_window_end` (`YYYY-MM-DD`) deterministically promotes `TBD` tasks to `FLEXIBLE` without English/Chinese regex heuristics; naive datetimes or dates stale by `> 365` days downgrade safely to `TBD`.
+4. **DB-Versioned Hot-Reloadable Prompt Templates (`domain/prompts.py`)**:
+   - Built-in multilingual prompts live in [`domain/prompts.py`](../../backend/oncue/domain/prompts.py) and are interpolated via safe `{{var_name}}` token substitution (`render_prompt_template`, leaving JSON braces untouched).
+   - Administrators can customize, version, and roll back any prompt key (`ingest_extract`, `ingest_archive_plan`, `planner_generate`, `planner_fix`, `negotiation_options`) in SQLite (`prompt_templates`) with zero server restart.
+5. **Bounded `ContextBuilder` & Tiered Isolation (`context_builder.py`)**:
    - Enforces `SHARED`, `SCOPED` (only current scope + sibling liaison + inherited parent facts), and `FEDERATED` (zero peer members/facts).
    - Packs `hot_tasks` deterministically within a strict **2,000-token** budget.
 
@@ -127,5 +132,6 @@ Every LLM extraction passes through `reconcile_draft_proposals()` ([`backend/onc
 ## 5. SQLite Storage & Durable LangGraph Checkpoints
 
 - **SQLite Pragmas**: Every connection enables `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, and `busy_timeout = 5000`.
-- **Full-Text Search**: `tasks_fts` FTS5 virtual table backs both user search (`/api/v1/me/search`) and `IngestGraph`'s on-demand archive tool loop.
-- **Durable Interrupts**: `IngestGraph`, `PlannerGraph`, and `NegotiationGraph` persist state snapshots in `.data/langgraph_checkpoints.db` via `SqliteSaver`, surviving server restarts cleanly until `POST /api/v1/runs/{run_id}/resume`.
+- **Full-Text Search**: `tasks_fts` FTS5 virtual table backs both user search (`/api/v1/me/search`) and `IngestGraph`'s on-demand archive tool loop (`tool_requests` -> `execute_tools` -> `extract_tasks`).
+- **Prompt Versioning**: Migration `0004_prompt_templates.sql` persists custom prompt versions, change notes, active flags, and admin audit trails.
+- **Durable Isolated Checkpoints**: `IngestGraph`, `PlannerGraph`, and `NegotiationGraph` persist state snapshots in `.data/langgraph_checkpoints.db` via `SqliteSaver` under graph-scoped thread keys (`{run_id}:{graph_name}`), allowing seamless `mode="auto"` intent handoff from `IngestGraph` to `PlannerGraph` and restart-safe `POST /api/v1/runs/{run_id}/resume`.

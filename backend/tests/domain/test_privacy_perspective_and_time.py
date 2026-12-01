@@ -22,6 +22,8 @@ from oncue.domain.models import (
 )
 from oncue.domain.rules.perspective import needs_perspective_prompt, resolve_deterministic_assignee
 from oncue.domain.rules.reconcile import reconcile_draft_proposals
+from oncue.domain.rules.state_machine import validate_task_invariants
+from oncue.domain.rules.text_width import truncate_visual_width, visual_width
 from oncue.domain.rules.time_resolver import resolve_anchor_datetime
 from oncue.domain.services import (
     ALL_USER_PERMISSIONS,
@@ -393,19 +395,21 @@ def test_vocative_help_delegation_flexible_promotion_and_overlap_guard(fixed_clo
         "噢对了我儿子说上午九点半要带我去复查血压那个就先别冲突了"
         "还有下午三四点钟记得给居委会王大姐回个电话问下社保卡啥时候能领顺便帮我买两斤鸡蛋回家"
     )
-    # Vocative phrase '那个小周啊...帮我...' resolves to 周越 even if source_excerpt starts after '小周'
+    # Schema-First vocative delegation: LLM sets assignee_relation="delegated_member" & candidate_assignee="u_zhou";
+    # backend verifies u_zhou is grounded in full_raw_text even when excerpt omits "小周"
     assert (
         resolve_deterministic_assignee(
             text="后天大清早帮我把体检报告去医院打一下单子",
-            candidate_assignee="u_lin",
+            candidate_assignee="u_zhou",
             perspective=PerspectiveMeta("u_lin", None, "self_composer"),
             scope_members=members,
             is_personal_scope=False,
             full_raw_text=full_voice,
+            assignee_relation="delegated_member",
         )
         == "u_zhou"
     )
-    # Topic delimiter '顺便' prevents '小周' from leaking into later clauses with '帮我'
+    # Topic without delegation to Zhou stays with speaker when relation is "self"
     assert (
         resolve_deterministic_assignee(
             text="顺便帮我买两斤鸡蛋回家",
@@ -414,6 +418,7 @@ def test_vocative_help_delegation_flexible_promotion_and_overlap_guard(fixed_clo
             scope_members=members,
             is_personal_scope=False,
             full_raw_text=full_voice,
+            assignee_relation="self",
         )
         == "u_lin"
     )
@@ -430,10 +435,12 @@ def test_vocative_help_delegation_flexible_promotion_and_overlap_guard(fixed_clo
                 checklist=[],
                 deliverable=None,
                 assignee_id="u_lin",
+                assignee_relation="self",
                 time_mode=TimeMode.TBD,
                 exact_datetime=None,
                 anchor_date=None,
                 anchor=None,
+                flex_window_end="2026-12-31",
                 duration_minutes=30,
                 source_excerpt="还有 物业费 这月底之前 交了 就行，啥时候有空啥时候弄",
             ),
@@ -494,3 +501,159 @@ def test_vocative_help_delegation_flexible_promotion_and_overlap_guard(fixed_clo
     assert by_id["d_early_anchor"].duration_minutes == 30
     # Unresolvable explicit overlap (09:30 60m vs 10:00) flags missing_slots clearly
     assert "与同日日程时间重叠" in by_id["d_clash"].missing_slots
+
+
+def test_multilingual_schema_first_attribution_and_visual_width(fixed_clock: FixedClock) -> None:
+    from oncue.domain.errors import ValidationError
+    from oncue.domain.models import Scope, TaskCard, TaskState
+
+    # 1. Visual width parity: 15 CJK chars == 30 Latin chars == 30 visual units
+    assert visual_width("Prepare Q4 launch deck") == 22
+    assert visual_width("测试十五个字以内的中文标题") == 26
+    assert visual_width(truncate_visual_width("a" * 35, 30)) == 30
+    assert visual_width(truncate_visual_width("一" * 16, 30)) == 30
+
+    en_task = TaskCard(
+        task_id="t_en",
+        scope_id="s1",
+        creator_id="u_lin",
+        assignee_id="u_lin",
+        state=TaskState.READY,
+        title="Prepare Q4 launch deck",
+        checklist=["Review SLA & pricing metrics before final sign-off"],
+    )
+    validate_task_invariants(en_task)
+
+    with pytest.raises(ValidationError):
+        validate_task_invariants(
+            TaskCard(
+                task_id="t_bad_cjk",
+                scope_id="s1",
+                creator_id="u_lin",
+                assignee_id="u_lin",
+                state=TaskState.READY,
+                title="一" * 16,  # 32 visual units > 30
+            )
+        )
+
+    # 2. Multilingual perspective capsule triggers
+    assert needs_perspective_prompt("Can you send me the slides tomorrow?") is True
+    assert needs_perspective_prompt("Alex Chen: Can you send me the slides tomorrow?") is False
+    assert needs_perspective_prompt("あなたは明日確認できますか？") is True
+
+    # 3. English/Japanese Schema-First attribution + anti-hallucination/ambiguity hard guards
+    members = [
+        ScopeMember("s1", "u_lin", "Lin Xi", [], MemberStatus.ACTIVE, username="linxi"),
+        ScopeMember("s1", "u_alex_c", "Alex Chen", [], MemberStatus.ACTIVE, username="alexchen"),
+        ScopeMember("s1", "u_alex_k", "Alex Kim", [], MemberStatus.ACTIVE, username="alexkim"),
+        ScopeMember("s1", "u_sato", "佐藤健司", ["佐藤"], MemberStatus.ACTIVE, username="satokenji"),
+        ScopeMember("s1", "u_sam", "Sam Taylor", ["Sammy"], MemberStatus.ACTIVE, username="samtaylor"),
+    ]
+
+    # Unambiguous English delegation to unique member token "Sam" -> resolved
+    assert (
+        resolve_deterministic_assignee(
+            text="Please ask Sam to finish deployment by tomorrow EOD",
+            candidate_assignee="u_sam",
+            perspective=PerspectiveMeta("u_lin", None, "self_composer"),
+            scope_members=members,
+            is_personal_scope=False,
+            assignee_relation="delegated_member",
+        )
+        == "u_sam"
+    )
+    # Shared Latin first-name ambiguity ("Alex" shared by Alex Chen & Alex Kim) -> UNASSIGNED
+    assert (
+        resolve_deterministic_assignee(
+            text="Ask Alex to review the invoice on Friday",
+            candidate_assignee="u_alex_c",
+            perspective=PerspectiveMeta("u_lin", None, "self_composer"),
+            scope_members=members,
+            is_personal_scope=False,
+            assignee_relation="delegated_member",
+        )
+        == "UNASSIGNED"
+    )
+    # Hallucinated delegation where member is NOT mentioned anywhere in raw text -> UNASSIGNED
+    assert (
+        resolve_deterministic_assignee(
+            text="Deploy staging build tomorrow",
+            candidate_assignee="u_sam",
+            perspective=PerspectiveMeta("u_lin", None, "self_composer"),
+            scope_members=members,
+            is_personal_scope=False,
+            full_raw_text="Deploy staging build tomorrow",
+            assignee_relation="delegated_member",
+        )
+        == "UNASSIGNED"
+    )
+    # Explicit outsider relation always clamps to UNASSIGNED even if LLM populated candidate_assignee
+    assert (
+        resolve_deterministic_assignee(
+            text="Have the external agency send draft slides",
+            candidate_assignee="u_sam",
+            perspective=PerspectiveMeta("u_lin", None, "self_composer"),
+            scope_members=members,
+            is_personal_scope=False,
+            assignee_relation="outsider",
+        )
+        == "UNASSIGNED"
+    )
+    # Japanese polite request grounded in text -> u_sato
+    assert (
+        resolve_deterministic_assignee(
+            text="佐藤さん、明日の定時までにAPI仕様書を更新してください",
+            candidate_assignee="u_sato",
+            perspective=PerspectiveMeta("u_lin", None, "self_composer"),
+            scope_members=members,
+            is_personal_scope=False,
+            assignee_relation="delegated_member",
+        )
+        == "u_sato"
+    )
+    # Group chat unknown speaker prefix with 1st-person -> UNASSIGNED
+    assert (
+        resolve_deterministic_assignee(
+            text="Unknown Guest: I will bring drinks",
+            candidate_assignee="u_lin",
+            perspective=PerspectiveMeta("u_lin", None, "group_chat"),
+            scope_members=members,
+            is_personal_scope=False,
+            full_raw_text="Unknown Guest: I will bring drinks",
+        )
+        == "UNASSIGNED"
+    )
+
+    # 4. English title survives up to 30 chars through reconcile
+    scope = Scope("s1", "Product", None, "u_lin")
+    rec_en = reconcile_draft_proposals(
+        proposals=[
+            DraftTaskProposal(
+                draft_id="d_en",
+                title="Prepare Q4 launch deck",
+                checklist=[],
+                deliverable=None,
+                assignee_id="u_sam",
+                assignee_relation="delegated_member",
+                time_mode=TimeMode.TBD,
+                exact_datetime=None,
+                anchor_date=None,
+                anchor=None,
+                flex_window_end="2026-12-31",
+                duration_minutes=60,
+                source_excerpt="Sam should prepare Q4 launch deck before month end",
+            )
+        ],
+        raw_text="Sam should prepare Q4 launch deck before month end",
+        perspective=PerspectiveMeta("u_lin", None, "self_composer"),
+        scope=scope,
+        scope_members=members,
+        prefs_by_user={},
+        is_personal_scope=False,
+        valid_fact_ids=set(),
+        now=fixed_clock.now(),
+    )
+    assert rec_en[0].title == "Prepare Q4 launch deck"
+    assert rec_en[0].assignee_id == "u_sam"
+    assert rec_en[0].time_mode == TimeMode.FLEXIBLE
+    assert rec_en[0].flex_window_end == "2026-12-31"

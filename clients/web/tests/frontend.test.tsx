@@ -1560,4 +1560,169 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       vi.useRealTimers();
     }
   });
+
+  it("renders AdminConsole Prompt 策略 tab, saves new version, and rolls back to default", async () => {
+    const adminUser = {
+      user_id: "u_admin_p",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: true,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_admin_p",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+    const defaultPrompt = {
+      prompt_key: "ingest_extract",
+      title: "多语言捕捉与语义抽取 (Ingest Extract)",
+      description: "主提取节点提示词",
+      role: "extraction",
+      variables: ["calendar_ref", "scope_id"],
+      default_content: "Default template {{calendar_ref}}",
+      active_content: "Default template {{calendar_ref}}",
+      active_version: 0,
+      is_override: false,
+      updated_by: null,
+      updated_at: null,
+      versions: [],
+    };
+    const savedPrompt = {
+      ...defaultPrompt,
+      active_content: "Updated v1 {{calendar_ref}}",
+      active_version: 1,
+      is_override: true,
+      updated_by: "@linxi",
+      updated_at: "2026-12-01T12:00:00Z",
+      versions: [
+        {
+          version: 1,
+          content: "Updated v1 {{calendar_ref}}",
+          is_active: true,
+          change_note: "自定义规则",
+          updated_by: "@linxi",
+          created_at: "2026-12-01T12:00:00Z",
+        },
+      ],
+    };
+
+    vi.spyOn(adminApi, "overview").mockResolvedValue({
+      admin: {
+        user_id: "u_admin_p",
+        username: "linxi",
+        display_name: "林希",
+        email: "linxi@oncue.dev",
+        is_instance_admin: true,
+        is_disabled: false,
+        plan_tier: "free",
+        email_verified: true,
+        email_verified_at: null,
+        created_at: null,
+      },
+      stats: {
+        total_users: 1,
+        active_users: 1,
+        disabled_users: 0,
+        admin_users: 1,
+        verified_email_users: 1,
+        active_sessions: 1,
+        active_admin_sessions: 1,
+        total_scopes: 1,
+        total_tasks: 1,
+        pending_notifications: 0,
+        db_size_bytes: 2048,
+      },
+      settings: {
+        registration_mode: "open",
+        email_verification_required: false,
+        smtp_configured: false,
+        smtp_host: "",
+        smtp_port: 587,
+        smtp_username: "",
+        has_smtp_password: false,
+        smtp_from: "",
+        smtp_use_tls: true,
+        public_base_url: "",
+        updated_at: null,
+      },
+    });
+    vi.spyOn(adminApi, "listUsers").mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
+    const listPromptsSpy = vi.spyOn(adminApi, "listPrompts").mockResolvedValue({ items: [defaultPrompt] });
+    const updatePromptSpy = vi.spyOn(adminApi, "updatePrompt").mockResolvedValue({ prompt: savedPrompt });
+    const rollbackPromptSpy = vi.spyOn(adminApi, "rollbackPrompt").mockResolvedValue({ prompt: defaultPrompt });
+
+    render(
+      <AdminConsole
+        user={adminUser}
+        userLoading={false}
+        adminEnabled={true}
+        onBackWorkspace={vi.fn()}
+        onGoLogin={vi.fn()}
+      />
+    );
+
+    const promptTabBtn = await screen.findByRole("button", { name: "Prompt 策略" });
+    fireEvent.click(promptTabBtn);
+
+    expect(await screen.findByText("数据库版本化 Prompt 策略")).toBeInTheDocument();
+    expect(listPromptsSpy).toHaveBeenCalledTimes(1);
+
+    const editor = screen.getByLabelText("Prompt 模板正文");
+    fireEvent.change(editor, { target: { value: "Updated v1 {{calendar_ref}}" } });
+    fireEvent.change(screen.getByPlaceholderText(/变更说明/), { target: { value: "自定义规则" } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存新版本" }));
+    });
+    expect(updatePromptSpy).toHaveBeenCalledWith("ingest_extract", {
+      content: "Updated v1 {{calendar_ref}}",
+      change_note: "自定义规则",
+    });
+
+    const resetBtn = await screen.findByRole("button", { name: "恢复内置默认" });
+    await act(async () => {
+      fireEvent.click(resetBtn);
+    });
+    expect(rollbackPromptSpy).toHaveBeenCalledWith("ingest_extract", 0);
+  });
+
+  it("shows perspective capsule in Composer for English second-person DM snippets", () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    render(
+      <Composer
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={{
+          api_version: "1",
+          server_version: "0.2.0",
+          initialized: true,
+          registration_open: true,
+          email_verification_required: false,
+          llm_configured: true,
+          llm_source: "managed_official",
+          allow_user_byok: false,
+          admin_enabled: true,
+          storage_backend: "sqlite",
+          llm_roles: { extraction: true, planning: true, negotiation: true },
+        }}
+        currentUserId="u_me"
+        liveStage={null}
+        textareaRef={ref}
+        onCreatedTask={vi.fn()}
+        onRunStarted={vi.fn()}
+      />
+    );
+    const input = screen.getByPlaceholderText(/输入安排，或直接粘贴/);
+    fireEvent.change(input, { target: { value: "Can you send me the slides tomorrow?" } });
+    expect(screen.getByText("这条消息是谁发给谁的？")).toBeInTheDocument();
+  });
 });

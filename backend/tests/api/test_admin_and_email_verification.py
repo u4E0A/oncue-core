@@ -379,3 +379,102 @@ async def test_admin_disabled_flag_and_cli_rescue_commands(tmp_path: Path) -> No
         )
         == 0
     )
+
+
+@pytest.mark.asyncio
+async def test_admin_prompt_crud_versioning_rollback_and_hot_reload(tmp_path: Path) -> None:
+    from oncue.orchestrator.ingest_graph import load_rendered_prompt
+
+    settings = Settings(data_dir=tmp_path / "prompt_admin_data")
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        container = app.state.container
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            reg = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "promptadmin",
+                    "display_name": "Prompt 管理员",
+                    "password": "password123",
+                    "email": "prompt@oncue.dev",
+                },
+            )
+            assert reg.status_code == 200
+            tok = reg.json()["session_token"]
+            hdr = {"Authorization": f"Bearer {tok}"}
+
+            # Unauthenticated admin prompt access fails cleanly
+            unauth = await client.get("/api/v1/admin/prompts", headers=hdr)
+            assert unauth.status_code == 401
+
+            step = await client.post("/api/v1/admin/auth/step-up", json={"password": "password123"}, headers=hdr)
+            assert step.status_code == 200
+            admin_hdr = {**hdr, "X-Admin-Token": step.json()["admin_token"]}
+
+            listed = await client.get("/api/v1/admin/prompts", headers=admin_hdr)
+            assert listed.status_code == 200
+            keys = [item["prompt_key"] for item in listed.json()["items"]]
+            assert keys == [
+                "ingest_extract",
+                "ingest_archive_plan",
+                "planner_generate",
+                "planner_fix",
+                "negotiation_options",
+            ]
+            assert listed.json()["items"][0]["active_version"] == 0
+            assert listed.json()["items"][0]["is_override"] is False
+
+            # Save v1 with JSON braces + template placeholders (must never crash rendering)
+            v1_content = 'Custom v1 {{calendar_ref}} JSON={"ok": true} scope={{scope_id}}'
+            put_v1 = await client.put(
+                "/api/v1/admin/prompts/ingest_extract",
+                json={"content": v1_content, "change_note": "Add custom v1"},
+                headers=admin_hdr,
+            )
+            assert put_v1.status_code == 200
+            p1 = put_v1.json()["prompt"]
+            assert p1["active_version"] == 1
+            assert p1["is_override"] is True
+
+            rendered = load_rendered_prompt(
+                container.uow_factory,
+                "ingest_extract",
+                {"calendar_ref": "CAL_OK", "scope_id": "s_demo"},
+            )
+            assert rendered == 'Custom v1 CAL_OK JSON={"ok": true} scope=s_demo'
+
+            # Save v2, then rollback to v1
+            put_v2 = await client.put(
+                "/api/v1/admin/prompts/ingest_extract",
+                json={"content": "Custom v2 {{scope_id}}", "change_note": "v2 tweak"},
+                headers=admin_hdr,
+            )
+            assert put_v2.status_code == 200
+            assert put_v2.json()["prompt"]["active_version"] == 2
+
+            rb_v1 = await client.post(
+                "/api/v1/admin/prompts/ingest_extract/rollback",
+                json={"version": 1},
+                headers=admin_hdr,
+            )
+            assert rb_v1.status_code == 200
+            assert rb_v1.json()["prompt"]["active_version"] == 1
+            assert len(rb_v1.json()["prompt"]["versions"]) == 2
+
+            # Rollback to built-in default (version=0)
+            rb_def = await client.post(
+                "/api/v1/admin/prompts/ingest_extract/rollback",
+                json={"version": 0},
+                headers=admin_hdr,
+            )
+            assert rb_def.status_code == 200
+            assert rb_def.json()["prompt"]["active_version"] == 0
+            assert rb_def.json()["prompt"]["is_override"] is False
+
+            # Verify audit log entries for prompt lifecycle
+            logs = await client.get("/api/v1/admin/audit-logs?action=prompt.", headers=admin_hdr)
+            assert logs.status_code == 200
+            actions = {item["action"] for item in logs.json()["items"]}
+            assert actions == {"prompt.updated", "prompt.rolled_back", "prompt.reset_default"}

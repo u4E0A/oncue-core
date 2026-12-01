@@ -173,6 +173,15 @@ class AdminResetPasswordRequest(BaseModel):
     new_password: str = Field(min_length=6, max_length=128)
 
 
+class AdminPromptUpdateRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=16000)
+    change_note: str = Field(default="", max_length=200)
+
+
+class AdminPromptRollbackRequest(BaseModel):
+    version: int | None = Field(default=None, ge=0)
+
+
 class CreateInviteRequest(BaseModel):
     shadow_user_id: str | None = None
     expires_days: int = Field(default=7, ge=1, le=90)
@@ -184,7 +193,7 @@ class CreateScopeLinkRequest(BaseModel):
 
 
 class CreateTaskRequest(BaseModel):
-    title: str = Field(min_length=1, max_length=15)
+    title: str = Field(min_length=1, max_length=30)
     checklist: list[str] = Field(default_factory=list, max_length=3)
     deliverable: str | None = None
     assignee_id: str | None = None
@@ -268,7 +277,7 @@ class ResumeRunRequest(BaseModel):
 class InitiateRebalanceRequest(BaseModel):
     target_user_id: str
     team_b_scope_id: str
-    team_b_title: str = Field(min_length=1, max_length=15)
+    team_b_title: str = Field(min_length=1, max_length=30)
     team_b_checklist: list[str] = Field(default_factory=list, max_length=3)
     team_b_start_at: datetime
     team_b_duration_minutes: int = Field(default=60, ge=15, le=480)
@@ -292,7 +301,7 @@ class CreateWebhookRequest(BaseModel):
 
 
 class CreateBridgeRequest(BaseModel):
-    contract_title: str = Field(min_length=1, max_length=15)
+    contract_title: str = Field(min_length=1, max_length=30)
     due_at: datetime | None = None
     deliverable: str | None = None
     peer_endpoint_url: str | None = None

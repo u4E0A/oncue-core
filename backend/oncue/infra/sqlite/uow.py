@@ -26,6 +26,8 @@ from oncue.domain.models import (
     MissingSlot,
     PendingNotification,
     PlanTier,
+    PromptKey,
+    PromptTemplateRecord,
     RebalanceStatus,
     RebalanceTransaction,
     RegistrationMode,
@@ -2184,6 +2186,113 @@ class SQLiteAdminRepository(_BaseRepo):
             pending_notifications=int(notif_row["cnt"]) if notif_row else 0,
             db_size_bytes=size_bytes,
         )
+
+    @staticmethod
+    def _row_to_prompt_template(row: sqlite3.Row) -> PromptTemplateRecord:
+        return PromptTemplateRecord(
+            prompt_key=cast(PromptKey, row["prompt_key"]),
+            version=int(row["version"]),
+            content=str(row["content"]),
+            is_active=bool(row["is_active"]),
+            change_note=str(row["change_note"] or ""),
+            updated_by=row["updated_by"],
+            created_at=_str_to_dt(row["created_at"]),
+        )
+
+    def get_active_prompt(self, prompt_key: PromptKey) -> PromptTemplateRecord | None:
+        row = self._conn.execute(
+            """
+            SELECT * FROM prompt_templates
+            WHERE prompt_key = ? AND is_active = 1
+            ORDER BY version DESC LIMIT 1
+            """,
+            (prompt_key,),
+        ).fetchone()
+        return self._row_to_prompt_template(row) if row is not None else None
+
+    def list_active_prompts(self) -> list[PromptTemplateRecord]:
+        rows = self._conn.execute(
+            "SELECT * FROM prompt_templates WHERE is_active = 1 ORDER BY prompt_key, version DESC"
+        ).fetchall()
+        return [self._row_to_prompt_template(r) for r in rows]
+
+    def list_prompt_versions(self, prompt_key: PromptKey, *, limit: int = 20) -> list[PromptTemplateRecord]:
+        rows = self._conn.execute(
+            """
+            SELECT * FROM prompt_templates
+            WHERE prompt_key = ?
+            ORDER BY version DESC
+            LIMIT ?
+            """,
+            (prompt_key, limit),
+        ).fetchall()
+        return [self._row_to_prompt_template(r) for r in rows]
+
+    def save_prompt_version(
+        self,
+        *,
+        prompt_key: PromptKey,
+        content: str,
+        change_note: str,
+        updated_by: str,
+        created_at: datetime,
+    ) -> PromptTemplateRecord:
+        self._begin_write()
+        row = self._conn.execute(
+            "SELECT COALESCE(MAX(version), 0) AS max_ver FROM prompt_templates WHERE prompt_key = ?",
+            (prompt_key,),
+        ).fetchone()
+        next_ver = (int(row["max_ver"]) if row is not None else 0) + 1
+        self._conn.execute(
+            "UPDATE prompt_templates SET is_active = 0 WHERE prompt_key = ? AND is_active = 1",
+            (prompt_key,),
+        )
+        self._conn.execute(
+            """
+            INSERT INTO prompt_templates (prompt_key, version, content, is_active, change_note, updated_by, created_at)
+            VALUES (?, ?, ?, 1, ?, ?, ?)
+            """,
+            (prompt_key, next_ver, content, change_note, updated_by, created_at.isoformat()),
+        )
+        return PromptTemplateRecord(
+            prompt_key=prompt_key,
+            version=next_ver,
+            content=content,
+            is_active=True,
+            change_note=change_note,
+            updated_by=updated_by,
+            created_at=created_at,
+        )
+
+    def activate_prompt_version(self, prompt_key: PromptKey, version: int) -> PromptTemplateRecord | None:
+        self._begin_write()
+        target = self._conn.execute(
+            "SELECT * FROM prompt_templates WHERE prompt_key = ? AND version = ?",
+            (prompt_key, version),
+        ).fetchone()
+        if target is None:
+            return None
+        self._conn.execute(
+            "UPDATE prompt_templates SET is_active = 0 WHERE prompt_key = ? AND is_active = 1",
+            (prompt_key,),
+        )
+        self._conn.execute(
+            "UPDATE prompt_templates SET is_active = 1 WHERE prompt_key = ? AND version = ?",
+            (prompt_key, version),
+        )
+        refreshed = self._conn.execute(
+            "SELECT * FROM prompt_templates WHERE prompt_key = ? AND version = ?",
+            (prompt_key, version),
+        ).fetchone()
+        return self._row_to_prompt_template(refreshed) if refreshed is not None else None
+
+    def deactivate_prompt_overrides(self, prompt_key: PromptKey) -> int:
+        self._begin_write()
+        cur = self._conn.execute(
+            "UPDATE prompt_templates SET is_active = 0 WHERE prompt_key = ? AND is_active = 1",
+            (prompt_key,),
+        )
+        return cur.rowcount
 
 
 class SQLiteUnitOfWork:

@@ -12,6 +12,7 @@ import {
 import { api, ApiProblemError } from "../lib/api";
 import { formatShortDateTime } from "../lib/dateUtils";
 import { SPRING_GENTLE } from "../lib/motion";
+import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
 import type { Capabilities, RadarSnapshot, RunRecord, Scope, ScopeMember } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueSegmented } from "./ui/CueSegmented";
@@ -47,7 +48,8 @@ const STAGE_LABEL: Record<string, string> = {
   checking_conflicts: "正在核对日程冲突…",
 };
 
-const SPEAKER_HEADER_RE = /(^|\n)\s*[\w\u4e00-\u9fff]{1,20}\s*(\d{1,2}:\d{2})?\s*[:：]/m;
+const SPEAKER_HEADER_RE =
+  /(^|\n)\s*[\w\u4e00-\u9fff\u3040-\u30ff]+(?:\s+(?!\d{1,2}:\d{2})[\w\u4e00-\u9fff\u3040-\u30ff]+)?(?:\s+\d{1,2}:\d{2})?\s*[:：]/m;
 
 export function Composer({
   scopes,
@@ -154,12 +156,12 @@ export function Composer({
     return targetScope.startsWith("personal/") ? [] : list;
   }, [membersByScope, targetScope]);
 
-  // Perspective capsule: ONLY when no speaker headers, contains "你/你们", no "@", <=300 chars
+  // Perspective capsule: ONLY when no speaker headers, contains 2nd-person pronoun, no "@", <=300 chars
   const showPerspectiveBar = useMemo(() => {
     if (!text || text.length > 300) return false;
     if (text.includes("@")) return false;
     if (SPEAKER_HEADER_RE.test(text)) return false;
-    return /(你|你们)/.test(text);
+    return /(?:你|你们|您|\b(?:you|your|yours)\b|あなた|君|そちら)/i.test(text);
   }, [text]);
 
   // Slash or @ autocomplete items
@@ -336,8 +338,8 @@ export function Composer({
   };
 
   const handleQuickCreate = async () => {
-    const title = qTitle.trim().slice(0, 15);
-    if (!title) return;
+    const title = qTitle.trim();
+    if (!title || visualWidth(title) > MAX_TITLE_VISUAL_UNITS) return;
     try {
       await api.createTask(targetScope, {
         title,
@@ -821,21 +823,32 @@ export function Composer({
                       <div>
                         <div className="mb-1 flex justify-between text-[11px] text-[#64748B]">
                           <span>做什么（动词开头）</span>
-                          <span className="font-mono-num">{qTitle.length}/15</span>
+                          <span
+                            className={`font-mono-num ${
+                              visualWidth(qTitle) > MAX_TITLE_VISUAL_UNITS ? "font-semibold text-[#E11D48]" : ""
+                            }`}
+                          >
+                            {visualWidth(qTitle)}/{MAX_TITLE_VISUAL_UNITS}
+                          </span>
                         </div>
                         <input
                           ref={quickTitleRef}
                           type="text"
-                          maxLength={15}
+                          maxLength={30}
                           value={qTitle}
                           onChange={(e) => setQTitle(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter" && !e.nativeEvent.isComposing && qTitle.trim()) {
+                            if (
+                              e.key === "Enter" &&
+                              !e.nativeEvent.isComposing &&
+                              qTitle.trim() &&
+                              visualWidth(qTitle.trim()) <= MAX_TITLE_VISUAL_UNITS
+                            ) {
                               e.preventDefault();
                               void handleQuickCreate();
                             }
                           }}
-                          placeholder="例如：测场地投影仪"
+                          placeholder="例如：测场地投影仪 / Check API logs"
                           className="cue-field w-full rounded-lg px-2.5 py-1.5 text-xs"
                         />
                       </div>
@@ -925,8 +938,9 @@ export function Composer({
                       />
                       <button
                         type="button"
+                        disabled={!qTitle.trim() || visualWidth(qTitle.trim()) > MAX_TITLE_VISUAL_UNITS}
                         onClick={() => void handleQuickCreate()}
-                        className="mt-1 rounded-lg bg-[#0F172A] py-2 text-xs font-medium text-white hover:bg-[#1E293B]"
+                        className="mt-1 rounded-lg bg-[#0F172A] py-2 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
                       >
                         创建微卡片
                       </button>
