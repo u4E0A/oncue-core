@@ -1,0 +1,457 @@
+"""API & service tests for Notification Center, SSE wildcard broadcasts, LLM discovery, and Commercial SPI."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import APIRouter
+from oncue.adapters.registry import PluginRegistry, discover_plugins
+from oncue.api.app import create_app
+from oncue.domain.commercial import (
+    CheckoutSessionRequest,
+    CheckoutSessionResult,
+    EntitlementSnapshot,
+    PaymentWebhookResult,
+    PlanDefinition,
+)
+from oncue.domain.models import InstanceSettings, User
+from oncue.infra.config import Settings
+
+
+@pytest.mark.asyncio
+async def test_notification_center_lifecycle_and_star_broadcast(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path / "notif_center_data")
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        container = app.state.container
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # First user becomes instance admin; second user is normal collaborator
+            admin_reg = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "linxi",
+                    "display_name": "林希",
+                    "password": "password123",
+                    "email": "linxi@oncue.dev",
+                },
+            )
+            assert admin_reg.status_code == 200
+            admin_tok = admin_reg.json()["session_token"]
+            admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+
+            member_reg = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "zhouyue",
+                    "display_name": "周越",
+                    "password": "password123",
+                    "email": "zhou@oncue.dev",
+                },
+            )
+            assert member_reg.status_code == 200
+            member_tok = member_reg.json()["session_token"]
+            member_id = member_reg.json()["user"]["user_id"]
+            member_hdr = {"Authorization": f"Bearer {member_tok}"}
+
+            # Admin creates a shared team and adds zhouyue
+            sc_resp = await client.post(
+                "/api/v1/scopes",
+                json={"name": "研发团队"},
+                headers=admin_hdr,
+            )
+            assert sc_resp.status_code == 201
+            scope_id = sc_resp.json()["scope"]["scope_id"]
+
+            add_resp = await client.post(
+                f"/api/v1/scopes/{scope_id}/members/add-user",
+                json={"target_username": "zhouyue"},
+                headers=admin_hdr,
+            )
+            assert add_resp.status_code in (200, 201)
+
+            # Register outbound webhook to ensure broadcast/admin meta-events do not enqueue webhooks
+            wh_resp = await client.post(
+                "/api/v1/webhooks",
+                json={"url": "https://example.com/hook", "events": ["*"]},
+                headers=member_hdr,
+            )
+            assert wh_resp.status_code in (200, 201)
+
+            # Attach SSE subscriber queue for regular member
+            async with container.event_bus.subscribe(user_id=member_id, scope_id=None) as (_backlog, q):
+                # 1. Assign task to zhouyue -> materializes persistent schedule notification
+                t_resp = await client.post(
+                    f"/api/v1/scopes/{scope_id}/tasks",
+                    json={
+                        "title": "确认发布检查清单",
+                        "assignee_id": member_id,
+                        "time_mode": "FLEXIBLE",
+                        "duration_minutes": 45,
+                    },
+                    headers=admin_hdr,
+                )
+                assert t_resp.status_code in (200, 201)
+
+                # 2. Step-up admin & send standalone platform broadcast
+                step = await client.post(
+                    "/api/v1/admin/auth/step-up",
+                    json={"password": "password123"},
+                    headers=admin_hdr,
+                )
+                assert step.status_code == 200
+                adm_full_hdr = {**admin_hdr, "X-Admin-Token": step.json()["admin_token"]}
+
+                bc_resp = await client.post(
+                    "/api/v1/admin/notifications/broadcast",
+                    json={
+                        "title": "系统维护通知",
+                        "body": "今晚 23:00 执行数据库索引维护，期间服务短暂不可用。",
+                        "category": "platform",
+                    },
+                    headers=adm_full_hdr,
+                )
+                assert bc_resp.status_code == 200
+                assert bc_resp.json()["sent_count"] == 2
+
+                # 3. Save banner with notify_users_on_banner=True -> sends platform announcement
+                banner_push = await client.patch(
+                    "/api/v1/admin/settings",
+                    json={
+                        "announcement_banner": "新版本已上线，欢迎使用顶栏通知中心。",
+                        "notify_users_on_banner": True,
+                    },
+                    headers=adm_full_hdr,
+                )
+                assert banner_push.status_code == 200
+
+                # Saving banner again with notify_users_on_banner=False must not emit notification
+                banner_quiet = await client.patch(
+                    "/api/v1/admin/settings",
+                    json={
+                        "announcement_banner": "横幅静默更新文案",
+                        "notify_users_on_banner": False,
+                    },
+                    headers=adm_full_hdr,
+                )
+                assert banner_quiet.status_code == 200
+
+                # Verify wildcard "*" SSE broadcast events arrived on member queue
+                seen_events: list[str] = []
+                while not q.empty():
+                    ev = await asyncio.wait_for(q.get(), timeout=1.0)
+                    seen_events.append(ev.event_type)
+                assert "notification.created" in seen_events
+                assert "instance.settings_updated" in seen_events
+
+            # Outbound webhook queue must only have task.created, never instance.settings_updated/notification.created
+            with container.uow_factory() as uow:
+                deliveries = uow.webhooks.list_due_deliveries(container.clock.now(), limit=50)
+                delivery_types = {json.loads(d.payload_json).get("event_type") for d in deliveries}
+                assert "instance.settings_updated" not in delivery_types
+                assert "notification.created" not in delivery_types
+
+            # Verify member notification listing, category filtering, read & read-all
+            listed = await client.get("/api/v1/me/notifications", headers=member_hdr)
+            assert listed.status_code == 200
+            data = listed.json()
+            assert data["unread_count"] == 3
+            assert len(data["items"]) == 3
+
+            sched_only = await client.get(
+                "/api/v1/me/notifications?category=schedule", headers=member_hdr
+            )
+            assert sched_only.status_code == 200
+            sched_items = sched_only.json()["items"]
+            assert len(sched_items) == 1
+            assert sched_items[0]["action_type"] == "task"
+            assert "确认发布检查清单" in sched_items[0]["title"]
+
+            plat_only = await client.get(
+                "/api/v1/me/notifications?category=platform&unread_only=true", headers=member_hdr
+            )
+            assert plat_only.status_code == 200
+            assert len(plat_only.json()["items"]) == 2
+            plat_titles = {it["title"] for it in plat_only.json()["items"]}
+            assert plat_titles == {"系统维护通知", "全站公告更新"}
+
+            mark_one = await client.post(
+                f"/api/v1/me/notifications/{sched_items[0]['notif_id']}/read",
+                headers=member_hdr,
+            )
+            assert mark_one.status_code == 200
+            assert mark_one.json()["unread_count"] == 2
+
+            mark_all = await client.post(
+                "/api/v1/me/notifications/read-all",
+                json={},
+                headers=member_hdr,
+            )
+            assert mark_all.status_code == 200
+            assert mark_all.json()["marked_count"] == 2
+            assert mark_all.json()["unread_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_llm_model_discovery_and_graceful_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import oncue.infra.llm.openai_compatible as llm_mod
+
+    def _mock_handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        if url == "https://api.deepseek.com/v1/models":
+            return httpx.Response(
+                200,
+                json={"data": [{"id": "deepseek-reasoner"}, {"id": "deepseek-chat"}]},
+                request=req,
+            )
+        if url == "http://localhost:11434/models":
+            return httpx.Response(404, json={"error": "not found"}, request=req)
+        if url == "http://localhost:11434/v1/models":
+            return httpx.Response(
+                200,
+                json={"models": [{"name": "qwen2.5:14b"}]},
+                request=req,
+            )
+        if url.startswith("https://broken.example.com"):
+            return httpx.Response(502, text="bad gateway", request=req)
+        raise httpx.ConnectError("connection refused", request=req)
+
+    real_async_client = httpx.AsyncClient
+    mock_transport = httpx.MockTransport(_mock_handler)
+
+    def _patched_client(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        if "transport" not in kwargs:
+            kwargs["transport"] = mock_transport
+        return real_async_client(*args, **kwargs)
+
+    monkeypatch.setattr(llm_mod.httpx, "AsyncClient", _patched_client)
+
+    settings = Settings(data_dir=tmp_path / "llm_models_data")
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            reg = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "modeladmin",
+                    "display_name": "模型管理员",
+                    "password": "password123",
+                    "email": "m@oncue.dev",
+                },
+            )
+            tok = reg.json()["session_token"]
+            hdr = {"Authorization": f"Bearer {tok}"}
+
+            # Regular BYOK disabled by default -> 403
+            denied = await client.post(
+                "/api/v1/me/llm-config/models",
+                json={"base_url": "https://api.deepseek.com/v1", "api_key": "sk-test"},
+                headers=hdr,
+            )
+            assert denied.status_code == 403
+
+            step = await client.post(
+                "/api/v1/admin/auth/step-up", json={"password": "password123"}, headers=hdr
+            )
+            adm_hdr = {**hdr, "X-Admin-Token": step.json()["admin_token"]}
+
+            # OpenAI format /models
+            ok_openai = await client.post(
+                "/api/v1/admin/settings/llm-models",
+                json={"base_url": "https://api.deepseek.com/v1", "api_key": "sk-test"},
+                headers=adm_hdr,
+            )
+            assert ok_openai.status_code == 200
+            assert ok_openai.json()["ok"] is True
+            assert ok_openai.json()["models"] == ["deepseek-chat", "deepseek-reasoner"]
+
+            # Localhost fallback /models -> /v1/models (Ollama style list)
+            ok_ollama = await client.post(
+                "/api/v1/admin/settings/llm-models",
+                json={"base_url": "http://localhost:11434"},
+                headers=adm_hdr,
+            )
+            assert ok_ollama.status_code == 200
+            assert ok_ollama.json()["ok"] is True
+            assert ok_ollama.json()["models"] == ["qwen2.5:14b"]
+
+            # Upstream error gracefully returns ok=False without raising HTTP 500
+            bad_res = await client.post(
+                "/api/v1/admin/settings/llm-models",
+                json={"base_url": "https://broken.example.com/v1", "api_key": "sk-test"},
+                headers=adm_hdr,
+            )
+            assert bad_res.status_code == 200
+            assert bad_res.json()["ok"] is False
+            assert bad_res.json()["models"] == []
+            assert "502" in (bad_res.json()["error"] or "")
+
+            # Enable BYOK -> personal endpoint also resolves models
+            await client.patch(
+                "/api/v1/admin/settings",
+                json={"allow_user_byok": True},
+                headers=adm_hdr,
+            )
+            me_ok = await client.post(
+                "/api/v1/me/llm-config/models",
+                json={"base_url": "https://api.deepseek.com/v1", "api_key": "sk-user"},
+                headers=hdr,
+            )
+            assert me_ok.status_code == 200
+            assert me_ok.json()["models"] == ["deepseek-chat", "deepseek-reasoner"]
+
+
+@pytest.mark.asyncio
+async def test_commercial_spi_extension_wiring_and_capabilities(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import oncue.api.deps as deps_mod
+
+    class _SampleBillingProvider:
+        provider_id = "sample_billing"
+
+        def list_plans(self) -> list[PlanDefinition]:
+            return [
+                PlanDefinition(
+                    plan_id="pro_monthly",
+                    tier="pro",
+                    display_name="专业版",
+                    monthly_price_cents=4900,
+                    daily_ai_limit=500,
+                )
+            ]
+
+        def resolve_entitlement(
+            self, user: User, settings: InstanceSettings
+        ) -> EntitlementSnapshot:
+            _ = user, settings
+            return EntitlementSnapshot(
+                plan_tier="pro",
+                daily_limit=500,
+                unlimited_reason=None,
+                subscription_status="active",
+            )
+
+        def create_checkout(self, req: CheckoutSessionRequest) -> CheckoutSessionResult:
+            return CheckoutSessionResult(
+                session_id="chk_1",
+                checkout_url=f"https://pay.example.com/{req.plan_id}",
+                channel=req.payment_channel or "alipay",
+            )
+
+        def handle_webhook(self, *, headers: dict[str, str], raw_body: bytes) -> PaymentWebhookResult:
+            _ = headers, raw_body
+            return PaymentWebhookResult(accepted=True, event_type="invoice.paid")
+
+        def health_summary(self) -> dict[str, Any]:
+            return {"ok": True}
+
+    class _SampleCommercialExtension:
+        extension_id = "oncue-cloud-billing"
+        display_name = "OnCue Cloud Billing"
+        version = "1.0.0"
+
+        def __init__(self) -> None:
+            self.migrated_path: Path | None = None
+
+        def run_migrations(self, db_path: Path) -> None:
+            self.migrated_path = db_path
+
+        def billing_provider(self, container: Any) -> _SampleBillingProvider:
+            _ = container
+            return _SampleBillingProvider()
+
+        def get_api_router(self, container: Any) -> APIRouter:
+            _ = container
+            r = APIRouter(prefix="/api/v1/commercial", tags=["commercial"])
+
+            @r.get("/plans")
+            async def list_commercial_plans() -> dict[str, Any]:
+                return {"edition": "commercial", "plans": ["pro_monthly"]}
+
+            return r
+
+        def admin_nav_panels(self) -> list[dict[str, str]]:
+            return [{"id": "billing", "label": "支付与订阅", "path": "/admin#billing"}]
+
+    sample_ext = _SampleCommercialExtension()
+
+    def _patched_discover() -> PluginRegistry:
+        reg = discover_plugins()
+        reg.commercial_extensions["sample_billing"] = sample_ext
+        return reg
+
+    monkeypatch.setattr(deps_mod, "discover_plugins", _patched_discover)
+
+    settings = Settings(data_dir=tmp_path / "commercial_spi_data", quota_enforcement_enabled=False)
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        assert sample_ext.migrated_path == settings.sqlite_path
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # First user admin, second user normal member so billing entitlement is exercised
+            r1 = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "bizadmin",
+                    "display_name": "商业管理员",
+                    "password": "password123",
+                    "email": "biz@oncue.dev",
+                },
+            )
+            adm_tok = r1.json()["session_token"]
+
+            r2 = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "prouser",
+                    "display_name": "付费用户",
+                    "password": "password123",
+                    "email": "pro@oncue.dev",
+                },
+            )
+            pro_tok = r2.json()["session_token"]
+
+            # Extension route is mounted before SPA catch-all
+            plans = await client.get("/api/v1/commercial/plans")
+            assert plans.status_code == 200
+            assert plans.json() == {"edition": "commercial", "plans": ["pro_monthly"]}
+
+            # Capabilities surfaces extension metadata & billing entitlement overrides quota
+            caps = await client.get(
+                "/api/v1/capabilities", headers={"Authorization": f"Bearer {pro_tok}"}
+            )
+            assert caps.status_code == 200
+            caps_json = caps.json()
+            assert caps_json["commercial"]["edition"] == "commercial"
+            assert caps_json["commercial"]["billing_enabled"] is True
+            assert caps_json["commercial"]["extensions"][0]["extension_id"] == "oncue-cloud-billing"
+            assert caps_json["ai_quota"]["plan_tier"] == "pro"
+            assert caps_json["ai_quota"]["daily_limit"] == 500
+
+            # Admin overview exposes commercial info
+            step = await client.post(
+                "/api/v1/admin/auth/step-up",
+                json={"password": "password123"},
+                headers={"Authorization": f"Bearer {adm_tok}"},
+            )
+            ov = await client.get(
+                "/api/v1/admin/overview",
+                headers={
+                    "Authorization": f"Bearer {adm_tok}",
+                    "X-Admin-Token": step.json()["admin_token"],
+                },
+            )
+            assert ov.status_code == 200
+            assert ov.json()["commercial"]["edition"] == "commercial"

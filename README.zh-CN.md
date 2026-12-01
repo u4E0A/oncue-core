@@ -5,11 +5,11 @@
 **开源 AI 原生多人动态备忘与确定性排期协调引擎**  
 *平时保持安静隐身；仅在前置阻塞解除、日程发生冲突或需要人类拍板时精准发出提示（Cue）。*
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](backend/pyproject.toml)
-[![FastAPI](https://img.shields.io/badge/FastAPI-OpenAPI%203.1-009688?logo=fastapi&logoColor=white)](backend/oncue/api/app.py)
-[![LangGraph](https://img.shields.io/badge/LangGraph-Durable%20Interrupts-1C3C3C)](backend/oncue/orchestrator/ingest_graph.py)
-[![React 19](https://img.shields.io/badge/React-19%20%2B%20Motion-61DAFB?logo=react&logoColor=18181B)](clients/web/package.json)
-[![SQLite WAL/FTS5](https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5-003B57?logo=sqlite&logoColor=white)](backend/oncue/infra/sqlite/migrations/0001_init.sql)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](core/backend/pyproject.toml)
+[![FastAPI](https://img.shields.io/badge/FastAPI-OpenAPI%203.1-009688?logo=fastapi&logoColor=white)](core/backend/oncue/api/app.py)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Durable%20Interrupts-1C3C3C)](core/backend/oncue/orchestrator/ingest_graph.py)
+[![React 19](https://img.shields.io/badge/React-19%20%2B%20Motion-61DAFB?logo=react&logoColor=18181B)](core/clients/web/package.json)
+[![SQLite WAL/FTS5](https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5-003B57?logo=sqlite&logoColor=white)](core/backend/oncue/infra/sqlite/migrations/0001_init.sql)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 [English](README.md) · **简体中文**
@@ -59,7 +59,8 @@ OnCue 采用 **神经符号（Neuro-Symbolic）多语种分层架构**，将 **�
 ### 2. Schema-First 跨语种身份归因、Prompt 策略库与作息锚点换算
 - **4 场景视角硬矩阵**（`self_composer`、`im_dm`、`pasted_dm_to_me`、`pasted_dm_from_me`、`group_chat`）：支持中文（`你/我`）、英文（`you/I`）、日文（`あなた/私`）视角胶囊与 `PerspectiveMeta` 确定性映射。
 - **Schema-First 语义边界 + 同姓/同名与外部人防线**：不再依赖脆弱的中文硬编码正则，由 LLM 输出显式 `assignee_relation`（`self` / `addressee` / `delegated_member` / `outsider` / `ambiguous`）与 `flex_window_end`，`domain/` 内核核验花名册白名单、原文接地证据、同姓（如 `王伟`/`王磊` 遇 `小王`）与重名（如 `Alex Chen`/`Alex Kim` 遇 `Alex`）冲突并强制收敛为 `UNASSIGNED`。
-- **数据库版本化 Prompt 与自托管站点管理（`/admin`）**：管理员可在后台查看占位符变量、在线发布 Prompt 新版本并按版本号回滚或恢复系统内置默认值；同时支持在「站点设置」中配置站点名称、公开访问域名（统一邮件验证 / 团队邀请 / `.ics` 订阅地址）、全站公告、备案信息、默认时区及一键下载 SQLite 在线热备份。开源版默认**不设每日 AI 调用条数限制**（`ONCUE_QUOTA_ENFORCEMENT_ENABLED=false`，仅在商业化或官方托管部署时按需开启）。
+- **数据库版本化 Prompt、模型发现与站点运营控制台（`/admin`）**：管理员可在后台查看占位符变量、在线发布 Prompt 新版本并回滚或恢复系统内置默认值；支持实时拉取服务商模型列表（`POST /api/v1/admin/settings/llm-models`、`POST /api/v1/me/llm-config/models`，兼容 `/models` 与 `/v1/models` 并在失败时保留手动填写）；同时支持在「站点设置」中配置站点名称、公开域名、全站公告（可选同步向全站推送站内通知）、独立推送站内通知（`POST /api/v1/admin/notifications/broadcast`）、备案信息、默认时区与一键 SQLite 在线热备份。社区核心默认关闭配额限制（`ONCUE_QUOTA_ENFORCEMENT_ENABLED=false`），付费计划与支付渠道可通过 Open-Core 商业扩展 SPI（`oncue.extensions.commercial`）在核心仓库外独立挂载。
+- **持久化全局通知中心（顶栏铃铛）与纯异步 SSE 广播同步**：顶栏「通知中心」统一收纳日程任务提醒、协作指派/转派/协商事件、全站平台通知及账号安全提醒，支持按「全部 / 未读 / 日程任务 / 平台通知」过滤、展开明细、一键全部已读及直达详情跳转；后台配置更新与站内通知均通过 `"*"` SSE 异步广播同步至前端（无手动刷新按钮、无轮询定时器）。
 - **多人对话发言人还原**：基于 `发言人:` / `姓名 时间:` 前缀结合上下文全文识别群聊记录中的第一人称任务归属。
 - **个人作息确定性换算**：时间锚点（`WORK_START`、`NOON`、`WORK_END`、`EVENING`）按 **执行人个人偏好 > 空间默认档位** 与 IANA 时区确定性换算具体带时区时间戳。
 
@@ -84,20 +85,22 @@ OnCue 采用 **神经符号（Neuro-Symbolic）多语种分层架构**，将 **�
 - 支持 `Last-Event-ID` 增量重放的实时 SSE 流（`/api/v1/me/events`、`/api/v1/scopes/{scope_id}/events`）
 - HMAC-SHA256 签名 Outbound Webhooks（`X-OnCue-Signature-256`）与投递日志重放
 - 内置标准 MCP Server（`oncue mcp` stdio 与 `POST /api/v1/mcp` HTTP JSON-RPC）
-- 个人 iCalendar 只读订阅（`/api/v1/me/calendar.ics`）与 6 大 Python SPI 扩展组
+- 个人 iCalendar 只读订阅（`/api/v1/me/calendar.ics`）与 7 大 Python SPI 扩展组（含位于 [`extensions/README.md`](extensions/README.md) 的 `oncue.extensions.commercial` 商业化扩展点）
 
 ---
 
 ## 架构概览
 
+OnCue 采用 **Open-Core** 仓库布局：**`core/backend`** 与 **`core/clients/web`** 存放 MIT 开源核心运行时；**`extensions/`** 预留可选商业扩展（支付渠道、付费方案与账单界面），通过 `oncue.extensions.commercial` 在运行期解耦挂载。
+
 ```mermaid
 flowchart TB
-    Web["clients/web<br/>React 19 · TanStack Query · Motion"]
-    Adapters["adapters/ 与第三方插件<br/>Webhooks · 契约桥 · MCP · 6 大 Python SPI"]
-    API["backend/oncue/api/<br/>FastAPI 薄网关 · Principal 鉴权 · RFC 7807 · SSE · MCP"]
-    Orch["backend/oncue/orchestrator/<br/>LangGraph: IngestGraph · PlannerGraph · NegotiationGraph"]
-    Domain["backend/oncue/domain/<br/>纯 Python 领域内核（~80% 确定性直通路径）<br/>状态机 · DAG · 视角对齐 · 雷达 · 涟漪试算 · ContextBuilder"]
-    Infra["backend/oncue/infra/<br/>SQLite WAL/FTS5 · SqliteSaver · Fernet · BYOK LLMProvider"]
+    Web["core/clients/web<br/>React 19 · 按需代码分割 · TanStack Query · Motion"]
+    Adapters["adapters/ 与 extensions/<br/>Webhooks · 契约桥 · MCP · 7 大 Python SPI（含商业扩展 SPI）"]
+    API["core/backend/oncue/api/<br/>FastAPI 薄网关 · Principal 鉴权 · RFC 7807 · SSE · MCP"]
+    Orch["core/backend/oncue/orchestrator/<br/>LangGraph: IngestGraph · PlannerGraph · NegotiationGraph"]
+    Domain["core/backend/oncue/domain/<br/>纯 Python 领域内核（~80% 确定性直通路径）<br/>状态机 · DAG · 视角对齐 · 雷达 · 涟漪试算 · Commercial SPI"]
+    Infra["core/backend/oncue/infra/<br/>SQLite WAL/FTS5 · SqliteSaver · Fernet · 托管与 BYOK LLM"]
 
     Web -->|"REST / SSE"| API
     Adapters -->|"REST / MCP / SPI"| API
@@ -108,13 +111,13 @@ flowchart TB
     Infra -.->|"检查点与模型实现"| Orch
 ```
 
-`backend/tests/test_architecture_boundaries.py` 会在每次测试运行时通过 AST 静态扫描全部源文件，强制确保 `domain/` 不得引入 FastAPI、LangGraph、LLM SDK 或 SQLite 驱动，且 `orchestrator/` 不得直写 SQL 或耦合 HTTP 网关。
+`core/backend/tests/test_architecture_boundaries.py` 会在每次测试运行时通过 AST 静态扫描全部源文件，强制确保 `domain/` 不得引入 FastAPI、LangGraph、LLM SDK 或 SQLite 驱动，且 `orchestrator/` 不得直写 SQL 或耦合 HTTP 网关。
 
 | 图编排 | 职责范围 | 人工核对断点 | 持久化机制 |
 | ----- | ----- | ----- | ----- |
-| [`IngestGraph`](backend/oncue/orchestrator/ingest_graph.py) | 按需冷库检索、大文本分片去重（`>2000` 字）、`domain.reconcile()` 校验收敛 | `review_mode` / `staging_inbox` | `SqliteSaver`（`interrupt()`） |
-| [`PlannerGraph`](backend/oncue/orchestrator/planner_graph.py) | 目标分解 -> `verify_conflicts` -> `fix_conflicts` 零硬冲突闭环（最多 3 轮） | `planner_dag` | `SqliteSaver`（`interrupt()`） |
-| [`NegotiationGraph`](backend/oncue/orchestrator/negotiation_graph.py) | 成员雷达 + 涟漪余量试算 -> 跨团隐私安全多轮方案协商 | `negotiation_options`（`defer`/`handoff`/`decline`/`replan`） | `SqliteSaver`（`Command(resume=...)`） |
+| [`IngestGraph`](core/backend/oncue/orchestrator/ingest_graph.py) | 按需冷库检索、大文本分片去重（`>2000` 字）、`domain.reconcile()` 校验收敛 | `review_mode` / `staging_inbox` | `SqliteSaver`（`interrupt()`） |
+| [`PlannerGraph`](core/backend/oncue/orchestrator/planner_graph.py) | 目标分解 -> `verify_conflicts` -> `fix_conflicts` 零硬冲突闭环（最多 3 轮） | `planner_dag` | `SqliteSaver`（`interrupt()`） |
+| [`NegotiationGraph`](core/backend/oncue/orchestrator/negotiation_graph.py) | 成员雷达 + 涟漪余量试算 -> 跨团隐私安全多轮方案协商 | `negotiation_options`（`defer`/`handoff`/`decline`/`replan`） | `SqliteSaver`（`Command(resume=...)`） |
 
 ---
 
@@ -136,11 +139,11 @@ cd OnCue
 
 # 初始化项目内 Python 虚拟环境
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e "backend[dev]"
+.\.venv\Scripts\python.exe -m pip install -e "core/backend[dev]"
 
 # 安装并构建前端生产静态资源（由 oncue serve 统一托管）
-npm --prefix clients/web install
-npm --prefix clients/web run build
+npm --prefix core/clients/web install
+npm --prefix core/clients/web run build
 
 # 启动单体服务（默认 http://127.0.0.1:8000）
 .\.venv\Scripts\python.exe -m oncue serve
@@ -157,11 +160,11 @@ cd OnCue
 
 # 初始化项目内 Python 虚拟环境
 python3 -m venv .venv
-./.venv/bin/python -m pip install -e "backend[dev]"
+./.venv/bin/python -m pip install -e "core/backend[dev]"
 
 # 安装并构建前端生产静态资源
-npm --prefix clients/web install
-npm --prefix clients/web run build
+npm --prefix core/clients/web install
+npm --prefix core/clients/web run build
 
 # 启动单体服务（默认 http://127.0.0.1:8000）
 ./.venv/bin/python -m oncue serve
@@ -176,7 +179,7 @@ npm --prefix clients/web run build
 保持 `oncue serve` 运行在 `:8000`，另开终端执行：
 
 ```bash
-npm --prefix clients/web run dev
+npm --prefix core/clients/web run dev
 ```
 
 访问 `http://127.0.0.1:5173`（后端 CORS 默认已放行 `127.0.0.1:5173` 与 `localhost:5173`）。
@@ -200,7 +203,7 @@ OnCue 生产环境不包含任何模拟 AI 回退逻辑。你可在 `.env` 中�
 
 ## 环境变量参考
 
-如需覆盖默认运行参数，可复制 [`.env.example`](.env.example) 为 `.env`。全部配置项在 [`backend/oncue/infra/config.py`](backend/oncue/infra/config.py) 中定义，均以 `ONCUE_` 为前缀：
+如需覆盖默认运行参数，可复制 [`.env.example`](.env.example) 为 `.env`。全部配置项在 [`core/backend/oncue/infra/config.py`](core/backend/oncue/infra/config.py) 中定义，均以 `ONCUE_` 为前缀：
 
 | 变量名 | 默认值 | 说明 |
 | ----- | ----- | ----- |
@@ -257,33 +260,33 @@ curl -X POST http://127.0.0.1:8000/api/v1/scopes/default/tasks \
 
 HTTP JSON-RPC 端点同时挂载在 `POST http://127.0.0.1:8000/api/v1/mcp`。完整工具列表与 Webhook 签名校验示例见 [docs/guides/api-and-integrations.md](docs/guides/api-and-integrations.md)。
 
-### Python 插件扩展点（6 大 SPI）
+### Python 插件扩展点（7 大 SPI）
 
-第三方扩展包无需修改主仓，只需在自身 `pyproject.toml` 声明标准 `entry-points`：
+第三方与商业扩展包无需修改主仓，只需在自身 `pyproject.toml` 声明标准 `entry-points`：
 
 ```toml
 [project.entry-points."oncue.parsers.ingest"]
 feishu_minutes = "my_oncue_plugin.parsers:FeishuMinutesParser"
 ```
 
-支持的扩展组包括：`oncue.adapters.channel`、`oncue.adapters.llm`、`oncue.adapters.calendar`、`oncue.parsers.ingest`、`oncue.hooks.domain`、`oncue.storage.backend`。详细协议签名与示例见 [docs/guides/plugin-development.md](docs/guides/plugin-development.md)。
+支持的扩展组包括：`oncue.adapters.channel`、`oncue.adapters.llm`、`oncue.adapters.calendar`、`oncue.parsers.ingest`、`oncue.hooks.domain`、`oncue.storage.backend` 以及 `oncue.extensions.commercial`（`BillingProvider` / `CommercialExtension`，参见 [`extensions/README.md`](extensions/README.md)）。详细协议签名与示例见 [docs/guides/plugin-development.md](docs/guides/plugin-development.md)。
 
 ---
 
 ## 测试与质量门禁
 
-所有可控测试替身均严格隔离在 `backend/tests/` 与 `clients/web/tests/` 中。
+所有可控测试替身均严格隔离在 `core/backend/tests/` 与 `core/clients/web/tests/` 中。
 
 ```powershell
 # 后端代码风格、严格类型检查、AST 分层门禁与 L0–L3 离线单测
-.\.venv\Scripts\python.exe -m ruff check backend
-.\.venv\Scripts\python.exe -m mypy backend\oncue
-.\.venv\Scripts\python.exe -m pytest backend\tests -m "not live_llm" -v
+.\.venv\Scripts\python.exe -m ruff check core\backend
+.\.venv\Scripts\python.exe -m mypy core\backend\oncue
+.\.venv\Scripts\python.exe -m pytest core\backend\tests -m "not live_llm" -v
 
 # 前端类型检查、Vitest 单测与生产构建
-npm --prefix clients/web run typecheck
-npm --prefix clients/web run test
-npm --prefix clients/web run build
+npm --prefix core/clients/web run typecheck
+npm --prefix core/clients/web run test
+npm --prefix core/clients/web run build
 ```
 
 如需运行真机大模型联调测试（密钥仅通过临时环境变量注入，严禁提交到仓库）：
@@ -292,7 +295,7 @@ npm --prefix clients/web run build
 $env:ONCUE_TEST_LLM_BASE_URL="https://api.deepseek.com"
 $env:ONCUE_TEST_LLM_MODEL="deepseek-flash"
 $env:ONCUE_TEST_LLM_API_KEY="sk-your-key"
-.\.venv\Scripts\python.exe -m pytest backend\tests -m live_llm -v -s
+.\.venv\Scripts\python.exe -m pytest core\backend\tests -m live_llm -v -s
 ```
 
 ---
@@ -317,7 +320,7 @@ $env:ONCUE_TEST_LLM_API_KEY="sk-your-key"
 
 ## 演进路线
 
-- **Phase 1（当前版本 v0.1.x）**：统一单/多人账号模型（`ACTIVE` / `SHADOW`）、SQLite WAL + FTS5 + `SqliteSaver`、LangGraph 三图编排（完成 DeepSeek/OpenAI/Ollama 适配与真机验证）、React 19 与微动画 `GestureCoach`、SSE/Webhooks/ICS/MCP 以及 6 大 Python SPI 注册底座。
+- **Phase 1（当前版本 v0.1.x）**：Open-Core 分层仓库结构（`core/` + `extensions/` 商业扩展 SPI）、统一单/多人账号模型（`ACTIVE` / `SHADOW`）、SQLite WAL + FTS5 + `SqliteSaver`、LangGraph 三图编排（DeepSeek/OpenAI/Ollama 适配与模型列表自动获取）、顶栏通知中心与纯异步 SSE 广播同步、React 19 代码分割 SPA 与微动画 `GestureCoach`、SSE/Webhooks/ICS/MCP 以及 7 大 Python SPI 注册底座。
 - **Phase 2（规划中）**：可插拔 PostgreSQL `StorageBackendFactory` 与分布式检查点/事件总线、飞书/Slack/Discord 官方通道适配器、Google Calendar/CalDAV 双向同步适配器，以及基于 `/api/v1/openapi.json` 的独立多语言 SDK。
 
 ---

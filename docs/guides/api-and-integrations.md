@@ -149,15 +149,20 @@ curl -X POST http://127.0.0.1:8000/api/v1/admin/prompts/ingest_extract/rollback 
   -d '{"version": 0}'
 ```
 
-### Site Settings & Online SQLite Hot Backup (`/api/v1/admin/settings`, `/api/v1/admin/backup`)
+### Site Settings, Broadcasts, Model Discovery & SQLite Backup (`/api/v1/admin/*`, `/api/v1/me/notifications*`)
 
-`GET /api/v1/capabilities` exposes public instance branding (`site`: `site_name`, `site_subtitle`, `public_base_url`, `announcement_banner`, `footer_text`, `icp_number`, `icp_url`, `default_timezone`) and `quota_enforcement_enabled` (`false` by default in open-source edition; enable commercial tiers via `ONCUE_QUOTA_ENFORCEMENT_ENABLED=true`). Instance admins can update site fields via `PATCH /api/v1/admin/settings` and download a live WAL-safe SQLite snapshot:
+`GET /api/v1/capabilities` exposes public instance branding (`site`: `site_name`, `site_subtitle`, `public_base_url`, `announcement_banner`, `footer_text`, `icp_number`, `icp_url`, `default_timezone`), `quota_enforcement_enabled` (`false` by default; commercial billing/tiers attach via `oncue.extensions.commercial`), and `commercial` extension status (`edition`, `billing_enabled`, `extensions`). Instance admins can update site fields via `PATCH /api/v1/admin/settings` (optionally passing `"notify_users_on_banner": true`), push standalone persistent notices via `POST /api/v1/admin/notifications/broadcast`, discover provider models via `POST /api/v1/admin/settings/llm-models` (or `POST /api/v1/me/llm-config/models` when BYOK is allowed), and download a live WAL-safe SQLite snapshot:
 
 ```bash
 curl -OJ http://127.0.0.1:8000/api/v1/admin/backup \
   -H "Authorization: Bearer <session_token>" \
   -H "X-Admin-Token: <admin_token>"
 ```
+
+Users manage their persistent Notification Center feed (`schedule`, `platform`, `security`) via:
+- `GET /api/v1/me/notifications?category=...&unread_only=...`
+- `POST /api/v1/me/notifications/{notif_id}/read`
+- `POST /api/v1/me/notifications/read-all`
 
 ### Canonical Facts (`value_only` vs `semantic_definition`)
 
@@ -184,7 +189,7 @@ Subscribe to personal or workspace event streams with seamless reconnect replay 
 - Personal stream: `GET /api/v1/me/events`
 - Scope stream: `GET /api/v1/scopes/{scope_id}/events`
 
-Each SSE frame provides `id: <event_id>`, `event: <event_type>`, and JSON payload `{event_id, event_uid, event_type, schema_version, occurred_at, scope_id, actor_id, payload}` with 15-second keepalive `: ping` comments.
+Each SSE frame provides `id: <event_id>`, `event: <event_type>`, and JSON payload `{event_id, event_uid, event_type, schema_version, occurred_at, scope_id, actor_id, payload}` with 15-second keepalive `: ping` comments. Broadcast meta-events (`instance.settings_updated`, `notification.created` with `target_user_ids=("*",)`) synchronize all connected tabs without periodic polling.
 
 ---
 
@@ -192,7 +197,7 @@ Each SSE frame provides `id: <event_id>`, `event: <event_type>`, and JSON payloa
 
 Register subscriptions via `POST /api/v1/webhooks` (`{url, events, scope_id}`); the plaintext HMAC secret is returned once at creation. Inspect deliveries via `GET /api/v1/webhooks/{id}/deliveries` and replay failed attempts via `POST /api/v1/webhooks/{id}/deliveries/{delivery_id}/replay`.
 
-Every delivery (`backend/oncue/infra/worker.py`) sends:
+Every delivery (`core/backend/oncue/infra/worker.py`) sends:
 - `X-OnCue-Event-Id`: Unique event UID
 - `X-OnCue-Event-Type`: Event type string
 - `X-OnCue-Timestamp`: UNIX epoch seconds string

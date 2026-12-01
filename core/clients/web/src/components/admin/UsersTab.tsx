@@ -1,0 +1,157 @@
+import { Search } from "lucide-react";
+import type { AdminUser } from "../../lib/types";
+import { PLAN_LABELS, formatShortDate } from "./adminShared";
+
+interface UsersTabProps {
+  users: AdminUser[];
+  userQuery: string;
+  setUserQuery: (q: string) => void;
+  userStatus: "all" | "active" | "disabled" | "unverified" | "admin";
+  setUserStatus: (status: "all" | "active" | "disabled" | "unverified" | "admin") => void;
+  quotaEnabled: boolean;
+  onSelectUser: (userId: string) => void;
+}
+
+export function UsersTab({
+  users,
+  userQuery,
+  setUserQuery,
+  userStatus,
+  setUserStatus,
+  quotaEnabled,
+  onSelectUser,
+}: UsersTabProps) {
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative min-w-[240px] flex-1 max-w-sm">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9CA3AF]" />
+          <input
+            type="text"
+            value={userQuery}
+            onChange={(e) => setUserQuery(e.target.value)}
+            placeholder="搜索用户名、昵称、邮箱或 UID…"
+            className="w-full rounded-md border border-[#E5E7EB] py-1.5 pl-8 pr-3 text-xs outline-none focus:border-[#111827]"
+          />
+        </div>
+        <div className="inline-flex rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-0.5 text-xs">
+          {(
+            [
+              { id: "all", label: "全部" },
+              { id: "active", label: "正常" },
+              { id: "disabled", label: "已禁用" },
+              { id: "unverified", label: "未验证" },
+              { id: "admin", label: "管理员" },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setUserStatus(f.id)}
+              className={`rounded px-2.5 py-1 text-[11px] transition-colors ${
+                userStatus === f.id
+                  ? "bg-white font-medium text-[#111827] shadow-2xs"
+                  : "text-[#6B7280] hover:text-[#111827]"
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="overflow-x-auto rounded-lg border border-[#E5E7EB]">
+        <table className="w-full border-collapse text-left text-xs">
+          <thead>
+            <tr className="border-b border-[#E5E7EB] bg-[#F8F9FA] text-[11px] text-[#6B7280]">
+              <th className="px-4 py-2.5 font-medium">用户</th>
+              <th className="px-4 py-2.5 font-medium">邮箱</th>
+              <th className="px-4 py-2.5 font-medium">角色</th>
+              <th className="px-4 py-2.5 font-medium">状态</th>
+              <th className="px-4 py-2.5 font-medium">创建时间</th>
+              <th className="px-4 py-2.5 text-right font-medium">操作</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#E5E7EB]">
+            {users.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="px-4 py-8 text-center text-[#9CA3AF]">
+                  无匹配账号
+                </td>
+              </tr>
+            ) : (
+              users.map((u) => (
+                <tr
+                  key={u.user_id}
+                  onClick={() => onSelectUser(u.user_id)}
+                  className="cursor-pointer transition-colors hover:bg-[#F9FAFB]"
+                >
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F3F4F6] text-[11px] font-medium text-[#374151]">
+                        {u.display_name.slice(0, 1)}
+                      </span>
+                      <div>
+                        <div className="font-medium text-[#111827]">{u.display_name}</div>
+                        <div className="font-mono-num text-[11px] text-[#6B7280]">
+                          @{u.username}
+                        </div>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    {u.email ? (
+                      <div>
+                        <div className="font-mono-num text-[#111827]">{u.email}</div>
+                        <div className="mt-0.5 text-[11px] text-[#6B7280]">
+                          {u.email_verified ? "已验证" : "未验证"}
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-[#9CA3AF]">—</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-[#4B5563]">
+                    <div>{u.is_instance_admin ? "管理员" : "成员"}</div>
+                    {quotaEnabled && (
+                      <div className="text-[11px] text-[#6B7280]">
+                        {PLAN_LABELS[u.plan_tier || "free"]}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          u.is_disabled ? "bg-[#DC2626]" : "bg-[#10B981]"
+                        }`}
+                      />
+                      <span className={u.is_disabled ? "text-[#B91C1C]" : "text-[#374151]"}>
+                        {u.is_disabled ? "已禁用" : "正常"}
+                      </span>
+                    </span>
+                  </td>
+                  <td className="font-mono-num px-4 py-3 text-[#6B7280]">
+                    {formatShortDate(u.created_at)}
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectUser(u.user_id);
+                      }}
+                      className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#374151] hover:border-[#D1D5DB] hover:bg-[#F9FAFB]"
+                    >
+                      管理
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

@@ -359,7 +359,7 @@ class Principal:
 | **公共事实** | `fact.created`, `fact.value_updated`, `fact.definition_changed`, `fact.semantic_ack` | `fact_id`, `scope_id`, `version`, `affected_task_ids`（仅含接收者可见的任务 ID） |
 | **跨团腾挪** | `rebalance.requested`, `rebalance.deferred_to_team_a`, `rebalance.approved`, `rebalance.rejected_rollback`, `rebalance.declined`, `rebalance.withdrawn`, `rebalance.handed_off` | `rebalance_id`, `status`, 严格脱敏后的时段信息（永不向团队 A 泄漏团队 B 信息） |
 | **AI 编排** | `run.stage_changed`, `run.interrupted`, `run.completed`, `run.failed`, `run.cancelled` | `run_id`, `graph_name`, `stage`, `progress_percent`, `error_code` |
-| **成员与通知** | `member.shadow_promoted`, `notification.queued`, `notification.dispatched` | `scope_id`, `user_id`, `channel`, `task_id` |
+| **成员与通知** | `member.shadow_promoted`, `notification.queued`, `notification.dispatched`, `notification.created`, `instance.settings_updated` | `scope_id`, `user_id`, `channel`, `task_id`, `title`, `body`, `source`（后两者支持 `target_user_ids=("*",)` 广播并跳过 Webhook 投递） |
 
 ### 5.3 SSE 断点续传与心跳规范
 
@@ -379,9 +379,9 @@ class Principal:
 
 ---
 
-## 6. 六大第三方插件 SPI（Python Protocols）与自动发现
+## 6. 七大第三方与商业插件 SPI（Python Protocols）与自动发现
 
-OnCue 使用 Python 标准 `importlib.metadata.entry_points` 自动发现已安装在本项目环境中的第三方扩展包。外部插件只需在自己的 `pyproject.toml` 中声明对应 entry-point 即可零侵入注册，无需修改 OnCue 主仓代码。
+OnCue 使用 Python 标准 `importlib.metadata.entry_points` 自动发现已安装在本项目环境中的第三方扩展与商业插件包。外部插件只需在自己的 `pyproject.toml` 中声明对应 entry-point 即可零侵入注册，无需修改 OnCue 核心源码。
 
 | Entry-Point Group | Protocol 接口 | 职责定位 |
 | ----- | ----- | ----- |
@@ -391,6 +391,7 @@ OnCue 使用 Python 标准 `importlib.metadata.entry_points` 自动发现已安�
 | `oncue.parsers.ingest` | `IngestionParser` | 腾讯会议、飞书妙记、Otter、Markdown、DOCX、PDF 等会议纪要与导出格式预处理 |
 | `oncue.hooks.domain` | `DomainEventHook` | 自定义审计日志、指标统计、自定义消息路由规则等只读确定性钩子 |
 | `oncue.storage.backend` | `StorageBackendFactory` | 仓储与事务工厂（首期内置 `sqlite`；二期及社区可扩展 `postgres` 等） |
+| `oncue.extensions.commercial` | `CommercialExtension` / `BillingProvider` | 独立商业扩展插件（支付渠道、套餐定价与账单路由，位于 `extensions/`，详见 [`extensions/README.md`](../../extensions/README.md)） |
 
 ### 6.1 通用外接通道接口：`ChannelAdapter`
 

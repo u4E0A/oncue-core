@@ -30,12 +30,12 @@ htmlcov/
 !.env.example
 
 # Frontend dependencies & build outputs
-clients/web/node_modules/
-clients/web/dist/
-clients/web/.vite/
-clients/web/coverage/
-clients/web/playwright-report/
-clients/web/test-results/
+node_modules/
+dist/
+.vite/
+coverage/
+playwright-report/
+test-results/
 
 # OS & IDE artifacts
 .DS_Store

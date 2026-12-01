@@ -1,0 +1,215 @@
+import { useEffect, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { X } from "lucide-react";
+import { api, resolvePublicBaseUrl } from "../lib/api";
+import type {
+  AIQuotaInfo,
+  AuthSessionInfo,
+  Capabilities,
+  Scope,
+  ScopeMember,
+  User,
+} from "../lib/types";
+import { useUIStore } from "../store/uiStore";
+import { AccountTab } from "./settings/AccountTab";
+import { AiServiceTab } from "./settings/AiServiceTab";
+import {
+  DeveloperTab,
+  type DeveloperTokenItem,
+  type DeveloperWebhookItem,
+} from "./settings/DeveloperTab";
+import { PrefsTab } from "./settings/PrefsTab";
+import { ScopesTab } from "./settings/ScopesTab";
+
+interface SettingsDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  user: User;
+  scopes: Scope[];
+  membersByScope: Record<string, ScopeMember[]>;
+  capabilities: Capabilities | undefined;
+  onChanged: () => void;
+  onOpenAdmin?: () => void;
+}
+
+export function SettingsDialog({
+  open,
+  onOpenChange,
+  user,
+  scopes,
+  membersByScope,
+  capabilities,
+  onChanged,
+  onOpenAdmin,
+}: SettingsDialogProps) {
+  const { settingsTab, openSettings, pushToast } = useUIStore();
+
+  const [sessions, setSessions] = useState<AuthSessionInfo[]>([]);
+  const [llmConfigured, setLlmConfigured] = useState<boolean>(Boolean(capabilities?.llm_configured));
+  const [llmSource, setLlmSource] = useState<string>(capabilities?.llm_source || "none");
+  const [llmAllowByok, setLlmAllowByok] = useState<boolean>(Boolean(capabilities?.allow_user_byok));
+  const [aiQuota, setAiQuota] = useState<AIQuotaInfo | null>(capabilities?.ai_quota ?? null);
+  const [baseUrl, setBaseUrl] = useState("");
+  const [modelName, setModelName] = useState("");
+  const [planningModel, setPlanningModel] = useState("");
+  const [negModel, setNegModel] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [hasKey, setHasKey] = useState(false);
+
+  const [tokens, setTokens] = useState<DeveloperTokenItem[]>([]);
+  const [webhooks, setWebhooks] = useState<DeveloperWebhookItem[]>([]);
+
+  useEffect(() => {
+    if (!open) return;
+    setLlmConfigured(Boolean(capabilities?.llm_configured));
+    setLlmSource(capabilities?.llm_source || "none");
+    setLlmAllowByok(Boolean(capabilities?.allow_user_byok));
+    setAiQuota(capabilities?.ai_quota ?? null);
+  }, [open, capabilities]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (settingsTab === "account") {
+      api.listSessions().then((r) => setSessions(r.items)).catch(() => {});
+    } else if (settingsTab === "llm") {
+      api.getLLMConfig()
+        .then((cfg) => {
+          setLlmConfigured(cfg.configured);
+          setLlmSource(cfg.source);
+          setLlmAllowByok(Boolean(cfg.allow_user_byok ?? capabilities?.allow_user_byok));
+          setAiQuota(cfg.ai_quota ?? capabilities?.ai_quota ?? null);
+          setBaseUrl(cfg.base_url);
+          setModelName(cfg.model);
+          setPlanningModel(cfg.planning_model);
+          setNegModel(cfg.negotiation_model);
+          setHasKey(cfg.has_api_key);
+        })
+        .catch(() => {});
+    } else if (settingsTab === "dev") {
+      api.listTokens().then((r) => setTokens(r.items)).catch(() => {});
+      api.listWebhooks().then((r) => setWebhooks(r.items)).catch(() => {});
+    }
+  }, [open, settingsTab, capabilities]);
+
+  const copyText = async (txt: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(txt);
+      pushToast({ message: `已复制${label}`, tone: "success" });
+    } catch {
+      pushToast({ message: "请手动复制下方内容", tone: "info" });
+    }
+  };
+
+  const quotaEnabled = Boolean(capabilities?.quota_enforcement_enabled);
+  const publicBaseUrl = resolvePublicBaseUrl(capabilities?.site?.public_base_url);
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/20 backdrop-blur-[1px]" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[94vw] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl">
+          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5">
+            <Dialog.Title className="text-sm font-semibold text-[#0F172A]">
+              偏好设置与开放能力
+            </Dialog.Title>
+            <Dialog.Close className="rounded-lg p-1 text-[#64748B] hover:bg-[#F1F5F9]">
+              <X className="h-4 w-4" />
+            </Dialog.Close>
+          </div>
+
+          <div className="flex flex-wrap border-b border-[#E2E8F0] bg-[#F4F7FA] px-4 text-xs font-medium">
+            {(
+              [
+                { id: "account", label: "账号与安全" },
+                { id: "prefs", label: "工作节奏与偏好" },
+                { id: "llm", label: quotaEnabled ? "AI 服务与额度" : "AI 模型服务" },
+                { id: "scopes", label: "空间成员与隐私边界" },
+                { id: "dev", label: "开发者（Token / Webhook / MCP）" },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => openSettings(t.id)}
+                className={`border-b-2 px-3 py-2.5 transition-colors ${
+                  settingsTab === t.id
+                    ? "border-[#0E7490] text-[#0F172A]"
+                    : "border-transparent text-[#64748B] hover:text-[#0F172A]"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-5 text-xs">
+            {settingsTab === "account" && (
+              <AccountTab
+                user={user}
+                capabilities={capabilities}
+                sessions={sessions}
+                setSessions={setSessions}
+                onChanged={onChanged}
+                onCloseDialog={() => onOpenChange(false)}
+              />
+            )}
+
+            {settingsTab === "prefs" && (
+              <PrefsTab user={user} open={open} onChanged={onChanged} />
+            )}
+
+            {settingsTab === "llm" && (
+              <AiServiceTab
+                user={user}
+                quotaEnabled={quotaEnabled}
+                llmConfigured={llmConfigured}
+                setLlmConfigured={setLlmConfigured}
+                llmSource={llmSource}
+                setLlmSource={setLlmSource}
+                llmAllowByok={llmAllowByok}
+                aiQuota={aiQuota}
+                baseUrl={baseUrl}
+                setBaseUrl={setBaseUrl}
+                modelName={modelName}
+                setModelName={setModelName}
+                planningModel={planningModel}
+                setPlanningModel={setPlanningModel}
+                negModel={negModel}
+                setNegModel={setNegModel}
+                apiKey={apiKey}
+                setApiKey={setApiKey}
+                hasKey={hasKey}
+                setHasKey={setHasKey}
+                onChanged={onChanged}
+                onCloseDialog={() => onOpenChange(false)}
+                onOpenAdmin={onOpenAdmin}
+              />
+            )}
+
+            {settingsTab === "scopes" && (
+              <ScopesTab
+                open={open}
+                scopes={scopes}
+                membersByScope={membersByScope}
+                publicBaseUrl={publicBaseUrl}
+                onCopyText={copyText}
+                onChanged={onChanged}
+              />
+            )}
+
+            {settingsTab === "dev" && (
+              <DeveloperTab
+                tokens={tokens}
+                setTokens={setTokens}
+                webhooks={webhooks}
+                setWebhooks={setWebhooks}
+                publicBaseUrl={publicBaseUrl}
+                onCopyText={copyText}
+              />
+            )}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

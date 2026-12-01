@@ -1,0 +1,243 @@
+"""Background asyncio worker for 5s undo-grace notifications and Outbound Webhook delivery."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import hmac
+import json
+import time
+from collections.abc import Callable
+from datetime import timedelta
+
+import httpx
+
+from oncue.domain.models import DomainEvent, Scope, UserNotification, UserPreferences
+from oncue.domain.ports import Clock, IdGenerator, SecretCipher, UnitOfWork
+from oncue.domain.rules.notifications import build_notification_if_eligible
+from oncue.infra.event_bus import HybridEventBus
+
+RETRY_BACKOFF_SECONDS = (10, 30, 120, 600, 1800)
+
+
+class BackgroundDispatcher:
+    def __init__(
+        self,
+        *,
+        uow_factory: Callable[[], UnitOfWork],
+        clock: Clock,
+        id_gen: IdGenerator,
+        cipher: SecretCipher,
+        event_bus: HybridEventBus,
+    ) -> None:
+        self._uow_factory = uow_factory
+        self._clock = clock
+        self._id_gen = id_gen
+        self._cipher = cipher
+        self._event_bus = event_bus
+        self._task: asyncio.Task[None] | None = None
+        self._stop_event = asyncio.Event()
+        self._last_due_scan_monotonic = 0.0
+
+    def start(self) -> None:
+        if self._task is None or self._task.done():
+            self._stop_event.clear()
+            self._task = asyncio.create_task(self._run_loop())
+
+    async def stop(self) -> None:
+        self._stop_event.set()
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
+
+    async def _run_loop(self) -> None:
+        while not self._stop_event.is_set():
+            now_mono = time.monotonic()
+            should_scan = (now_mono - self._last_due_scan_monotonic) >= 30.0
+            with contextlib.suppress(Exception):
+                await self.run_once(scan_due_soon=should_scan)
+                if should_scan:
+                    self._last_due_scan_monotonic = now_mono
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=1.0)
+            except TimeoutError:
+                continue
+
+    async def run_once(self, *, scan_due_soon: bool = True) -> None:
+        if scan_due_soon:
+            await self._scan_due_soon_tasks()
+        await self._dispatch_due_notifications()
+        await self._dispatch_due_webhooks()
+
+    async def _scan_due_soon_tasks(self) -> None:
+        now = self._clock.now()
+        with self._uow_factory() as uow:
+            candidates = uow.tasks.list_due_soon_candidates(now, max_horizon_minutes=1440)
+            if not candidates:
+                return
+            prefs_cache: dict[str, UserPreferences] = {}
+            scopes_cache: dict[str, Scope | None] = {}
+            for task in candidates:
+                if task.due_at is None or task.assignee_id == "UNASSIGNED":
+                    continue
+                prefs = prefs_cache.get(task.assignee_id)
+                if prefs is None:
+                    prefs = uow.users.get_preferences(task.assignee_id) or UserPreferences(user_id=task.assignee_id)
+                    prefs_cache[task.assignee_id] = prefs
+                if prefs.due_soon_minutes <= 0:
+                    continue
+
+                due = task.due_at if task.due_at.tzinfo is not None else task.due_at.replace(tzinfo=now.tzinfo)
+                remaining_min = (due - now).total_seconds() / 60.0
+                if remaining_min <= 0 or remaining_min > prefs.due_soon_minutes:
+                    continue
+
+                dedup_minutes = max(prefs.due_soon_minutes, prefs.cooldown_minutes)
+                since = now - timedelta(minutes=dedup_minutes)
+                if uow.notifications.has_recent_notification(task.task_id, "DUE_SOON", since):
+                    continue
+
+                if task.scope_id not in scopes_cache:
+                    scopes_cache[task.scope_id] = uow.scopes.get_scope(task.scope_id)
+                scope = scopes_cache[task.scope_id]
+                mins_text = (
+                    f"{max(1, round(remaining_min))} 分钟"
+                    if remaining_min < 60
+                    else f"约 {round(remaining_min / 60, 1)} 小时"
+                )
+                notif = build_notification_if_eligible(
+                    notif_id=self._id_gen.new_id("ntf"),
+                    task=task,
+                    trigger_kind="DUE_SOON",
+                    title=f"即将到期：{task.title}",
+                    body=f"距离截止还有 {mins_text}，请留意按时推进。",
+                    now=now,
+                    prefs=prefs,
+                    scope=scope,
+                    use_undo_grace=False,
+                    bypass_cooldown=False,
+                )
+                if notif is not None:
+                    uow.notifications.enqueue(notif)
+            uow.commit()
+
+    async def _dispatch_due_notifications(self) -> None:
+        now = self._clock.now()
+        emitted: list[DomainEvent] = []
+        with self._uow_factory() as uow:
+            due = uow.notifications.list_due(now, limit=50)
+            for n in due:
+                uow.notifications.mark_dispatched(n.notif_id, now)
+                task = uow.tasks.get_task(n.task_id)
+                if task is not None:
+                    uow.tasks.touch_last_notified(n.task_id, now)
+                if uow.users.get_by_id(n.user_id) is not None:
+                    uow.notifications.create_user_notification(
+                        UserNotification(
+                            notif_id=self._id_gen.new_id("unot"),
+                            user_id=n.user_id,
+                            category="schedule",
+                            kind=n.trigger_kind,
+                            title=n.title,
+                            body=n.body,
+                            detail={
+                                "pending_notif_id": n.notif_id,
+                                "task_id": n.task_id,
+                                "trigger_kind": n.trigger_kind,
+                                "scope_id": task.scope_id if task else None,
+                            },
+                            action_type="task",
+                            action_target_id=n.task_id,
+                            created_at=now,
+                        )
+                    )
+                emitted.append(
+                    uow.events.append_event(
+                        event_uid=self._id_gen.new_id("evt"),
+                        event_type="notification.dispatched",
+                        occurred_at=now,
+                        scope_id=task.scope_id if task else None,
+                        actor_id=None,
+                        target_user_ids=(n.user_id,),
+                        payload={
+                            "notif_id": n.notif_id,
+                            "task_id": n.task_id,
+                            "trigger_kind": n.trigger_kind,
+                            "title": n.title,
+                            "body": n.body,
+                        },
+                    )
+                )
+            uow.commit()
+        if emitted:
+            await self._event_bus.publish(emitted)
+
+    async def _dispatch_due_webhooks(self) -> None:
+        now = self._clock.now()
+        with self._uow_factory() as uow:
+            due = uow.webhooks.list_due_deliveries(now, limit=25)
+            subs_by_id = {s.webhook_id: s for s in uow.webhooks.list_subscriptions(None)}
+        if not due:
+            return
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            for d in due:
+                sub = subs_by_id.get(d.webhook_id)
+                if sub is None or not sub.active:
+                    continue
+                secret = self._cipher.decrypt(sub.secret_encrypted)
+                ts = str(int(now.timestamp()))
+                raw_bytes = d.payload_json.encode("utf-8")
+                sig = (
+                    "sha256="
+                    + hmac.new(
+                        secret.encode("utf-8"),
+                        f"{ts}.".encode() + raw_bytes,
+                        hashlib.sha256,
+                    ).hexdigest()
+                )
+                try:
+                    ev_payload = json.loads(d.payload_json)
+                    ev_type = str(ev_payload.get("event_type", "unknown"))
+                except Exception:
+                    ev_type = "unknown"
+
+                headers = {
+                    "Content-Type": "application/json",
+                    "X-OnCue-Event-Id": d.event_uid,
+                    "X-OnCue-Event-Type": ev_type,
+                    "X-OnCue-Timestamp": ts,
+                    "X-OnCue-Signature-256": sig,
+                }
+                status_code: int | None = None
+                err_msg: str | None = None
+                ok = False
+                try:
+                    resp = await client.post(sub.url, content=raw_bytes, headers=headers)
+                    status_code = resp.status_code
+                    ok = 200 <= resp.status_code < 300
+                    if not ok:
+                        err_msg = f"HTTP {resp.status_code}"
+                except Exception as exc:
+                    err_msg = str(exc)[:240]
+
+                with self._uow_factory() as uow:
+                    d.attempt_count += 1
+                    d.last_status_code = status_code
+                    d.last_error = err_msg
+                    d.updated_at = self._clock.now()
+                    if ok:
+                        d.status = "DELIVERED"
+                        d.next_retry_at = None
+                    elif d.attempt_count >= len(RETRY_BACKOFF_SECONDS):
+                        d.status = "DEAD_LETTER"
+                        d.next_retry_at = None
+                    else:
+                        d.status = "RETRYING"
+                        delay = RETRY_BACKOFF_SECONDS[d.attempt_count - 1]
+                        d.next_retry_at = d.updated_at + timedelta(seconds=delay)
+                    uow.webhooks.update_delivery(d)
+                    uow.commit()

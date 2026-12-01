@@ -1,0 +1,130 @@
+import { create } from "zustand";
+import type { CalMode, NavTarget, RunRecord } from "../lib/types";
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  tone: "info" | "success" | "warn";
+  undoLabel?: string;
+  onUndo?: () => Promise<void> | void;
+  durationMs: number;
+  createdAt: number;
+}
+
+interface UIState {
+  activeNav: NavTarget;
+  calMode: CalMode;
+  weekOffset: number;
+  scopeFilter: string;
+  hideWaiting: boolean;
+  showCompletedBoard: boolean;
+  teamMemberFilter: string;
+  targetScope: string;
+  inspectedTaskId: string | null;
+  focusedTaskId: string | null;
+  activeRun: RunRecord | null;
+  commandOpen: boolean;
+  shortcutsOpen: boolean;
+  settingsOpen: boolean;
+  settingsTab: "account" | "prefs" | "llm" | "scopes" | "dev";
+  mobileSidebarOpen: boolean;
+  composerPrefill: string;
+  quickCreateSlot: { dueLocal: string; label: string } | null;
+  toasts: ToastItem[];
+  adminSyncTick: number;
+  notifSyncTick: number;
+
+  setActiveNav: (nav: NavTarget) => void;
+  setCalMode: (mode: CalMode) => void;
+  shiftWeek: (delta: number) => void;
+  resetWeek: () => void;
+  setScopeFilter: (sid: string) => void;
+  toggleHideWaiting: () => void;
+  toggleShowCompletedBoard: () => void;
+  setTeamMemberFilter: (uid: string) => void;
+  setTargetScope: (sid: string) => void;
+  openInspector: (taskId: string) => void;
+  closeInspector: () => void;
+  setFocusedTaskId: (taskId: string | null) => void;
+  setActiveRun: (run: RunRecord | null) => void;
+  setCommandOpen: (open: boolean) => void;
+  setShortcutsOpen: (open: boolean) => void;
+  openSettings: (tab?: "account" | "prefs" | "llm" | "scopes" | "dev") => void;
+  closeSettings: () => void;
+  setMobileSidebarOpen: (open: boolean) => void;
+  setComposerPrefill: (text: string) => void;
+  setQuickCreateSlot: (slot: { dueLocal: string; label: string } | null) => void;
+  pushToast: (toast: Omit<ToastItem, "id" | "createdAt" | "durationMs"> & { durationMs?: number }) => string;
+  dismissToast: (id: string) => void;
+  bumpAdminSync: () => void;
+  bumpNotifSync: () => void;
+}
+
+export const useUIStore = create<UIState>((set) => ({
+  activeNav: "me",
+  calMode: "timeline",
+  weekOffset: 0,
+  scopeFilter: "ALL",
+  hideWaiting: false,
+  showCompletedBoard: false,
+  teamMemberFilter: "ALL",
+  targetScope: "default",
+  inspectedTaskId: null,
+  focusedTaskId: null,
+  activeRun: null,
+  commandOpen: false,
+  shortcutsOpen: false,
+  settingsOpen: false,
+  settingsTab: "prefs",
+  mobileSidebarOpen: false,
+  composerPrefill: "",
+  quickCreateSlot: null,
+  toasts: [],
+  adminSyncTick: 0,
+  notifSyncTick: 0,
+
+  setActiveNav: (nav) =>
+    set((s) => ({
+      activeNav: nav,
+      teamMemberFilter: "ALL",
+      mobileSidebarOpen: false,
+      targetScope: nav.startsWith("team:") ? nav.slice(5) : s.targetScope,
+    })),
+  setCalMode: (calMode) => set({ calMode }),
+  shiftWeek: (delta) => set((s) => ({ weekOffset: s.weekOffset + delta })),
+  resetWeek: () => set({ weekOffset: 0 }),
+  setScopeFilter: (scopeFilter) => set({ scopeFilter }),
+  toggleHideWaiting: () => set((s) => ({ hideWaiting: !s.hideWaiting })),
+  toggleShowCompletedBoard: () => set((s) => ({ showCompletedBoard: !s.showCompletedBoard })),
+  setTeamMemberFilter: (teamMemberFilter) => set({ teamMemberFilter }),
+  setTargetScope: (targetScope) => set({ targetScope }),
+  openInspector: (inspectedTaskId) => set({ inspectedTaskId, focusedTaskId: inspectedTaskId }),
+  closeInspector: () => set({ inspectedTaskId: null }),
+  setFocusedTaskId: (focusedTaskId) => set({ focusedTaskId }),
+  setActiveRun: (activeRun) => set({ activeRun }),
+  setCommandOpen: (commandOpen) => set({ commandOpen }),
+  setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
+  openSettings: (tab = "prefs") => set({ settingsOpen: true, settingsTab: tab }),
+  closeSettings: () => set({ settingsOpen: false }),
+  setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
+  setComposerPrefill: (composerPrefill) => set({ composerPrefill }),
+  setQuickCreateSlot: (quickCreateSlot) => set({ quickCreateSlot }),
+  pushToast: (t) => {
+    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const durationMs = t.durationMs ?? (t.onUndo ? 5000 : 3200);
+    const item: ToastItem = {
+      id,
+      message: t.message,
+      tone: t.tone,
+      undoLabel: t.undoLabel ?? (t.onUndo ? "撤销" : undefined),
+      onUndo: t.onUndo,
+      durationMs,
+      createdAt: Date.now(),
+    };
+    set((s) => ({ toasts: [...s.toasts.slice(-3), item] }));
+    return id;
+  },
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  bumpAdminSync: () => set((s) => ({ adminSyncTick: s.adminSyncTick + 1 })),
+  bumpNotifSync: () => set((s) => ({ notifSyncTick: s.notifSyncTick + 1 })),
+}));

@@ -1,21 +1,22 @@
 # Python Plugin & Adapter Development (SPI)
 
-OnCue discovers third-party extensions dynamically at runtime using Python standard [`importlib.metadata.entry_points`](https://docs.python.org/3/library/importlib.metadata.html#entry-points) without modifying core code ([`backend/oncue/adapters/registry.py`](../../backend/oncue/adapters/registry.py)).
+OnCue discovers third-party and commercial extensions dynamically at runtime using Python standard [`importlib.metadata.entry_points`](https://docs.python.org/3/library/importlib.metadata.html#entry-points) without modifying core code ([`core/backend/oncue/adapters/registry.py`](../../core/backend/oncue/adapters/registry.py)).
 
 ---
 
 ## 1. Registered SPI Groups
 
-| Entry-Point Group | Domain Protocol (`oncue.domain.ports`) | Purpose |
-| ----------------- | -------------------------------------- | ------- |
-| `oncue.adapters.channel` | `ChannelAdapter` | Two-way IM connectors (Feishu/Lark, Slack, Discord, Telegram) |
-| `oncue.adapters.llm` | `LLMProvider` | Custom or proprietary LLM runtime providers |
-| `oncue.adapters.calendar` | `CalendarSyncAdapter` | External calendar busy-slot importers (Google Calendar, CalDAV) |
-| `oncue.parsers.ingest` | `IngestionParser` | Custom document/transcript preprocessors (`.vtt`, `.docx`, Feishu Minutes) |
-| `oncue.hooks.domain` | `DomainEventHook` | Read-only event observers (audit export, telemetry, custom routing) |
-| `oncue.storage.backend` | `StorageBackendFactory` | Custom persistence backends (e.g., PostgreSQL UoW + repositories) |
+| Entry-Point Group | Domain Protocol | Purpose |
+| ----------------- | --------------- | ------- |
+| `oncue.adapters.channel` | `ChannelAdapter` (`oncue.domain.ports`) | Two-way IM connectors (Feishu/Lark, Slack, Discord, Telegram) |
+| `oncue.adapters.llm` | `LLMProvider` (`oncue.domain.ports`) | Custom or proprietary LLM runtime providers |
+| `oncue.adapters.calendar` | `CalendarSyncAdapter` (`oncue.domain.ports`) | External calendar busy-slot importers (Google Calendar, CalDAV) |
+| `oncue.parsers.ingest` | `IngestionParser` (`oncue.domain.ports`) | Custom document/transcript preprocessors (`.vtt`, `.docx`, Feishu Minutes) |
+| `oncue.hooks.domain` | `DomainEventHook` (`oncue.domain.ports`) | Read-only event observers (audit export, telemetry, custom routing) |
+| `oncue.storage.backend` | `StorageBackendFactory` (`oncue.domain.ports`) | Custom persistence backends (e.g., PostgreSQL UoW + repositories) |
+| `oncue.extensions.commercial` | `CommercialExtension` & `BillingProvider` (`oncue.domain.commercial`) | Out-of-core paid plans, payment gateways, webhooks, and mounted billing routers ([`extensions/README.md`](../../extensions/README.md)) |
 
-All formal `Protocol` definitions and dataclasses live in [`backend/oncue/domain/ports.py`](../../backend/oncue/domain/ports.py).
+All formal `Protocol` definitions and dataclasses live in [`core/backend/oncue/domain/ports.py`](../../core/backend/oncue/domain/ports.py) and [`core/backend/oncue/domain/commercial.py`](../../core/backend/oncue/domain/commercial.py).
 
 ---
 

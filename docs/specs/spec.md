@@ -38,12 +38,12 @@
 
 系统采用严格单向依赖的分层架构（下层绝不感知上层），并辅以 `infra/` 基础设施实现层与自动化 AST 边界测试，为 Web SPA、桌面/移动端 C/S、CLI、MCP Server 及外部第三方应用提供统一的 Headless 协议：
 
-| 架构层 | 代码目录（`backend/oncue/`） | 职责边界 | 依赖与隔离约束 |
+| 架构层 | 代码目录（`core/backend/oncue/`） | 职责边界 | 依赖与隔离约束 |
 | ----- | ----- | ----- | ----- |
-| **1. 确定性领域内核** | `domain/` | 纯 Python 业务引擎与领域端口（Ports）：状态机、DAG 依赖计算、全局忙闲冲突扫描、涟漪余量试算、规范化事实同步、`ContextBuilder`、三档空间隔离、脱敏裁剪、冷却与防抖提醒。 | **零 LLM、零 LangGraph、零 FastAPI、零 SQLite/ORM 驱动**；拔掉大模型仍可独立运行与通过 L1 单测。 |
+| **1. 确定性领域内核** | `domain/` | 纯 Python 业务引擎与领域端口（Ports / Commercial SPI）：状态机、DAG 依赖计算、全局忙闲冲突扫描、涟漪余量试算、规范化事实同步、`ContextBuilder`、三档空间隔离、脱敏裁剪、冷却与防抖提醒。 | **零 LLM、零 LangGraph、零 FastAPI、零 SQLite/ORM 驱动**；拔掉大模型仍可独立运行与通过 L1 单测。 |
 | **2. LangGraph 编排层** | `orchestrator/` | 将 `domain/` 的查询与试算包装为受限 Tools，编排 **3 张互不耦合的独立图**：`IngestGraph`、`PlannerGraph`、`NegotiationGraph`。 | 仅依赖 `domain/` 端口与 `langgraph`；**严禁直写 SQL 或直连 IM SDK**。通过 Persistence / Stores / Interrupts 持久化跨轮状态。 |
 | **3. API 网关层** | `api/` | FastAPI 薄路由层，对外暴露版本化 **REST (`/api/v1/*`) + SSE (`/api/v1/me/events`, `/api/v1/scopes/{scope_id}/events`) + OpenAPI + MCP Server**。执行双路径分发：约 80% 确定性操作直通 `domain/`；约 20% 语义拆解、模糊规划与多方协商路由至 `orchestrator/`。 | 依赖 `domain/` 与 `orchestrator/`，不承载复杂状态机逻辑与裸 SQL；所有异常映射为 RFC 7807 `application/problem+json`。 |
-| **4. 客户端与开放通道** | `clients/` & `adapters/` | React 19 生产级 Web SPA（`clients/web/`）、CLI、第三方集成，以及基于 6 大 Python SPI（`ChannelAdapter`、`IngestionParser`、`CalendarSyncAdapter`、`DomainEventHook` 等）的插件生态。 | **仅依赖 `/api/v1/*` 契约或标准 SPI Protocols**，彼此完全隔离。 |
+| **4. 客户端与开放通道** | `core/clients/`、`adapters/` & `extensions/` | React 19 生产级 Web SPA（`core/clients/web/`）、CLI、第三方集成，以及基于 7 大 Python SPI（`ChannelAdapter`、`IngestionParser`、`CalendarSyncAdapter`、`DomainEventHook`、`CommercialExtension` 等）的插件生态。 | **仅依赖 `/api/v1/*` 契约或标准 SPI Protocols**，彼此完全隔离。 |
 | **基础设施实现层** | `infra/` | 依赖注入与驱动适配层：首期提供基于 **SQLite（WAL + FTS5 + `SqliteSaver`）** 的 `UnitOfWork`/仓储实现与真实 BYOK `LLMProvider`（OpenAI-compatible / Ollama）；二期可零侵入插拔 PostgreSQL 等实现。 | 实现 `domain/ports` 与 `adapters` 契约，在启动装配期注入上层。 |
 
 ---
@@ -202,7 +202,7 @@
 
 ### 6.2 LangGraph 三张独立编排图（位于 `orchestrator/`）
 
-所有图均通过调用 `domain/` 暴露的 Service/Tools 读写数据，且系统 Prompt 均源自数据库版本化模板（[`domain/prompts.py`](../../backend/oncue/domain/prompts.py) 注册表 + `prompt_templates` 表，支持管理后台热更新与回滚），互不耦合；若系统与当前用户未配置可用真实 LLM，编排入口直接返回 `503 LLM_NOT_CONFIGURED`（**绝不执行 Mock 伪拆解**）：
+所有图均通过调用 `domain/` 暴露的 Service/Tools 读写数据，且系统 Prompt 均源自数据库版本化模板（[`domain/prompts.py`](../../core/backend/oncue/domain/prompts.py) 注册表 + `prompt_templates` 表，支持管理后台热更新与回滚），互不耦合；若系统与当前用户未配置可用真实 LLM，编排入口直接返回 `503 LLM_NOT_CONFIGURED`（**绝不执行 Mock 伪拆解**）：
 
 1. **`IngestGraph`（摄入拆解、按需检索与意图分流图）**：
    * 处理中/英/日及混合语种口语输入、短记录或超长会议纪要（`mode="batch"` 或 `> 2,000` 字符走 `ArchiveQueryPlan` + Map-Reduce 分片去重，结果进暂存盒）；
@@ -222,7 +222,7 @@
 
 > 完整细节与交互红线参见 [`hci-and-frontend.md`](hci-and-frontend.md)。
 
-* **生产级工程栈（`clients/web/`）**：React 19 + TypeScript + Vite + Tailwind CSS v4 + Radix UI / shadcn/ui + Lucide React + Motion（`motion/react`）+ TanStack Query + Zustand + 原生 `EventSource`（带 `Last-Event-ID` 断点续传）。严禁使用手写原生 HTML/JS 或 CDN 运行时脚本。
+* **生产级工程栈（`core/clients/web/`）**：React 19 + TypeScript + Vite（路由与弹层按需代码分割 + Rollup vendor 分包）+ Tailwind CSS v4 + Radix UI / shadcn/ui + Lucide React + Motion（`motion/react`）+ TanStack Query + Zustand + 原生 `EventSource`（带 `Last-Event-ID` 断点续传与全局通知中心同步）。严禁使用手写原生 HTML/JS 或 CDN 运行时脚本。
 * **核心交互亮点与体验打磨**：
   * **Notion Calendar × Linear Light 极简质感**：零解释文案，3 秒扫读微卡片；列表页 `980px` 舒适宽，完整 **7 日周网格**自适应扩至 `1280px` 并支持拖拽改期、15 分钟吸附、边缘调时长与 200ms 停顿实时涟漪虚线预览；
   * **CJK IME 绝对友好 Composer**：`/` 与 `@` 双语补全严格受 `isComposing` 保护；无发言人头含“你”精准浮现视角胶囊；150ms 防抖脱敏雷达支持一键替换为最近空闲时段；流式阶段进度可取消且不阻塞浏览；
@@ -238,15 +238,15 @@
 ### 8.1 标准化开放协议
 
 * **REST API v1 & OpenAPI 3.1**：提供 `/api/v1/capabilities` 能力自发现、RFC 7807 机器错误码、`ETag`/`If-Match` 乐观锁、`Idempotency-Key` 24 小时幂等窗口、Cursor 分页与零 LLM 结构化任务直建端点；
-* **令牌与插件 SPI**：支持个人 PAT（`oc_pat_*`）、空间 Bot（`oc_bot_*`，禁读私事）与联邦桥密钥（`oc_brg_*`）；基于 `importlib.metadata.entry_points` 自动发现 `ChannelAdapter`、`LLMProvider`、`CalendarSyncAdapter`、`IngestionParser`、`DomainEventHook` 与 `StorageBackendFactory` 6 类第三方插件；
-* **事件总线、MCP 与联邦桥**：内置 `Last-Event-ID` 断点续传 SSE、HMAC-SHA256 签名与指数退避重试的 Outbound Webhooks、标准 iCalendar (`.ics`) 订阅源、内置 MCP Server 与零信任单卡 `FederationBridge`。
+* **令牌与插件 SPI**：支持个人 PAT（`oc_pat_*`）、空间 Bot（`oc_bot_*`，禁读私事）与联邦桥密钥（`oc_brg_*`）；基于 `importlib.metadata.entry_points` 自动发现 `ChannelAdapter`、`LLMProvider`、`CalendarSyncAdapter`、`IngestionParser`、`DomainEventHook`、`StorageBackendFactory` 与 `CommercialExtension`（商业计费扩展 SPI，`extensions/`）7 类插件；
+* **事件总线、通知中心、MCP 与联邦桥**：内置 `Last-Event-ID` 断点续传 SSE（含 `"*"` 全员配置/通知广播）、持久化通知中心（`user_notifications`）、HMAC-SHA256 签名与指数退避重试的 Outbound Webhooks、标准 iCalendar (`.ics`) 订阅源、内置 MCP Server 与零信任单卡 `FederationBridge`。
 
 ### 8.2 分阶段实施路线（首期约束与二期工程化）
 
-1. **首期版本（Phase 1：统一账号单人/多人同构，SQLite 单栈先行）**：
+1. **首期版本（Phase 1：Open-Core 分层 + 统一账号单人/多人同构，SQLite 单栈先行）**：
    * 同一套后端与前端采用**统一的账号与会话模型**：完整覆盖账号注册、登录、资料维护、改密、多会话管理、邀请预览以及 `SHADOW → ACTIVE` 原子认领；单人使用时只需一个账号，对外部协作者使用未关联 `SHADOW` 席位即可，无需切换运行模式；
    * 持久化限定采用 **SQLite（WAL + 外键强约束 + FTS5 + `SqliteSaver`）**，通过 `infra/sqlite/` 实现 `domain/` 仓储协议，确保核心零 SQLite 耦合；
-   * 开发与依赖严格遵循项目内 **`venv`（`.venv/`）** 与 `clients/web/node_modules` 隔离；
+   * 开发与依赖严格遵循项目内 **`venv`（`.venv/`）** 与 `core/clients/web/node_modules` 隔离；
    * **不提供 Mock，只提供测试**：严禁生产代码内置 Mock 数据或假模型；通过 L0（AST 架构边界 + `ruff` + `mypy --strict`）、L1（`domain/` ≥ 90% 纯单测）、L2（FastAPI + 真实 SQLite 集成测）、L3（`tests/orchestrator/` 受控测试及 `@pytest.mark.live_llm` 真模型验收）与 L4（Vitest + Playwright E2E）保障高质量交付。
 2. **二期工程化部署升级（Phase 2+：高并发团队自部署与云托管）**：
    * 依赖工具升级为 `uv` + `uv.lock`；

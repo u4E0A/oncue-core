@@ -20,29 +20,29 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/pyproject.toml
+          cache-dependency-path: core/backend/pyproject.toml
 
       - name: Install backend into project-local .venv
         run: |
           python -m venv .venv
           ./.venv/bin/python -m pip install --upgrade pip
-          ./.venv/bin/python -m pip install -e "backend[dev]"
+          ./.venv/bin/python -m pip install -e "core/backend[dev]"
 
       - name: Lint with ruff
-        run: ./.venv/bin/python -m ruff check backend
+        run: ./.venv/bin/python -m ruff check core/backend
 
       - name: Strict type check with mypy
-        run: ./.venv/bin/python -m mypy backend/oncue
+        run: ./.venv/bin/python -m mypy core/backend/oncue
 
       - name: Run L0–L3 offline suite
-        run: ./.venv/bin/python -m pytest backend/tests -m "not live_llm" -v
+        run: ./.venv/bin/python -m pytest core/backend/tests -m "not live_llm" -v
 
   frontend:
     name: Frontend (tsc, vitest, vite build)
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: clients/web
+        working-directory: core/clients/web
     steps:
       - uses: actions/checkout@v4
 
@@ -50,7 +50,7 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: clients/web/package-lock.json
+          cache-dependency-path: core/clients/web/package-lock.json
 
       - name: Install frontend dependencies
         run: npm ci

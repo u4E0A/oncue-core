@@ -1,0 +1,253 @@
+"""Application dependency container and request authentication / header parsers."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from fastapi import Header, Request
+
+from oncue.adapters.registry import PluginRegistry, discover_plugins
+from oncue.domain.commercial import BillingProvider, CommercialExtension
+from oncue.domain.errors import ValidationError
+from oncue.domain.models import Principal, User
+from oncue.domain.ports import UnitOfWork
+from oncue.domain.services import (
+    AdminService,
+    AuthService,
+    BridgeService,
+    CalendarService,
+    FactService,
+    NotificationService,
+    RebalanceService,
+    ScheduleService,
+    ScopeService,
+    TaskService,
+    WebhookService,
+)
+from oncue.infra.config import Settings, SortableIdGenerator, SystemClock
+from oncue.infra.event_bus import HybridEventBus
+from oncue.infra.llm.openai_compatible import OpenAICompatibleLLMProvider
+from oncue.infra.mailer import SmtpEmailSender
+from oncue.infra.security import FernetSecretCipher, ScryptPasswordHasher
+from oncue.infra.sqlite.checkpointer import ManagedSQLiteCheckpointer
+from oncue.infra.sqlite.factory import SQLiteStorageBackendFactory
+from oncue.infra.worker import BackgroundDispatcher
+from oncue.orchestrator.runner import GraphRunner
+
+
+@dataclass
+class AppContainer:
+    settings: Settings
+    clock: SystemClock
+    id_gen: SortableIdGenerator
+    hasher: ScryptPasswordHasher
+    cipher: FernetSecretCipher
+    uow_factory: Callable[[], UnitOfWork]
+    plugins: PluginRegistry
+    event_bus: HybridEventBus
+    llm_provider: OpenAICompatibleLLMProvider
+    mailer: SmtpEmailSender
+    auth_service: AuthService
+    admin_service: AdminService
+    scope_service: ScopeService
+    fact_service: FactService
+    task_service: TaskService
+    schedule_service: ScheduleService
+    rebalance_service: RebalanceService
+    webhook_service: WebhookService
+    bridge_service: BridgeService
+    calendar_service: CalendarService
+    notification_service: NotificationService
+    checkpointer_mgr: ManagedSQLiteCheckpointer
+    graph_runner: GraphRunner | None
+    dispatcher: BackgroundDispatcher
+    commercial_extensions: list[CommercialExtension] = field(default_factory=list)
+    billing_provider: BillingProvider | None = None
+
+    @classmethod
+    def build(cls, settings: Settings | None = None) -> AppContainer:
+        cfg = settings or Settings()
+        cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        clock = SystemClock(cfg.default_timezone)
+        id_gen = SortableIdGenerator()
+        hasher = ScryptPasswordHasher()
+        cipher = FernetSecretCipher(cfg.resolve_secret_key())
+
+        storage = SQLiteStorageBackendFactory()
+        storage.initialize(db_path=cfg.sqlite_path)
+        uow_factory = storage.create_uow_factory(db_path=cfg.sqlite_path)
+
+        plugins = discover_plugins()
+        event_bus = HybridEventBus(uow_factory=uow_factory, clock=clock, id_gen=id_gen)
+        llm_provider = OpenAICompatibleLLMProvider(settings=cfg, uow_factory=uow_factory, cipher=cipher)
+        mailer = SmtpEmailSender(cipher)
+
+        auth_service = AuthService(
+            uow_factory,
+            clock,
+            id_gen,
+            hasher,
+            cipher,
+            mailer=mailer,
+            quota_enforcement_enabled=cfg.quota_enforcement_enabled,
+        )
+        admin_service = AdminService(
+            uow_factory,
+            clock,
+            id_gen,
+            hasher,
+            cipher,
+            mailer,
+            db_path=cfg.sqlite_path,
+            session_ttl_minutes=cfg.admin_session_ttl_minutes,
+        )
+        scope_service = ScopeService(uow_factory, clock, id_gen)
+        fact_service = FactService(uow_factory, clock, id_gen)
+        task_service = TaskService(uow_factory, clock, id_gen)
+        schedule_service = ScheduleService(uow_factory, clock)
+        rebalance_service = RebalanceService(uow_factory, clock, id_gen)
+        webhook_service = WebhookService(uow_factory, clock, id_gen, cipher)
+        bridge_service = BridgeService(uow_factory, clock, id_gen)
+        calendar_service = CalendarService(uow_factory, clock, id_gen)
+        notification_service = NotificationService(uow_factory, clock, id_gen)
+
+        checkpointer_mgr = ManagedSQLiteCheckpointer(cfg.checkpoints_path)
+        dispatcher = BackgroundDispatcher(
+            uow_factory=uow_factory,
+            clock=clock,
+            id_gen=id_gen,
+            cipher=cipher,
+            event_bus=event_bus,
+        )
+
+        container = cls(
+            settings=cfg,
+            clock=clock,
+            id_gen=id_gen,
+            hasher=hasher,
+            cipher=cipher,
+            uow_factory=uow_factory,
+            plugins=plugins,
+            event_bus=event_bus,
+            llm_provider=llm_provider,
+            mailer=mailer,
+            auth_service=auth_service,
+            admin_service=admin_service,
+            scope_service=scope_service,
+            fact_service=fact_service,
+            task_service=task_service,
+            schedule_service=schedule_service,
+            rebalance_service=rebalance_service,
+            webhook_service=webhook_service,
+            bridge_service=bridge_service,
+            calendar_service=calendar_service,
+            notification_service=notification_service,
+            checkpointer_mgr=checkpointer_mgr,
+            graph_runner=None,
+            dispatcher=dispatcher,
+        )
+        loaded_extensions: list[CommercialExtension] = []
+        active_billing: BillingProvider | None = None
+        for ext_factory in plugins.commercial_extensions.values():
+            ext_inst: Any = ext_factory() if isinstance(ext_factory, type) else ext_factory
+            ext_inst.run_migrations(cfg.sqlite_path)
+            loaded_extensions.append(ext_inst)
+            bp = ext_inst.billing_provider(container)
+            if bp is not None and active_billing is None:
+                active_billing = bp
+        container.commercial_extensions = loaded_extensions
+        container.billing_provider = active_billing
+        if active_billing is not None:
+            container.auth_service.set_billing_provider(active_billing)
+        return container
+
+    async def startup(self) -> None:
+        saver = await self.checkpointer_mgr.open()
+        self.graph_runner = GraphRunner(
+            uow_factory=self.uow_factory,
+            clock=self.clock,
+            id_gen=self.id_gen,
+            llm_factory=lambda uid: self.llm_provider.for_user(uid),
+            llm_configured_fn=lambda uid: self.llm_provider.for_user(uid).is_configured(),
+            quota_check_fn=lambda uid: self.auth_service.consume_ai_quota_or_raise(uid),
+            task_service=self.task_service,
+            fact_service=self.fact_service,
+            rebalance_service=self.rebalance_service,
+            event_bus=self.event_bus,
+            checkpointer=saver,
+        )
+        self.dispatcher.start()
+
+    async def shutdown(self) -> None:
+        await self.dispatcher.stop()
+        await self.checkpointer_mgr.close()
+
+
+def get_container(request: Request) -> AppContainer:
+    return request.app.state.container  # type: ignore[no-any-return]
+
+
+def extract_raw_token(request: Request, authorization: str | None) -> str | None:
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    cookie_tok = request.cookies.get("oncue_session")
+    if cookie_tok:
+        return cookie_tok.strip()
+    query_tok = request.query_params.get("token")
+    if query_tok:
+        return query_tok.strip()
+    return None
+
+
+def get_principal(
+    request: Request,
+    authorization: str | None = Header(default=None),
+) -> Principal:
+    container = get_container(request)
+    raw = extract_raw_token(request, authorization)
+    return container.auth_service.authenticate_bearer_or_session(raw)
+
+
+def extract_raw_admin_token(
+    request: Request,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+) -> str | None:
+    if x_admin_token and x_admin_token.strip():
+        return x_admin_token.strip()
+    cookie_tok = request.cookies.get("oncue_admin_session")
+    if cookie_tok and cookie_tok.strip():
+        return cookie_tok.strip()
+    return None
+
+
+def require_admin_session(
+    request: Request,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+) -> User:
+    container = get_container(request)
+    raw = extract_raw_admin_token(request, x_admin_token)
+    return container.admin_service.authenticate_admin_session(raw)
+
+
+def is_https_request(request: Request) -> bool:
+    if request.url.scheme.lower() == "https":
+        return True
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if forwarded_proto == "https":
+        return True
+    forwarded_ssl = request.headers.get("x-forwarded-ssl", "").strip().lower()
+    return forwarded_ssl == "on"
+
+
+def parse_if_match(if_match: str | None = Header(default=None)) -> int | None:
+    if not if_match:
+        return None
+    cleaned = if_match.strip().strip('"').strip("'")
+    if cleaned.startswith("v"):
+        cleaned = cleaned[1:]
+    try:
+        return int(cleaned)
+    except ValueError as exc:
+        raise ValidationError(f"无效的 If-Match ETag 格式: {if_match}") from exc

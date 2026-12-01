@@ -23,10 +23,10 @@ git clone <your-fork-or-repo-url> OnCue
 cd OnCue
 
 python3 -m venv .venv
-./.venv/bin/python -m pip install -e "backend[dev]"
+./.venv/bin/python -m pip install -e "core/backend[dev]"
 
-npm --prefix clients/web install
-npm --prefix clients/web run build
+npm --prefix core/clients/web install
+npm --prefix core/clients/web run build
 
 ./.venv/bin/python -m oncue serve --host 127.0.0.1 --port 8000
 ```
@@ -41,10 +41,10 @@ git clone <your-fork-or-repo-url> OnCue
 cd OnCue
 
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e "backend[dev]"
+.\.venv\Scripts\python.exe -m pip install -e "core/backend[dev]"
 
-npm --prefix clients/web install
-npm --prefix clients/web run build
+npm --prefix core/clients/web install
+npm --prefix core/clients/web run build
 
 .\.venv\Scripts\python.exe -m oncue serve --host 127.0.0.1 --port 8000
 ```
@@ -89,23 +89,24 @@ All deterministic features (quick create, timeline, 7-day drag/resize, ripple si
 
 To enable natural-language parsing (`IngestGraph`) and goal decomposition (`PlannerGraph`):
 
-1. Open **Settings -> AI Model Configuration (`AI 模型配置`)**.
-2. Fill in **Base URL**, **Model**, and **API Key**:
+1. Open **Admin -> AI Model Configuration (`/admin`)** or personal **Settings -> AI Model Service** (when BYOK is enabled).
+2. Fill in **Base URL**, click **获取模型列表** (`POST /api/v1/.../llm-models`) to fetch provider models into the editable dropdown (or enter model names manually if the provider does not expose `/models`), and provide **API Key**:
    - **DeepSeek**: Base URL `https://api.deepseek.com`, Model `deepseek-flash` (or `deepseek-chat`).
    - **OpenAI**: Base URL `https://api.openai.com/v1`, Model `gpt-4o-mini` (or `gpt-4.1-mini`).
    - **Local Ollama**: Base URL `http://127.0.0.1:11434/v1`, Model `qwen2.5:14b` (API Key optional for loopback hosts).
 3. Optionally assign distinct models for `Planning` and `Negotiation` roles.
 4. Click **Save** and **Test Connection** to verify live latency before using Composer.
 
-Alternatively, provide instance-wide fallback values via `.env` (`ONCUE_LLM_BASE_URL`, `ONCUE_LLM_MODEL`, `ONCUE_LLM_API_KEY`). Per-user settings in `.data/oncue.db` take precedence when present.
+Alternatively, provide instance-wide fallback values via `.env` (`ONCUE_LLM_BASE_URL`, `ONCUE_LLM_MODEL`, `ONCUE_LLM_API_KEY`). Database-configured values take precedence over `.env` defaults.
 
 ---
 
 ## 5. Interactive UI Highlights & Keyboard Shortcuts
 
 - **Composer (`C`)**: Auto-growing multilingual capture bar (Chinese, English, Japanese, and mixed text) with CJK IME `isComposing` protection, `/plan` · `/notes` · `/batch` · `/private` command menu, `@member` autocomplete + 150ms sanitized radar bar, and automatic 1-line perspective bar when pasting unattributed DMs containing `"你"` / `"you"` / `"あなた"`.
+- **Global Notification Center Bell & Pure SSE Sync**: Top-bar bell popover collects schedule notifications (due-soon cues, task assignments/handoffs, fact semantic updates, rebalance requests), platform announcements, and security notices with unread tracking, category tabs, detail inspection, one-click mark-all-read, and real-time `"*"` SSE broadcast synchronization across workspace and `/admin`.
 - **Admin Prompt Strategy (`/admin` -> `Prompt 策略`)**: Step-up authenticated instance admins can inspect all 5 LangGraph system prompt templates, insert declared `{{variables}}`, publish versioned overrides with hot-reload, or roll back any prompt to a historical version or the built-in multilingual default.
-- **Site Settings & SQLite Hot Backup (`/admin` -> `站点设置`)**: Configure custom domain (`public_base_url` — automatically applied to email verification, team invite links, and `.ics` calendar feed URLs; `Secure` cookies activate automatically behind HTTPS / `X-Forwarded-Proto: https`), site title/subtitle, announcement banner, footer/ICP details, default registration timezone, and download consistent WAL-safe SQLite snapshots (`GET /api/v1/admin/backup`) without stopping the server. Open-source small-team instances run without daily AI call caps by default (`ONCUE_QUOTA_ENFORCEMENT_ENABLED=false`).
+- **Site Settings, Broadcasts & SQLite Hot Backup (`/admin` -> `站点设置`)**: Configure custom domain (`public_base_url` — automatically applied to email verification, team invite links, and `.ics` calendar feed URLs; `Secure` cookies activate automatically behind HTTPS / `X-Forwarded-Proto: https`), site title/subtitle, announcement banner (with optional `notify_users_on_banner` notification push), standalone platform notifications, footer/ICP details, default registration timezone, and download consistent WAL-safe SQLite snapshots (`GET /api/v1/admin/backup`) without stopping the server. Quota enforcement defaults to disabled (`ONCUE_QUOTA_ENFORCEMENT_ENABLED=false`) while commercial plans & payment channels integrate outside `core/` via `oncue.extensions.commercial`.
 - **7-Day Week Grid (`2`)**: Drag task blocks (15-min snap), resize bottom edge, pause 200ms to preview downstream ripple cascades, or click any empty hour slot to create. Visual **animated `GestureCoach`** cards demonstrate key gestures and automatically replay if repeated unsuccessful drags occur.
 - **5-Second Undo Toast (`Ctrl+Z` / `⌘Z`)**: Completing a task buffers downstream `READY` notifications for a 5-second grace window; undoing within 5 seconds cancels outbound cues cleanly.
 - **Calendar Subscription**: Copy your read-only `.ics` feed URL from **Settings -> Developer** (`GET /api/v1/me/calendar.ics`) to subscribe in Apple Calendar, Google Calendar, or Outlook.
@@ -116,8 +117,8 @@ Alternatively, provide instance-wide fallback values via `.env` (`ONCUE_LLM_BASE
 
 | Symptom | Cause | Fix |
 | ------- | ----- | --- |
-| AI Composer returns `503 LLM_NOT_CONFIGURED` | Neither per-user DB config nor `ONCUE_LLM_*` env vars are set | Configure a real endpoint in **Settings -> AI Model Configuration** or use deterministic **Quick Create** |
+| AI Composer returns `503 LLM_NOT_CONFIGURED` | Neither per-user DB config nor `ONCUE_LLM_*` env vars are set | Configure a real endpoint in **Settings -> AI Model Service** or use deterministic **Quick Create** |
 | External LLM test times out on reasoning model | Default timeout too tight for slow thinking bursts | Ensure updated provider (`30s` test / `60s` structured output timeouts) and valid network egress |
-| Browser shows stale frontend assets | `clients/web/dist` was not rebuilt after pull | Run `npm --prefix clients/web run build` and restart `oncue serve` |
+| Browser shows stale frontend assets | `core/clients/web/dist` was not rebuilt after pull | Run `npm --prefix core/clients/web run build` and restart `oncue serve` |
 | SQLite lock error under heavy local writes | Concurrent process without WAL busy timeout | OnCue configures `WAL` + `busy_timeout = 5000`; verify only one `oncue serve` process writes to `.data/` |
 | Resetting all local state | Clean slate needed for fresh test | Stop server and remove `.data/` directory (`oncue.db`, `langgraph_checkpoints.db`, `.secret_key`) |

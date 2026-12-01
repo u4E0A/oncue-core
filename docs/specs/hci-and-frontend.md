@@ -29,7 +29,7 @@
 
 ## 2. 生产级前端技术栈与视觉设计系统
 
-### 2.1 技术栈约束（`clients/web/`）
+### 2.1 技术栈约束（`core/clients/web/`）
 
 * **严禁手写原生静态多页脚本或 CDN 运行时**：必须使用现代工程化构建栈：
   * **核心**：React 19 + TypeScript（`strict: true`）+ Vite；
@@ -282,7 +282,7 @@ Composer 是用户最高频的入口，必须在流畅度与“聪明而不自�
 
 ## 10. 与参考原型 `oncue_ref.html` 的差异修正对照表
 
-[`docs/prototypes/oncue_ref.html`](../prototypes/oncue_ref.html) 仅作为静态交互基线与审美参考，正式生产版（`clients/web/`）**必须**按以下清单完成全部修正：
+[`docs/prototypes/oncue_ref.html`](../prototypes/oncue_ref.html) 仅作为静态交互基线与审美参考，正式生产版（`core/clients/web/`）**必须**按以下清单完成全部修正：
 
 | 维度 | 原型 `oncue_ref.html` 现状 | 正式生产版强制要求 |
 | ----- | ----- | ----- |

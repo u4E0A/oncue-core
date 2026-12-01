@@ -8,12 +8,12 @@ OnCue is designed around a strict boundary between **semantic inference** and **
 
 ```mermaid
 flowchart TB
-    L4W["clients/web (React 19 + Motion)"]
-    L4A["adapters/ & Plugins (SPI / Webhooks / MCP)"]
-    L3["api/ (FastAPI Gateway · Principal Auth · RFC 7807 · SSE)"]
-    L2["orchestrator/ (LangGraph: Ingest, Planner, Negotiation)"]
-    L1["domain/ (Pure Python Kernel · Ports Protocols)"]
-    Infra["infra/ (SQLite WAL/FTS5 · SqliteSaver · Fernet · BYOK LLM)"]
+    L4W["core/clients/web (React 19 + Motion)"]
+    L4A["adapters/ & extensions/ (SPI / Commercial / Webhooks / MCP)"]
+    L3["core/backend/oncue/api/ (FastAPI Gateway · Principal Auth · RFC 7807 · SSE)"]
+    L2["core/backend/oncue/orchestrator/ (LangGraph: Ingest, Planner, Negotiation)"]
+    L1["core/backend/oncue/domain/ (Pure Python Kernel · Ports & Commercial SPI)"]
+    Infra["core/backend/oncue/infra/ (SQLite WAL/FTS5 · SqliteSaver · Fernet · LLM)"]
 
     L4W --> L3
     L4A --> L3
@@ -25,9 +25,9 @@ flowchart TB
     Infra -.->|"injected into"| L2
 ```
 
-Enforced by AST analysis in [`backend/tests/test_architecture_boundaries.py`](../../backend/tests/test_architecture_boundaries.py):
+Enforced by AST analysis in [`core/backend/tests/test_architecture_boundaries.py`](../../core/backend/tests/test_architecture_boundaries.py):
 
-- **`domain/`** has **zero** third-party imports (`fastapi`, `pydantic`, `langgraph`, `langchain*`, `openai`, `httpx`, `sqlite3`). Every service depends exclusively on pure `Protocol` interfaces in [`domain/ports.py`](../../backend/oncue/domain/ports.py).
+- **`domain/`** has **zero** third-party imports (`fastapi`, `pydantic`, `langgraph`, `langchain*`, `openai`, `httpx`, `sqlite3`). Every service depends exclusively on pure `Protocol` interfaces in [`domain/ports.py`](../../core/backend/oncue/domain/ports.py) and [`domain/commercial.py`](../../core/backend/oncue/domain/commercial.py).
 - **`orchestrator/`** imports only `domain/` and `langgraph`—never SQLite drivers or FastAPI router objects.
 - **`api/`** translates HTTP/SSE/JSON-RPC inputs into `Principal` requests and maps `DomainError` subclasses into RFC 7807 `application/problem+json`.
 - **`infra/`** supplies concrete implementations (`SQLiteStorageBackendFactory`, `ManagedSQLiteCheckpointer`, `OpenAICompatibleLLMProvider`, `FernetSecretCipher`, `ScryptPasswordHasher`).
@@ -107,7 +107,7 @@ sequenceDiagram
 
 ## 4. Name, Perspective, Visual Budget & Time Reconciliation (`domain.reconcile`)
 
-Every LLM extraction passes through `reconcile_draft_proposals()` ([`backend/oncue/domain/rules/reconcile.py`](../../backend/oncue/domain/rules/reconcile.py)) using a **Neuro-Symbolic Multilingual** contract before `interrupt()` or storage:
+Every LLM extraction passes through `reconcile_draft_proposals()` ([`core/backend/oncue/domain/rules/reconcile.py`](../../core/backend/oncue/domain/rules/reconcile.py)) using a **Neuro-Symbolic Multilingual** contract before `interrupt()` or storage:
 
 1. **Schema-First Semantic Attribution & Deterministic Hard Guards (`perspective.py`)**:
    - **Structured Semantic Contract**: The LLM emits explicit `assignee_relation` (`self`, `addressee`, `delegated_member`, `outsider`, `ambiguous`, `unspecified`) alongside candidate `user_id` or `"UNASSIGNED"` across Chinese, English, Japanese, and mixed-language captures.
@@ -121,7 +121,7 @@ Every LLM extraction passes through `reconcile_draft_proposals()` ([`backend/onc
    - Whenever `(anchor_date, anchor)` are present—even if the LLM marked `time_mode="FLEXIBLE"`—`resolve_anchor_datetime()` computes exact timezone-aware timestamps from `UserPreferences` (`WORK_START`, `NOON`, `WORK_END`, `EVENING`).
    - Structured `flex_window_end` (`YYYY-MM-DD`) deterministically promotes `TBD` tasks to `FLEXIBLE` without English/Chinese regex heuristics; naive datetimes or dates stale by `> 365` days downgrade safely to `TBD`.
 4. **DB-Versioned Hot-Reloadable Prompt Templates (`domain/prompts.py`)**:
-   - Built-in multilingual prompts live in [`domain/prompts.py`](../../backend/oncue/domain/prompts.py) and are interpolated via safe `{{var_name}}` token substitution (`render_prompt_template`, leaving JSON braces untouched).
+   - Built-in multilingual prompts live in [`domain/prompts.py`](../../core/backend/oncue/domain/prompts.py) and are interpolated via safe `{{var_name}}` token substitution (`render_prompt_template`, leaving JSON braces untouched).
    - Administrators can customize, version, and roll back any prompt key (`ingest_extract`, `ingest_archive_plan`, `planner_generate`, `planner_fix`, `negotiation_options`) in SQLite (`prompt_templates`) with zero server restart.
 5. **Bounded `ContextBuilder` & Tiered Isolation (`context_builder.py`)**:
    - Enforces `SHARED`, `SCOPED` (only current scope + sibling liaison + inherited parent facts), and `FEDERATED` (zero peer members/facts).

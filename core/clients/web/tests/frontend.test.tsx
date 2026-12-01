@@ -1,0 +1,2254 @@
+import { createRef } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { AdminConsole } from "../src/components/AdminConsole";
+import { AppShell } from "../src/components/AppShell";
+import { AuthScreen } from "../src/components/AuthScreen";
+import { Composer } from "../src/components/Composer";
+import { InboxView } from "../src/components/InboxView";
+import { InspectorDrawer } from "../src/components/InspectorDrawer";
+import { MemberFilterBar } from "../src/components/MemberFilterBar";
+import { NotificationBell } from "../src/components/NotificationBell";
+import { SettingsDialog } from "../src/components/SettingsDialog";
+import { TaskCardRow } from "../src/components/TaskCardRow";
+import { TimelineView } from "../src/components/TimelineView";
+import { ToastStack } from "../src/components/ToastStack";
+import { CueSelect } from "../src/components/ui/CueSelect";
+import { useKeyboardShortcuts } from "../src/hooks/useKeyboardShortcuts";
+import { adminApi } from "../src/lib/adminApi";
+import { api, ApiProblemError } from "../src/lib/api";
+import {
+  computeDayLanes,
+  getTaskTimingStatus,
+  planSlotsAfterNow,
+} from "../src/lib/dateUtils";
+import {
+  getDesktopNotificationEnabled,
+  setDesktopNotificationEnabled,
+  showDesktopNotification,
+} from "../src/lib/desktopNotifications";
+import { useUIStore } from "../src/store/uiStore";
+import type { Scope, ScopeMember, TaskCard } from "../src/lib/types";
+
+const SCOPES: Scope[] = [
+  {
+    scope_id: "default",
+    name: "团队默认空间",
+    parent_scope_id: null,
+    liaison_user_id: "u_me",
+    accent_color: "#4F46E5",
+    default_work_preset: "STANDARD_9_18",
+    default_work_start_min: 540,
+    default_work_end_min: 1080,
+    effective_tier: "SHARED",
+    version: 1,
+  },
+];
+
+const MEMBERS: Record<string, ScopeMember[]> = {
+  default: [
+    {
+      scope_id: "default",
+      user_id: "u_me",
+      display_name: "林希",
+      unique_aliases: ["linxi", "xiao-lin"],
+      status: "ACTIVE",
+      role: "OWNER",
+    },
+    {
+      scope_id: "default",
+      user_id: "u_zhou",
+      display_name: "周越",
+      unique_aliases: ["zhou"],
+      status: "ACTIVE",
+      role: "MEMBER",
+    },
+  ],
+};
+
+function ShortcutHarness({
+  onFocusComposer,
+  onToggleLock,
+}: {
+  onFocusComposer: () => void;
+  onToggleLock: (id: string) => void;
+}) {
+  useKeyboardShortcuts({
+    onFocusComposer,
+    onToggleLock,
+    orderedTaskIds: ["t1", "t2"],
+  });
+  return (
+    <div>
+      <input aria-label="test-input" />
+      <textarea aria-label="test-textarea" />
+    </div>
+  );
+}
+
+beforeEach(() => {
+  window.history.replaceState({}, "", "/");
+  useUIStore.setState({
+    activeNav: "me",
+    calMode: "timeline",
+    weekOffset: 0,
+    scopeFilter: "ALL",
+    hideWaiting: false,
+    showCompletedBoard: false,
+    teamMemberFilter: "ALL",
+    targetScope: "default",
+    inspectedTaskId: null,
+    focusedTaskId: null,
+    activeRun: null,
+    commandOpen: false,
+    shortcutsOpen: false,
+    settingsOpen: false,
+    settingsTab: "prefs",
+    mobileSidebarOpen: false,
+    composerPrefill: "",
+    toasts: [],
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  cleanup();
+});
+
+describe("OnCue Web HCI behaviors", () => {
+  it("protects CJK IME composition from premature autocomplete Enter submission", () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    render(
+      <Composer
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={{
+          api_version: "1",
+          server_version: "0.1.0",
+          initialized: true,
+          registration_open: true,
+          storage_backend: "sqlite",
+          llm_configured: false,
+          llm_roles: {},
+        }}
+        currentUserId="u_me"
+        liveStage={null}
+        textareaRef={ref}
+        onCreatedTask={vi.fn()}
+        onRunStarted={vi.fn()}
+      />
+    );
+
+    const ta = screen.getByPlaceholderText(/输入安排，或直接粘贴/) as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: "/a" } });
+    expect(screen.getByText("/assign")).toBeInTheDocument();
+
+    // Start IME composition: Enter must NOT apply "/assign "
+    fireEvent.compositionStart(ta);
+    fireEvent.keyDown(ta, { key: "Enter" });
+    expect(ta.value).toBe("/a");
+
+    // End IME composition: Enter NOW applies autocomplete "/assign "
+    fireEvent.compositionEnd(ta);
+    fireEvent.keyDown(ta, { key: "Enter" });
+    expect(ta.value).toBe("/assign ");
+  });
+
+  it("filters @members by alias and inserts canonical display name on Enter", () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    render(
+      <Composer
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={undefined}
+        currentUserId="u_me"
+        liveStage={null}
+        textareaRef={ref}
+        onCreatedTask={vi.fn()}
+        onRunStarted={vi.fn()}
+      />
+    );
+
+    const ta = screen.getByPlaceholderText(/输入安排，或直接粘贴/) as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: "请 @zhou" } });
+    expect(screen.getByText("@周越")).toBeInTheDocument();
+
+    fireEvent.keyDown(ta, { key: "Enter" });
+    expect(ta.value).toBe("请 @周越 ");
+  });
+
+  it("shows perspective capsule only for second-person text without speaker headers or @mentions", async () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    render(
+      <Composer
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={undefined}
+        currentUserId="u_me"
+        liveStage={null}
+        textareaRef={ref}
+        onCreatedTask={vi.fn()}
+        onRunStarted={vi.fn()}
+      />
+    );
+
+    const ta = screen.getByPlaceholderText(/输入安排，或直接粘贴/) as HTMLTextAreaElement;
+
+    fireEvent.change(ta, { target: { value: "你周五前把方案发我" } });
+    expect(screen.getByText("这条消息是谁发给谁的？")).toBeInTheDocument();
+
+    // Speaker header disables perspective capsule
+    fireEvent.change(ta, { target: { value: "周越: 你周五前把方案发我" } });
+    await waitFor(() => {
+      expect(screen.queryByText("这条消息是谁发给谁的？")).not.toBeInTheDocument();
+    });
+
+    // @mention disables perspective capsule
+    fireEvent.change(ta, { target: { value: "@周越 你周五前发我" } });
+    await waitFor(() => {
+      expect(screen.queryByText("这条消息是谁发给谁的？")).not.toBeInTheDocument();
+    });
+  });
+
+  it("renders undo toast and invokes onUndo + dismisses on Ctrl+Z", async () => {
+    const onUndo = vi.fn().mockResolvedValue(undefined);
+    useUIStore.getState().pushToast({
+      message: "已完成「发送周报」",
+      tone: "success",
+      undoLabel: "撤销",
+      onUndo,
+    });
+
+    render(
+      <>
+        <ShortcutHarness onFocusComposer={vi.fn()} onToggleLock={vi.fn()} />
+        <ToastStack />
+      </>
+    );
+
+    expect(screen.getByText("已完成「发送周报」")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "撤销" })).toBeInTheDocument();
+
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    expect(useUIStore.getState().toasts).toHaveLength(0);
+  });
+
+  it("handles global single-key shortcuts on body and suppresses them inside inputs", () => {
+    const onFocusComposer = vi.fn();
+    render(<ShortcutHarness onFocusComposer={onFocusComposer} onToggleLock={vi.fn()} />);
+
+    const input = screen.getByLabelText("test-input");
+    fireEvent.keyDown(input, { key: "2" });
+    fireEvent.keyDown(input, { key: "c" });
+    expect(useUIStore.getState().calMode).toBe("timeline");
+    expect(onFocusComposer).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document.body, { key: "2" });
+    expect(useUIStore.getState().calMode).toBe("week");
+
+    fireEvent.keyDown(document.body, { key: "e" });
+    expect(useUIStore.getState().hideWaiting).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: "c" });
+    expect(onFocusComposer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Unified AuthScreen registration, validation & invite preview", () => {
+  it("defaults to registration with first-run banner when instance is uninitialized and blocks password mismatch", () => {
+    render(<AuthScreen initialized={false} onAuthenticated={vi.fn()} />);
+
+    expect(screen.getByText("首次使用，创建你的首个系统管理员账号")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("再次输入密码")).toBeInTheDocument();
+
+    const pwInput = screen.getByPlaceholderText("至少 6 位");
+    const confirmInput = screen.getByPlaceholderText("再次输入密码");
+    fireEvent.change(pwInput, { target: { value: "secret123" } });
+    fireEvent.change(confirmInput, { target: { value: "different456" } });
+
+    expect(screen.getByText("两次输入的密码不一致")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "创建账号并进入" })).toBeDisabled();
+  });
+
+  it("switches cleanly between login and register when initialized=true", () => {
+    render(<AuthScreen initialized={true} onAuthenticated={vi.fn()} />);
+
+    expect(screen.queryByPlaceholderText("再次输入密码")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "登录进入工作台" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "注册新成员" }));
+    expect(screen.getByPlaceholderText("再次输入密码")).toBeInTheDocument();
+  });
+
+  it("binds email first-class, auto-suggests @handle cleanly, and allows custom override", () => {
+    render(<AuthScreen initialized={false} onAuthenticated={vi.fn()} />);
+
+    const emailInput = screen.getByPlaceholderText("you@company.com") as HTMLInputElement;
+    const handleInput = screen.getByPlaceholderText("例如 linxi") as HTMLInputElement;
+
+    fireEvent.change(emailInput, { target: { value: "Zhou.Yue@oncue.dev" } });
+    expect(handleInput.value).toBe("Zhou.Yue");
+
+    // Once user customizes handle manually, changing email no longer overwrites it
+    fireEvent.change(handleInput, { target: { value: "zhouyue_custom" } });
+    fireEvent.change(emailInput, { target: { value: "other@oncue.dev" } });
+    expect(handleInput.value).toBe("zhouyue_custom");
+  });
+
+  it("previews invite code from URL and pre-fills shadow display name", async () => {
+    window.history.replaceState({}, "", "/?invite=oc_inv_demo123456");
+    vi.spyOn(api, "previewInvite").mockResolvedValue({
+      scope_id: "projx",
+      scope_name: "Project-X",
+      inviter_name: "老陈",
+      shadow_user_id: "u_shd_1",
+      shadow_display_name: "阿杰",
+      shadow_task_count: 2,
+      expires_at: "2026-12-10T00:00:00Z",
+    });
+
+    render(<AuthScreen initialized={true} onAuthenticated={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/老陈 邀请你加入「Project-X」/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/将认领席位「阿杰」及其 2 项待办任务/)).toBeInTheDocument();
+    const displayInput = screen.getByPlaceholderText("例如 林希") as HTMLInputElement;
+    expect(displayInput.value).toBe("阿杰");
+  });
+});
+
+function makeTask(partial: Partial<TaskCard> & { task_id: string; title: string }): TaskCard {
+  return {
+    scope_id: "default",
+    creator_id: "u_me",
+    assignee_id: "u_me",
+    pending_handoff_to: null,
+    state: "READY",
+    checklist: [],
+    deliverable: null,
+    due_at: null,
+    duration_minutes: 60,
+    time_mode: "EXACT",
+    flex_window_end: null,
+    rigidity: "NEGOTIABLE",
+    depends_on: [],
+    fact_refs: [],
+    fact_ack_versions: {},
+    linked_facts: [],
+    missing_slots: [],
+    locked_fields: [],
+    pending_diff: [],
+    source_spans: [],
+    source_text: null,
+    contract_bridge_id: null,
+    upstream_cancelled: false,
+    external_refs: {},
+    version: 1,
+    created_at: null,
+    updated_at: null,
+    ...partial,
+  };
+}
+
+describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
+  it("computes side-by-side lanes only for overlapping tasks within the same day", () => {
+    const tSolo = makeTask({
+      task_id: "t_solo",
+      title: "Morning Solo",
+      due_at: "2026-12-03T09:00:00",
+      duration_minutes: 45,
+    });
+    const tOverlapA = makeTask({
+      task_id: "t_ov_a",
+      title: "Meeting A",
+      due_at: "2026-12-03T14:00:00",
+      duration_minutes: 60,
+    });
+    const tOverlapB = makeTask({
+      task_id: "t_ov_b",
+      title: "Meeting B",
+      due_at: "2026-12-03T14:30:00",
+      duration_minutes: 60,
+    });
+
+    const lanes = computeDayLanes([tSolo, tOverlapA, tOverlapB]);
+    expect(lanes.get("t_solo")).toEqual({ lane: 0, laneCount: 1 });
+
+    const infoA = lanes.get("t_ov_a");
+    const infoB = lanes.get("t_ov_b");
+    expect(infoA?.laneCount).toBe(2);
+    expect(infoB?.laneCount).toBe(2);
+    expect(infoA?.lane).not.toBe(infoB?.lane);
+  });
+
+  it("renders deliverable, unlinked SHADOW pill, and interactive linked-fact popover", async () => {
+    const membersMap: Record<string, ScopeMember> = {
+      u_shd_9: {
+        scope_id: "default",
+        user_id: "u_shd_9",
+        display_name: "外部摄影",
+        unique_aliases: [],
+        status: "SHADOW",
+        role: "MEMBER",
+      },
+    };
+    const task = makeTask({
+      task_id: "t_card_1",
+      title: "拍摄场地照片",
+      assignee_id: "u_shd_9",
+      deliverable: "精选 10 张高清单片",
+      fact_refs: ["f_loc"],
+      linked_facts: [
+        {
+          fact_id: "f_loc",
+          label: "主会场地址",
+          definition: "路演大厅 3 楼（含舞台侧门入口）",
+          value: "漕河泾 3F 路演厅",
+          version: 2,
+          semantic_version: 1,
+          recently_updated: true,
+          semantic_change_pending: false,
+        },
+      ],
+    });
+
+    render(
+      <TaskCardRow
+        task={task}
+        scope={SCOPES[0]}
+        allTasksById={{}}
+        membersMap={membersMap}
+        currentUserId="u_me"
+        showAssignee={true}
+        onAction={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("交付：精选 10 张高清单片")).toBeInTheDocument();
+    expect(screen.getByText("未关联账号")).toBeInTheDocument();
+
+    const factBtn = screen.getByRole("button", { name: /主会场地址/ });
+    fireEvent.click(factBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText("漕河泾 3F 路演厅")).toBeInTheDocument();
+      expect(screen.getByText("路演大厅 3 楼（含舞台侧门入口）")).toBeInTheDocument();
+    });
+  });
+
+  it("hides user_id in SettingsDialog and adds team members via target_username", async () => {
+    const searchSpy = vi.spyOn(api, "searchUsers").mockResolvedValue({
+      items: [
+        {
+          username: "zhouyue",
+          display_name: "周越",
+          email_masked: "zh***@oncue.dev",
+          already_in_scope: false,
+        },
+      ],
+    });
+    const addSpy = vi.spyOn(api, "addRegisteredMember").mockResolvedValue({
+      member: {
+        scope_id: "default",
+        user_id: "u_2",
+        username: "zhouyue",
+        display_name: "周越",
+        unique_aliases: [],
+        status: "ACTIVE",
+        role: "MEMBER",
+      },
+      reclaimed_tasks: 0,
+    });
+    vi.spyOn(api, "listSessions").mockResolvedValue({ items: [] });
+
+    useUIStore.setState({ settingsOpen: true, settingsTab: "account" });
+    render(
+      <SettingsDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        user={{
+          user_id: "u_secret_pk_1",
+          username: "linxi",
+          email: "linxi@oncue.dev",
+          email_verified: true,
+          is_instance_admin: true,
+          display_name: "林希",
+          personal_scope_id: "personal/u_secret_pk_1",
+          preferences: {
+            work_preset: "STANDARD_9_18",
+            work_start_min: 540,
+            work_end_min: 1080,
+            timezone: "Asia/Shanghai",
+            quiet_start_min: 1320,
+            quiet_end_min: 540,
+            cooldown_minutes: 240,
+            due_soon_minutes: 120,
+          },
+        }}
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={undefined}
+        onChanged={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByText(/u_secret_pk_1/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/内部 UID/)).not.toBeInTheDocument();
+    expect(screen.getByText("邮箱已验证")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "空间成员与隐私边界" }));
+    fireEvent.change(screen.getByPlaceholderText("输入 @账号ID、昵称或完整绑定邮箱搜索…"), {
+      target: { value: "zhou" },
+    });
+
+    await waitFor(() => {
+      expect(searchSpy).toHaveBeenCalledWith("zhou", "default");
+      expect(screen.getByText("@zhouyue")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "拉入团队" }));
+    await waitFor(() => {
+      expect(addSpy).toHaveBeenCalledWith("default", {
+        target_username: "zhouyue",
+        claim_shadow_user_id: null,
+      });
+    });
+  });
+
+  it("unlocks AdminConsole via Step-up, gates email switch on SMTP, and manages users in slide-over drawer", async () => {
+    const baseSettings = {
+      registration_mode: "open" as const,
+      email_verification_required: false,
+      smtp_configured: false,
+      smtp_host: "",
+      smtp_port: 587,
+      smtp_username: "",
+      has_smtp_password: false,
+      smtp_from: "",
+      smtp_use_tls: true,
+      public_base_url: "",
+      updated_at: null,
+    };
+    const configuredSettings = {
+      ...baseSettings,
+      smtp_configured: true,
+      smtp_host: "smtp.example.com",
+      smtp_from: "noreply@oncue.dev",
+    };
+    const baseStats = {
+      total_users: 2,
+      active_users: 2,
+      disabled_users: 0,
+      admin_users: 1,
+      verified_email_users: 1,
+      active_sessions: 2,
+      active_admin_sessions: 1,
+      total_scopes: 3,
+      total_tasks: 5,
+      pending_notifications: 0,
+      db_size_bytes: 65536,
+    };
+    const adminUserObj = {
+      user_id: "u_admin_1",
+      username: "linxi",
+      display_name: "林希",
+      email: "linxi@oncue.dev",
+      is_instance_admin: true,
+      is_disabled: false,
+      email_verified: true,
+      email_verified_at: null,
+      created_at: null,
+    };
+
+    const overviewSpy = vi
+      .spyOn(adminApi, "overview")
+      .mockRejectedValueOnce(new ApiProblemError(401, "ADMIN_STEP_UP_REQUIRED", "请先验证密码"))
+      .mockResolvedValueOnce({
+        admin: adminUserObj,
+        stats: baseStats,
+        settings: baseSettings,
+      })
+      .mockResolvedValue({
+        admin: adminUserObj,
+        stats: baseStats,
+        settings: configuredSettings,
+      });
+    const stepUpSpy = vi.spyOn(adminApi, "stepUp").mockResolvedValue({
+      admin: adminUserObj,
+      admin_token: "oc_adm_test",
+      expires_at: "2026-12-01T00:00:00Z",
+    });
+    vi.spyOn(adminApi, "listUsers").mockResolvedValue({ items: [adminUserObj], total: 1 });
+    vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
+    const patchSettingsSpy = vi.spyOn(adminApi, "patchSettings").mockResolvedValue({
+      settings: { ...configuredSettings, email_verification_required: true },
+    });
+
+    render(
+      <AdminConsole
+        user={{
+          user_id: "u_admin_1",
+          username: "linxi",
+          email: "linxi@oncue.dev",
+          is_instance_admin: true,
+          display_name: "林希",
+          personal_scope_id: "personal/u_admin_1",
+          preferences: {
+            work_preset: "STANDARD_9_18",
+            work_start_min: 540,
+            work_end_min: 1080,
+            timezone: "Asia/Shanghai",
+            quiet_start_min: 1320,
+            quiet_end_min: 540,
+            cooldown_minutes: 240,
+            due_soon_minutes: 120,
+          },
+        }}
+        userLoading={false}
+        adminEnabled={true}
+        onBackWorkspace={vi.fn()}
+        onGoLogin={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("确认管理员身份")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText("输入密码"), {
+      target: { value: "password123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "继续" }));
+
+    await waitFor(() => {
+      expect(stepUpSpy).toHaveBeenCalledWith("password123");
+      expect(overviewSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("OnCue")).toBeInTheDocument();
+    });
+
+    // Without SMTP configured, email verification switch stays disabled with link to mail settings
+    fireEvent.click(screen.getByRole("button", { name: "注册与认证" }));
+    const disabledSwitch = screen.getByRole("switch", { name: "开启注册邮箱验证" });
+    expect(disabledSwitch).toBeDisabled();
+    expect(screen.getByText("需先配置 SMTP 发信服务后开启")).toBeInTheDocument();
+
+    // Open Users view and slide-over drawer -> zero non-standard verification-link buttons
+    fireEvent.click(screen.getByRole("button", { name: /用户/ }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "管理" })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "管理" }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("用户管理抽屉：林希")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: /验证链接/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭用户抽屉" }));
+
+    // No manual refresh button exists; pure SSE broadcast syncs SMTP-configured state
+    expect(screen.queryByRole("button", { name: "刷新" })).not.toBeInTheDocument();
+    await act(async () => {
+      useUIStore.getState().bumpAdminSync();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "注册与认证" }));
+    const enabledSwitch = await waitFor(() => {
+      const sw = screen.getByRole("switch", { name: "开启注册邮箱验证" });
+      expect(sw).not.toBeDisabled();
+      return sw;
+    });
+    fireEvent.click(enabledSwitch);
+    expect(enabledSwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("button", { name: "保存更改" }));
+
+    await waitFor(() => {
+      expect(patchSettingsSpy).toHaveBeenCalledWith({
+        registration_mode: "open",
+        email_verification_required: true,
+      });
+    });
+  });
+
+  it("populates InboxView rebalance handoff dropdown from team_a_scope_id and guards TaskCardRow accept action", async () => {
+    const membersByScope: Record<string, ScopeMember[]> = {
+      team_a: [
+        {
+          scope_id: "team_a",
+          user_id: "u_me",
+          display_name: "林希",
+          unique_aliases: [],
+          status: "ACTIVE",
+          role: "MEMBER",
+        },
+        {
+          scope_id: "team_a",
+          user_id: "u_a_colleague",
+          display_name: "TeamA队友",
+          unique_aliases: [],
+          status: "ACTIVE",
+          role: "MEMBER",
+        },
+      ],
+      team_b: [
+        {
+          scope_id: "team_b",
+          user_id: "u_b_colleague",
+          display_name: "TeamB成员",
+          unique_aliases: [],
+          status: "ACTIVE",
+          role: "MEMBER",
+        },
+      ],
+    };
+
+    render(
+      <InboxView
+        cancelledNotices={[]}
+        conflicts={[]}
+        pendingConfirm={[]}
+        slotRequests={[]}
+        myRebalances={[
+          {
+            rebalance_id: "rb_1",
+            viewer_role: "mediator",
+            user_id: "u_me",
+            team_a_task_id: "t_a_1",
+            team_a_task_title: "A组评审",
+            team_a_scope_id: "team_a",
+            team_b_scope_id: "team_b",
+            team_b_title: "B组应急",
+            proposed_new_start_at: "2026-12-03T16:00:00Z",
+            proposed_new_end_at: "2026-12-03T17:00:00Z",
+            slack_summary: "无雪崩",
+            status: "PENDING_USER",
+            attempt_count: 1,
+            version: 1,
+          },
+        ]}
+        teamAApprovals={[]}
+        scopesById={{}}
+        membersMap={{}}
+        membersByScope={membersByScope}
+        currentUserId="u_me"
+        onTaskAction={vi.fn()}
+        onRebalanceDecide={vi.fn()}
+        onRebalanceTeamARespond={vi.fn()}
+        onRebalanceWithdraw={vi.fn()}
+      />
+    );
+
+    const handoffTrigger = screen.getByRole("combobox", { name: "选择转交同事" });
+    fireEvent.click(handoffTrigger);
+    const handoffList = await screen.findByRole("listbox", { name: "选择转交同事" });
+    expect(within(handoffList).getByRole("option", { name: "TeamA队友" })).toBeInTheDocument();
+    expect(within(handoffList).queryByRole("option", { name: "TeamB成员" })).not.toBeInTheDocument();
+
+    cleanup();
+
+    const handoffToOther = makeTask({
+      task_id: "t_h_other",
+      title: "转派给周越",
+      state: "PENDING_CONFIRM",
+      assignee_id: "u_me",
+      pending_handoff_to: "u_zhou",
+    });
+    render(
+      <TaskCardRow
+        task={handoffToOther}
+        scope={SCOPES[0]}
+        allTasksById={{}}
+        membersMap={{
+          u_zhou: MEMBERS.default[1],
+        }}
+        currentUserId="u_me"
+        showAssignee={true}
+        onAction={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole("button", { name: "接受" })).not.toBeInTheDocument();
+    expect(screen.getByText("待对方确认")).toBeInTheDocument();
+
+    cleanup();
+
+    render(
+      <TaskCardRow
+        task={handoffToOther}
+        scope={SCOPES[0]}
+        allTasksById={{}}
+        membersMap={{
+          u_zhou: MEMBERS.default[1],
+        }}
+        currentUserId="u_zhou"
+        showAssignee={true}
+        onAction={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("button", { name: "接受" })).toBeInTheDocument();
+  });
+
+  it("classifies timing status accurately and packs overdue tasks into non-overlapping slots", () => {
+    const now = new Date(2026, 11, 1, 16, 12, 0).getTime(); // Dec 1, 16:12 local
+    const tOverdue = makeTask({
+      task_id: "t_ov",
+      title: "上午逾期任务",
+      due_at: new Date(2026, 11, 1, 10, 0, 0).toISOString(),
+      duration_minutes: 60,
+    });
+    const tInProgress = makeTask({
+      task_id: "t_prog",
+      title: "正在进行中",
+      due_at: new Date(2026, 11, 1, 16, 0, 0).toISOString(),
+      duration_minutes: 60,
+    });
+    const tSoon = makeTask({
+      task_id: "t_soon",
+      title: "即将到来",
+      due_at: new Date(2026, 11, 1, 17, 15, 0).toISOString(),
+      duration_minutes: 60,
+    });
+
+    expect(getTaskTimingStatus(tOverdue, now)?.kind).toBe("overdue");
+    expect(getTaskTimingStatus(tInProgress, now)?.kind).toBe("in_progress");
+    expect(getTaskTimingStatus(tSoon, now)?.kind).toBe("due_soon");
+
+    // 16:12 + 5m -> ceil(16:17) = 16:30 overlaps 16:00-17:00 & 17:15-18:15 -> jumps cleanly past 18:15!
+    const planned = planSlotsAfterNow(
+      [tOverdue],
+      [tOverdue, tInProgress, tSoon],
+      now,
+      "after_now"
+    );
+    expect(planned).toHaveLength(1);
+    const chosen = new Date(planned[0].newDueIso);
+    expect(chosen.getHours()).toBe(18);
+    expect(chosen.getMinutes()).toBe(15);
+  });
+
+  it("caps large team member filter pills cleanly and supports searchable popover filtering", async () => {
+    const manyMembers: ScopeMember[] = Array.from({ length: 15 }, (_, idx) => ({
+      scope_id: "default",
+      user_id: idx === 0 ? "u_me" : `u_${idx}`,
+      username: idx === 0 ? "linxi" : `dev_${idx}`,
+      display_name: idx === 0 ? "林希" : idx === 12 ? "赵敏杰" : `成员${idx}`,
+      unique_aliases: [],
+      status: idx === 14 ? "SHADOW" : "ACTIVE",
+      role: idx === 0 ? "OWNER" : "MEMBER",
+    }));
+    const onSelect = vi.fn();
+
+    render(
+      <MemberFilterBar
+        members={manyMembers}
+        tasks={[
+          makeTask({ task_id: "t_1", title: "测试", assignee_id: "u_1" }),
+        ]}
+        currentUserId="u_me"
+        selectedMemberId="ALL"
+        onSelect={onSelect}
+        onOpenInvite={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("button", { name: "全部成员 (15)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "只看我" })).toBeInTheDocument();
+    const moreBtn = screen.getByRole("button", { name: "展开更多团队成员筛选" });
+    expect(moreBtn).toHaveTextContent("更多成员 (+10)");
+
+    fireEvent.click(moreBtn);
+    const searchInput = await screen.findByPlaceholderText("筛选成员姓名、@账号或别名…");
+    fireEvent.change(searchInput, { target: { value: "@dev_12" } });
+
+    const targetItem = await screen.findByRole("button", { name: /赵敏杰/ });
+    fireEvent.click(targetItem);
+    expect(onSelect).toHaveBeenCalledWith("u_12");
+  });
+
+  it("keeps TaskCardRow quick-reschedule before primary button and offers batch overdue migration on NowCue", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 1, 16, 15, 0));
+      const tPast1 = makeTask({
+        task_id: "t_p1",
+        title: "上午评审",
+        due_at: new Date(2026, 11, 1, 10, 0, 0).toISOString(),
+        duration_minutes: 60,
+      });
+      const tPast2 = makeTask({
+        task_id: "t_p2",
+        title: "接口对账",
+        due_at: new Date(2026, 11, 1, 13, 0, 0).toISOString(),
+        duration_minutes: 60,
+      });
+      const tFuture = makeTask({
+        task_id: "t_f1",
+        title: "晚间发布",
+        due_at: new Date(2026, 11, 1, 19, 0, 0).toISOString(),
+        duration_minutes: 60,
+      });
+
+      const onBatchMigrateOverdue = vi.fn().mockResolvedValue(undefined);
+      const onQuickReschedule = vi.fn().mockResolvedValue(undefined);
+
+      const { container } = render(
+        <TimelineView
+          tasks={[tPast1, tPast2, tFuture]}
+          flexTasks={[]}
+          allTasksById={{}}
+          scopesById={{ default: SCOPES[0] }}
+          membersMap={MEMBERS.default.reduce<Record<string, ScopeMember>>((acc, m) => {
+            acc[m.user_id] = m;
+            return acc;
+          }, {})}
+          currentUserId="u_me"
+          showAssignee={true}
+          onAction={vi.fn()}
+          onQuickReschedule={onQuickReschedule}
+          onBatchMigrateOverdue={onBatchMigrateOverdue}
+        />
+      );
+
+      // Verify right-side button order on first card: [Clock] -> [完成] -> [Inspector]
+      const articles = container.querySelectorAll("article");
+      expect(articles).toHaveLength(3);
+      const firstCardBtns = Array.from(articles[0].querySelectorAll("button")).map(
+        (b) => b.getAttribute("aria-label") || b.textContent?.trim()
+      );
+      const clockIdx = firstCardBtns.indexOf("快捷改期");
+      const completeIdx = firstCardBtns.indexOf("完成");
+      const inspectorIdx = firstCardBtns.indexOf("展开右侧详情抽屉");
+      expect(clockIdx).toBeGreaterThan(-1);
+      expect(completeIdx).toBe(clockIdx + 1);
+      expect(inspectorIdx).toBe(completeIdx + 1);
+
+      // Verify NowCue batch overdue popover trigger appears for the 2 overdue tasks
+      const migrateBtn = screen.getByRole("button", { name: /顺延 2 项过期/ });
+      fireEvent.click(migrateBtn);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /顺延至此刻后/ }));
+      });
+      expect(onBatchMigrateOverdue).toHaveBeenCalledTimes(1);
+      expect(onBatchMigrateOverdue.mock.calls[0][1]).toBe("after_now");
+      expect(onBatchMigrateOverdue.mock.calls[0][0]).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cleans up AppShell brand lockup, deduplicates help, and consolidates admin & logout into the bottom-left account menu", async () => {
+    const onOpenAdmin = vi.fn();
+    const onLogout = vi.fn().mockResolvedValue(undefined);
+    const adminUser = {
+      user_id: "u_admin",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      is_instance_admin: true,
+      display_name: "林希",
+      personal_scope_id: "personal/u_admin",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+
+    const { rerender } = render(
+      <AppShell
+        user={adminUser}
+        scopes={SCOPES}
+        myScheduledCount={3}
+        inboxCount={1}
+        factsCount={2}
+        reconnecting={false}
+        onOpenAdmin={onOpenAdmin}
+        onLogout={onLogout}
+        onCreateScope={vi.fn()}
+      >
+        <div>内容区域</div>
+      </AppShell>
+    );
+
+    expect(screen.getByText("OnCue", { selector: "span" })).toBeInTheDocument();
+    expect(screen.queryByText("CUE")).not.toBeInTheDocument();
+
+    const helpButtons = screen.getAllByRole("button", { name: /快捷键/ });
+    expect(helpButtons).toHaveLength(1);
+    fireEvent.click(helpButtons[0]);
+    expect(useUIStore.getState().shortcutsOpen).toBe(true);
+
+    // Logout & Admin must not be prominently rendered outside the account menu
+    expect(screen.queryByRole("button", { name: /系统后台/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /退出/ })).not.toBeInTheDocument();
+
+    // Open account popover from bottom-left profile trigger
+    const menuTrigger = screen.getByRole("button", { name: "账号菜单" });
+    fireEvent.click(menuTrigger);
+
+    expect(await screen.findByRole("button", { name: "账号与偏好设置" })).toBeInTheDocument();
+    const scopeMgmtBtn = screen.getByRole("button", { name: "工作区与成员管理" });
+    expect(screen.getByRole("button", { name: "系统后台" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "退出登录" })).toBeInTheDocument();
+
+    fireEvent.click(scopeMgmtBtn);
+    expect(useUIStore.getState().settingsOpen).toBe(true);
+    expect(useUIStore.getState().settingsTab).toBe("scopes");
+
+    fireEvent.click(menuTrigger);
+    const adminItem = await screen.findByRole("button", { name: "系统后台" });
+    fireEvent.click(adminItem);
+    expect(onOpenAdmin).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(menuTrigger);
+    const logoutItem = await screen.findByRole("button", { name: "退出登录" });
+    await act(async () => {
+      fireEvent.click(logoutItem);
+    });
+    expect(onLogout).toHaveBeenCalledTimes(1);
+
+    // Non-admin user must not see 系统后台 inside the popover
+    rerender(
+      <AppShell
+        user={{ ...adminUser, is_instance_admin: false }}
+        scopes={SCOPES}
+        myScheduledCount={3}
+        inboxCount={1}
+        factsCount={2}
+        reconnecting={false}
+        onOpenAdmin={onOpenAdmin}
+        onLogout={onLogout}
+        onCreateScope={vi.fn()}
+      >
+        <div>内容区域</div>
+      </AppShell>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "账号菜单" }));
+    await screen.findByRole("button", { name: "退出登录" });
+    expect(screen.queryByRole("button", { name: "系统后台" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "账号菜单" }));
+  });
+
+  it("renders FlexibleBacklogDock prominently at the top of TimelineView with 1-click schedule & complete", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 1, 14, 0, 0));
+      const flexTask = makeTask({
+        task_id: "t_flex_1",
+        title: "整理周报模板",
+        time_mode: "FLEXIBLE",
+        duration_minutes: 45,
+      });
+      const scheduledTask = makeTask({
+        task_id: "t_sched_1",
+        title: "架构评审",
+        time_mode: "EXACT",
+        due_at: new Date(2026, 11, 1, 15, 0, 0).toISOString(),
+        duration_minutes: 60,
+      });
+      const onAction = vi.fn().mockResolvedValue(undefined);
+      const onQuickReschedule = vi.fn().mockResolvedValue(undefined);
+
+      const { container } = render(
+        <TimelineView
+          tasks={[scheduledTask]}
+          flexTasks={[flexTask]}
+          allTasksById={{}}
+          scopesById={{ default: SCOPES[0] }}
+          membersMap={MEMBERS.default.reduce<Record<string, ScopeMember>>((acc, m) => {
+            acc[m.user_id] = m;
+            return acc;
+          }, {})}
+          currentUserId="u_me"
+          showAssignee={false}
+          onAction={onAction}
+          onQuickReschedule={onQuickReschedule}
+        />
+      );
+
+      const dock = screen.getByRole("region", { name: "本周弹性待办" });
+      expect(dock).toBeInTheDocument();
+      expect(screen.getByText("1 项待排期")).toBeInTheDocument();
+      expect(screen.getByText("整理周报模板")).toBeInTheDocument();
+
+      // Top dock renders before timeline day heading in document order
+      const dayHeading = screen.getByRole("heading", { name: /今天/ });
+      expect(
+        Boolean(dock.compareDocumentPosition(dayHeading) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ).toBe(true);
+      expect(container.querySelector("section button")).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "排到此刻后" }));
+      });
+      expect(onQuickReschedule).toHaveBeenCalledTimes(1);
+      expect(onQuickReschedule.mock.calls[0][0].task_id).toBe("t_flex_1");
+      expect(onQuickReschedule.mock.calls[0][2]).toBe(45);
+
+      await act(async () => {
+        fireEvent.click(dock.querySelectorAll("button")[dock.querySelectorAll("button").length - 1]);
+      });
+      expect(onAction).toHaveBeenCalledWith(flexTask, "complete");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hides BYOK key form by default in SettingsDialog and shows managed AI quota + pre-due reminder preferences", async () => {
+    const sampleUser = {
+      user_id: "u_me",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: false,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_me",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: 1320,
+        quiet_end_min: 540,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+
+    const getLlmSpy = vi.spyOn(api, "getLLMConfig").mockResolvedValue({
+      configured: true,
+      source: "managed_official",
+      allow_user_byok: false,
+      base_url: "",
+      model: "",
+      planning_model: "",
+      negotiation_model: "",
+      has_api_key: false,
+      ai_quota: {
+        plan_tier: "free",
+        daily_limit: 20,
+        used_today: 3,
+        remaining_today: 17,
+        unlimited_reason: null,
+      },
+    });
+    const patchPrefsSpy = vi.spyOn(api, "patchPreferences").mockResolvedValue({ user: sampleUser });
+
+    useUIStore.setState({ settingsOpen: true, settingsTab: "llm" });
+
+    const { rerender } = render(
+      <SettingsDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        user={sampleUser}
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={{
+          api_version: "1",
+          server_version: "0.1.0",
+          initialized: true,
+          registration_open: true,
+          allow_user_byok: false,
+          quota_enforcement_enabled: true,
+          storage_backend: "sqlite",
+          llm_configured: true,
+          llm_source: "managed_official",
+          llm_roles: { extraction: true },
+        }}
+        onChanged={vi.fn()}
+      />
+    );
+
+    expect(await screen.findByText("已用 3 / 20 次")).toBeInTheDocument();
+    expect(screen.getByText("官方托管 AI 编排服务")).toBeInTheDocument();
+    expect(screen.getByText("免费版")).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("https://api.openai.com/v1")).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("sk-...")).not.toBeInTheDocument();
+
+    // Switch to prefs tab and save due_soon_minutes = 60 via CueSelect
+    fireEvent.click(screen.getByRole("button", { name: "工作节奏与偏好" }));
+    const dueCombo = await screen.findByRole("combobox", { name: "到期前提醒提前量" });
+    fireEvent.click(dueCombo);
+    const dueOption = await screen.findByRole("option", { name: "到期前 1 小时" });
+    fireEvent.click(dueOption);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存偏好" }));
+    });
+    expect(patchPrefsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ due_soon_minutes: 60 })
+    );
+
+    // When instance enables allow_user_byok=true, developer override inputs appear cleanly
+    getLlmSpy.mockResolvedValue({
+      configured: true,
+      source: "managed_official",
+      allow_user_byok: true,
+      base_url: "https://dev.local/v1",
+      model: "",
+      planning_model: "",
+      negotiation_model: "",
+      has_api_key: false,
+      ai_quota: {
+        plan_tier: "free",
+        daily_limit: 20,
+        used_today: 3,
+        remaining_today: 17,
+      },
+    });
+    const capsByok = {
+      api_version: "1",
+      server_version: "0.1.0",
+      initialized: true,
+      registration_open: true,
+      allow_user_byok: true,
+      quota_enforcement_enabled: true,
+      storage_backend: "sqlite",
+      llm_configured: true,
+      llm_source: "managed_official" as const,
+      llm_roles: { extraction: true },
+    };
+    rerender(
+      <SettingsDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        user={sampleUser}
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={capsByok}
+        onChanged={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "AI 服务与额度" }));
+    expect(await screen.findByDisplayValue("https://dev.local/v1")).toBeInTheDocument();
+    expect(screen.getByText(/开发者高级选项/)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("https://api.openai.com/v1")).toBeInTheDocument();
+  });
+
+  it("renders AdminConsole AI 模型与额度 tab and dispatches plan_tier updates", async () => {
+    const adminUser = {
+      user_id: "u_admin",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: true,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_admin",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+    const settingsPayload = {
+      registration_mode: "open" as const,
+      email_verification_required: false,
+      smtp_configured: false,
+      smtp_host: "",
+      smtp_port: 587,
+      smtp_username: "",
+      has_smtp_password: false,
+      smtp_from: "",
+      smtp_use_tls: true,
+      public_base_url: "",
+      llm_base_url: "https://api.example.com/v1",
+      llm_model: "gpt-4o-mini",
+      llm_planning_model: "",
+      llm_negotiation_model: "",
+      has_llm_api_key: true,
+      llm_configured: true,
+      llm_source: "admin_db" as const,
+      allow_user_byok: false,
+      quota_enforcement_enabled: true,
+      free_daily_ai_limit: 20,
+      pro_daily_ai_limit: 200,
+      updated_at: null,
+    };
+
+    vi.spyOn(adminApi, "overview").mockResolvedValue({
+      admin: {
+        user_id: "u_admin",
+        username: "linxi",
+        display_name: "林希",
+        email: "linxi@oncue.dev",
+        is_instance_admin: true,
+        is_disabled: false,
+        plan_tier: "free",
+        email_verified: true,
+        email_verified_at: null,
+        created_at: null,
+      },
+      stats: {
+        total_users: 2,
+        active_users: 2,
+        disabled_users: 0,
+        admin_users: 1,
+        verified_email_users: 2,
+        active_sessions: 1,
+        active_admin_sessions: 1,
+        total_scopes: 2,
+        total_tasks: 5,
+        pending_notifications: 0,
+        db_size_bytes: 4096,
+      },
+      settings: settingsPayload,
+    });
+    vi.spyOn(adminApi, "listUsers").mockResolvedValue({
+      items: [
+        {
+          user_id: "u_free",
+          username: "zhouyue",
+          display_name: "周越",
+          email: "zhou@oncue.dev",
+          is_instance_admin: false,
+          is_disabled: false,
+          plan_tier: "free",
+          email_verified: true,
+          email_verified_at: null,
+          created_at: null,
+        },
+      ],
+      total: 1,
+    });
+    vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
+    const patchSettingsSpy = vi.spyOn(adminApi, "patchSettings").mockResolvedValue({
+      settings: { ...settingsPayload, free_daily_ai_limit: 35 },
+    });
+    const patchUserSpy = vi.spyOn(adminApi, "patchUser").mockResolvedValue({
+      user: {
+        user_id: "u_free",
+        username: "zhouyue",
+        display_name: "周越",
+        email: "zhou@oncue.dev",
+        is_instance_admin: false,
+        is_disabled: false,
+        plan_tier: "pro",
+        email_verified: true,
+        email_verified_at: null,
+        created_at: null,
+      },
+    });
+
+    render(
+      <AdminConsole
+        user={adminUser}
+        userLoading={false}
+        adminEnabled={true}
+        onBackWorkspace={vi.fn()}
+        onGoLogin={vi.fn()}
+      />
+    );
+
+    const aiNavBtn = await screen.findByRole("button", { name: "AI 模型与额度" });
+    fireEvent.click(aiNavBtn);
+
+    expect(await screen.findByText("官方服务端大模型路由")).toBeInTheDocument();
+    const freeLimitInput = screen.getByLabelText(/免费版每日 AI 额度/);
+    fireEvent.change(freeLimitInput, { target: { value: "35" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存 AI 配置" }));
+    });
+    expect(patchSettingsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ free_daily_ai_limit: 35 })
+    );
+
+    // Check Users drawer plan_tier CueSelect
+    fireEvent.click(screen.getByRole("button", { name: /^用户/ }));
+    const manageBtn = await screen.findByRole("button", { name: "管理" });
+    fireEvent.click(manageBtn);
+    const tierCombo = await screen.findByRole("combobox", { name: "用户 AI 套餐等级" });
+    fireEvent.click(tierCombo);
+    const proOption = await screen.findByRole("option", { name: "专业版" });
+    await act(async () => {
+      fireEvent.click(proOption);
+    });
+    expect(patchUserSpy).toHaveBeenCalledWith("u_free", { plan_tier: "pro" });
+  });
+
+  it("dispatches browser Notification only when opted in and permission granted", () => {
+    const mockNotifCalls: Array<{ title: string; body?: string }> = [];
+    const origNotif = window.Notification;
+    class MockNotification {
+      static permission: NotificationPermission = "granted";
+      onclick: (() => void) | null = null;
+      constructor(title: string, opts?: NotificationOptions) {
+        mockNotifCalls.push({ title, body: opts?.body });
+      }
+      close() {}
+    }
+    Object.defineProperty(window, "Notification", {
+      configurable: true,
+      writable: true,
+      value: MockNotification,
+    });
+
+    try {
+      setDesktopNotificationEnabled(false);
+      expect(getDesktopNotificationEnabled()).toBe(false);
+      expect(showDesktopNotification({ title: "未开启不应弹窗" })).toBe(false);
+      expect(mockNotifCalls).toHaveLength(0);
+
+      setDesktopNotificationEnabled(true);
+      expect(
+        showDesktopNotification({ title: "即将到期：测试任务", body: "距离截止还有 30 分钟" })
+      ).toBe(true);
+      expect(mockNotifCalls).toEqual([
+        { title: "即将到期：测试任务", body: "距离截止还有 30 分钟" },
+      ]);
+    } finally {
+      Object.defineProperty(window, "Notification", {
+        configurable: true,
+        writable: true,
+        value: origNotif,
+      });
+    }
+  });
+
+  it("supports keyboard navigation and custom option selection on CueSelect", async () => {
+    const onValueChange = vi.fn();
+    render(
+      <CueSelect
+        ariaLabel="测试时长"
+        value="60"
+        onValueChange={onValueChange}
+        options={[
+          { value: "30", label: "30 分钟", badge: "短" },
+          { value: "60", label: "1 小时" },
+          { value: "90", label: "1.5 小时" },
+        ]}
+      />
+    );
+
+    const trigger = screen.getByRole("combobox", { name: "测试时长" });
+    expect(trigger).toHaveTextContent("1 小时");
+
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    await screen.findByRole("listbox", { name: "测试时长" });
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(onValueChange).toHaveBeenCalledWith("90");
+  });
+
+  it("renders InspectorDrawer with inline ghost checklist row, CueSegmented, CueSelect, header overflow menu, and sticky save bar", async () => {
+    vi.spyOn(api, "taskHistory").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "ripplePreview").mockResolvedValue({
+      task_id: "t_insp",
+      proposed_due_at: new Date(2026, 11, 2, 10, 0, 0).toISOString(),
+      proposed_duration_minutes: 60,
+      has_hard_conflict: false,
+      has_negotiable_conflict: false,
+      causes_cascade: false,
+      conflicting_blocks: [],
+      downstream_impacts: [],
+    });
+    vi.spyOn(api, "radar").mockResolvedValue({
+      user_id: "u_zhou",
+      active_task_count: 1,
+      blocks: [],
+      suggested_slots: [],
+    });
+
+    const sampleTask = makeTask({
+      task_id: "t_insp",
+      title: "设计评审会",
+      checklist: ["核对周网格样式"],
+      deliverable: "评审纪要.md",
+      time_mode: "EXACT",
+      due_at: new Date(2026, 11, 2, 10, 0, 0).toISOString(),
+      duration_minutes: 60,
+    });
+    const onPatchTask = vi.fn().mockResolvedValue(undefined);
+    useUIStore.setState({ inspectedTaskId: "t_insp" });
+
+    render(
+      <InspectorDrawer
+        task={sampleTask}
+        scope={SCOPES[0]}
+        members={MEMBERS.default}
+        currentUserId="u_me"
+        onPatchTask={onPatchTask}
+        onAction={vi.fn()}
+        onAckFact={vi.fn()}
+      />
+    );
+
+    // Wait for async taskHistory / ripple effects inside InspectorDrawer
+    expect(await screen.findByText("无关联下游任务，可放心调整。")).toBeInTheDocument();
+
+    // "+ 加一条" button is gone; replaced by direct inline dashed ghost row
+    expect(screen.queryByRole("button", { name: /\+ 加一条/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "保存修改" })).not.toBeInTheDocument();
+
+    const ghostInput = screen.getByLabelText("添加执行步骤") as HTMLInputElement;
+    fireEvent.change(ghostInput, { target: { value: "检查浏览器适配" } });
+    fireEvent.keyDown(ghostInput, { key: "Enter" });
+
+    // Adding step immediately shows numbered item & slides in sticky Save footer
+    expect(screen.getByDisplayValue("检查浏览器适配")).toBeInTheDocument();
+    const saveBtn = await screen.findByRole("button", { name: /保存更改/ });
+    await act(async () => {
+      fireEvent.click(saveBtn);
+    });
+    expect(onPatchTask).toHaveBeenCalledWith(
+      "t_insp",
+      expect.objectContaining({
+        checklist: ["核对周网格样式", "检查浏览器适配"],
+      }),
+      1
+    );
+
+    // Segmented mode control + custom CueSelect duration
+    expect(screen.getByRole("radiogroup", { name: "时间模式" })).toBeInTheDocument();
+    const durCombo = screen.getByRole("combobox", { name: "预估时长" });
+    fireEvent.click(durCombo);
+    const opt90 = await screen.findByRole("option", { name: "1.5 小时" });
+    fireEvent.click(opt90);
+    expect(durCombo).toHaveTextContent("1.5 小时");
+
+    // Secondary actions stay tucked in the header overflow menu until opened
+    expect(screen.queryByRole("button", { name: /完结并接力/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "更多任务操作" }));
+    expect(await screen.findByRole("button", { name: /完结并接力/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /申请改期/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /取消此任务/ })).toBeInTheDocument();
+  });
+
+  it("shows plain-language stage copy and elapsed wait reassurance inside Composer after 3s and 6s", () => {
+    vi.useFakeTimers();
+    try {
+      const ref = createRef<HTMLTextAreaElement>();
+      render(
+        <Composer
+          scopes={SCOPES}
+          membersByScope={MEMBERS}
+          capabilities={{
+            api_version: "1",
+            server_version: "0.2.0",
+            initialized: true,
+            registration_open: true,
+            email_verification_required: false,
+            llm_configured: true,
+            llm_source: "managed_official",
+            allow_user_byok: false,
+            admin_enabled: true,
+            storage_backend: "sqlite",
+            llm_roles: { extraction: true, planning: true, negotiation: true },
+          }}
+          currentUserId="u_me"
+          liveStage={{ run_id: "run_wait_1", stage: "extracting" }}
+          textareaRef={ref}
+          onCreatedTask={vi.fn()}
+          onRunStarted={vi.fn()}
+        />
+      );
+
+      expect(screen.getByRole("status")).toHaveTextContent("正在逐条整理待办事项…");
+      expect(screen.queryByText(/已等待/)).not.toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(3100);
+      });
+      expect(screen.getByText("已等待 3 秒")).toBeInTheDocument();
+      expect(screen.queryByText(/无需重复点击/)).not.toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(screen.getByText("已等待 6 秒")).toBeInTheDocument();
+      expect(screen.getByText(/内容较丰富，正在耐心梳理中/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders AdminConsole Prompt 策略 tab, saves new version, and rolls back to default", async () => {
+    const adminUser = {
+      user_id: "u_admin_p",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: true,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_admin_p",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+    const defaultPrompt = {
+      prompt_key: "ingest_extract",
+      title: "多语言捕捉与语义抽取 (Ingest Extract)",
+      description: "主提取节点提示词",
+      role: "extraction",
+      variables: ["calendar_ref", "scope_id"],
+      default_content: "Default template {{calendar_ref}}",
+      active_content: "Default template {{calendar_ref}}",
+      active_version: 0,
+      is_override: false,
+      updated_by: null,
+      updated_at: null,
+      versions: [],
+    };
+    const savedPrompt = {
+      ...defaultPrompt,
+      active_content: "Updated v1 {{calendar_ref}}",
+      active_version: 1,
+      is_override: true,
+      updated_by: "@linxi",
+      updated_at: "2026-12-01T12:00:00Z",
+      versions: [
+        {
+          version: 1,
+          content: "Updated v1 {{calendar_ref}}",
+          is_active: true,
+          change_note: "自定义规则",
+          updated_by: "@linxi",
+          created_at: "2026-12-01T12:00:00Z",
+        },
+      ],
+    };
+
+    vi.spyOn(adminApi, "overview").mockResolvedValue({
+      admin: {
+        user_id: "u_admin_p",
+        username: "linxi",
+        display_name: "林希",
+        email: "linxi@oncue.dev",
+        is_instance_admin: true,
+        is_disabled: false,
+        plan_tier: "free",
+        email_verified: true,
+        email_verified_at: null,
+        created_at: null,
+      },
+      stats: {
+        total_users: 1,
+        active_users: 1,
+        disabled_users: 0,
+        admin_users: 1,
+        verified_email_users: 1,
+        active_sessions: 1,
+        active_admin_sessions: 1,
+        total_scopes: 1,
+        total_tasks: 1,
+        pending_notifications: 0,
+        db_size_bytes: 2048,
+      },
+      settings: {
+        registration_mode: "open",
+        email_verification_required: false,
+        smtp_configured: false,
+        smtp_host: "",
+        smtp_port: 587,
+        smtp_username: "",
+        has_smtp_password: false,
+        smtp_from: "",
+        smtp_use_tls: true,
+        public_base_url: "",
+        updated_at: null,
+      },
+    });
+    vi.spyOn(adminApi, "listUsers").mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
+    const listPromptsSpy = vi.spyOn(adminApi, "listPrompts").mockResolvedValue({ items: [defaultPrompt] });
+    const updatePromptSpy = vi.spyOn(adminApi, "updatePrompt").mockResolvedValue({ prompt: savedPrompt });
+    const rollbackPromptSpy = vi.spyOn(adminApi, "rollbackPrompt").mockResolvedValue({ prompt: defaultPrompt });
+
+    render(
+      <AdminConsole
+        user={adminUser}
+        userLoading={false}
+        adminEnabled={true}
+        onBackWorkspace={vi.fn()}
+        onGoLogin={vi.fn()}
+      />
+    );
+
+    const promptTabBtn = await screen.findByRole("button", { name: "Prompt 策略" });
+    fireEvent.click(promptTabBtn);
+
+    expect(await screen.findByText("数据库版本化 Prompt 策略")).toBeInTheDocument();
+    expect(listPromptsSpy).toHaveBeenCalledTimes(1);
+
+    const editor = screen.getByLabelText("Prompt 模板正文");
+    fireEvent.change(editor, { target: { value: "Updated v1 {{calendar_ref}}" } });
+    fireEvent.change(screen.getByPlaceholderText(/变更说明/), { target: { value: "自定义规则" } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存新版本" }));
+    });
+    expect(updatePromptSpy).toHaveBeenCalledWith("ingest_extract", {
+      content: "Updated v1 {{calendar_ref}}",
+      change_note: "自定义规则",
+    });
+
+    const resetBtn = await screen.findByRole("button", { name: "恢复内置默认" });
+    await act(async () => {
+      fireEvent.click(resetBtn);
+    });
+    expect(rollbackPromptSpy).toHaveBeenCalledWith("ingest_extract", 0);
+  });
+
+  it("shows perspective capsule in Composer for English second-person DM snippets", () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    render(
+      <Composer
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={{
+          api_version: "1",
+          server_version: "0.2.0",
+          initialized: true,
+          registration_open: true,
+          email_verification_required: false,
+          llm_configured: true,
+          llm_source: "managed_official",
+          allow_user_byok: false,
+          admin_enabled: true,
+          storage_backend: "sqlite",
+          llm_roles: { extraction: true, planning: true, negotiation: true },
+        }}
+        currentUserId="u_me"
+        liveStage={null}
+        textareaRef={ref}
+        onCreatedTask={vi.fn()}
+        onRunStarted={vi.fn()}
+      />
+    );
+    const input = screen.getByPlaceholderText(/输入安排，或直接粘贴/);
+    fireEvent.change(input, { target: { value: "Can you send me the slides tomorrow?" } });
+    expect(screen.getByText("这条消息是谁发给谁的？")).toBeInTheDocument();
+  });
+
+  it("hides commercial Free/Pro quota UI in open-source default mode", async () => {
+    const sampleUser = {
+      user_id: "u_me",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: true,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_me",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+    vi.spyOn(api, "getLLMConfig").mockResolvedValue({
+      configured: true,
+      source: "managed_official",
+      allow_user_byok: false,
+      base_url: "",
+      model: "",
+      planning_model: "",
+      negotiation_model: "",
+      has_api_key: false,
+      ai_quota: {
+        plan_tier: "free",
+        daily_limit: null,
+        used_today: 5,
+        remaining_today: null,
+        unlimited_reason: "community_edition",
+      },
+    });
+    useUIStore.setState({ settingsOpen: true, settingsTab: "llm" });
+
+    render(
+      <SettingsDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        user={sampleUser}
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={{
+          api_version: "1",
+          server_version: "0.2.0",
+          initialized: true,
+          registration_open: true,
+          allow_user_byok: false,
+          quota_enforcement_enabled: false,
+          storage_backend: "sqlite",
+          llm_configured: true,
+          llm_source: "managed_official",
+          llm_roles: { extraction: true },
+        }}
+        onChanged={vi.fn()}
+      />
+    );
+
+    expect(await screen.findByRole("button", { name: "AI 模型服务" })).toBeInTheDocument();
+    expect(screen.getByText("接入方式")).toBeInTheDocument();
+    expect(screen.getByText("调用配额")).toBeInTheDocument();
+    expect(screen.getByText("不限")).toBeInTheDocument();
+    expect(screen.queryByText(/开源自托管/)).not.toBeInTheDocument();
+    expect(screen.queryByText("免费版")).not.toBeInTheDocument();
+    expect(screen.queryByText(/今日 AI 智能拆解与协商额度/)).not.toBeInTheDocument();
+  });
+
+  it("saves AdminConsole 站点设置 without Nginx snippet and downloads SQLite hot backup", async () => {
+    const adminUser = {
+      user_id: "u_admin",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: true,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_admin",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+    const settingsPayload = {
+      registration_mode: "open" as const,
+      email_verification_required: false,
+      smtp_configured: false,
+      smtp_host: "",
+      smtp_port: 587,
+      smtp_username: "",
+      has_smtp_password: false,
+      smtp_from: "",
+      smtp_use_tls: true,
+      public_base_url: "",
+      site_name: "OnCue",
+      site_subtitle: "单人 / 团队统一排期工作台",
+      announcement_banner: "",
+      footer_text: "",
+      icp_number: "",
+      icp_url: "",
+      default_timezone: "Asia/Shanghai",
+      quota_enforcement_enabled: false,
+      updated_at: null,
+    };
+
+    vi.spyOn(adminApi, "overview").mockResolvedValue({
+      admin: {
+        user_id: "u_admin",
+        username: "linxi",
+        display_name: "林希",
+        email: "linxi@oncue.dev",
+        is_instance_admin: true,
+        is_disabled: false,
+        plan_tier: "free",
+        email_verified: true,
+        email_verified_at: null,
+        created_at: null,
+      },
+      stats: {
+        total_users: 1,
+        active_users: 1,
+        disabled_users: 0,
+        admin_users: 1,
+        verified_email_users: 1,
+        active_sessions: 1,
+        active_admin_sessions: 1,
+        total_scopes: 1,
+        total_tasks: 2,
+        pending_notifications: 0,
+        db_size_bytes: 8192,
+      },
+      settings: settingsPayload,
+    });
+    vi.spyOn(adminApi, "listUsers").mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
+    const patchSettingsSpy = vi.spyOn(adminApi, "patchSettings").mockResolvedValue({
+      settings: {
+        ...settingsPayload,
+        public_base_url: "https://team.example.com",
+        site_name: "Beta Schedule",
+        announcement_banner: "周五例行维护",
+        default_timezone: "Asia/Tokyo",
+      },
+    });
+    const backupSpy = vi
+      .spyOn(adminApi, "downloadBackup")
+      .mockResolvedValue({ filename: "oncue-backup-20261202.db", size: 8192 });
+    const onSettingsUpdated = vi.fn();
+
+    render(
+      <AdminConsole
+        user={adminUser}
+        userLoading={false}
+        adminEnabled={true}
+        onSettingsUpdated={onSettingsUpdated}
+        onBackWorkspace={vi.fn()}
+        onGoLogin={vi.fn()}
+      />
+    );
+
+    const siteNavBtn = await screen.findByRole("button", { name: "站点设置" });
+    fireEvent.click(siteNavBtn);
+
+    expect(await screen.findByText("站点域名与访问地址")).toBeInTheDocument();
+    expect(screen.queryByText(/nginx/i)).not.toBeInTheDocument();
+
+    // Open-source default hides Free/Pro limits in AI 模型配置
+    expect(screen.getByRole("button", { name: "AI 模型配置" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/站点公开域名/), {
+      target: { value: "https://team.example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("站点名称"), {
+      target: { value: "Beta Schedule" },
+    });
+    fireEvent.change(screen.getByLabelText(/全站公告横幅/), {
+      target: { value: "周五例行维护" },
+    });
+    fireEvent.click(screen.getByRole("combobox", { name: "新用户默认时区" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Asia/Tokyo" }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存站点设置" }));
+    });
+    expect(patchSettingsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        public_base_url: "https://team.example.com",
+        site_name: "Beta Schedule",
+        announcement_banner: "周五例行维护",
+        default_timezone: "Asia/Tokyo",
+      })
+    );
+    expect(onSettingsUpdated).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /下载数据库热备份/ }));
+    });
+    expect(backupSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("prefixes team invite and .ics calendar URLs with capabilities.site.public_base_url", async () => {
+    const sampleUser = {
+      user_id: "u_me",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: false,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_me",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+    vi.spyOn(api, "createInvite").mockResolvedValue({
+      invite_code: "inv_domain_123",
+      expires_at: "2026-12-09T00:00:00Z",
+    });
+    vi.spyOn(api, "listTokens").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "listWebhooks").mockResolvedValue({ items: [] });
+
+    useUIStore.setState({ settingsOpen: true, settingsTab: "scopes" });
+
+    render(
+      <SettingsDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        user={sampleUser}
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={{
+          api_version: "1",
+          server_version: "0.2.0",
+          initialized: true,
+          registration_open: true,
+          quota_enforcement_enabled: false,
+          site: {
+            site_name: "Acme Cue",
+            site_subtitle: "研发排期",
+            public_base_url: "https://cue.acme.internal/",
+            announcement_banner: "",
+            footer_text: "",
+            icp_number: "",
+            icp_url: "",
+            default_timezone: "Asia/Shanghai",
+          },
+          storage_backend: "sqlite",
+          llm_configured: false,
+          llm_roles: {},
+        }}
+        onChanged={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "生成成员邀请链接" }));
+    });
+    expect(await screen.findByText("https://cue.acme.internal/?invite=inv_domain_123")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /开发者/ }));
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "完整标题地址" }));
+    });
+    expect(writeTextMock).toHaveBeenCalledWith(
+      "https://cue.acme.internal/api/v1/me/calendar.ics?privacy=full"
+    );
+  });
+
+  it("renders NotificationBell unread badge, filters categories, expands details, triggers deep-link, and marks all read", async () => {
+    const sampleItems = [
+      {
+        notif_id: "unot_sched_1",
+        category: "schedule" as const,
+        kind: "DUE_SOON",
+        title: "任务即将到期：提交周报",
+        body: "请在今天 17:00 前完成周报并同步给团队。",
+        detail: { source: "due_soon_worker", scope_id: "default" },
+        action_type: "task",
+        action_target_id: "task_abc_1",
+        read: false,
+        read_at: null,
+        created_at: "2026-12-02T08:00:00Z",
+      },
+      {
+        notif_id: "unot_plat_1",
+        category: "platform" as const,
+        kind: "PLATFORM_NOTICE",
+        title: "系统升级公告",
+        body: "今晚 23:00 进行例行数据库备份，预计耗时 2 分钟。",
+        detail: { sender: "@linxi" },
+        action_type: null,
+        action_target_id: null,
+        read: false,
+        read_at: null,
+        created_at: "2026-12-02T07:30:00Z",
+      },
+    ];
+    vi.spyOn(api, "listNotifications").mockImplementation(async () => ({
+      items: sampleItems,
+      unread_count: sampleItems.filter((x) => !x.read).length,
+      total: sampleItems.length,
+    }));
+    const markOneSpy = vi
+      .spyOn(api, "markNotificationRead")
+      .mockImplementation(async (id: string) => {
+        const hit = sampleItems.find((x) => x.notif_id === id);
+        if (hit) hit.read = true;
+        return { read: true, unread_count: sampleItems.filter((x) => !x.read).length };
+      });
+    const markAllSpy = vi.spyOn(api, "markAllNotificationsRead").mockImplementation(async () => {
+      for (const item of sampleItems) item.read = true;
+      return { marked_count: 1, unread_count: 0 };
+    });
+
+    render(<NotificationBell />);
+
+    const badge = await screen.findByTestId("notification-unread-badge");
+    expect(badge).toHaveTextContent("2");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "通知中心" }));
+    });
+    expect(await screen.findByText("任务即将到期：提交周报")).toBeInTheDocument();
+    expect(screen.getByText("系统升级公告")).toBeInTheDocument();
+
+    // Filter to 平台通知
+    fireEvent.click(screen.getByRole("button", { name: "平台通知" }));
+    expect(screen.queryByText("任务即将到期：提交周报")).not.toBeInTheDocument();
+    expect(screen.getByText("系统升级公告")).toBeInTheDocument();
+
+    // Switch to 日程任务 and expand details -> marks single read + opens inspector on click
+    fireEvent.click(screen.getByRole("button", { name: "日程任务" }));
+    await act(async () => {
+      fireEvent.click(screen.getByText("任务即将到期：提交周报"));
+    });
+    await waitFor(() => {
+      expect(markOneSpy).toHaveBeenCalledWith("unot_sched_1");
+    });
+    expect(await screen.findByText("due_soon_worker")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "查看任务" }));
+    expect(useUIStore.getState().inspectedTaskId).toBe("task_abc_1");
+
+    // Reopen and mark all remaining as read
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "通知中心" }));
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "一键全部已读" }));
+    });
+    expect(markAllSpy).toHaveBeenCalled();
+    expect(screen.queryByTestId("notification-unread-badge")).not.toBeInTheDocument();
+  });
+
+  it("supports LLM model discovery dropdown and manual input fallback plus standalone broadcast in AdminConsole", async () => {
+    const adminUser = {
+      user_id: "u_admin",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      display_name: "林希",
+      is_instance_admin: true,
+      plan_tier: "free" as const,
+      personal_scope_id: "personal/u_admin",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+    const settingsPayload = {
+      registration_mode: "open" as const,
+      email_verification_required: false,
+      smtp_configured: false,
+      smtp_host: "",
+      smtp_port: 587,
+      smtp_username: "",
+      has_smtp_password: false,
+      smtp_from: "",
+      smtp_use_tls: true,
+      public_base_url: "",
+      site_name: "OnCue",
+      site_subtitle: "单人 / 团队统一排期工作台",
+      announcement_banner: "",
+      footer_text: "",
+      icp_number: "",
+      icp_url: "",
+      default_timezone: "Asia/Shanghai",
+      llm_base_url: "https://api.example.com/v1",
+      llm_model: "",
+      quota_enforcement_enabled: false,
+      updated_at: null,
+    };
+
+    vi.spyOn(adminApi, "overview").mockResolvedValue({
+      admin: {
+        user_id: "u_admin",
+        username: "linxi",
+        display_name: "林希",
+        email: "linxi@oncue.dev",
+        is_instance_admin: true,
+        is_disabled: false,
+        plan_tier: "free",
+        email_verified: true,
+        email_verified_at: null,
+        created_at: null,
+      },
+      stats: {
+        total_users: 2,
+        active_users: 2,
+        disabled_users: 0,
+        admin_users: 1,
+        verified_email_users: 2,
+        active_sessions: 1,
+        active_admin_sessions: 1,
+        total_scopes: 1,
+        total_tasks: 1,
+        pending_notifications: 0,
+        db_size_bytes: 4096,
+      },
+      settings: settingsPayload,
+      commercial: { edition: "community", billing_enabled: false, extensions: [] },
+    });
+    vi.spyOn(adminApi, "listUsers").mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
+
+    const fetchModelsSpy = vi
+      .spyOn(adminApi, "fetchLlmModels")
+      .mockResolvedValueOnce({
+        ok: true,
+        models: ["deepseek-chat", "deepseek-reasoner"],
+        latency_ms: 42,
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        models: [],
+        latency_ms: 15,
+        error: "目标接口未开放模型列表，请手动填写",
+      });
+    const broadcastSpy = vi
+      .spyOn(adminApi, "broadcastNotification")
+      .mockResolvedValue({ sent_count: 2 });
+
+    render(
+      <AdminConsole
+        user={adminUser}
+        userLoading={false}
+        adminEnabled={true}
+        onBackWorkspace={vi.fn()}
+        onGoLogin={vi.fn()}
+      />
+    );
+
+    expect(await screen.findByText("无")).toBeInTheDocument();
+
+    // Switch to AI 模型配置 -> test model fetch + combobox + failure fallback keeping manual input enabled
+    fireEvent.click(screen.getByRole("button", { name: "AI 模型配置" }));
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "获取模型列表" }));
+    });
+    expect(fetchModelsSpy).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/已获取 2 个模型/)).toBeInTheDocument();
+
+    const defaultModelInput = screen.getByLabelText("默认模型（提取与日常解析）");
+    fireEvent.click(screen.getByRole("button", { name: "选择默认模型（提取与日常解析）" }));
+    fireEvent.click(await screen.findByRole("option", { name: "deepseek-reasoner" }));
+    expect(defaultModelInput).toHaveValue("deepseek-reasoner");
+
+    // Second fetch fails gracefully and manual editing continues working
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    });
+    expect(await screen.findByText("目标接口未开放模型列表，请手动填写")).toBeInTheDocument();
+    expect(defaultModelInput).not.toBeDisabled();
+    fireEvent.change(defaultModelInput, { target: { value: "custom-local-model" } });
+    expect(defaultModelInput).toHaveValue("custom-local-model");
+
+    // Switch to 站点设置 -> standalone broadcast notification
+    fireEvent.click(screen.getByRole("button", { name: "站点设置" }));
+    fireEvent.change(await screen.findByLabelText("通知标题"), {
+      target: { value: "版本发布说明" },
+    });
+    fireEvent.change(screen.getByLabelText("详细内容（选填）"), {
+      target: { value: "新增通知中心与模型列表自动获取能力。" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "推送站内通知" }));
+    });
+    expect(broadcastSpy).toHaveBeenCalledWith({
+      title: "版本发布说明",
+      body: "新增通知中心与模型列表自动获取能力。",
+      category: "platform",
+    });
+  });
+});

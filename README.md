@@ -5,11 +5,11 @@
 **Open-source AI-native dynamic memo and deterministic schedule coordinator.**  
 *Quiet by default. Surfaces a precision cue only when upstream blockers clear, calendars collide, or human judgment is needed.*
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](backend/pyproject.toml)
-[![FastAPI](https://img.shields.io/badge/FastAPI-OpenAPI%203.1-009688?logo=fastapi&logoColor=white)](backend/oncue/api/app.py)
-[![LangGraph](https://img.shields.io/badge/LangGraph-Durable%20Interrupts-1C3C3C)](backend/oncue/orchestrator/ingest_graph.py)
-[![React 19](https://img.shields.io/badge/React-19%20%2B%20Motion-61DAFB?logo=react&logoColor=18181B)](clients/web/package.json)
-[![SQLite WAL/FTS5](https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5-003B57?logo=sqlite&logoColor=white)](backend/oncue/infra/sqlite/migrations/0001_init.sql)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](core/backend/pyproject.toml)
+[![FastAPI](https://img.shields.io/badge/FastAPI-OpenAPI%203.1-009688?logo=fastapi&logoColor=white)](core/backend/oncue/api/app.py)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Durable%20Interrupts-1C3C3C)](core/backend/oncue/orchestrator/ingest_graph.py)
+[![React 19](https://img.shields.io/badge/React-19%20%2B%20Motion-61DAFB?logo=react&logoColor=18181B)](core/clients/web/package.json)
+[![SQLite WAL/FTS5](https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5-003B57?logo=sqlite&logoColor=white)](core/backend/oncue/infra/sqlite/migrations/0001_init.sql)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **English** · [简体中文](README.zh-CN.md)
@@ -59,7 +59,8 @@ Every extracted or created task card enforces a scannable 4-element visual budge
 ### 2. Multilingual Schema-First Name & Perspective Alignment
 - **4-Scenario Perspective Matrix** (`self_composer`, `im_dm`, `pasted_dm_to_me`, `pasted_dm_from_me`, `group_chat`): Detects 2nd-person pronouns across Chinese/English/Japanese (`你`/`you`/`あなた`) and maps ownership deterministically using explicit `PerspectiveMeta`.
 - **Schema-First Attribution & Ambiguity Safety Net**: LLMs emit semantic `assignee_relation` (`self`, `addressee`, `delegated_member`, `outsider`, `ambiguous`, `unspecified`) rather than relying on fragile language-specific regexes. Unique `@mentions`, display names, handles, aliases, and grounded member tokens resolve to opaque `user_id`s; external outsiders, shared CJK surnames (`小王`), and colliding Latin first names (`Alex Chen` & `Alex Kim`) deterministically clamp to `UNASSIGNED`.
-- **DB-Versioned Prompt Management & Site Operations (`/admin`)**: Admins can inspect, update, test, and roll back all 5 LangGraph system prompt templates in SQLite (`prompt_templates` + `/api/v1/admin/prompts/*`), configure public domain (`public_base_url`), branding/banner/ICP/default timezone (`站点设置`), and download 1-click WAL-safe SQLite hot backups (`GET /api/v1/admin/backup`). Open-source self-hosted deployments impose **zero daily AI call limits** by default (`ONCUE_QUOTA_ENFORCEMENT_ENABLED=false`; opt-in for commercial/managed hosting).
+- **DB-Versioned Prompt Management, Notification Center & Site Operations (`/admin`)**: Admins can inspect, update, test, and roll back all 5 LangGraph system prompt templates in SQLite (`prompt_templates` + `/api/v1/admin/prompts/*`), discover provider models dynamically (`/api/v1/admin/settings/llm-models`, `/api/v1/me/llm-config/models` with manual fallback), configure custom domain (`public_base_url`), branding/banner (with optional notification broadcast)/ICP/default timezone (`站点设置`), push standalone platform notifications (`POST /api/v1/admin/notifications/broadcast`), and download 1-click WAL-safe SQLite hot backups (`GET /api/v1/admin/backup`). Quota limits remain disabled by default (`ONCUE_QUOTA_ENFORCEMENT_ENABLED=false`) and commercial billing/tiers plug in cleanly outside the open-source core via `oncue.extensions.commercial`.
+- **Persistent Notification Center & Pure Async SSE Sync**: Top-bar notification bell (`NotificationBell` + `user_notifications` table) aggregates schedule alerts (due-soon cues, task assignments, handoffs, cancellations, fact semantic updates, rebalance requests), platform announcements, and security notices with category filters, detail inspection, one-click mark-all-read, and real-time `"*"` SSE broadcast synchronization (`instance.settings_updated`, `notification.created`) without manual polling.
 - **Speaker-Header Attribution**: Multi-speaker chat transcripts (`老陈: 我周五...`) preserve speaker identity per line across full raw logs.
 - **Deterministic Schedule Anchors**: Anchors (`WORK_START`, `NOON`, `WORK_END`, `EVENING`) resolve against each assignee's personal `UserPreferences` (`STANDARD_9_18`, `DEV_10_20`, or `CUSTOM`) and IANA timezone.
 
@@ -84,20 +85,22 @@ Every extracted or created task card enforces a scannable 4-element visual budge
 - Real-time SSE (`/api/v1/me/events`, `/api/v1/scopes/{scope_id}/events`) with `Last-Event-ID` replay
 - Outbound Webhooks with HMAC-SHA256 signatures (`X-OnCue-Signature-256`) and delivery replay
 - Built-in MCP Server (stdio via `oncue mcp` and HTTP JSON-RPC via `POST /api/v1/mcp`)
-- Read-only iCalendar feed (`/api/v1/me/calendar.ics`) & 6 Python `importlib.metadata` SPI groups
+- Read-only iCalendar feed (`/api/v1/me/calendar.ics`) & 7 Python `importlib.metadata` SPI groups (including out-of-core `oncue.extensions.commercial` billing SPI under [`extensions/README.md`](extensions/README.md))
 
 ---
 
 ## Architecture
 
+Open-Core workspace separation: **`core/backend`** + **`core/clients/web`** host the MIT-licensed open-source runtime, while **`extensions/`** defines optional commercial/proprietary add-ons (payment channels, paid plans, billing UI) plugged in at runtime via `oncue.extensions.commercial`.
+
 ```mermaid
 flowchart TB
-    Web["clients/web<br/>React 19 · TanStack Query · Motion"]
-    Adapters["adapters/ & Third-Party Plugins<br/>Webhooks · Bridges · MCP · 6 Python SPIs"]
-    API["backend/oncue/api/<br/>FastAPI Gateway · Auth · RFC 7807 · SSE · MCP"]
-    Orch["backend/oncue/orchestrator/<br/>LangGraph: IngestGraph · PlannerGraph · NegotiationGraph"]
-    Domain["backend/oncue/domain/<br/>Pure Python Kernel (~80% direct deterministic path)<br/>FSM · DAG · Perspective · Radar · Ripple · ContextBuilder"]
-    Infra["backend/oncue/infra/<br/>SQLite WAL/FTS5 · SqliteSaver · Fernet · BYOK LLMProvider"]
+    Web["core/clients/web<br/>React 19 · Code-Split Routes · TanStack Query · Motion"]
+    Adapters["adapters/ & extensions/<br/>Webhooks · Bridges · MCP · 7 Python SPIs (incl. Commercial SPI)"]
+    API["core/backend/oncue/api/<br/>FastAPI Gateway · Auth · RFC 7807 · SSE · MCP"]
+    Orch["core/backend/oncue/orchestrator/<br/>LangGraph: IngestGraph · PlannerGraph · NegotiationGraph"]
+    Domain["core/backend/oncue/domain/<br/>Pure Python Kernel (~80% direct deterministic path)<br/>FSM · DAG · Perspective · Radar · Ripple · Commercial SPI"]
+    Infra["core/backend/oncue/infra/<br/>SQLite WAL/FTS5 · SqliteSaver · Fernet · BYOK & Managed LLM"]
 
     Web -->|"REST / SSE"| API
     Adapters -->|"REST / MCP / SPI"| API
@@ -108,13 +111,13 @@ flowchart TB
     Infra -.->|"Checkpointer & LLMProvider"| Orch
 ```
 
-*Dependency inversion & AST enforcement*: `backend/tests/test_architecture_boundaries.py` statically parses imports across the package on every test run to guarantee that `domain/` imports zero web, LLM, LangGraph, or SQLite dependencies, and `orchestrator/` never touches SQLite or HTTP primitives directly.
+*Dependency inversion & AST enforcement*: `core/backend/tests/test_architecture_boundaries.py` statically parses imports across the package on every test run to guarantee that `domain/` imports zero web, LLM, LangGraph, or SQLite dependencies, and `orchestrator/` never touches SQLite or HTTP primitives directly.
 
 | Graph | Purpose | Human Interrupt Point | Persistence |
 | ----- | ----- | ----- | ----- |
-| [`IngestGraph`](backend/oncue/orchestrator/ingest_graph.py) | Archive tool lookup, chunked extraction (`>2000` chars), `domain.reconcile()` clamp | `review_mode` / `staging_inbox` | `SqliteSaver` (`interrupt()`) |
-| [`PlannerGraph`](backend/oncue/orchestrator/planner_graph.py) | Goal decomposition -> `verify_conflicts` -> `fix_conflicts` loop (max 3 fixes) | `planner_dag` | `SqliteSaver` (`interrupt()`) |
-| [`NegotiationGraph`](backend/oncue/orchestrator/negotiation_graph.py) | Member radar + ripple simulation -> privacy-safe mediation proposals | `negotiation_options` (`defer`/`handoff`/`decline`/`replan`) | `SqliteSaver` (`Command(resume=...)`) |
+| [`IngestGraph`](core/backend/oncue/orchestrator/ingest_graph.py) | Archive tool lookup, chunked extraction (`>2000` chars), `domain.reconcile()` clamp | `review_mode` / `staging_inbox` | `SqliteSaver` (`interrupt()`) |
+| [`PlannerGraph`](core/backend/oncue/orchestrator/planner_graph.py) | Goal decomposition -> `verify_conflicts` -> `fix_conflicts` loop (max 3 fixes) | `planner_dag` | `SqliteSaver` (`interrupt()`) |
+| [`NegotiationGraph`](core/backend/oncue/orchestrator/negotiation_graph.py) | Member radar + ripple simulation -> privacy-safe mediation proposals | `negotiation_options` (`defer`/`handoff`/`decline`/`replan`) | `SqliteSaver` (`Command(resume=...)`) |
 
 ---
 
@@ -136,11 +139,11 @@ cd OnCue
 
 # Backend (project-local .venv)
 python3 -m venv .venv
-./.venv/bin/python -m pip install -e "backend[dev]"
+./.venv/bin/python -m pip install -e "core/backend[dev]"
 
 # Frontend production bundle (served automatically by `oncue serve`)
-npm --prefix clients/web install
-npm --prefix clients/web run build
+npm --prefix core/clients/web install
+npm --prefix core/clients/web run build
 
 # Start unified HTTP + SSE + Web UI server (http://127.0.0.1:8000)
 ./.venv/bin/python -m oncue serve
@@ -157,11 +160,11 @@ cd OnCue
 
 # Backend (project-local .venv)
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e "backend[dev]"
+.\.venv\Scripts\python.exe -m pip install -e "core/backend[dev]"
 
 # Frontend production bundle
-npm --prefix clients/web install
-npm --prefix clients/web run build
+npm --prefix core/clients/web install
+npm --prefix core/clients/web run build
 
 # Start unified HTTP + SSE + Web UI server (http://127.0.0.1:8000)
 .\.venv\Scripts\python.exe -m oncue serve
@@ -176,7 +179,7 @@ Open `http://127.0.0.1:8000` in your browser. On a fresh `.data/oncue.db`, OnCue
 Run the backend API on `:8000` (`./.venv/bin/python -m oncue serve`) and start Vite dev server in a second terminal:
 
 ```bash
-npm --prefix clients/web run dev
+npm --prefix core/clients/web run dev
 ```
 
 Visit `http://127.0.0.1:5173` (CORS is preconfigured for `127.0.0.1:5173` and `localhost:5173`).
@@ -200,7 +203,7 @@ Stored per-user API keys are encrypted at rest with Fernet (`ONCUE_SECRET_KEY`, 
 
 ## Configuration Reference
 
-Copy [`.env.example`](.env.example) to `.env` when overriding defaults. All settings use the `ONCUE_` prefix via Pydantic Settings ([`backend/oncue/infra/config.py`](backend/oncue/infra/config.py)):
+Copy [`.env.example`](.env.example) to `.env` when overriding defaults. All settings use the `ONCUE_` prefix via Pydantic Settings ([`core/backend/oncue/infra/config.py`](core/backend/oncue/infra/config.py)):
 
 | Variable | Default | Description |
 | ----- | ----- | ----- |
@@ -257,33 +260,33 @@ Add OnCue to Cursor, Claude Desktop, or Antigravity via stdio (`--token` or `ONC
 
 Or target HTTP JSON-RPC directly at `POST http://127.0.0.1:8000/api/v1/mcp`. See [docs/guides/api-and-integrations.md](docs/guides/api-and-integrations.md) for all 8 MCP tools and 3 resources.
 
-### Python Plugin Discovery (6 SPI Entry-Point Groups)
+### Python Plugin Discovery (7 SPI Entry-Point Groups)
 
-Third-party packages register adapters in `pyproject.toml` without patching OnCue core:
+Third-party and commercial extension packages register adapters in `pyproject.toml` without patching OnCue core:
 
 ```toml
 [project.entry-points."oncue.parsers.ingest"]
 feishu_minutes = "my_oncue_plugin.parsers:FeishuMinutesParser"
 ```
 
-Supported groups: `oncue.adapters.channel`, `oncue.adapters.llm`, `oncue.adapters.calendar`, `oncue.parsers.ingest`, `oncue.hooks.domain`, `oncue.storage.backend`. See [docs/guides/plugin-development.md](docs/guides/plugin-development.md).
+Supported groups: `oncue.adapters.channel`, `oncue.adapters.llm`, `oncue.adapters.calendar`, `oncue.parsers.ingest`, `oncue.hooks.domain`, `oncue.storage.backend`, and `oncue.extensions.commercial` (`BillingProvider` / `CommercialExtension`, see [`extensions/README.md`](extensions/README.md)). See [docs/guides/plugin-development.md](docs/guides/plugin-development.md).
 
 ---
 
 ## Testing & Quality Gates
 
-All test doubles stay strictly inside `backend/tests/` and `clients/web/tests/`.
+All test doubles stay strictly inside `core/backend/tests/` and `core/clients/web/tests/`.
 
 ```bash
 # Backend lint, strict typing, AST layer gates & offline domain/API/graph suite
-./.venv/bin/python -m ruff check backend
-./.venv/bin/python -m mypy backend/oncue
-./.venv/bin/python -m pytest backend/tests -m "not live_llm" -v
+./.venv/bin/python -m ruff check core/backend
+./.venv/bin/python -m mypy core/backend/oncue
+./.venv/bin/python -m pytest core/backend/tests -m "not live_llm" -v
 
 # Frontend typecheck, Vitest suite & production bundle
-npm --prefix clients/web run typecheck
-npm --prefix clients/web run test
-npm --prefix clients/web run build
+npm --prefix core/clients/web run typecheck
+npm --prefix core/clients/web run test
+npm --prefix core/clients/web run build
 ```
 
 Optional live BYOK LLM verification (requires explicit env vars at runtime; never commit keys):
@@ -292,7 +295,7 @@ Optional live BYOK LLM verification (requires explicit env vars at runtime; neve
 ONCUE_TEST_LLM_BASE_URL=https://api.deepseek.com \
 ONCUE_TEST_LLM_MODEL=deepseek-flash \
 ONCUE_TEST_LLM_API_KEY=sk-your-key \
-./.venv/bin/python -m pytest backend/tests -m live_llm -v -s
+./.venv/bin/python -m pytest core/backend/tests -m live_llm -v -s
 ```
 
 ---
@@ -317,7 +320,7 @@ Browse the full documentation hub at [docs/README.md](docs/README.md):
 
 ## Roadmap
 
-- **Phase 1 (Current — v0.1.x)**: Unified single/multi-user accounts (`ACTIVE`/`SHADOW`), SQLite WAL + FTS5 + `SqliteSaver`, LangGraph 3-graph orchestrator with live DeepSeek/OpenAI/Ollama verification, React 19 + animated `GestureCoach`, SSE/Webhooks/ICS/MCP, and 6 Python SPI extension points.
+- **Phase 1 (Current — v0.1.x)**: Open-Core workspace layout (`core/` + `extensions/` Commercial SPI), unified single/multi-user accounts (`ACTIVE`/`SHADOW`), SQLite WAL + FTS5 + `SqliteSaver`, LangGraph 3-graph orchestrator with live DeepSeek/OpenAI/Ollama verification & model list discovery, persistent Notification Center (`NotificationBell` + pure SSE sync), React 19 code-split SPA + animated `GestureCoach`, SSE/Webhooks/ICS/MCP, and 7 Python SPI extension points.
 - **Phase 2 (Planned)**: Pluggable PostgreSQL `StorageBackendFactory` + distributed checkpointer/event bus, official IM channel adapters (Feishu/Slack/Discord), two-way CalDAV/Google Calendar sync adapters, and standalone SDK packaging from `/api/v1/openapi.json`.
 
 ---
