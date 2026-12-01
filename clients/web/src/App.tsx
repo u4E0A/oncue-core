@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, MotionConfig } from "motion/react";
-import { UserPlus } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
+import { ChevronDown } from "lucide-react";
 import { clearInMemoryAdminToken } from "./lib/adminApi";
 import { api, ApiProblemError, setStoredToken } from "./lib/api";
-import { toLocalDateKey } from "./lib/dateUtils";
+import { planSlotsAfterNow, toLocalDateKey } from "./lib/dateUtils";
 import { FADE_QUICK, SPRING_SNAPPY } from "./lib/motion";
 import { useRealtimeEvents } from "./lib/sse";
 import type {
@@ -23,6 +24,7 @@ import { Composer } from "./components/Composer";
 import { FactsView } from "./components/FactsView";
 import { InboxView } from "./components/InboxView";
 import { InspectorDrawer } from "./components/InspectorDrawer";
+import { MemberFilterBar } from "./components/MemberFilterBar";
 import { ReviewPanel } from "./components/ReviewPanel";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { ShortcutsModal } from "./components/ShortcutsModal";
@@ -381,6 +383,7 @@ function Workspace() {
             res.task.task_id,
             {
               due_at: prevDue,
+              clear_due_at: prevDue === null,
               duration_minutes: prevDuration,
               time_mode: prevMode,
             },
@@ -392,6 +395,138 @@ function Workspace() {
     } catch (err) {
       handleApiError(err);
     }
+  };
+
+  const handleMoveToFlexible = async (task: TaskCard) => {
+    const prevDue = task.due_at;
+    const prevDuration = task.duration_minutes;
+    const prevMode = task.time_mode;
+    try {
+      const res = await api.patchTask(
+        task.task_id,
+        { time_mode: "FLEXIBLE", clear_due_at: true },
+        task.version
+      );
+      invalidateAll();
+      pushToast({
+        message: `已将「${task.title}」转入弹性待办`,
+        tone: "info",
+        undoLabel: "撤销",
+        onUndo: async () => {
+          await api.patchTask(
+            res.task.task_id,
+            {
+              due_at: prevDue,
+              clear_due_at: prevDue === null,
+              duration_minutes: prevDuration,
+              time_mode: prevMode,
+            },
+            res.task.version
+          );
+          invalidateAll();
+        },
+      });
+    } catch (err) {
+      handleApiError(err);
+    }
+  };
+
+  const handleBatchMigrateOverdue = async (
+    tasksToMove: TaskCard[],
+    mode: "after_now" | "tomorrow" | "flexible"
+  ) => {
+    if (tasksToMove.length === 0) return;
+    const snapshots: Array<{
+      taskId: string;
+      newVersion: number;
+      prevDue: string | null;
+      prevDuration: number;
+      prevMode: TaskCard["time_mode"];
+    }> = [];
+    let blockedCount = 0;
+
+    if (mode === "flexible") {
+      for (const task of tasksToMove) {
+        try {
+          const res = await api.patchTask(
+            task.task_id,
+            { time_mode: "FLEXIBLE", clear_due_at: true },
+            task.version
+          );
+          snapshots.push({
+            taskId: res.task.task_id,
+            newVersion: res.task.version,
+            prevDue: task.due_at,
+            prevDuration: task.duration_minutes,
+            prevMode: task.time_mode,
+          });
+        } catch {
+          blockedCount += 1;
+        }
+      }
+    } else {
+      const plan = planSlotsAfterNow(tasksToMove, rawViewTasks, Date.now(), mode);
+      for (const { task, newDueIso } of plan) {
+        try {
+          const res = await api.patchTask(
+            task.task_id,
+            {
+              due_at: newDueIso,
+              duration_minutes: task.duration_minutes,
+              time_mode: "EXACT",
+            },
+            task.version
+          );
+          snapshots.push({
+            taskId: res.task.task_id,
+            newVersion: res.task.version,
+            prevDue: task.due_at,
+            prevDuration: task.duration_minutes,
+            prevMode: task.time_mode,
+          });
+        } catch {
+          blockedCount += 1;
+        }
+      }
+    }
+
+    invalidateAll();
+    if (snapshots.length === 0) {
+      pushToast({ message: "未迁移成功（目标时段存在刚性锁定冲突）", tone: "warn" });
+      return;
+    }
+
+    const modeLabel =
+      mode === "flexible"
+        ? "已转入弹性待办"
+        : mode === "tomorrow"
+          ? "已顺延至明天"
+          : "已顺延至此刻之后";
+    pushToast({
+      message:
+        blockedCount > 0
+          ? `${snapshots.length} 项${modeLabel}（${blockedCount} 项因冲突保持原位）`
+          : `${snapshots.length} 项过期任务${modeLabel}`,
+      tone: blockedCount > 0 ? "warn" : "success",
+      undoLabel: "撤销",
+      onUndo: async () => {
+        for (const s of snapshots) {
+          await api
+            .patchTask(
+              s.taskId,
+              {
+                due_at: s.prevDue,
+                clear_due_at: s.prevDue === null,
+                duration_minutes: s.prevDuration,
+                time_mode: s.prevMode,
+              },
+              s.newVersion
+            )
+            .catch(() => {});
+        }
+        invalidateAll();
+      },
+    });
   };
 
   useKeyboardShortcuts({
@@ -624,75 +759,92 @@ function Workspace() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                {/* Personal schedule scope filter pills */}
-                {activeNav === "me" && scopes.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setScopeFilter("ALL")}
-                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                        scopeFilter === "ALL"
-                          ? "border-[#1C1917] bg-[#1C1917] text-white"
-                          : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
-                      }`}
-                    >
-                      全部空间
-                    </button>
-                    {scopes.map((s) => (
-                      <button
-                        key={s.scope_id}
-                        type="button"
-                        onClick={() => setScopeFilter(s.scope_id)}
-                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                          scopeFilter === s.scope_id
-                            ? "border-[#1C1917] bg-[#1C1917] text-white"
-                            : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
-                        }`}
-                      >
-                        {s.effective_tier === "PERSONAL" ? "私事" : s.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                {/* Personal schedule scope filter pills (capped cleanly for scalability) */}
+                {activeNav === "me" && scopes.length > 1 && (() => {
+                  const inlineScopes =
+                    scopes.length <= 6
+                      ? scopes
+                      : [
+                          ...scopes.filter((s) => s.scope_id === scopeFilter),
+                          ...scopes.filter((s) => s.scope_id !== scopeFilter),
+                        ].slice(0, 5);
+                  const overflowScopes =
+                    scopes.length <= 6
+                      ? []
+                      : scopes.filter((s) => !inlineScopes.some((x) => x.scope_id === s.scope_id));
 
-                {/* Team view member filter + Shadow invite trigger */}
-                {activeTeamScopeId && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setTeamMemberFilter("ALL")}
-                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                        teamMemberFilter === "ALL"
-                          ? "border-[#1C1917] bg-[#1C1917] text-white"
-                          : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
-                      }`}
-                    >
-                      全部成员
-                    </button>
-                    {activeTeamMembers.map((m) => (
+                  return (
+                    <div className="flex flex-wrap items-center gap-1">
                       <button
-                        key={m.user_id}
                         type="button"
-                        onClick={() => setTeamMemberFilter(m.user_id)}
+                        onClick={() => setScopeFilter("ALL")}
                         className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                          teamMemberFilter === m.user_id
+                          scopeFilter === "ALL"
                             ? "border-[#1C1917] bg-[#1C1917] text-white"
                             : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
                         }`}
                       >
-                        {m.display_name}
-                        {m.status === "SHADOW" ? " · 待认领" : ""}
+                        全部空间
                       </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => openSettings("scopes")}
-                      className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#D5CEC0] bg-white px-2.5 py-1 text-[11px] text-[#57534E] hover:border-[#C84B31] hover:text-[#C84B31]"
-                    >
-                      <UserPlus className="h-3 w-3" />
-                      邀请 / 成员
-                    </button>
-                  </div>
+                      {inlineScopes.map((s) => (
+                        <button
+                          key={s.scope_id}
+                          type="button"
+                          onClick={() => setScopeFilter(s.scope_id)}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            scopeFilter === s.scope_id
+                              ? "border-[#1C1917] bg-[#1C1917] text-white"
+                              : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
+                          }`}
+                        >
+                          {s.effective_tier === "PERSONAL" ? "私事" : s.name}
+                        </button>
+                      ))}
+                      {overflowScopes.length > 0 && (
+                        <Popover.Root>
+                          <Popover.Trigger asChild>
+                            <button
+                              type="button"
+                              className="inline-flex items-center gap-1 rounded-full border border-[#E6E1D6] bg-white px-2.5 py-1 text-[11px] font-medium text-[#57534E] hover:border-[#CFC8B9] hover:text-[#1C1917]"
+                            >
+                              <span>更多空间 (+{overflowScopes.length})</span>
+                              <ChevronDown className="h-3 w-3" />
+                            </button>
+                          </Popover.Trigger>
+                          <Popover.Portal>
+                            <Popover.Content
+                              align="end"
+                              sideOffset={6}
+                              className="z-50 flex max-h-60 w-52 flex-col gap-0.5 overflow-y-auto rounded-xl border border-[#E6E1D6] bg-white p-1.5 text-xs shadow-xl"
+                            >
+                              {overflowScopes.map((s) => (
+                                <button
+                                  key={s.scope_id}
+                                  type="button"
+                                  onClick={() => setScopeFilter(s.scope_id)}
+                                  className="rounded-lg px-2.5 py-1.5 text-left text-[#1C1917] hover:bg-[#F7F4EE]"
+                                >
+                                  {s.effective_tier === "PERSONAL" ? "私事" : s.name}
+                                </button>
+                              ))}
+                            </Popover.Content>
+                          </Popover.Portal>
+                        </Popover.Root>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Team view scalable member filter + Shadow invite trigger */}
+                {activeTeamScopeId && (
+                  <MemberFilterBar
+                    members={activeTeamMembers}
+                    tasks={scopeScheduleQuery.data?.items || []}
+                    currentUserId={user.user_id}
+                    selectedMemberId={teamMemberFilter}
+                    onSelect={setTeamMemberFilter}
+                    onOpenInvite={() => openSettings("scopes")}
+                  />
                 )}
 
                 {calMode === "board" && (
@@ -832,6 +984,8 @@ function Workspace() {
                   showAssignee={!!activeTeamScopeId}
                   onAction={handleTaskAction}
                   onQuickReschedule={handleReschedule}
+                  onMoveToFlexible={handleMoveToFlexible}
+                  onBatchMigrateOverdue={handleBatchMigrateOverdue}
                 />
               ) : calMode === "week" ? (
                 <WeekGridView

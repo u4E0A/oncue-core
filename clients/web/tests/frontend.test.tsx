@@ -1,17 +1,23 @@
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AdminConsole } from "../src/components/AdminConsole";
 import { AuthScreen } from "../src/components/AuthScreen";
 import { Composer } from "../src/components/Composer";
 import { InboxView } from "../src/components/InboxView";
+import { MemberFilterBar } from "../src/components/MemberFilterBar";
 import { SettingsDialog } from "../src/components/SettingsDialog";
 import { TaskCardRow } from "../src/components/TaskCardRow";
+import { TimelineView } from "../src/components/TimelineView";
 import { ToastStack } from "../src/components/ToastStack";
 import { useKeyboardShortcuts } from "../src/hooks/useKeyboardShortcuts";
 import { adminApi } from "../src/lib/adminApi";
 import { api, ApiProblemError } from "../src/lib/api";
-import { computeDayLanes } from "../src/lib/dateUtils";
+import {
+  computeDayLanes,
+  getTaskTimingStatus,
+  planSlotsAfterNow,
+} from "../src/lib/dateUtils";
 import { useUIStore } from "../src/store/uiStore";
 import type { Scope, ScopeMember, TaskCard } from "../src/lib/types";
 
@@ -765,5 +771,153 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       />
     );
     expect(screen.getByRole("button", { name: "接受" })).toBeInTheDocument();
+  });
+
+  it("classifies timing status accurately and packs overdue tasks into non-overlapping slots", () => {
+    const now = new Date(2026, 11, 1, 16, 12, 0).getTime(); // Dec 1, 16:12 local
+    const tOverdue = makeTask({
+      task_id: "t_ov",
+      title: "上午逾期任务",
+      due_at: new Date(2026, 11, 1, 10, 0, 0).toISOString(),
+      duration_minutes: 60,
+    });
+    const tInProgress = makeTask({
+      task_id: "t_prog",
+      title: "正在进行中",
+      due_at: new Date(2026, 11, 1, 16, 0, 0).toISOString(),
+      duration_minutes: 60,
+    });
+    const tSoon = makeTask({
+      task_id: "t_soon",
+      title: "即将到来",
+      due_at: new Date(2026, 11, 1, 17, 15, 0).toISOString(),
+      duration_minutes: 60,
+    });
+
+    expect(getTaskTimingStatus(tOverdue, now)?.kind).toBe("overdue");
+    expect(getTaskTimingStatus(tInProgress, now)?.kind).toBe("in_progress");
+    expect(getTaskTimingStatus(tSoon, now)?.kind).toBe("due_soon");
+
+    // 16:12 + 5m -> ceil(16:17) = 16:30 overlaps 16:00-17:00 & 17:15-18:15 -> jumps cleanly past 18:15!
+    const planned = planSlotsAfterNow(
+      [tOverdue],
+      [tOverdue, tInProgress, tSoon],
+      now,
+      "after_now"
+    );
+    expect(planned).toHaveLength(1);
+    const chosen = new Date(planned[0].newDueIso);
+    expect(chosen.getHours()).toBe(18);
+    expect(chosen.getMinutes()).toBe(15);
+  });
+
+  it("caps large team member filter pills cleanly and supports searchable popover filtering", async () => {
+    const manyMembers: ScopeMember[] = Array.from({ length: 15 }, (_, idx) => ({
+      scope_id: "default",
+      user_id: idx === 0 ? "u_me" : `u_${idx}`,
+      username: idx === 0 ? "linxi" : `dev_${idx}`,
+      display_name: idx === 0 ? "林希" : idx === 12 ? "赵敏杰" : `成员${idx}`,
+      unique_aliases: [],
+      status: idx === 14 ? "SHADOW" : "ACTIVE",
+      role: idx === 0 ? "OWNER" : "MEMBER",
+    }));
+    const onSelect = vi.fn();
+
+    render(
+      <MemberFilterBar
+        members={manyMembers}
+        tasks={[
+          makeTask({ task_id: "t_1", title: "测试", assignee_id: "u_1" }),
+        ]}
+        currentUserId="u_me"
+        selectedMemberId="ALL"
+        onSelect={onSelect}
+        onOpenInvite={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("button", { name: "全部成员 (15)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "只看我" })).toBeInTheDocument();
+    const moreBtn = screen.getByRole("button", { name: "展开更多团队成员筛选" });
+    expect(moreBtn).toHaveTextContent("更多成员 (+10)");
+
+    fireEvent.click(moreBtn);
+    const searchInput = await screen.findByPlaceholderText("筛选成员姓名、@账号或别名…");
+    fireEvent.change(searchInput, { target: { value: "@dev_12" } });
+
+    const targetItem = await screen.findByRole("button", { name: /赵敏杰/ });
+    fireEvent.click(targetItem);
+    expect(onSelect).toHaveBeenCalledWith("u_12");
+  });
+
+  it("keeps TaskCardRow quick-reschedule before primary button and offers batch overdue migration on NowCue", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 1, 16, 15, 0));
+      const tPast1 = makeTask({
+        task_id: "t_p1",
+        title: "上午评审",
+        due_at: new Date(2026, 11, 1, 10, 0, 0).toISOString(),
+        duration_minutes: 60,
+      });
+      const tPast2 = makeTask({
+        task_id: "t_p2",
+        title: "接口对账",
+        due_at: new Date(2026, 11, 1, 13, 0, 0).toISOString(),
+        duration_minutes: 60,
+      });
+      const tFuture = makeTask({
+        task_id: "t_f1",
+        title: "晚间发布",
+        due_at: new Date(2026, 11, 1, 19, 0, 0).toISOString(),
+        duration_minutes: 60,
+      });
+
+      const onBatchMigrateOverdue = vi.fn().mockResolvedValue(undefined);
+      const onQuickReschedule = vi.fn().mockResolvedValue(undefined);
+
+      const { container } = render(
+        <TimelineView
+          tasks={[tPast1, tPast2, tFuture]}
+          flexTasks={[]}
+          allTasksById={{}}
+          scopesById={{ default: SCOPES[0] }}
+          membersMap={MEMBERS.default.reduce<Record<string, ScopeMember>>((acc, m) => {
+            acc[m.user_id] = m;
+            return acc;
+          }, {})}
+          currentUserId="u_me"
+          showAssignee={true}
+          onAction={vi.fn()}
+          onQuickReschedule={onQuickReschedule}
+          onBatchMigrateOverdue={onBatchMigrateOverdue}
+        />
+      );
+
+      // Verify right-side button order on first card: [Clock] -> [完成] -> [Inspector]
+      const articles = container.querySelectorAll("article");
+      expect(articles).toHaveLength(3);
+      const firstCardBtns = Array.from(articles[0].querySelectorAll("button")).map(
+        (b) => b.getAttribute("aria-label") || b.textContent?.trim()
+      );
+      const clockIdx = firstCardBtns.indexOf("快捷改期");
+      const completeIdx = firstCardBtns.indexOf("完成");
+      const inspectorIdx = firstCardBtns.indexOf("展开右侧详情抽屉");
+      expect(clockIdx).toBeGreaterThan(-1);
+      expect(completeIdx).toBe(clockIdx + 1);
+      expect(inspectorIdx).toBe(completeIdx + 1);
+
+      // Verify NowCue batch overdue popover trigger appears for the 2 overdue tasks
+      const migrateBtn = screen.getByRole("button", { name: /顺延 2 项过期/ });
+      fireEvent.click(migrateBtn);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /顺延至此刻后/ }));
+      });
+      expect(onBatchMigrateOverdue).toHaveBeenCalledTimes(1);
+      expect(onBatchMigrateOverdue.mock.calls[0][1]).toBe("after_now");
+      expect(onBatchMigrateOverdue.mock.calls[0][0]).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

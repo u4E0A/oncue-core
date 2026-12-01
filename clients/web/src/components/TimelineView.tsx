@@ -1,10 +1,16 @@
-import { Fragment, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, ChevronRight, Plus, PlusCircle } from "lucide-react";
-import { formatDayHeading, groupTasksByDay } from "../lib/dateUtils";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, LayoutGroup, motion } from "motion/react";
+import { ArrowRight, CalendarClock, ChevronDown, ChevronRight, Layers, Plus, PlusCircle } from "lucide-react";
+import {
+  canQuickRescheduleTask,
+  formatDayHeading,
+  getTaskTimingStatus,
+  groupTasksByDay,
+} from "../lib/dateUtils";
 import { SPRING_GENTLE } from "../lib/motion";
 import type { Scope, ScopeMember, TaskAction, TaskCard } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
+import * as Popover from "@radix-ui/react-popover";
 import { TaskCardRow } from "./TaskCardRow";
 
 interface TimelineViewProps {
@@ -17,28 +23,136 @@ interface TimelineViewProps {
   showAssignee: boolean;
   onAction: (task: TaskCard, action: TaskAction, payload?: Record<string, unknown>) => Promise<void>;
   onQuickReschedule?: (task: TaskCard, newDueIso: string, newDurationMin: number) => Promise<void>;
+  onMoveToFlexible?: (task: TaskCard) => Promise<void>;
+  onBatchMigrateOverdue?: (
+    tasks: TaskCard[],
+    mode: "after_now" | "tomorrow" | "flexible"
+  ) => Promise<void>;
 }
 
-function NowCueNeedle({ nowMs }: { nowMs: number }) {
+const NOW_CROSS_SPRING = {
+  type: "spring" as const,
+  stiffness: 220,
+  damping: 26,
+  mass: 0.9,
+};
+
+function NowCueNeedle({
+  nowMs,
+  crossPulseKey,
+  overdueMovable,
+  onBatchMigrateOverdue,
+}: {
+  nowMs: number;
+  crossPulseKey: number;
+  overdueMovable: TaskCard[];
+  onBatchMigrateOverdue?: (
+    tasks: TaskCard[],
+    mode: "after_now" | "tomorrow" | "flexible"
+  ) => Promise<void>;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
   const d = new Date(nowMs);
   const stamp = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+
+  const runBatch = async (mode: "after_now" | "tomorrow" | "flexible") => {
+    if (!onBatchMigrateOverdue || busy || overdueMovable.length === 0) return;
+    setBusy(true);
+    setMenuOpen(false);
+    try {
+      await onBatchMigrateOverdue(overdueMovable, mode);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <div className="flex items-center gap-1.5 sm:gap-2" aria-label={`此刻 ${stamp}`}>
-      <div className="flex shrink-0 justify-end sm:w-[98px]">
-        <span className="font-mono-num rounded-full border border-[#F2C9BE] bg-[#FDF1EE] px-2 py-0.5 text-[10px] font-semibold text-[#C84B31]">
+    <motion.div
+      layout="position"
+      transition={NOW_CROSS_SPRING}
+      className="flex items-center gap-1.5 sm:gap-2"
+      aria-label={`此刻 ${stamp}`}
+    >
+      <div className="flex shrink-0 justify-end sm:w-[112px]">
+        <motion.span
+          key={crossPulseKey}
+          initial={crossPulseKey > 0 ? { scale: 1.08 } : false}
+          animate={{ scale: 1 }}
+          transition={{ duration: 0.35 }}
+          className="font-mono-num whitespace-nowrap rounded-full border border-[#F2C9BE] bg-[#FDF1EE] px-2 py-0.5 text-[10px] font-semibold text-[#C84B31]"
+        >
           此刻 {stamp}
-        </span>
+        </motion.span>
       </div>
+
       <div className="relative hidden w-5 shrink-0 flex-col items-center self-stretch sm:flex" aria-hidden="true">
         <span className="w-px flex-1 bg-[#E6E1D6]" />
-        <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#C84B31] ring-4 ring-[#C84B31]/15" />
+        <motion.span
+          key={crossPulseKey}
+          initial={crossPulseKey > 0 ? { scale: 1.45 } : false}
+          animate={{ scale: 1 }}
+          transition={{ duration: 0.45 }}
+          className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#C84B31] ring-4 ring-[#C84B31]/15"
+        />
         <span className="w-px flex-1 bg-[#E6E1D6]" />
       </div>
-      <div className="flex flex-1 items-center gap-2 py-1">
+
+      <div className="flex min-w-0 flex-1 items-center gap-2 py-1">
         <span className="h-2 w-2 shrink-0 rounded-full bg-[#C84B31] sm:hidden" />
         <div className="h-[1.5px] flex-1 bg-gradient-to-r from-[#C84B31]/75 via-[#C84B31]/30 to-transparent" />
+
+        {overdueMovable.length > 0 && onBatchMigrateOverdue && (
+          <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                disabled={busy}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#FCD34D] bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-medium text-[#B45309] transition-colors hover:border-[#F59E0B] hover:bg-[#FEF3C7] disabled:opacity-50"
+              >
+                <span>顺延 {overdueMovable.length} 项过期</span>
+                <ChevronDown className="h-3 w-3" />
+              </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                align="end"
+                sideOffset={6}
+                className="z-50 flex w-48 flex-col gap-1 rounded-xl border border-[#E6E1D6] bg-white p-1.5 text-xs shadow-lg"
+              >
+                <div className="px-2 py-1 text-[10px] font-medium text-[#78716C]">
+                  一键处理已过时任务
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void runBatch("after_now")}
+                  className="flex items-center justify-between rounded-lg px-2 py-1.5 text-left font-medium text-[#C84B31] transition-colors hover:bg-[#FDF1EE]"
+                >
+                  <span>顺延至此刻后</span>
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void runBatch("tomorrow")}
+                  className="flex items-center justify-between rounded-lg px-2 py-1.5 text-left text-[#1C1917] transition-colors hover:bg-[#F4F1EA]"
+                >
+                  <span>顺延至明天 10:00</span>
+                  <CalendarClock className="h-3 w-3 text-[#78716C]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void runBatch("flexible")}
+                  className="flex items-center justify-between rounded-lg border-t border-[#E6E1D6] px-2 pt-1.5 pb-1 text-left text-[#57534E] transition-colors hover:text-[#1C1917]"
+                >
+                  <span>全部转入弹性待办</span>
+                  <Layers className="h-3 w-3 text-[#78716C]" />
+                </button>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+        )}
       </div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -52,18 +166,47 @@ export function TimelineView({
   showAssignee,
   onAction,
   onQuickReschedule,
+  onMoveToFlexible,
+  onBatchMigrateOverdue,
 }: TimelineViewProps) {
   const { setQuickCreateSlot } = useUIStore();
   const [showFlex, setShowFlex] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const todayRef = useRef<HTMLDivElement | null>(null);
+  const prevSplitRef = useRef<number | null>(null);
+  const [crossPulseKey, setCrossPulseKey] = useState(0);
+
   const groups = groupTasksByDay(tasks);
   const hasToday = groups.some((g) => formatDayHeading(g.dayKey).isToday);
 
+  // Align tick cleanly to wall-clock minute boundaries so `此刻` & task badges transition on the exact minute
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
+    let intervalId: number | undefined;
+    const msUntilNextMin = 60_000 - (Date.now() % 60_000) + 50;
+    const alignTimer = window.setTimeout(() => {
+      setNowMs(Date.now());
+      intervalId = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    }, msUntilNextMin);
+    return () => {
+      window.clearTimeout(alignTimer);
+      if (intervalId !== undefined) window.clearInterval(intervalId);
+    };
   }, []);
+
+  const todayGroup = groups.find((g) => formatDayHeading(g.dayKey).isToday);
+  const currentTodaySplit = todayGroup
+    ? todayGroup.items.findIndex((t) => {
+        if (!t.due_at || t.time_mode === "TBD") return true;
+        return new Date(t.due_at).getTime() > nowMs;
+      })
+    : -99;
+
+  useEffect(() => {
+    if (prevSplitRef.current !== null && prevSplitRef.current !== currentTodaySplit) {
+      setCrossPulseKey((k) => k + 1);
+    }
+    prevSplitRef.current = currentTodaySplit;
+  }, [currentTodaySplit]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -104,6 +247,29 @@ export function TimelineView({
               })
             : -1;
 
+          const overdueMovableToday = heading.isToday
+            ? grp.items.filter(
+                (t) =>
+                  getTaskTimingStatus(t, nowMs)?.kind === "overdue" &&
+                  canQuickRescheduleTask(t, currentUserId, membersMap)
+              )
+            : [];
+
+          type TimelineEntry =
+            | { kind: "task"; key: string; task: TaskCard }
+            | { kind: "now"; key: string };
+
+          const entries: TimelineEntry[] = [];
+          grp.items.forEach((t, idx) => {
+            if (heading.isToday && nowSplitIdx === idx) {
+              entries.push({ kind: "now", key: "__now_cue__" });
+            }
+            entries.push({ kind: "task", key: t.task_id, task: t });
+          });
+          if (heading.isToday && nowSplitIdx === -1) {
+            entries.push({ kind: "now", key: "__now_cue__" });
+          }
+
           return (
             <section
               key={grp.dayKey}
@@ -140,30 +306,40 @@ export function TimelineView({
                 )}
               </div>
 
-              <div className="flex flex-col">
-                <AnimatePresence initial={false}>
-                  {grp.items.map((t, idx) => (
-                    <Fragment key={t.task_id}>
-                      {heading.isToday && nowSplitIdx === idx && <NowCueNeedle nowMs={nowMs} />}
-                      <TaskCardRow
-                        task={t}
-                        scope={scopesById[t.scope_id]}
-                        allTasksById={allTasksById}
-                        membersMap={membersMap}
-                        currentUserId={currentUserId}
-                        showAssignee={showAssignee}
-                        isFirstInGroup={idx === 0 && !(heading.isToday && nowSplitIdx === 0)}
-                        isLastInGroup={
-                          idx === grp.items.length - 1 && !(heading.isToday && nowSplitIdx === -1)
-                        }
-                        onAction={onAction}
-                        onQuickReschedule={onQuickReschedule}
-                      />
-                    </Fragment>
-                  ))}
-                </AnimatePresence>
-                {heading.isToday && nowSplitIdx === -1 && <NowCueNeedle nowMs={nowMs} />}
-              </div>
+              <LayoutGroup id={`timeline-day-${grp.dayKey}`}>
+                <div className="flex flex-col">
+                  <AnimatePresence initial={false}>
+                    {entries.map((entry, entryIdx) =>
+                      entry.kind === "now" ? (
+                        <NowCueNeedle
+                          key={entry.key}
+                          nowMs={nowMs}
+                          crossPulseKey={crossPulseKey}
+                          overdueMovable={overdueMovableToday}
+                          onBatchMigrateOverdue={onBatchMigrateOverdue}
+                        />
+                      ) : (
+                        <TaskCardRow
+                          key={entry.key}
+                          task={entry.task}
+                          scope={scopesById[entry.task.scope_id]}
+                          allTasksById={allTasksById}
+                          allDayTasks={grp.items}
+                          membersMap={membersMap}
+                          currentUserId={currentUserId}
+                          showAssignee={showAssignee}
+                          nowMs={nowMs}
+                          isFirstInGroup={entryIdx === 0}
+                          isLastInGroup={entryIdx === entries.length - 1}
+                          onAction={onAction}
+                          onQuickReschedule={onQuickReschedule}
+                          onMoveToFlexible={onMoveToFlexible}
+                        />
+                      )
+                    )}
+                  </AnimatePresence>
+                </div>
+              </LayoutGroup>
             </section>
           );
         })
@@ -209,6 +385,7 @@ export function TimelineView({
                       membersMap={membersMap}
                       currentUserId={currentUserId}
                       showAssignee={showAssignee}
+                      nowMs={nowMs}
                       isFirstInGroup={idx === 0}
                       isLastInGroup={idx === flexTasks.length - 1}
                       onAction={onAction}

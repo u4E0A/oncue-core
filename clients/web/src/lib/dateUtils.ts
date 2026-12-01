@@ -260,3 +260,123 @@ export function getQuickTimePresetDates(currentDueAt: string | null): {
   const tomorrowMorning = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10, 0, 0, 0);
   return { plusOneHour, todayEvening, tomorrowMorning };
 }
+
+export interface TaskTimingStatus {
+  kind: "in_progress" | "overdue" | "due_soon";
+  text: string;
+  cls: string;
+}
+
+export function getTaskTimingStatus(
+  task: TaskCard,
+  nowMs: number
+): TaskTimingStatus | null {
+  if (
+    !task.due_at ||
+    task.time_mode !== "EXACT" ||
+    task.state === "DONE" ||
+    task.state === "CANCELLED_NOTICE"
+  ) {
+    return null;
+  }
+  const startMs = new Date(task.due_at).getTime();
+  if (Number.isNaN(startMs)) return null;
+  const endMs = startMs + Math.max(15, task.duration_minutes) * 60_000;
+  if (nowMs >= endMs) {
+    return { kind: "overdue", text: "已逾期", cls: "bg-[#FFFBEB] text-[#B45309]" };
+  }
+  if (nowMs >= startMs) {
+    return { kind: "in_progress", text: "进行中", cls: "bg-[#ECFDF5] text-[#157347]" };
+  }
+  if (startMs - nowMs <= 2 * 60 * 60 * 1000) {
+    return { kind: "due_soon", text: "即将到期", cls: "bg-[#FDF1EE] text-[#C84B31]" };
+  }
+  return null;
+}
+
+export function canQuickRescheduleTask(
+  task: TaskCard,
+  currentUserId: string,
+  membersMap: Record<string, ScopeMember>
+): boolean {
+  if (task.state === "DONE" || task.state === "CANCELLED_NOTICE") return false;
+  return (
+    task.assignee_id === currentUserId ||
+    task.scope_id.startsWith("personal/") ||
+    membersMap[task.assignee_id]?.status === "SHADOW"
+  );
+}
+
+const FIFTEEN_MIN_MS = 15 * 60 * 1000;
+
+export function planSlotsAfterNow(
+  tasksToMove: TaskCard[],
+  allTasks: TaskCard[],
+  nowMs: number,
+  mode: "after_now" | "tomorrow"
+): Array<{ task: TaskCard; newDueIso: string }> {
+  const movingIds = new Set(tasksToMove.map((t) => t.task_id));
+  const occupied: Array<{ startMs: number; endMs: number; assigneeId: string }> = [];
+  for (const t of allTasks) {
+    if (movingIds.has(t.task_id)) continue;
+    if (t.state === "DONE" || t.state === "CANCELLED_NOTICE") continue;
+    if (!t.due_at || t.time_mode !== "EXACT") continue;
+    const s = new Date(t.due_at).getTime();
+    if (Number.isNaN(s)) continue;
+    occupied.push({
+      startMs: s,
+      endMs: s + Math.max(15, t.duration_minutes) * 60_000,
+      assigneeId: t.assignee_id,
+    });
+  }
+
+  let baseCursor: number;
+  if (mode === "after_now") {
+    baseCursor = Math.ceil((nowMs + 5 * 60_000) / FIFTEEN_MIN_MS) * FIFTEEN_MIN_MS;
+  } else {
+    const tmr = new Date(nowMs);
+    tmr.setDate(tmr.getDate() + 1);
+    tmr.setHours(10, 0, 0, 0);
+    baseCursor = tmr.getTime();
+  }
+
+  const ordered = [...tasksToMove].sort((a, b) => {
+    const ta = a.due_at ? new Date(a.due_at).getTime() : 0;
+    const tb = b.due_at ? new Date(b.due_at).getTime() : 0;
+    return ta - tb || a.task_id.localeCompare(b.task_id);
+  });
+
+  const assigneeCursors = new Map<string, number>();
+  const planned: Array<{ task: TaskCard; newDueIso: string }> = [];
+
+  for (const task of ordered) {
+    const durMs = Math.max(15, task.duration_minutes) * 60_000;
+    let cursor = assigneeCursors.get(task.assignee_id) ?? baseCursor;
+
+    let guard = 0;
+    while (guard < 200) {
+      guard += 1;
+      const conflict = occupied.find(
+        (ov) => ov.assigneeId === task.assignee_id && ov.startMs < cursor + durMs && ov.endMs > cursor
+      );
+      if (!conflict) break;
+      cursor = Math.max(
+        cursor + FIFTEEN_MIN_MS,
+        Math.ceil(conflict.endMs / FIFTEEN_MIN_MS) * FIFTEEN_MIN_MS
+      );
+    }
+
+    occupied.push({
+      startMs: cursor,
+      endMs: cursor + durMs,
+      assigneeId: task.assignee_id,
+    });
+    assigneeCursors.set(
+      task.assignee_id,
+      Math.ceil((cursor + durMs) / FIFTEEN_MIN_MS) * FIFTEEN_MIN_MS
+    );
+    planned.push({ task, newDueIso: new Date(cursor).toISOString() });
+  }
+
+  return planned;
+}
