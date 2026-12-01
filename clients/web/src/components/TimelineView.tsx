@@ -80,27 +80,27 @@ function NowCueNeedle({
           initial={crossPulseKey > 0 ? { scale: 1.08 } : false}
           animate={{ scale: 1 }}
           transition={{ duration: 0.35 }}
-          className="font-mono-num whitespace-nowrap rounded-full border border-[#F2C9BE] bg-[#FDF1EE] px-2 py-0.5 text-[10px] font-semibold text-[#C84B31]"
+          className="font-mono-num whitespace-nowrap rounded-full border border-[#A5F3FC] bg-[#ECFEFF] px-2 py-0.5 text-[10px] font-semibold text-[#0E7490]"
         >
           此刻 {stamp}
         </motion.span>
       </div>
 
       <div className="relative hidden w-5 shrink-0 flex-col items-center self-stretch sm:flex" aria-hidden="true">
-        <span className="w-px flex-1 bg-[#E6E1D6]" />
+        <span className="w-px flex-1 bg-[#E2E8F0]" />
         <motion.span
           key={crossPulseKey}
           initial={crossPulseKey > 0 ? { scale: 1.45 } : false}
           animate={{ scale: 1 }}
           transition={{ duration: 0.45 }}
-          className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#C84B31] ring-4 ring-[#C84B31]/15"
+          className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#0891B2] ring-4 ring-[#0891B2]/15"
         />
-        <span className="w-px flex-1 bg-[#E6E1D6]" />
+        <span className="w-px flex-1 bg-[#E2E8F0]" />
       </div>
 
       <div className="flex min-w-0 flex-1 items-center gap-2 py-1">
-        <span className="h-2 w-2 shrink-0 rounded-full bg-[#C84B31] sm:hidden" />
-        <div className="h-[1.5px] flex-1 bg-gradient-to-r from-[#C84B31]/75 via-[#C84B31]/30 to-transparent" />
+        <span className="h-2 w-2 shrink-0 rounded-full bg-[#0891B2] sm:hidden" />
+        <div className="h-[1.5px] flex-1 bg-gradient-to-r from-[#0891B2]/75 via-[#0891B2]/30 to-transparent" />
 
         {overdueMovable.length > 0 && onBatchMigrateOverdue && (
           <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
@@ -118,15 +118,15 @@ function NowCueNeedle({
               <Popover.Content
                 align="end"
                 sideOffset={6}
-                className="z-50 flex w-48 flex-col gap-1 rounded-xl border border-[#E6E1D6] bg-white p-1.5 text-xs shadow-lg"
+                className="z-50 flex w-48 flex-col gap-1 rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-lg"
               >
-                <div className="px-2 py-1 text-[10px] font-medium text-[#78716C]">
+                <div className="px-2 py-1 text-[10px] font-medium text-[#64748B]">
                   一键处理已过时任务
                 </div>
                 <button
                   type="button"
                   onClick={() => void runBatch("after_now")}
-                  className="flex items-center justify-between rounded-lg px-2 py-1.5 text-left font-medium text-[#C84B31] transition-colors hover:bg-[#FDF1EE]"
+                  className="flex items-center justify-between rounded-lg px-2 py-1.5 text-left font-medium text-[#0E7490] transition-colors hover:bg-[#ECFEFF]"
                 >
                   <span>顺延至此刻后</span>
                   <ArrowRight className="h-3 w-3" />
@@ -134,18 +134,18 @@ function NowCueNeedle({
                 <button
                   type="button"
                   onClick={() => void runBatch("tomorrow")}
-                  className="flex items-center justify-between rounded-lg px-2 py-1.5 text-left text-[#1C1917] transition-colors hover:bg-[#F4F1EA]"
+                  className="flex items-center justify-between rounded-lg px-2 py-1.5 text-left text-[#0F172A] transition-colors hover:bg-[#F1F5F9]"
                 >
                   <span>顺延至明天 10:00</span>
-                  <CalendarClock className="h-3 w-3 text-[#78716C]" />
+                  <CalendarClock className="h-3 w-3 text-[#64748B]" />
                 </button>
                 <button
                   type="button"
                   onClick={() => void runBatch("flexible")}
-                  className="flex items-center justify-between rounded-lg border-t border-[#E6E1D6] px-2 pt-1.5 pb-1 text-left text-[#57534E] transition-colors hover:text-[#1C1917]"
+                  className="flex items-center justify-between rounded-lg border-t border-[#E2E8F0] px-2 pt-1.5 pb-1 text-left text-[#475569] transition-colors hover:text-[#0F172A]"
                 >
                   <span>全部转入弹性待办</span>
-                  <Layers className="h-3 w-3 text-[#78716C]" />
+                  <Layers className="h-3 w-3 text-[#64748B]" />
                 </button>
               </Popover.Content>
             </Popover.Portal>
@@ -215,7 +215,7 @@ export function TimelineView({
           <button
             type="button"
             onClick={() => todayRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" })}
-            className="rounded-full border border-[#E6E1D6] bg-white px-2.5 py-1 text-[11px] font-medium text-[#57534E] shadow-2xs transition-colors hover:border-[#C84B31] hover:text-[#C84B31]"
+            className="rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] shadow-2xs transition-colors hover:border-[#0E7490] hover:text-[#0E7490]"
           >
             回到今天
           </button>
@@ -223,15 +223,15 @@ export function TimelineView({
       )}
 
       {groups.length === 0 ? (
-        <div className="cue-paper-dots flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#D5CEC0] px-6 py-14 text-center">
-          <p className="text-sm font-medium text-[#1C1917]">当前筛选条件下暂无排期</p>
-          <p className="mt-1 text-xs text-[#78716C]">
+        <div className="cue-paper-dots flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] px-6 py-14 text-center">
+          <p className="text-sm font-medium text-[#0F172A]">当前筛选条件下暂无排期</p>
+          <p className="mt-1 text-xs text-[#64748B]">
             输入一条安排，或点击下方快速新建
           </p>
           <button
             type="button"
             onClick={() => setQuickCreateSlot({ dueLocal: "", label: "快速新建" })}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#1C1917] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#292524]"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1E293B]"
           >
             <PlusCircle className="h-3.5 w-3.5" />
             <span>快速创建日程</span>
@@ -276,16 +276,16 @@ export function TimelineView({
               ref={heading.isToday ? todayRef : undefined}
               className="group/day flex flex-col gap-2"
             >
-              <div className="sticky top-14 z-10 flex items-center justify-between gap-2.5 border-b border-[#E6E1D6] bg-[#FBF9F5]/95 pb-1.5 pt-1 backdrop-blur-xs">
+              <div className="sticky top-14 z-10 flex items-center justify-between gap-2.5 border-b border-[#E2E8F0] bg-[#F8FAFC]/95 pb-1.5 pt-1 backdrop-blur-xs">
                 <div className="flex items-center gap-2.5">
                   <h2
                     className={`m-0 text-xs font-semibold ${
-                      heading.isToday ? "text-[#C84B31]" : "text-[#1C1917]"
+                      heading.isToday ? "text-[#0E7490]" : "text-[#0F172A]"
                     }`}
                   >
                     {heading.title}
                   </h2>
-                  <span className="font-mono-num text-[11px] text-[#78716C]">
+                  <span className="font-mono-num text-[11px] text-[#64748B]">
                     {grp.items.length} 项
                   </span>
                 </div>
@@ -298,7 +298,7 @@ export function TimelineView({
                         label: heading.title,
                       })
                     }
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#78716C] opacity-80 transition-all hover:bg-[#F4F1EA] hover:text-[#C84B31] sm:opacity-0 sm:group-hover/day:opacity-100"
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#64748B] opacity-80 transition-all hover:bg-[#F1F5F9] hover:text-[#0E7490] sm:opacity-0 sm:group-hover/day:opacity-100"
                   >
                     <Plus className="h-3 w-3" />
                     <span>在这天添加</span>
@@ -346,11 +346,11 @@ export function TimelineView({
       )}
 
       {/* Canonical Elastic Backlog Pool (弹性待办) */}
-      <section className="border-t border-[#E6E1D6] pt-3">
+      <section className="border-t border-[#E2E8F0] pt-3">
         <button
           type="button"
           onClick={() => setShowFlex((v) => !v)}
-          className="flex w-full items-center justify-between py-1 text-xs text-[#78716C] transition-colors hover:text-[#1C1917]"
+          className="flex w-full items-center justify-between py-1 text-xs text-[#64748B] transition-colors hover:text-[#0F172A]"
         >
           <span className="flex items-center gap-1.5 font-medium">
             {showFlex ? (
@@ -374,7 +374,7 @@ export function TimelineView({
             >
               <div className="mt-3 flex flex-col">
                 {flexTasks.length === 0 ? (
-                  <div className="py-4 text-center text-xs text-[#A8A29E]">暂无弹性待办</div>
+                  <div className="py-4 text-center text-xs text-[#94A3B8]">暂无弹性待办</div>
                 ) : (
                   flexTasks.map((t, idx) => (
                     <TaskCardRow

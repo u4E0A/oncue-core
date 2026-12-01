@@ -545,7 +545,7 @@ export function AdminConsole({
                       <button
                         type="button"
                         onClick={() => setNav("auth")}
-                        className="text-[#4F46E5] hover:underline"
+                        className="text-[#0E7490] hover:underline"
                       >
                         配置
                       </button>
@@ -560,7 +560,7 @@ export function AdminConsole({
                       <button
                         type="button"
                         onClick={() => setNav("auth")}
-                        className="text-[#4F46E5] hover:underline"
+                        className="text-[#0E7490] hover:underline"
                       >
                         配置
                       </button>
@@ -577,7 +577,7 @@ export function AdminConsole({
                       <button
                         type="button"
                         onClick={() => setNav("mail")}
-                        className="text-[#4F46E5] hover:underline"
+                        className="text-[#0E7490] hover:underline"
                       >
                         配置
                       </button>
@@ -821,7 +821,7 @@ export function AdminConsole({
                         <button
                           type="button"
                           onClick={() => setNav("mail")}
-                          className="font-medium text-[#4F46E5] hover:underline"
+                          className="font-medium text-[#0E7490] hover:underline"
                         >
                           前往邮件服务 →
                         </button>

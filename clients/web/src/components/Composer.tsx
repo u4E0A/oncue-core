@@ -401,8 +401,8 @@ export function Composer({
         onDrop={onDrop}
         className={`relative rounded-2xl border bg-white transition-all ${
           draggingFile
-            ? "border-dashed border-[#C84B31] bg-[#FDF1EE]/50 ring-2 ring-[#C84B31]/15"
-            : "border-[#DFDACE] shadow-[0_2px_12px_rgba(28,25,23,0.04)] focus-within:border-[#C84B31] focus-within:shadow-[0_6px_22px_rgba(200,75,49,0.09)]"
+            ? "border-dashed border-[#0E7490] bg-[#ECFEFF]/50 ring-2 ring-[#0E7490]/15"
+            : "border-[#E2E8F0] shadow-[0_2px_12px_rgba(15,23,42,0.04)] focus-within:border-[#0E7490] focus-within:shadow-[0_6px_22px_rgba(14,116,144,0.09)]"
         }`}
       >
         {/* Perspective Disambiguation Capsule (Scenario 3) */}
@@ -413,7 +413,7 @@ export function Composer({
               animate={{ opacity: 1, height: "auto" }}
               exit={{ opacity: 0, height: 0 }}
               transition={SPRING_GENTLE}
-              className="overflow-hidden border-b border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2 text-xs text-[#312E81] first:rounded-t-[15px]"
+              className="overflow-hidden border-b border-[#A5F3FC] bg-[#ECFEFF]/80 px-4 py-2 text-xs text-[#164E63] first:rounded-t-[15px]"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium">这条消息是谁发给谁的？</span>
@@ -423,8 +423,8 @@ export function Composer({
                     onClick={() => setPerspectiveMode("to_me")}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                       perspectiveMode === "to_me"
-                        ? "bg-[#4F46E5] text-white"
-                        : "border border-[#C7D2FE] bg-white text-[#4F46E5]"
+                        ? "bg-[#0E7490] text-white"
+                        : "border border-[#A5F3FC] bg-white text-[#0E7490]"
                     }`}
                   >
                     别人发给我（“你”= 我）
@@ -434,8 +434,8 @@ export function Composer({
                     onClick={() => setPerspectiveMode("from_me")}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                       perspectiveMode === "from_me"
-                        ? "bg-[#4F46E5] text-white"
-                        : "border border-[#C7D2FE] bg-white text-[#4F46E5]"
+                        ? "bg-[#0E7490] text-white"
+                        : "border border-[#A5F3FC] bg-white text-[#0E7490]"
                     }`}
                   >
                     我发给他人
@@ -445,7 +445,7 @@ export function Composer({
                       aria-label="选择接收对象"
                       value={fromMeTarget}
                       onChange={(e) => setFromMeTarget(e.target.value)}
-                      className="rounded-md border border-[#C7D2FE] bg-white px-2 py-1 text-xs text-[#18181B]"
+                      className="rounded-md border border-[#A5F3FC] bg-white px-2 py-1 text-xs text-[#0F172A]"
                     >
                       <option value="">选择对象…</option>
                       {scopeMembers.map((m) => (
@@ -460,8 +460,8 @@ export function Composer({
                     onClick={() => setPerspectiveMode("group")}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                       perspectiveMode === "group"
-                        ? "bg-[#4F46E5] text-white"
-                        : "border border-[#C7D2FE] bg-white text-[#4F46E5]"
+                        ? "bg-[#0E7490] text-white"
+                        : "border border-[#A5F3FC] bg-white text-[#0E7490]"
                     }`}
                   >
                     多人混聊
@@ -486,7 +486,7 @@ export function Composer({
             }}
               onKeyDown={handleKeyDown}
               placeholder="输入安排，或直接粘贴聊天与纪要…"
-              className="w-full resize-none border-none bg-transparent text-sm leading-relaxed text-[#1C1917] outline-none placeholder:text-[#A8A29E]"
+              className="w-full resize-none border-none bg-transparent text-sm leading-relaxed text-[#0F172A] outline-none placeholder:text-[#94A3B8]"
             />
 
           {/* Slash / @ Autocomplete Popover */}
@@ -497,9 +497,9 @@ export function Composer({
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.97, y: -4 }}
                 transition={{ duration: 0.13 }}
-                className="absolute left-4 top-[68px] z-40 w-80 max-w-[calc(100%-32px)] rounded-xl border border-[#E6E1D6] bg-white p-1.5 text-xs shadow-[0_12px_30px_rgba(28,25,23,0.14)]"
+                className="absolute left-4 top-[68px] z-40 w-80 max-w-[calc(100%-32px)] rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-[0_12px_30px_rgba(15,23,42,0.14)]"
               >
-                <div className="flex items-center justify-between px-2 py-1 text-[10px] font-medium text-[#A8A29E]">
+                <div className="flex items-center justify-between px-2 py-1 text-[10px] font-medium text-[#94A3B8]">
                   <span>{acItems[0].kind === "slash" ? "命令" : "成员"}</span>
                   <span className="font-mono-num">↑↓ ↵</span>
                 </div>
@@ -510,29 +510,29 @@ export function Composer({
                     onClick={() => applyAcItem(idx)}
                     className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
                       idx === acIndex
-                        ? "bg-[#FDF1EE] text-[#7A271A]"
-                        : "hover:bg-[#F7F4EE]"
+                        ? "bg-[#ECFEFF] text-[#164E63]"
+                        : "hover:bg-[#F4F7FA]"
                     }`}
                   >
                     {it.kind === "slash" ? (
                       <div>
                         <div className="font-medium">
-                          <span className="font-mono-num text-[#C84B31]">{it.en}</span>{" "}
-                          <span className="font-normal text-[#78716C]">· {it.zh}</span>
+                          <span className="font-mono-num text-[#0E7490]">{it.en}</span>{" "}
+                          <span className="font-normal text-[#64748B]">· {it.zh}</span>
                         </div>
-                        <div className="text-[11px] text-[#78716C]">{it.desc}</div>
+                        <div className="text-[11px] text-[#64748B]">{it.desc}</div>
                       </div>
                     ) : (
                       <>
                         <span className="font-medium">
                           @{it.name}
                           {it.handle && (
-                            <span className="ml-1.5 font-mono-num text-[10px] font-normal text-[#78716C]">
+                            <span className="ml-1.5 font-mono-num text-[10px] font-normal text-[#64748B]">
                               @{it.handle}
                             </span>
                           )}
                         </span>
-                        <span className="text-[11px] text-[#78716C]">{it.meta}</span>
+                        <span className="text-[11px] text-[#64748B]">{it.meta}</span>
                       </>
                     )}
                   </button>
@@ -556,8 +556,8 @@ export function Composer({
                     hardConflict
                       ? "border-[#FCD34D] bg-[#FFFBEB] text-[#78350F]"
                       : radarData.snapshot.blocks.length > 0
-                        ? "border-[#F2C9BE] bg-[#FDF1EE]/75 text-[#7A271A]"
-                        : "border-[#E6E1D6] bg-[#F7F4EE] text-[#57534E]"
+                        ? "border-[#A5F3FC] bg-[#ECFEFF]/75 text-[#164E63]"
+                        : "border-[#E2E8F0] bg-[#F4F7FA] text-[#475569]"
                   }`}
                 >
                   <div className="flex flex-wrap items-center gap-2">
@@ -567,11 +567,11 @@ export function Composer({
                         backgroundColor: hardConflict
                           ? "#D97706"
                           : radarData.snapshot.blocks.length > 0
-                            ? "#C84B31"
+                            ? "#0E7490"
                             : "#157347",
                       }}
                     />
-                    <strong className="text-[#1C1917]">{radarData.member.display_name}</strong>
+                    <strong className="text-[#0F172A]">{radarData.member.display_name}</strong>
                     <span>进行中 {radarData.snapshot.active_task_count} 项</span>
                     {radarData.snapshot.blocks.slice(0, 2).map((b, i) => (
                       <span key={i} className="font-mono-num text-[11px] opacity-85">
@@ -590,7 +590,7 @@ export function Composer({
                         setText((prev) => `${prev.trim()} ${label} `);
                         pushToast({ message: `已填入最近空闲时段 ${label}`, tone: "success" });
                       }}
-                      className="rounded-md bg-[#1C1917] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#292524]"
+                      className="rounded-md bg-[#0F172A] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#1E293B]"
                     >
                       排到 {formatShortDateTime(nextFreeSlot.start_at)}
                     </button>
@@ -607,17 +607,17 @@ export function Composer({
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: "auto" }}
                 exit={{ opacity: 0, height: 0 }}
-                className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-[#F2C9BE] bg-[#FDF1EE]/70 px-3 py-1.5 text-xs text-[#7A271A]"
+                className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-[#A5F3FC] bg-[#ECFEFF]/75 px-3 py-1.5 text-xs text-[#164E63]"
               >
                 <span className="flex items-center gap-2">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C84B31]" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0E7490]" />
                   <span>{STAGE_LABEL[activeStage] || "正在处理…"}</span>
                 </span>
                 {runningId && (
                   <button
                     type="button"
                     onClick={() => void api.cancelRun(runningId)}
-                    className="text-[11px] text-[#57534E] underline hover:text-[#1C1917]"
+                    className="text-[11px] text-[#475569] underline hover:text-[#0F172A]"
                   >
                     取消
                   </button>
@@ -646,14 +646,14 @@ export function Composer({
                       setQTitle(text.trim().slice(0, 15));
                       setQuickOpen(true);
                     }}
-                    className="rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-[#1C1917] shadow-xs hover:bg-[#F7F4EE]"
+                    className="rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] shadow-xs hover:bg-[#F4F7FA]"
                   >
                     直接结构化创建
                   </button>
                   <button
                     type="button"
                     onClick={() => openSettings("llm")}
-                    className="rounded-md bg-[#C84B31] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#AD3D26]"
+                    className="rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155E75]"
                   >
                     去配置模型 Key
                   </button>
@@ -663,13 +663,13 @@ export function Composer({
           </AnimatePresence>
 
           {/* Minimal Footer */}
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#E6E1D6] pt-2.5">
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#E2E8F0] pt-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="目标空间"
                 value={targetScope}
                 onChange={(e) => setTargetScope(e.target.value)}
-                className="rounded-lg border border-[#E6E1D6] bg-[#F4F1EA] px-2.5 py-1 text-xs font-medium text-[#1C1917] outline-none"
+                className="rounded-lg border border-[#E2E8F0] bg-[#F1F5F9] px-2.5 py-1 text-xs font-medium text-[#0F172A] outline-none"
               >
                 {selectableScopes.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -679,7 +679,7 @@ export function Composer({
               </select>
 
               {activeSlashCmd && (
-                <span className="rounded-md border border-[#F2C9BE] bg-[#FDF1EE] px-2 py-0.5 text-[11px] font-medium text-[#AD3D26]">
+                <span className="rounded-md border border-[#A5F3FC] bg-[#ECFEFF] px-2 py-0.5 text-[11px] font-medium text-[#155E75]">
                   {activeSlashCmd.label}
                 </span>
               )}
@@ -698,13 +698,13 @@ export function Composer({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-[#57534E] transition-colors hover:bg-[#F4F1EA] hover:text-[#1C1917]"
+                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
               >
                 <Paperclip className="h-3.5 w-3.5" />
                 <span>导入文件</span>
               </button>
 
-              <span className="hidden text-[11px] text-[#A8A29E] sm:inline">
+              <span className="hidden text-[11px] text-[#94A3B8] sm:inline">
                 <code className="font-mono-num">/</code> 命令 ·{" "}
                 <code className="font-mono-num">@</code> 成员
               </span>
@@ -718,7 +718,7 @@ export function Composer({
                     setText("");
                     setLlmPromptVisible(false);
                   }}
-                  className="px-2 py-1 text-xs text-[#A8A29E] hover:text-[#1C1917]"
+                  className="px-2 py-1 text-xs text-[#94A3B8] hover:text-[#0F172A]"
                 >
                   清空
                 </button>
@@ -734,7 +734,7 @@ export function Composer({
                       if (!qTitle && text.trim()) setQTitle(text.trim().slice(0, 15));
                       setQAssignee(currentUserId);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1.5 text-xs font-medium text-[#57534E] transition-colors hover:bg-[#F4F1EA] hover:text-[#1C1917]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
                   >
                     <PlusCircle className="h-3.5 w-3.5" />
                     <span>快速直建</span>
@@ -744,21 +744,21 @@ export function Composer({
                   <Popover.Content
                     align="end"
                     sideOffset={8}
-                    className="z-50 w-80 rounded-xl border border-[#E6E1D6] bg-white p-4 shadow-[0_14px_34px_rgba(28,25,23,0.14)]"
+                    className="z-50 w-80 rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_14px_34px_rgba(15,23,42,0.14)]"
                   >
                     <div className="mb-3 flex items-center justify-between">
-                      <span className="text-xs font-semibold text-[#1C1917]">结构化新建任务</span>
+                      <span className="text-xs font-semibold text-[#0F172A]">结构化新建任务</span>
                       <button
                         type="button"
                         onClick={() => setQuickOpen(false)}
-                        className="rounded p-0.5 text-[#A8A29E] hover:text-[#1C1917]"
+                        className="rounded p-0.5 text-[#94A3B8] hover:text-[#0F172A]"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
                     <div className="flex flex-col gap-2.5 text-xs">
                       <div>
-                        <div className="mb-1 flex justify-between text-[11px] text-[#78716C]">
+                        <div className="mb-1 flex justify-between text-[11px] text-[#64748B]">
                           <span>做什么（动词开头）</span>
                           <span className="font-mono-num">{qTitle.length}/15</span>
                         </div>
@@ -775,7 +775,7 @@ export function Composer({
                             }
                           }}
                           placeholder="例如：测场地投影仪"
-                          className="w-full rounded-lg border border-[#E6E1D6] px-2.5 py-1.5 text-xs outline-none focus:border-[#C84B31]"
+                          className="w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs outline-none focus:border-[#0E7490]"
                         />
                       </div>
                       <div className="flex flex-wrap gap-1.5">
@@ -810,7 +810,7 @@ export function Composer({
                             key={chip.label}
                             type="button"
                             onClick={chip.apply}
-                            className="rounded-md bg-[#F4F1EA] px-2 py-0.5 text-[11px] text-[#57534E] transition-colors hover:bg-[#FDF1EE] hover:text-[#C84B31]"
+                            className="rounded-md bg-[#F1F5F9] px-2 py-0.5 text-[11px] text-[#475569] transition-colors hover:bg-[#ECFEFF] hover:text-[#0E7490]"
                           >
                             {chip.label}
                           </button>
@@ -821,7 +821,7 @@ export function Composer({
                         value={qChecklist}
                         onChange={(e) => setQChecklist(e.target.value)}
                         placeholder="执行清单（最多 3 行，可留空）"
-                        className="w-full resize-none rounded-lg border border-[#E6E1D6] px-2.5 py-1.5 text-xs outline-none focus:border-[#C84B31]"
+                        className="w-full resize-none rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs outline-none focus:border-[#0E7490]"
                       />
                       <div className="grid grid-cols-2 gap-2">
                         <select
@@ -830,7 +830,7 @@ export function Composer({
                           onChange={(e) =>
                             setQTimeMode(e.target.value as "EXACT" | "FLEXIBLE" | "TBD")
                           }
-                          className="rounded-lg border border-[#E6E1D6] bg-white px-2 py-1.5 text-xs"
+                          className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs"
                         >
                           <option value="EXACT">精确时间</option>
                           <option value="FLEXIBLE">弹性待办</option>
@@ -841,7 +841,7 @@ export function Composer({
                             aria-label="执行成员"
                             value={qAssignee}
                             onChange={(e) => setQAssignee(e.target.value)}
-                            className="rounded-lg border border-[#E6E1D6] bg-white px-2 py-1.5 text-xs"
+                            className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs"
                           >
                             {scopeMembers.map((m) => (
                               <option key={m.user_id} value={m.user_id}>
@@ -850,7 +850,7 @@ export function Composer({
                             ))}
                           </select>
                         ) : (
-                          <div className="flex items-center px-2 text-[11px] text-[#78716C]">
+                          <div className="flex items-center px-2 text-[11px] text-[#64748B]">
                             指派给自己
                           </div>
                         )}
@@ -860,7 +860,7 @@ export function Composer({
                           type="datetime-local"
                           value={qDueLocal}
                           onChange={(e) => setQDueLocal(e.target.value)}
-                          className="w-full rounded-lg border border-[#E6E1D6] px-2.5 py-1.5 text-xs"
+                          className="w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs"
                         />
                       )}
                       <input
@@ -868,12 +868,12 @@ export function Composer({
                         value={qDeliverable}
                         onChange={(e) => setQDeliverable(e.target.value)}
                         placeholder="交付物（可选）"
-                        className="w-full rounded-lg border border-[#E6E1D6] px-2.5 py-1.5 text-xs"
+                        className="w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs"
                       />
                       <button
                         type="button"
                         onClick={() => void handleQuickCreate()}
-                        className="mt-1 rounded-lg bg-[#1C1917] py-2 text-xs font-medium text-white hover:bg-[#292524]"
+                        className="mt-1 rounded-lg bg-[#0F172A] py-2 text-xs font-medium text-white hover:bg-[#1E293B]"
                       >
                         创建微卡片
                       </button>
@@ -891,7 +891,7 @@ export function Composer({
                     ? "提交 AI 智能拆解与排期检查 (⌘↵)"
                     : "提交（未配模型时将引导直建或配置）"
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#C84B31] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#AD3D26] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E7490] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#155E75] disabled:opacity-60"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>添加</span>

@@ -341,14 +341,14 @@ export function WeekGridView({
             type="button"
             aria-label="上一周"
             onClick={() => shiftWeek(-1)}
-            className="rounded-lg border border-[#E6E1D6] bg-white p-1.5 text-[#57534E] hover:bg-[#F4F1EA]"
+            className="rounded-lg border border-[#E2E8F0] bg-white p-1.5 text-[#475569] hover:bg-[#F1F5F9]"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={resetWeek}
-            className="rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1 text-xs font-medium text-[#1C1917] hover:bg-[#F4F1EA]"
+            className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#0F172A] hover:bg-[#F1F5F9]"
           >
             本周
           </button>
@@ -356,11 +356,11 @@ export function WeekGridView({
             type="button"
             aria-label="下一周"
             onClick={() => shiftWeek(1)}
-            className="rounded-lg border border-[#E6E1D6] bg-white p-1.5 text-[#57534E] hover:bg-[#F4F1EA]"
+            className="rounded-lg border border-[#E2E8F0] bg-white p-1.5 text-[#475569] hover:bg-[#F1F5F9]"
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
-          <span className="font-mono-num ml-2 text-xs text-[#78716C]">{weekRangeLabel}</span>
+          <span className="font-mono-num ml-2 text-xs text-[#64748B]">{weekRangeLabel}</span>
         </div>
       </div>
 
@@ -369,11 +369,11 @@ export function WeekGridView({
         className="absolute right-0 top-9 z-40"
       />
 
-      <div className="overflow-x-auto rounded-xl border border-[#E6E1D6] bg-white shadow-[0_2px_10px_rgba(28,25,23,0.03)]">
+      <div className="overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
         <div className="min-w-[680px]">
           {/* 7-Day Column Header */}
-          <div className="grid grid-cols-[52px_repeat(7,minmax(0,1fr))] border-b border-[#E6E1D6] bg-[#F4F1EA] text-xs">
-            <div className="font-mono-num px-1.5 py-2 text-right text-[10px] text-[#78716C]">
+          <div className="grid grid-cols-[52px_repeat(7,minmax(0,1fr))] border-b border-[#E2E8F0] bg-[#F1F5F9] text-xs">
+            <div className="font-mono-num px-1.5 py-2 text-right text-[10px] text-[#64748B]">
               时间
             </div>
             {days.map((d, dayIdx) => {
@@ -381,18 +381,18 @@ export function WeekGridView({
               return (
                 <div
                   key={d.isoDate}
-                  className={`flex items-center justify-between border-l border-[#E6E1D6] px-1.5 py-2 transition-colors ${
-                    isDragTarget ? "bg-[#FDF1EE]" : d.isToday ? "bg-[#FDF1EE]/50" : ""
+                  className={`flex items-center justify-between border-l border-[#E2E8F0] px-1.5 py-2 transition-colors ${
+                    isDragTarget ? "bg-[#ECFEFF]" : d.isToday ? "bg-[#ECFEFF]/55" : ""
                   }`}
                 >
-                  <strong className={d.isToday || isDragTarget ? "text-[#C84B31]" : "text-[#1C1917]"}>
+                  <strong className={d.isToday || isDragTarget ? "text-[#0E7490]" : "text-[#0F172A]"}>
                     {d.shortLabel}
                   </strong>
                   <span
                     className={`font-mono-num text-[11px] ${
                       d.isToday
-                        ? "rounded-md bg-[#C84B31] px-1.5 py-0.5 font-medium text-white"
-                        : "text-[#78716C]"
+                        ? "rounded-md bg-[#0E7490] px-1.5 py-0.5 font-medium text-white"
+                        : "text-[#64748B]"
                     }`}
                   >
                     {d.dateLabel}
@@ -404,11 +404,11 @@ export function WeekGridView({
 
           {/* 7-Day Time Canvas */}
           <div className="relative grid grid-cols-[52px_1fr]" style={{ height: totalH }}>
-            <div className="relative bg-[#FBF9F5]">
+            <div className="relative bg-[#F8FAFC]">
               {HOURS.map((h, i) => (
                 <div
                   key={h}
-                  className="font-mono-num absolute right-2 text-[10px] text-[#A8A29E]"
+                  className="font-mono-num absolute right-2 text-[10px] text-[#94A3B8]"
                   style={{ top: Math.max(2, i * PX_PER_HOUR - 7) }}
                 >
                   {String(h).padStart(2, "0")}:00
@@ -430,11 +430,11 @@ export function WeekGridView({
                 return (
                   <div
                     key={d.isoDate}
-                    className={`relative border-l border-[#E6E1D6] ${
+                    className={`relative border-l border-[#E2E8F0] ${
                       isDragTargetCol
-                        ? "bg-[#FDF1EE]/35"
+                        ? "bg-[#ECFEFF]/40"
                         : d.isToday
-                          ? "bg-[#FDF1EE]/20"
+                          ? "bg-[#ECFEFF]/20"
                           : "bg-white"
                     }`}
                   >
@@ -461,7 +461,7 @@ export function WeekGridView({
                               });
                             }
                           }}
-                          className="group/slot flex w-full items-start justify-start border-b border-[#EFECE4] px-1.5 pt-1 text-[10px] text-transparent transition-colors hover:bg-[#FDF1EE]/65 hover:text-[#C84B31]"
+                          className="group/slot flex w-full items-start justify-start border-b border-[#F1F5F9] px-1.5 pt-1 text-[10px] text-transparent transition-colors hover:bg-[#ECFEFF]/75 hover:text-[#0E7490]"
                           style={{ height: PX_PER_HOUR }}
                         >
                           <span className="font-mono-num pointer-events-none">+ {hh}:00</span>
@@ -475,10 +475,10 @@ export function WeekGridView({
                         className="pointer-events-none absolute left-0 right-0 z-20 flex -translate-y-1/2 items-center"
                         style={{ top: currentLineTop }}
                       >
-                        <span className="font-mono-num -ml-0.5 rounded bg-[#C84B31] px-1 py-0.5 text-[9px] font-semibold leading-none text-white shadow-2xs">
+                        <span className="font-mono-num -ml-0.5 rounded bg-[#0891B2] px-1 py-0.5 text-[9px] font-semibold leading-none text-white shadow-2xs">
                           {nowStamp}
                         </span>
-                        <div className="h-[1.5px] flex-1 bg-[#C84B31]" />
+                        <div className="h-[1.5px] flex-1 bg-[#0891B2]" />
                       </div>
                     )}
 
@@ -492,7 +492,7 @@ export function WeekGridView({
                       const leftPct = (laneInfo.lane / laneInfo.laneCount) * 100;
                       const widthPct = 100 / laneInfo.laneCount;
                       const sc = scopesById[t.scope_id];
-                      const accent = sc?.accent_color || "#C84B31";
+                      const accent = sc?.accent_color || "#0E7490";
                       const canDrag =
                         t.state !== "DONE" &&
                         t.state !== "CANCELLED_NOTICE" &&
@@ -534,16 +534,16 @@ export function WeekGridView({
                               borderLeftWidth: 3,
                               borderLeftColor: accent,
                             }}
-                            className={`group absolute z-10 flex select-none flex-col justify-between overflow-hidden rounded-lg border border-[#E6E1D6] px-2 py-1 text-left leading-tight shadow-2xs transition-shadow hover:shadow-md ${
+                            className={`group absolute z-10 flex select-none flex-col justify-between overflow-hidden rounded-lg border border-[#E2E8F0] px-2 py-1 text-left leading-tight shadow-2xs transition-shadow hover:shadow-md ${
                               canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
                             } ${
                               isBeingDragged
-                                ? "border-dashed border-[#A8A29E] bg-[#F4F1EA]/70 opacity-45"
+                                ? "border-dashed border-[#94A3B8] bg-[#F1F5F9]/70 opacity-45"
                                 : t.state === "WAITING"
-                                  ? "bg-[#F4F1EA]/85 opacity-80"
+                                  ? "bg-[#F1F5F9]/85 opacity-80"
                                   : canDrag
                                     ? "bg-white"
-                                    : "bg-[#F7F4EE]"
+                                    : "bg-[#F4F7FA]"
                             } ${t.rigidity === "HARD_LOCK" ? "cue-hard-lock-stripe" : ""}`}
                           >
                             <div className="min-w-0">
@@ -559,12 +559,12 @@ export function WeekGridView({
                                 </span>
                                 {t.rigidity === "HARD_LOCK" && <Lock className="h-2.5 w-2.5 shrink-0" />}
                               </div>
-                              <div className="mt-0.5 truncate text-[11px] font-semibold leading-snug text-[#1C1917]">
+                              <div className="mt-0.5 truncate text-[11px] font-semibold leading-snug text-[#0F172A]">
                                 {t.title}
                               </div>
                             </div>
 
-                            <div className="font-mono-num flex items-center justify-between text-[10px] leading-none text-[#78716C]">
+                            <div className="font-mono-num flex items-center justify-between text-[10px] leading-none text-[#64748B]">
                               <span>{formatTimeRange(t.due_at, t.duration_minutes, t.time_mode)}</span>
                               <span className={STATE_META[t.state]?.textClass}>
                                 {STATE_META[t.state]?.label}
@@ -629,7 +629,7 @@ export function WeekGridView({
                         className={`pointer-events-none absolute left-1 right-1 z-30 flex flex-col justify-between rounded-lg border-2 px-2 py-1.5 text-left shadow-lg ${
                           ripple?.has_hard_conflict
                             ? "border-[#D97706] bg-[#FFFBEB] text-[#92400E]"
-                            : "border-[#C84B31] bg-[#FDF1EE] text-[#7A271A]"
+                            : "border-[#0E7490] bg-[#ECFEFF] text-[#164E63]"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">

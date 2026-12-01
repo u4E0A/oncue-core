@@ -135,9 +135,9 @@ export const STATE_META: Record<
   },
   WAITING: {
     label: "等待前置",
-    textClass: "text-[#8C857B]",
-    badgeBg: "bg-[#F4F1EA] text-[#78716C]",
-    dot: "#A8A29E",
+    textClass: "text-[#64748B]",
+    badgeBg: "bg-[#F1F5F9] text-[#64748B]",
+    dot: "#94A3B8",
   },
   READY: {
     label: "可执行",
@@ -153,15 +153,15 @@ export const STATE_META: Record<
   },
   DONE: {
     label: "已完成",
-    textClass: "text-[#A8A29E] line-through",
-    badgeBg: "bg-[#F4F1EA] text-[#A8A29E]",
-    dot: "#D5CEC0",
+    textClass: "text-[#94A3B8] line-through",
+    badgeBg: "bg-[#F1F5F9] text-[#94A3B8]",
+    dot: "#CBD5E1",
   },
   CANCELLED_NOTICE: {
     label: "已取消",
-    textClass: "text-[#C84B31]",
-    badgeBg: "bg-[#FDF1EE] text-[#AD3D26]",
-    dot: "#C84B31",
+    textClass: "text-[#BE123C]",
+    badgeBg: "bg-[#FFF1F2] text-[#BE123C]",
+    dot: "#E11D48",
   },
 };
 
@@ -289,7 +289,7 @@ export function getTaskTimingStatus(
     return { kind: "in_progress", text: "进行中", cls: "bg-[#ECFDF5] text-[#157347]" };
   }
   if (startMs - nowMs <= 2 * 60 * 60 * 1000) {
-    return { kind: "due_soon", text: "即将到期", cls: "bg-[#FDF1EE] text-[#C84B31]" };
+    return { kind: "due_soon", text: "即将到期", cls: "bg-[#FFF1F2] text-[#BE123C]" };
   }
   return null;
 }

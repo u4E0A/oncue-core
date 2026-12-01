@@ -185,17 +185,17 @@ export function SettingsDialog({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/20 backdrop-blur-[1px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[94vw] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[#EAEAEF] bg-white shadow-2xl">
-          <div className="flex items-center justify-between border-b border-[#EAEAEF] px-5 py-3.5">
-            <Dialog.Title className="text-sm font-semibold text-[#18181B]">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[94vw] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl">
+          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5">
+            <Dialog.Title className="text-sm font-semibold text-[#0F172A]">
               偏好设置与开放能力
             </Dialog.Title>
-            <Dialog.Close className="rounded-lg p-1 text-[#71717A] hover:bg-[#F4F4F5]">
+            <Dialog.Close className="rounded-lg p-1 text-[#64748B] hover:bg-[#F1F5F9]">
               <X className="h-4 w-4" />
             </Dialog.Close>
           </div>
 
-          <div className="flex flex-wrap border-b border-[#EAEAEF] bg-[#F7F7F8] px-4 text-xs font-medium">
+          <div className="flex flex-wrap border-b border-[#E2E8F0] bg-[#F4F7FA] px-4 text-xs font-medium">
             {(
               [
                 { id: "account", label: "账号与安全" },
@@ -211,8 +211,8 @@ export function SettingsDialog({
                 onClick={() => openSettings(t.id)}
                 className={`border-b-2 px-3 py-2.5 transition-colors ${
                   settingsTab === t.id
-                    ? "border-[#4F46E5] text-[#18181B]"
-                    : "border-transparent text-[#71717A] hover:text-[#18181B]"
+                    ? "border-[#0E7490] text-[#0F172A]"
+                    : "border-transparent text-[#64748B] hover:text-[#0F172A]"
                 }`}
               >
                 {t.label}
@@ -224,16 +224,16 @@ export function SettingsDialog({
             {/* TAB 0: ACCOUNT & SECURITY */}
             {settingsTab === "account" && (
               <div className="flex flex-col gap-5">
-                <div className="rounded-xl border border-[#EAEAEF] p-4">
+                <div className="rounded-xl border border-[#E2E8F0] p-4">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-[#18181B]">基本资料与账号标识</span>
+                    <span className="font-semibold text-[#0F172A]">基本资料与账号标识</span>
                     {user.email && (
                       <div className="flex items-center gap-2">
                         <span
                           className={`rounded px-2 py-0.5 text-[10px] font-medium ${
                             user.email_verified
                               ? "bg-[#ECFDF5] text-[#047857]"
-                              : "bg-[#F4F4F5] text-[#71717A]"
+                              : "bg-[#F1F5F9] text-[#64748B]"
                           }`}
                         >
                           {user.email_verified ? "邮箱已验证" : "邮箱未验证"}
@@ -254,7 +254,7 @@ export function SettingsDialog({
                                 setResendingVerif(false);
                               }
                             }}
-                            className="text-[11px] font-medium text-[#4F46E5] hover:underline disabled:opacity-50"
+                            className="text-[11px] font-medium text-[#0E7490] hover:underline disabled:opacity-50"
                           >
                             {resendingVerif ? "发送中…" : "重发验证邮件"}
                           </button>
@@ -263,37 +263,37 @@ export function SettingsDialog({
                     )}
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <label className="text-[#52525B]">
+                    <label className="text-[#475569]">
                       账号 ID（@handle）
                       <div className="relative mt-1">
-                        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono-num text-[#A1A1AA]">
+                        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono-num text-[#94A3B8]">
                           @
                         </span>
                         <input
                           type="text"
                           value={profileUsername}
                           onChange={(e) => setProfileUsername(e.target.value)}
-                          className="w-full rounded-lg border border-[#EAEAEF] py-2 pl-6 pr-2.5 font-mono-num text-[#18181B]"
+                          className="w-full rounded-lg border border-[#E2E8F0] py-2 pl-6 pr-2.5 font-mono-num text-[#0F172A]"
                         />
                       </div>
                     </label>
-                    <label className="text-[#52525B]">
+                    <label className="text-[#475569]">
                       显示昵称
                       <input
                         type="text"
                         value={profileDisplayName}
                         onChange={(e) => setProfileDisplayName(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2 text-[#18181B]"
+                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-[#0F172A]"
                       />
                     </label>
-                    <label className="text-[#52525B]">
+                    <label className="text-[#475569]">
                       绑定邮箱（可用于登录）
                       <input
                         type="email"
                         value={profileEmail}
                         onChange={(e) => setProfileEmail(e.target.value)}
                         placeholder="未绑定邮箱"
-                        className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2 text-[#18181B]"
+                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-[#0F172A]"
                       />
                     </label>
                   </div>
@@ -319,54 +319,54 @@ export function SettingsDialog({
                           setSavingProfile(false);
                         }
                       }}
-                      className="rounded-lg bg-[#18181B] px-4 py-1.5 font-medium text-white disabled:opacity-40"
+                      className="rounded-lg bg-[#0F172A] px-4 py-1.5 font-medium text-white disabled:opacity-40"
                     >
                       保存资料
                     </button>
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-[#EAEAEF] p-4">
-                  <div className="mb-3 flex items-center gap-1.5 font-semibold text-[#18181B]">
-                    <ShieldCheck className="h-4 w-4 text-[#4F46E5]" />
+                <div className="rounded-xl border border-[#E2E8F0] p-4">
+                  <div className="mb-3 flex items-center gap-1.5 font-semibold text-[#0F172A]">
+                    <ShieldCheck className="h-4 w-4 text-[#0E7490]" />
                     <span>修改登录密码</span>
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <label className="text-[#52525B]">
+                    <label className="text-[#475569]">
                       当前密码
                       <input
                         type="password"
                         value={currentPw}
                         onChange={(e) => setCurrentPw(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2"
+                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2"
                       />
                     </label>
-                    <label className="text-[#52525B]">
+                    <label className="text-[#475569]">
                       新密码（至少 6 位）
                       <input
                         type="password"
                         value={newPw}
                         onChange={(e) => setNewPw(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2"
+                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2"
                       />
                     </label>
-                    <label className="text-[#52525B]">
+                    <label className="text-[#475569]">
                       确认新密码
                       <input
                         type="password"
                         value={confirmNewPw}
                         onChange={(e) => setConfirmNewPw(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2"
+                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2"
                       />
                     </label>
                   </div>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 text-[#52525B]">
+                    <label className="flex items-center gap-2 text-[#475569]">
                       <input
                         type="checkbox"
                         checked={revokeOthers}
                         onChange={(e) => setRevokeOthers(e.target.checked)}
-                        className="accent-[#4F46E5]"
+                        className="accent-[#0E7490]"
                       />
                       <span>改密后同时注销其他设备会话</span>
                     </label>
@@ -405,16 +405,16 @@ export function SettingsDialog({
                           setChangingPw(false);
                         }
                       }}
-                      className="rounded-lg border border-[#EAEAEF] bg-white px-3.5 py-1.5 font-medium text-[#18181B] hover:border-[#4F46E5] disabled:opacity-40"
+                      className="rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-1.5 font-medium text-[#0F172A] hover:border-[#0E7490] disabled:opacity-40"
                     >
                       更新密码
                     </button>
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-[#EAEAEF] p-4">
+                <div className="rounded-xl border border-[#E2E8F0] p-4">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-[#18181B]">活跃登录会话 ({sessions.length})</span>
+                    <span className="font-semibold text-[#0F172A]">活跃登录会话 ({sessions.length})</span>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
@@ -427,7 +427,7 @@ export function SettingsDialog({
                             tone: "info",
                           });
                         }}
-                        className="rounded-lg border border-[#EAEAEF] px-2.5 py-1 text-[11px] text-[#52525B] hover:border-[#18181B]"
+                        className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] text-[#475569] hover:border-[#0F172A]"
                       >
                         退出其他设备
                       </button>
@@ -450,11 +450,11 @@ export function SettingsDialog({
                     {sessions.map((s) => (
                       <div
                         key={s.session_id}
-                        className="flex items-center justify-between rounded-lg bg-[#F7F7F8] px-3 py-2"
+                        className="flex items-center justify-between rounded-lg bg-[#F4F7FA] px-3 py-2"
                       >
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="font-mono-num text-[11px] text-[#18181B]">
+                            <span className="font-mono-num text-[11px] text-[#0F172A]">
                               {s.session_id}
                             </span>
                             {s.is_current && (
@@ -463,7 +463,7 @@ export function SettingsDialog({
                               </span>
                             )}
                           </div>
-                          <div className="mt-0.5 text-[10px] text-[#71717A]">
+                          <div className="mt-0.5 text-[10px] text-[#64748B]">
                             登录于 {new Date(s.created_at).toLocaleString("zh-CN")} · 过期{" "}
                             {new Date(s.expires_at).toLocaleDateString("zh-CN")}
                           </div>
@@ -492,7 +492,7 @@ export function SettingsDialog({
             {settingsTab === "prefs" && (
               <div className="flex flex-col gap-4">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="text-[#52525B]">
+                  <label className="text-[#475569]">
                     默认作息节奏
                     <select
                       value={preset}
@@ -507,19 +507,19 @@ export function SettingsDialog({
                           setWorkEnd("20:00");
                         }
                       }}
-                      className="mt-1 w-full rounded-lg border border-[#EAEAEF] bg-[#F7F7F8] px-2.5 py-2 text-[#18181B]"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-2 text-[#0F172A]"
                     >
                       <option value="STANDARD_9_18">朝九晚六（09:00–18:00）</option>
                       <option value="DEV_10_20">弹性研发（10:00–20:00）</option>
                       <option value="CUSTOM">自定义起止时间</option>
                     </select>
                   </label>
-                  <label className="text-[#52525B]">
+                  <label className="text-[#475569]">
                     本地时区
                     <select
                       value={timezone}
                       onChange={(e) => setTimezone(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#EAEAEF] bg-[#F7F7F8] px-2.5 py-2 text-[#18181B]"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-2 text-[#0F172A]"
                     >
                       {TIMEZONE_OPTIONS.map((tz) => (
                         <option key={tz} value={tz}>
@@ -528,7 +528,7 @@ export function SettingsDialog({
                       ))}
                     </select>
                   </label>
-                  <label className="text-[#52525B]">
+                  <label className="text-[#475569]">
                     工作开始
                     <input
                       type="time"
@@ -537,10 +537,10 @@ export function SettingsDialog({
                         setPreset("CUSTOM");
                         setWorkStart(e.target.value);
                       }}
-                      className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2 font-mono-num"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 font-mono-num"
                     />
                   </label>
-                  <label className="text-[#52525B]">
+                  <label className="text-[#475569]">
                     工作结束
                     <input
                       type="time"
@@ -549,30 +549,30 @@ export function SettingsDialog({
                         setPreset("CUSTOM");
                         setWorkEnd(e.target.value);
                       }}
-                      className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2 font-mono-num"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 font-mono-num"
                     />
                   </label>
-                  <label className="text-[#52525B]">
+                  <label className="text-[#475569]">
                     免打扰开始（选填）
                     <input
                       type="time"
                       value={quietStart}
                       onChange={(e) => setQuietStart(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2 font-mono-num"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 font-mono-num"
                     />
                   </label>
-                  <label className="text-[#52525B]">
+                  <label className="text-[#475569]">
                     免打扰结束（选填）
                     <input
                       type="time"
                       value={quietEnd}
                       onChange={(e) => setQuietEnd(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2 font-mono-num"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 font-mono-num"
                     />
                   </label>
                 </div>
 
-                <label className="max-w-xs text-[#52525B]">
+                <label className="max-w-xs text-[#475569]">
                   连环催促冷却窗口（分钟）
                   <input
                     type="number"
@@ -580,7 +580,7 @@ export function SettingsDialog({
                     max={1440}
                     value={cooldown}
                     onChange={(e) => setCooldown(Number(e.target.value) || 0)}
-                    className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-2.5 py-2 font-mono-num"
+                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-2.5 py-2 font-mono-num"
                   />
                 </label>
 
@@ -601,7 +601,7 @@ export function SettingsDialog({
                       pushToast({ message: "偏好设置已保存", tone: "success" });
                       onChanged();
                     }}
-                    className="rounded-lg bg-[#18181B] px-4 py-2 font-medium text-white hover:bg-zinc-800"
+                    className="rounded-lg bg-[#0F172A] px-4 py-2 font-medium text-white hover:bg-[#1E293B]"
                   >
                     保存偏好
                   </button>
@@ -612,59 +612,59 @@ export function SettingsDialog({
             {/* TAB 2: LLM BYOK */}
             {settingsTab === "llm" && (
               <div className="flex flex-col gap-3">
-                <div className="rounded-xl bg-[#F7F7F8] p-3 text-[#52525B]">
+                <div className="rounded-xl bg-[#F4F7FA] p-3 text-[#475569]">
                   填写任意兼容 OpenAI Chat Completions 接口的服务商（如 OpenAI、DeepSeek、Qwen、Ollama 等）。密钥将加密存于本地，绝不会自动启用任何模拟假数据。
                 </div>
 
-                <label className="text-[#52525B]">
+                <label className="text-[#475569]">
                   Base URL
                   <input
                     type="url"
                     value={baseUrl}
                     onChange={(e) => setBaseUrl(e.target.value)}
                     placeholder="https://api.openai.com/v1"
-                    className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 font-mono-num text-[#18181B]"
+                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
                   />
                 </label>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="text-[#52525B]">
+                  <label className="text-[#475569]">
                     默认模型（提取与日常解析）
                     <input
                       type="text"
                       value={modelName}
                       onChange={(e) => setModelName(e.target.value)}
                       placeholder="gpt-4o-mini / deepseek-chat"
-                      className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 font-mono-num text-[#18181B]"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
                     />
                   </label>
-                  <label className="text-[#52525B]">
+                  <label className="text-[#475569]">
                     API Key
                     <input
                       type="password"
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
                       placeholder={hasKey ? "已保存密钥（如需更换请重新输入）" : "sk-..."}
-                      className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 font-mono-num text-[#18181B]"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
                     />
                   </label>
-                  <label className="text-[#52525B]">
+                  <label className="text-[#475569]">
                     规划拆分模型（可选）
                     <input
                       type="text"
                       value={planningModel}
                       onChange={(e) => setPlanningModel(e.target.value)}
                       placeholder="留空则跟随默认模型"
-                      className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 font-mono-num text-[#18181B]"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
                     />
                   </label>
-                  <label className="text-[#52525B]">
+                  <label className="text-[#475569]">
                     跨组协商模型（可选）
                     <input
                       type="text"
                       value={negModel}
                       onChange={(e) => setNegModel(e.target.value)}
                       placeholder="留空则跟随默认模型"
-                      className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 font-mono-num text-[#18181B]"
+                      className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 font-mono-num text-[#0F172A]"
                     />
                   </label>
                 </div>
@@ -701,7 +701,7 @@ export function SettingsDialog({
                         setTestingLlm(false);
                       }
                     }}
-                    className="rounded-lg border border-[#EAEAEF] px-3.5 py-2 font-medium text-[#18181B] hover:border-[#4F46E5]"
+                    className="rounded-lg border border-[#E2E8F0] px-3.5 py-2 font-medium text-[#0F172A] hover:border-[#0E7490]"
                   >
                     {testingLlm ? "验证中…" : "发送测试请求"}
                   </button>
@@ -721,7 +721,7 @@ export function SettingsDialog({
                       pushToast({ message: "模型配置已更新", tone: "success" });
                       onChanged();
                     }}
-                    className="rounded-lg bg-[#18181B] px-4 py-2 font-medium text-white disabled:opacity-40"
+                    className="rounded-lg bg-[#0F172A] px-4 py-2 font-medium text-white disabled:opacity-40"
                   >
                     保存配置
                   </button>
@@ -740,7 +740,7 @@ export function SettingsDialog({
                       setGeneratedInvite(null);
                       setCreatedBridgeSecret(null);
                     }}
-                    className="rounded-lg border border-[#EAEAEF] bg-[#F7F7F8] px-3 py-1.5 font-medium text-[#18181B]"
+                    className="rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-3 py-1.5 font-medium text-[#0F172A]"
                   >
                     {scopes.map((s) => (
                       <option key={s.scope_id} value={s.scope_id}>
@@ -755,7 +755,7 @@ export function SettingsDialog({
                       const link = `${window.location.origin}/?invite=${inv.invite_code}`;
                       setGeneratedInvite(link);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-1.5 font-medium text-white"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white"
                   >
                     <Link2 className="h-3.5 w-3.5" />
                     生成成员邀请链接
@@ -763,14 +763,14 @@ export function SettingsDialog({
                 </div>
 
                 {generatedInvite && (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF]/60 px-3 py-2">
-                    <span className="truncate font-mono-num text-[11px] text-[#4F46E5]">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#A5F3FC] bg-[#ECFEFF]/75 px-3 py-2">
+                    <span className="truncate font-mono-num text-[11px] text-[#0E7490]">
                       {generatedInvite}
                     </span>
                     <button
                       type="button"
                       onClick={() => void copyText(generatedInvite, "邀请链接")}
-                      className="inline-flex shrink-0 items-center gap-1 rounded bg-white px-2 py-1 text-[11px] font-medium text-[#18181B]"
+                      className="inline-flex shrink-0 items-center gap-1 rounded bg-white px-2 py-1 text-[11px] font-medium text-[#0F172A]"
                     >
                       <Copy className="h-3 w-3" />
                       复制
@@ -779,24 +779,24 @@ export function SettingsDialog({
                 )}
 
                 <div>
-                  <div className="mb-2 font-semibold text-[#18181B]">
+                  <div className="mb-2 font-semibold text-[#0F172A]">
                     成员名录（可搜索账号直接拉入，或先添加待认领席位）
                   </div>
                   <div className="flex flex-col gap-1.5">
                     {activeMembers.map((m) => (
                       <div
                         key={m.user_id}
-                        className="flex items-center justify-between rounded-lg border border-[#EAEAEF] px-3 py-2"
+                        className="flex items-center justify-between rounded-lg border border-[#E2E8F0] px-3 py-2"
                       >
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium text-[#18181B]">{m.display_name}</span>
+                          <span className="font-medium text-[#0F172A]">{m.display_name}</span>
                           {m.username && (
-                            <span className="rounded bg-[#F4F4F5] px-1.5 py-0.5 font-mono-num text-[10px] text-[#52525B]">
+                            <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono-num text-[10px] text-[#475569]">
                               @{m.username}
                             </span>
                           )}
                           {m.unique_aliases.length > 0 && (
-                            <span className="text-[11px] text-[#71717A]">
+                            <span className="text-[11px] text-[#64748B]">
                               别名：{m.unique_aliases.join("、")}
                             </span>
                           )}
@@ -820,7 +820,7 @@ export function SettingsDialog({
                                   `${window.location.origin}/?invite=${inv.invite_code}`
                                 );
                               }}
-                              className="text-[11px] text-[#4F46E5] hover:underline"
+                              className="text-[11px] text-[#0E7490] hover:underline"
                             >
                               生成专属认领链接
                             </button>
@@ -831,15 +831,15 @@ export function SettingsDialog({
                   </div>
 
                   {activeScope.effective_tier !== "PERSONAL" && (
-                    <div className="mt-4 rounded-xl border border-[#EAEAEF] bg-[#FAFAFB] p-3">
+                    <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3">
                       <div className="mb-2 flex items-center justify-between gap-2">
-                        <span className="font-semibold text-[#18181B]">搜索已注册账号并直接拉入团队</span>
+                        <span className="font-semibold text-[#0F172A]">搜索已注册账号并直接拉入团队</span>
                         {activeMembers.some((m) => m.status === "SHADOW") && (
                           <select
                             aria-label="可选替换待认领席位"
                             value={claimShadowId}
                             onChange={(e) => setClaimShadowId(e.target.value)}
-                            className="rounded-md border border-[#EAEAEF] bg-white px-2 py-1 text-[11px] text-[#52525B]"
+                            className="rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] text-[#475569]"
                           >
                             <option value="">直接作为新成员加入</option>
                             {activeMembers
@@ -853,38 +853,38 @@ export function SettingsDialog({
                         )}
                       </div>
                       <div className="relative">
-                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#A1A1AA]" />
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
                         <input
                           type="text"
                           value={memberSearchQ}
                           onChange={(e) => setMemberSearchQ(e.target.value)}
                           placeholder="输入 @账号ID、昵称或完整绑定邮箱搜索…"
-                          className="w-full rounded-lg border border-[#EAEAEF] bg-white py-1.5 pl-8 pr-3 text-xs text-[#18181B] outline-none focus:border-[#4F46E5]"
+                          className="w-full rounded-lg border border-[#E2E8F0] bg-white py-1.5 pl-8 pr-3 text-xs text-[#0F172A] outline-none focus:border-[#0E7490]"
                         />
                       </div>
                       {memberSearchQ.trim() && (
                         <div className="mt-2 flex flex-col gap-1.5">
                           {searchingUsers ? (
-                            <div className="py-2 text-center text-[11px] text-[#A1A1AA]">检索中…</div>
+                            <div className="py-2 text-center text-[11px] text-[#94A3B8]">检索中…</div>
                           ) : memberSearchResults.length === 0 ? (
-                            <div className="py-2 text-center text-[11px] text-[#A1A1AA]">
+                            <div className="py-2 text-center text-[11px] text-[#94A3B8]">
                               未找到匹配的已注册账号
                             </div>
                           ) : (
                             memberSearchResults.map((u) => (
                               <div
                                 key={u.username}
-                                className="flex items-center justify-between gap-2 rounded-lg border border-[#EAEAEF] bg-white px-3 py-2"
+                                className="flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2"
                               >
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1.5">
-                                    <span className="font-medium text-[#18181B]">{u.display_name}</span>
-                                    <span className="font-mono-num text-[11px] text-[#4F46E5]">
+                                    <span className="font-medium text-[#0F172A]">{u.display_name}</span>
+                                    <span className="font-mono-num text-[11px] text-[#0E7490]">
                                       @{u.username}
                                     </span>
                                   </div>
                                   {u.email_masked && (
-                                    <div className="font-mono-num text-[10px] text-[#71717A]">
+                                    <div className="font-mono-num text-[10px] text-[#64748B]">
                                       {u.email_masked}
                                     </div>
                                   )}
@@ -922,7 +922,7 @@ export function SettingsDialog({
                                         setAddingUsername(null);
                                       }
                                     }}
-                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#4F46E5] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#4338CA] disabled:opacity-50"
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155E75] disabled:opacity-50"
                                   >
                                     <UserPlus className="h-3 w-3" />
                                     拉入团队
@@ -942,14 +942,14 @@ export function SettingsDialog({
                       value={shadowName}
                       onChange={(e) => setShadowName(e.target.value)}
                       placeholder="新成员名称"
-                      className="flex-1 min-w-[120px] rounded-lg border border-[#EAEAEF] px-2.5 py-1.5"
+                      className="flex-1 min-w-[120px] rounded-lg border border-[#E2E8F0] px-2.5 py-1.5"
                     />
                     <input
                       type="text"
                       value={shadowAliases}
                       onChange={(e) => setShadowAliases(e.target.value)}
                       placeholder="别名（逗号分隔，选填）"
-                      className="flex-1 min-w-[140px] rounded-lg border border-[#EAEAEF] px-2.5 py-1.5"
+                      className="flex-1 min-w-[140px] rounded-lg border border-[#E2E8F0] px-2.5 py-1.5"
                     />
                     <button
                       type="button"
@@ -967,7 +967,7 @@ export function SettingsDialog({
                         pushToast({ message: "已添加待认领成员", tone: "success" });
                         onChanged();
                       }}
-                      className="rounded-lg bg-[#18181B] px-3 py-1.5 font-medium text-white disabled:opacity-40"
+                      className="rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
                     >
                       添加成员席位
                     </button>
@@ -976,16 +976,16 @@ export function SettingsDialog({
 
                 {/* 隐私层级 ScopeLink + FederationBridge */}
                 {scopes.length > 1 && (
-                  <div className="border-t border-[#EAEAEF] pt-4">
-                    <div className="mb-2 font-semibold text-[#18181B]">
+                  <div className="border-t border-[#E2E8F0] pt-4">
+                    <div className="mb-2 font-semibold text-[#0F172A]">
                       跨空间可见度分级（ScopeLink）
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[#71717A]">对目标空间</span>
+                      <span className="text-[#64748B]">对目标空间</span>
                       <select
                         value={linkTargetScope}
                         onChange={(e) => setLinkTargetScope(e.target.value)}
-                        className="rounded-lg border border-[#EAEAEF] bg-[#F7F7F8] px-2.5 py-1.5"
+                        className="rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-1.5"
                       >
                         <option value="">选择空间…</option>
                         {scopes
@@ -999,7 +999,7 @@ export function SettingsDialog({
                       <select
                         value={linkTier}
                         onChange={(e) => setLinkTier(e.target.value as ScopeTier)}
-                        className="rounded-lg border border-[#EAEAEF] bg-[#F7F7F8] px-2.5 py-1.5"
+                        className="rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-1.5"
                       >
                         <option value="SHARED">共享详情（同级团队）</option>
                         <option value="SCOPED">仅交换空闲窗口（隔离层）</option>
@@ -1013,7 +1013,7 @@ export function SettingsDialog({
                           pushToast({ message: "跨空间隐私规则已更新", tone: "success" });
                           onChanged();
                         }}
-                        className="rounded-lg border border-[#EAEAEF] bg-white px-3 py-1.5 font-medium hover:border-[#4F46E5]"
+                        className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-medium hover:border-[#0E7490]"
                       >
                         应用规则
                       </button>
@@ -1021,8 +1021,8 @@ export function SettingsDialog({
                   </div>
                 )}
 
-                <div className="border-t border-[#EAEAEF] pt-4">
-                  <div className="mb-2 font-semibold text-[#18181B]">
+                <div className="border-t border-[#E2E8F0] pt-4">
+                  <div className="mb-2 font-semibold text-[#0F172A]">
                     外部协作者契约桥接（Federation Bridge）
                   </div>
                   <div className="flex gap-2">
@@ -1031,7 +1031,7 @@ export function SettingsDialog({
                       value={bridgeTitle}
                       onChange={(e) => setBridgeTitle(e.target.value)}
                       placeholder="例如：外包设计团队 - 视觉终稿交付桥接"
-                      className="flex-1 rounded-lg border border-[#EAEAEF] px-2.5 py-1.5"
+                      className="flex-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1.5"
                     />
                     <button
                       type="button"
@@ -1045,7 +1045,7 @@ export function SettingsDialog({
                         );
                         setBridgeTitle("");
                       }}
-                      className="rounded-lg border border-[#EAEAEF] px-3 py-1.5 font-medium hover:border-[#4F46E5]"
+                      className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 font-medium hover:border-[#0E7490]"
                     >
                       签发外部桥接令牌
                     </button>
@@ -1064,14 +1064,14 @@ export function SettingsDialog({
               <div className="flex flex-col gap-5">
                 {/* PAT / Bot Tokens */}
                 <div>
-                  <div className="mb-2 font-semibold text-[#18181B]">
+                  <div className="mb-2 font-semibold text-[#0F172A]">
                     个人访问令牌与机器人凭据（PAT / Bot Token）
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <select
                       value={newTokenType}
                       onChange={(e) => setNewTokenType(e.target.value as "pat" | "bot")}
-                      className="rounded-lg border border-[#EAEAEF] bg-[#F7F7F8] px-2.5 py-1.5"
+                      className="rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] px-2.5 py-1.5"
                     >
                       <option value="pat">个人 PAT</option>
                       <option value="bot">Webhook / IM Bot</option>
@@ -1081,7 +1081,7 @@ export function SettingsDialog({
                       value={newTokenName}
                       onChange={(e) => setNewTokenName(e.target.value)}
                       placeholder="用途名称，如 CLI / 飞书同步器"
-                      className="flex-1 rounded-lg border border-[#EAEAEF] px-2.5 py-1.5"
+                      className="flex-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1.5"
                     />
                     <button
                       type="button"
@@ -1104,7 +1104,7 @@ export function SettingsDialog({
                         const list = await api.listTokens();
                         setTokens(list.items);
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#18181B] px-3 py-1.5 font-medium text-white disabled:opacity-40"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       签发令牌
@@ -1119,7 +1119,7 @@ export function SettingsDialog({
                       <button
                         type="button"
                         onClick={() => void copyText(revealedToken, "访问令牌")}
-                        className="shrink-0 rounded bg-white px-2 py-0.5 text-[11px] font-medium text-[#18181B]"
+                        className="shrink-0 rounded bg-white px-2 py-0.5 text-[11px] font-medium text-[#0F172A]"
                       >
                         复制（仅展示一次）
                       </button>
@@ -1131,16 +1131,16 @@ export function SettingsDialog({
                       {tokens.map((t) => (
                         <div
                           key={t.token_id}
-                          className="flex items-center justify-between rounded-lg border border-[#EAEAEF] px-3 py-1.5"
+                          className="flex items-center justify-between rounded-lg border border-[#E2E8F0] px-3 py-1.5"
                         >
                           <div>
-                            <span className="font-medium text-[#18181B]">{t.name}</span>
-                            <span className="ml-2 font-mono-num text-[11px] text-[#71717A]">
+                            <span className="font-medium text-[#0F172A]">{t.name}</span>
+                            <span className="ml-2 font-mono-num text-[11px] text-[#64748B]">
                               {t.token_prefix}… · {t.token_type.toUpperCase()}
                             </span>
                           </div>
                           {t.revoked_at ? (
-                            <span className="text-[11px] text-[#A1A1AA]">已吊销</span>
+                            <span className="text-[11px] text-[#94A3B8]">已吊销</span>
                           ) : (
                             <button
                               type="button"
@@ -1161,8 +1161,8 @@ export function SettingsDialog({
                 </div>
 
                 {/* Webhooks */}
-                <div className="border-t border-[#EAEAEF] pt-4">
-                  <div className="mb-2 flex items-center gap-1.5 font-semibold text-[#18181B]">
+                <div className="border-t border-[#E2E8F0] pt-4">
+                  <div className="mb-2 flex items-center gap-1.5 font-semibold text-[#0F172A]">
                     <Webhook className="h-3.5 w-3.5" />
                     <span>出站 Webhook 订阅（HMAC-SHA256 签名）</span>
                   </div>
@@ -1172,7 +1172,7 @@ export function SettingsDialog({
                       value={webhookUrl}
                       onChange={(e) => setWebhookUrl(e.target.value)}
                       placeholder="https://your-service.example.com/hooks/oncue"
-                      className="flex-1 rounded-lg border border-[#EAEAEF] px-2.5 py-1.5 font-mono-num"
+                      className="flex-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 font-mono-num"
                     />
                     <button
                       type="button"
@@ -1187,7 +1187,7 @@ export function SettingsDialog({
                         const list = await api.listWebhooks();
                         setWebhooks(list.items);
                       }}
-                      className="rounded-lg border border-[#EAEAEF] bg-white px-3 py-1.5 font-medium hover:border-[#4F46E5]"
+                      className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-medium hover:border-[#0E7490]"
                     >
                       添加订阅
                     </button>
@@ -1202,9 +1202,9 @@ export function SettingsDialog({
                       {webhooks.map((w) => (
                         <div
                           key={w.webhook_id}
-                          className="flex items-center justify-between rounded-lg border border-[#EAEAEF] px-3 py-1.5"
+                          className="flex items-center justify-between rounded-lg border border-[#E2E8F0] px-3 py-1.5"
                         >
-                          <span className="truncate font-mono-num text-[11px] text-[#18181B]">
+                          <span className="truncate font-mono-num text-[11px] text-[#0F172A]">
                             {w.url}
                           </span>
                           <button
@@ -1214,7 +1214,7 @@ export function SettingsDialog({
                               const list = await api.listWebhooks();
                               setWebhooks(list.items);
                             }}
-                            className="text-[#A1A1AA] hover:text-[#DC2626]"
+                            className="text-[#94A3B8] hover:text-[#DC2626]"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1225,10 +1225,10 @@ export function SettingsDialog({
                 </div>
 
                 {/* ICS & MCP */}
-                <div className="grid grid-cols-1 gap-3 border-t border-[#EAEAEF] pt-4 sm:grid-cols-2">
-                  <div className="rounded-xl border border-[#EAEAEF] bg-[#F7F7F8] p-3">
-                    <div className="font-semibold text-[#18181B]">日历订阅（.ics）</div>
-                    <p className="mt-1 text-[11px] text-[#71717A]">
+                <div className="grid grid-cols-1 gap-3 border-t border-[#E2E8F0] pt-4 sm:grid-cols-2">
+                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3">
+                    <div className="font-semibold text-[#0F172A]">日历订阅（.ics）</div>
+                    <p className="mt-1 text-[11px] text-[#64748B]">
                       可订阅到 Apple 日历 / Outlook / Google 日历。
                     </p>
                     <div className="mt-2 flex gap-2">
@@ -1240,7 +1240,7 @@ export function SettingsDialog({
                             "完整日程订阅地址"
                           )
                         }
-                        className="inline-flex items-center gap-1 rounded bg-white px-2 py-1 text-[11px] font-medium text-[#18181B]"
+                        className="inline-flex items-center gap-1 rounded bg-white px-2 py-1 text-[11px] font-medium text-[#0F172A]"
                       >
                         <Check className="h-3 w-3 text-[#10B981]" />
                         完整标题地址
@@ -1253,16 +1253,16 @@ export function SettingsDialog({
                             "仅忙闲订阅地址"
                           )
                         }
-                        className="rounded bg-white px-2 py-1 text-[11px] font-medium text-[#52525B]"
+                        className="rounded bg-white px-2 py-1 text-[11px] font-medium text-[#475569]"
                       >
                         脱敏忙闲地址
                       </button>
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-[#EAEAEF] bg-[#F7F7F8] p-3">
-                    <div className="font-semibold text-[#18181B]">MCP 客户端接入</div>
-                    <p className="mt-1 text-[11px] text-[#71717A]">
+                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3">
+                    <div className="font-semibold text-[#0F172A]">MCP 客户端接入</div>
+                    <p className="mt-1 text-[11px] text-[#64748B]">
                       让桌面 AI 助手直接读写你的 OnCue 日程与待办。
                     </p>
                     <button
@@ -1284,7 +1284,7 @@ export function SettingsDialog({
                           "MCP 配置片段"
                         )
                       }
-                      className="mt-2 inline-flex items-center gap-1 rounded bg-white px-2.5 py-1 text-[11px] font-medium text-[#18181B]"
+                      className="mt-2 inline-flex items-center gap-1 rounded bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A]"
                     >
                       <Copy className="h-3 w-3" />
                       复制 MCP JSON

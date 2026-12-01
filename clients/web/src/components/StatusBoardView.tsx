@@ -25,9 +25,9 @@ export function StatusBoardView({
 
   const cols = [
     { key: "PENDING_CONFIRM", title: "待确认", dot: "#3B5BDB" },
-    { key: "WAITING", title: "等待前置", dot: "#A8A29E" },
+    { key: "WAITING", title: "等待前置", dot: "#94A3B8" },
     { key: "READY", title: "可执行", dot: "#157347" },
-    ...(showCompletedBoard ? [{ key: "DONE", title: "已完成", dot: "#D5CEC0" }] : []),
+    ...(showCompletedBoard ? [{ key: "DONE", title: "已完成", dot: "#CBD5E1" }] : []),
   ];
 
   return (
@@ -41,24 +41,24 @@ export function StatusBoardView({
         return (
           <div
             key={col.key}
-            className="flex flex-col gap-2.5 rounded-xl border border-[#E6E1D6] bg-[#F4F1EA]/75 p-3"
+            className="flex flex-col gap-2.5 rounded-xl border border-[#E2E8F0] bg-[#F1F5F9]/75 p-3"
           >
             <div className="flex items-center justify-between px-1">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-[#1C1917]">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
                 <span className="h-2 w-2 rounded-full" style={{ backgroundColor: col.dot }} />
                 {col.title}
               </span>
-              <span className="font-mono-num text-[11px] text-[#78716C]">
+              <span className="font-mono-num text-[11px] text-[#64748B]">
                 {colTasks.length}
               </span>
             </div>
 
             {colTasks.length === 0 ? (
-              <div className="py-8 text-center text-xs text-[#A8A29E]">空</div>
+              <div className="py-8 text-center text-xs text-[#94A3B8]">空</div>
             ) : (
               colTasks.map((t) => {
                 const sc = scopesById[t.scope_id];
-                const accent = sc?.accent_color || "#C84B31";
+                const accent = sc?.accent_color || "#0E7490";
                 const showAcceptBtn =
                   t.state === "PENDING_CONFIRM" &&
                   (!currentUserId || canAcceptTask(t, currentUserId, membersMap));
@@ -69,7 +69,7 @@ export function StatusBoardView({
                     transition={SPRING_SNAPPY}
                     onClick={() => openInspector(t.task_id)}
                     style={{ borderLeftWidth: 3, borderLeftColor: accent }}
-                    className="flex cursor-pointer flex-col gap-1.5 rounded-lg border border-[#E6E1D6] bg-white p-3 shadow-2xs transition-colors hover:border-[#CFC8B9]"
+                    className="flex cursor-pointer flex-col gap-1.5 rounded-lg border border-[#E2E8F0] bg-white p-3 shadow-2xs transition-colors hover:border-[#CBD5E1]"
                   >
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-medium" style={{ color: accent }}>
@@ -78,12 +78,12 @@ export function StatusBoardView({
                           ? ` · ${membersMap[t.assignee_id]?.display_name || t.assignee_id}`
                           : ""}
                       </span>
-                      <span className="font-mono-num text-[#78716C]">
+                      <span className="font-mono-num text-[#64748B]">
                         {formatShortDateTime(t.due_at)}
                       </span>
                     </div>
-                    <div className="text-[13px] font-semibold text-[#1C1917]">{t.title}</div>
-                    <div className="flex items-center justify-between text-[11px] text-[#78716C]">
+                    <div className="text-[13px] font-semibold text-[#0F172A]">{t.title}</div>
+                    <div className="flex items-center justify-between text-[11px] text-[#64748B]">
                       <span>{t.rigidity === "HARD_LOCK" ? "🔒 刚性" : "可协商"}</span>
                       {t.state === "PENDING_CONFIRM" &&
                         (showAcceptBtn ? (
@@ -93,12 +93,12 @@ export function StatusBoardView({
                               e.stopPropagation();
                               void onAction(t, "accept");
                             }}
-                            className="rounded bg-[#1C1917] px-2 py-0.5 text-[10px] font-medium text-white hover:bg-[#292524]"
+                            className="rounded bg-[#0F172A] px-2 py-0.5 text-[10px] font-medium text-white hover:bg-[#1E293B]"
                           >
                             接受
                           </button>
                         ) : (
-                          <span className="rounded bg-[#F4F1EA] px-1.5 py-0.5 text-[10px] text-[#78716C]">
+                          <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] text-[#64748B]">
                             待对方确认
                           </span>
                         ))}
@@ -109,7 +109,7 @@ export function StatusBoardView({
                             e.stopPropagation();
                             void onAction(t, "complete");
                           }}
-                          className="rounded bg-[#F4F1EA] px-2 py-0.5 text-[10px] font-medium text-[#1C1917] hover:bg-[#ECFDF5] hover:text-[#157347]"
+                          className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[10px] font-medium text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#157347]"
                         >
                           完成
                         </button>

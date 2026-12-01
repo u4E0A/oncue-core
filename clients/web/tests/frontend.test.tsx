@@ -2,6 +2,7 @@ import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AdminConsole } from "../src/components/AdminConsole";
+import { AppShell } from "../src/components/AppShell";
 import { AuthScreen } from "../src/components/AuthScreen";
 import { Composer } from "../src/components/Composer";
 import { InboxView } from "../src/components/InboxView";
@@ -919,5 +920,103 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("cleans up AppShell brand lockup, deduplicates help, and consolidates admin & logout into the bottom-left account menu", async () => {
+    const onOpenAdmin = vi.fn();
+    const onLogout = vi.fn().mockResolvedValue(undefined);
+    const adminUser = {
+      user_id: "u_admin",
+      username: "linxi",
+      email: "linxi@oncue.dev",
+      is_instance_admin: true,
+      display_name: "林希",
+      personal_scope_id: "personal/u_admin",
+      preferences: {
+        work_preset: "STANDARD_9_18" as const,
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+
+    const { rerender } = render(
+      <AppShell
+        user={adminUser}
+        scopes={SCOPES}
+        myScheduledCount={3}
+        inboxCount={1}
+        factsCount={2}
+        reconnecting={false}
+        onOpenAdmin={onOpenAdmin}
+        onLogout={onLogout}
+        onCreateScope={vi.fn()}
+      >
+        <div>内容区域</div>
+      </AppShell>
+    );
+
+    expect(screen.getByText("OnCue", { selector: "span" })).toBeInTheDocument();
+    expect(screen.queryByText("CUE")).not.toBeInTheDocument();
+
+    const helpButtons = screen.getAllByRole("button", { name: /快捷键/ });
+    expect(helpButtons).toHaveLength(1);
+    fireEvent.click(helpButtons[0]);
+    expect(useUIStore.getState().shortcutsOpen).toBe(true);
+
+    // Logout & Admin must not be prominently rendered outside the account menu
+    expect(screen.queryByRole("button", { name: /系统后台/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /退出/ })).not.toBeInTheDocument();
+
+    // Open account popover from bottom-left profile trigger
+    const menuTrigger = screen.getByRole("button", { name: "账号菜单" });
+    fireEvent.click(menuTrigger);
+
+    expect(await screen.findByRole("button", { name: "账号与偏好设置" })).toBeInTheDocument();
+    const scopeMgmtBtn = screen.getByRole("button", { name: "工作区与成员管理" });
+    expect(screen.getByRole("button", { name: "系统后台" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "退出登录" })).toBeInTheDocument();
+
+    fireEvent.click(scopeMgmtBtn);
+    expect(useUIStore.getState().settingsOpen).toBe(true);
+    expect(useUIStore.getState().settingsTab).toBe("scopes");
+
+    fireEvent.click(menuTrigger);
+    const adminItem = await screen.findByRole("button", { name: "系统后台" });
+    fireEvent.click(adminItem);
+    expect(onOpenAdmin).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(menuTrigger);
+    const logoutItem = await screen.findByRole("button", { name: "退出登录" });
+    await act(async () => {
+      fireEvent.click(logoutItem);
+    });
+    expect(onLogout).toHaveBeenCalledTimes(1);
+
+    // Non-admin user must not see 系统后台 inside the popover
+    rerender(
+      <AppShell
+        user={{ ...adminUser, is_instance_admin: false }}
+        scopes={SCOPES}
+        myScheduledCount={3}
+        inboxCount={1}
+        factsCount={2}
+        reconnecting={false}
+        onOpenAdmin={onOpenAdmin}
+        onLogout={onLogout}
+        onCreateScope={vi.fn()}
+      >
+        <div>内容区域</div>
+      </AppShell>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "账号菜单" }));
+    await screen.findByRole("button", { name: "退出登录" });
+    expect(screen.queryByRole("button", { name: "系统后台" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "账号菜单" }));
   });
 });

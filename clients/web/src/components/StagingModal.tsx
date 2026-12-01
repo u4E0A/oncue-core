@@ -46,21 +46,21 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
   return (
     <Dialog.Root open onOpenChange={(open) => !open && void onCancel()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-[#1C1917]/35 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[92vw] max-w-[560px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[#E6E1D6] bg-white shadow-[0_20px_50px_rgba(28,25,23,0.18)]">
-          <div className="flex items-center justify-between border-b border-[#E6E1D6] px-5 py-3.5">
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-[#0F172A]/35 backdrop-blur-[2px]" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[92vw] max-w-[560px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_20px_50px_rgba(15,23,42,0.18)]">
+          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5">
             <div>
-              <Dialog.Title className="text-sm font-semibold text-[#1C1917]">
+              <Dialog.Title className="text-sm font-semibold text-[#0F172A]">
                 批量导入暂存盒
               </Dialog.Title>
-              <Dialog.Description className="mt-0.5 text-xs text-[#78716C]">
+              <Dialog.Description className="mt-0.5 text-xs text-[#64748B]">
                 已自动分片去重，勾选需要入库的排期任务与公共资料
               </Dialog.Description>
             </div>
             <button
               type="button"
               onClick={() => void onCancel()}
-              className="rounded p-1 text-[#A8A29E] hover:text-[#1C1917]"
+              className="rounded p-1 text-[#94A3B8] hover:text-[#0F172A]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -68,7 +68,7 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
 
           <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4 text-xs">
             <div>
-              <div className="mb-2 font-medium text-[#71717A]">
+              <div className="mb-2 font-medium text-[#64748B]">
                 待导入任务 ({drafts.length})
               </div>
               <div className="flex flex-col gap-1.5">
@@ -79,19 +79,19 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
                       key={d.draft_id}
                       className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 ${
                         checked
-                          ? "border-[#D4D4D8] bg-white"
-                          : "border-transparent bg-[#F7F7F8] opacity-65"
+                          ? "border-[#CBD5E1] bg-white"
+                          : "border-transparent bg-[#F4F7FA] opacity-65"
                       }`}
                     >
                       <input
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleDraft(d.draft_id)}
-                        className="mt-0.5 accent-[#4F46E5]"
+                        className="mt-0.5 accent-[#0E7490]"
                       />
                       <div>
-                        <div className="text-[13px] font-medium text-[#18181B]">{d.title}</div>
-                        <div className="mt-0.5 text-[11px] text-[#71717A]">
+                        <div className="text-[13px] font-medium text-[#0F172A]">{d.title}</div>
+                        <div className="mt-0.5 text-[11px] text-[#64748B]">
                           负责人: {d.assignee_id} · {d.time_mode}
                         </div>
                       </div>
@@ -103,7 +103,7 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
 
             {facts.length > 0 && (
               <div>
-                <div className="mb-2 font-medium text-[#71717A]">
+                <div className="mb-2 font-medium text-[#64748B]">
                   项目资料 ({facts.length})
                 </div>
                 <div className="flex flex-col gap-1.5">
@@ -112,17 +112,17 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
                     return (
                       <label
                         key={idx}
-                        className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[#D4D4D8] bg-white p-2.5"
+                        className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[#CBD5E1] bg-white p-2.5"
                       >
                         <input
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleFact(idx)}
-                          className="mt-0.5 accent-[#4F46E5]"
+                          className="mt-0.5 accent-[#0E7490]"
                         />
                         <div>
-                          <div className="font-medium text-[#18181B]">{f.label}</div>
-                          <div className="font-mono-num text-[11px] text-[#71717A]">{f.value}</div>
+                          <div className="font-medium text-[#0F172A]">{f.label}</div>
+                          <div className="font-mono-num text-[11px] text-[#64748B]">{f.value}</div>
                         </div>
                       </label>
                     );
@@ -133,8 +133,8 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
 
             {obsolete.length > 0 && (
               <div>
-                <div className="mb-2 font-medium text-[#71717A]">已过时或被覆盖（跳过）</div>
-                <div className="flex flex-col gap-1 rounded-lg bg-[#F7F7F8] p-2.5 text-[#71717A]">
+                <div className="mb-2 font-medium text-[#64748B]">已过时或被覆盖（跳过）</div>
+                <div className="flex flex-col gap-1 rounded-lg bg-[#F4F7FA] p-2.5 text-[#64748B]">
                   {obsolete.map((note, idx) => (
                     <div key={idx}>• {note}</div>
                   ))}
@@ -143,15 +143,15 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-[#EAEAEF] bg-[#F7F7F8] px-5 py-3 text-xs">
-            <span className="text-[#71717A]">
+          <div className="flex items-center justify-between border-t border-[#E2E8F0] bg-[#F4F7FA] px-5 py-3 text-xs">
+            <span className="text-[#64748B]">
               已勾选 {selectedDraftIds.size} 项任务 · {selectedFactIdx.size} 条资料
             </span>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => void onCancel()}
-                className="rounded-lg border border-[#EAEAEF] bg-white px-3 py-1.5 text-[#52525B]"
+                className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[#475569]"
               >
                 取消
               </button>
@@ -169,7 +169,7 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
                     setSubmitting(false);
                   }
                 }}
-                className="rounded-lg bg-[#18181B] px-3.5 py-1.5 font-medium text-white hover:bg-zinc-800"
+                className="rounded-lg bg-[#0F172A] px-3.5 py-1.5 font-medium text-white hover:bg-[#1E293B]"
               >
                 确认导入
               </button>

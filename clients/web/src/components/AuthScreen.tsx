@@ -22,7 +22,7 @@ function suggestHandleFromEmail(emailValue: string): string {
 }
 
 function getPasswordStrength(pw: string): { label: string; color: string; pct: number } {
-  if (pw.length === 0) return { label: "", color: "bg-[#EAEAEF]", pct: 0 };
+  if (pw.length === 0) return { label: "", color: "bg-[#E2E8F0]", pct: 0 };
   let score = 0;
   if (pw.length >= 6) score += 1;
   if (pw.length >= 10) score += 1;
@@ -30,7 +30,7 @@ function getPasswordStrength(pw: string): { label: string; color: string; pct: n
   if (/\d/.test(pw)) score += 1;
   if (/[^a-zA-Z0-9]/.test(pw)) score += 1;
   if (score <= 2) return { label: "弱", color: "bg-[#F59E0B]", pct: 33 };
-  if (score <= 3) return { label: "中", color: "bg-[#4F46E5]", pct: 66 };
+  if (score <= 3) return { label: "中", color: "bg-[#0E7490]", pct: 66 };
   return { label: "强", color: "bg-[#10B981]", pct: 100 };
 }
 
@@ -233,19 +233,19 @@ export function AuthScreen({
 
   return (
     <div className="cue-paper-dots flex min-h-screen items-center justify-center px-4 py-8">
-      <div className="w-full max-w-md rounded-2xl border border-[#E6E1D6] bg-white p-6 shadow-[0_8px_30px_rgba(28,25,23,0.06)]">
+      <div className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
         <div className="mb-4 flex items-center gap-2.5">
           <CueMark className="h-6 w-6 shrink-0" />
-          <span className="text-base font-semibold tracking-tight text-[#1C1917]">OnCue</span>
-          <span className="ml-auto text-xs text-[#78716C]">单人 / 团队统一排期工作台</span>
+          <span className="text-base font-semibold tracking-tight text-[#0F172A]">OnCue</span>
+          <span className="ml-auto text-xs text-[#64748B]">单人 / 团队统一排期工作台</span>
         </div>
 
         {!initialized && (
-          <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#F2C9BE] bg-[#FDF1EE]/75 p-3 text-xs text-[#7A271A]">
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#C84B31]" />
+          <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/75 p-3 text-xs text-[#164E63]">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#0E7490]" />
             <div>
               <div className="font-semibold">首次使用，创建你的首个系统管理员账号</div>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-[#9A3412]">
+              <p className="mt-0.5 text-[11px] leading-relaxed text-[#155E75]">
                 首位注册成员自动拥有系统后台权限；个人可直接独立排期，随时可通过 @handle 搜索或邀请链接拉入协作者。
               </p>
             </div>
@@ -253,7 +253,7 @@ export function AuthScreen({
         )}
 
         {verifyingUrlToken && (
-          <div className="mb-4 rounded-xl border border-[#EAEAEF] bg-[#F7F7F8] p-3 text-xs text-[#52525B]">
+          <div className="mb-4 rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3 text-xs text-[#475569]">
             正在验证绑定邮箱，请稍候…
           </div>
         )}
@@ -329,7 +329,7 @@ export function AuthScreen({
           </div>
         )}
 
-        <div className="mb-4 flex rounded-xl bg-[#F4F1EA] p-1 text-xs font-medium">
+        <div className="mb-4 flex rounded-xl bg-[#F1F5F9] p-1 text-xs font-medium">
           <button
             type="button"
             onClick={() => {
@@ -338,7 +338,7 @@ export function AuthScreen({
               setError(null);
             }}
             className={`flex-1 rounded-lg py-1.5 transition-colors ${
-              mode === "login" ? "bg-white text-[#1C1917] shadow-2xs" : "text-[#78716C]"
+              mode === "login" ? "bg-white text-[#0F172A] shadow-2xs" : "text-[#64748B]"
             }`}
           >
             登录账号
@@ -351,7 +351,7 @@ export function AuthScreen({
               setError(null);
             }}
             className={`flex-1 rounded-lg py-1.5 transition-colors ${
-              mode === "register" ? "bg-white text-[#1C1917] shadow-2xs" : "text-[#78716C]"
+              mode === "register" ? "bg-white text-[#0F172A] shadow-2xs" : "text-[#64748B]"
             }`}
           >
             注册新成员
@@ -371,14 +371,14 @@ export function AuthScreen({
         )}
 
         {initialized && mode === "register" && emailVerifOn && regMode !== "closed" && (
-          <div className="mb-3 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/60 px-3 py-2 text-[11px] text-[#312E81]">
+          <div className="mb-3 rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/75 px-3 py-2 text-[11px] text-[#164E63]">
             当前实例已开启<strong>邮箱验证</strong>：注册后需通过邮件链接或管理员验证令牌激活登录。
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3 text-xs">
           {mode === "login" ? (
-            <label className="text-[#52525B]">
+            <label className="text-[#475569]">
               <span>账号 ID 或绑定邮箱</span>
               <input
                 required
@@ -386,15 +386,15 @@ export function AuthScreen({
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="linxi 或 you@company.com"
-                className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#C84B31]"
+                className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
               />
             </label>
           ) : (
             <>
-              <label className="text-[#52525B]">
+              <label className="text-[#475569]">
                 <div className="flex items-center justify-between">
                   <span>绑定邮箱</span>
-                  <span className="text-[11px] text-[#A1A1AA]">唯一凭证，用于登录与精准搜索</span>
+                  <span className="text-[11px] text-[#94A3B8]">唯一凭证，用于登录与精准搜索</span>
                 </div>
                 <input
                   required
@@ -408,17 +408,17 @@ export function AuthScreen({
                     }
                   }}
                   placeholder="you@company.com"
-                  className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#C84B31]"
+                  className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
                 />
               </label>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="text-[#52525B]">
+                <label className="text-[#475569]">
                   <div className="flex items-center justify-between">
                     <span>账号 ID（可自定）</span>
                   </div>
                   <div className="relative mt-1">
-                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono-num text-xs text-[#A1A1AA]">
+                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono-num text-xs text-[#94A3B8]">
                       @
                     </span>
                     <input
@@ -429,12 +429,12 @@ export function AuthScreen({
                         setUsername(e.target.value);
                       }}
                       placeholder="例如 linxi"
-                      className="w-full rounded-lg border border-[#EAEAEF] py-2 pl-7 pr-3 font-mono-num text-sm text-[#18181B] outline-none focus:border-[#C84B31]"
+                      className="w-full rounded-lg border border-[#E2E8F0] py-2 pl-7 pr-3 font-mono-num text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
                     />
                   </div>
                 </label>
 
-                <label className="text-[#52525B]">
+                <label className="text-[#475569]">
                   <span>账号昵称</span>
                   <input
                     required
@@ -442,18 +442,18 @@ export function AuthScreen({
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="例如 林希"
-                    className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-sm text-[#18181B] outline-none focus:border-[#C84B31]"
+                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
                   />
                 </label>
               </div>
             </>
           )}
 
-          <label className="text-[#52525B]">
+          <label className="text-[#475569]">
             <div className="flex items-center justify-between">
               <span>密码</span>
               {mode === "register" && strength.label && (
-                <span className="text-[11px] text-[#71717A]">强度：{strength.label}</span>
+                <span className="text-[11px] text-[#64748B]">强度：{strength.label}</span>
               )}
             </div>
             <div className="relative mt-1">
@@ -463,19 +463,19 @@ export function AuthScreen({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="至少 6 位"
-                className="w-full rounded-lg border border-[#EAEAEF] py-2 pl-3 pr-9 text-sm text-[#18181B] outline-none focus:border-[#C84B31]"
+                className="w-full rounded-lg border border-[#E2E8F0] py-2 pl-3 pr-9 text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
               />
               <button
                 type="button"
                 aria-label={showPassword ? "隐藏密码" : "显示密码"}
                 onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#A1A1AA] hover:text-[#18181B]"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#0F172A]"
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
             {mode === "register" && password.length > 0 && (
-              <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#F4F4F5]">
+              <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
                 <div
                   className={`h-full transition-all ${strength.color}`}
                   style={{ width: `${strength.pct}%` }}
@@ -485,7 +485,7 @@ export function AuthScreen({
           </label>
 
           {mode === "register" && (
-            <label className="text-[#52525B]">
+            <label className="text-[#475569]">
               确认密码
               <div className="relative mt-1">
                 <input
@@ -494,17 +494,17 @@ export function AuthScreen({
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="再次输入密码"
-                  className={`w-full rounded-lg border py-2 pl-3 pr-9 text-sm text-[#18181B] outline-none ${
+                  className={`w-full rounded-lg border py-2 pl-3 pr-9 text-sm text-[#0F172A] outline-none ${
                     passwordMismatch
                       ? "border-[#DC2626] focus:border-[#DC2626]"
-                      : "border-[#EAEAEF] focus:border-[#C84B31]"
+                      : "border-[#E2E8F0] focus:border-[#0E7490]"
                   }`}
                 />
                 <button
                   type="button"
                   aria-label={showConfirm ? "隐藏确认密码" : "显示确认密码"}
                   onClick={() => setShowConfirm((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#A1A1AA] hover:text-[#18181B]"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#0F172A]"
                 >
                   {showConfirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
@@ -515,14 +515,14 @@ export function AuthScreen({
             </label>
           )}
 
-          <label className="text-[#52525B]">
+          <label className="text-[#475569]">
             团队邀请码{regMode === "invite_only" && mode === "register" && initialized ? "（必填）" : "（选填）"}
             <input
               type="text"
               value={inviteCode}
               onChange={(e) => setInviteCode(e.target.value)}
               placeholder="如收到邀请或认领链接请填写"
-              className="mt-1 w-full rounded-lg border border-[#EAEAEF] px-3 py-2 text-xs text-[#18181B] outline-none focus:border-[#C84B31]"
+              className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs text-[#0F172A] outline-none focus:border-[#0E7490]"
             />
           </label>
 
@@ -535,7 +535,7 @@ export function AuthScreen({
           <button
             type="submit"
             disabled={submitting || passwordMismatch || regBlocked}
-            className="mt-1 rounded-lg bg-[#18181B] py-2.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+            className="mt-1 rounded-lg bg-[#0F172A] py-2.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-50"
           >
             {submitting
               ? "处理中…"

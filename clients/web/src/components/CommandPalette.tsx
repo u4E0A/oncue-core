@@ -219,23 +219,23 @@ export function CommandPalette({
   }, [items.length]);
 
   const getIcon = (group: string) => {
-    if (group === "任务卡片") return <CheckSquare className="h-3.5 w-3.5 text-[#C84B31]" />;
+    if (group === "任务卡片") return <CheckSquare className="h-3.5 w-3.5 text-[#0E7490]" />;
     if (group === "项目资料") return <BookMarked className="h-3.5 w-3.5 text-[#157347]" />;
-    if (group === "团队空间" || group === "工作区成员") return <Users className="h-3.5 w-3.5 text-[#78716C]" />;
-    if (group === "快速动作") return <PlusCircle className="h-3.5 w-3.5 text-[#C84B31]" />;
-    if (group === "设置与扩展") return <Settings className="h-3.5 w-3.5 text-[#78716C]" />;
-    if (group === "视图切换") return <Calendar className="h-3.5 w-3.5 text-[#78716C]" />;
-    return <Compass className="h-3.5 w-3.5 text-[#78716C]" />;
+    if (group === "团队空间" || group === "工作区成员") return <Users className="h-3.5 w-3.5 text-[#64748B]" />;
+    if (group === "快速动作") return <PlusCircle className="h-3.5 w-3.5 text-[#0E7490]" />;
+    if (group === "设置与扩展") return <Settings className="h-3.5 w-3.5 text-[#64748B]" />;
+    if (group === "视图切换") return <Calendar className="h-3.5 w-3.5 text-[#64748B]" />;
+    return <Compass className="h-3.5 w-3.5 text-[#64748B]" />;
   };
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#1C1917]/20 backdrop-blur-[1px]" />
-        <Dialog.Content className="fixed left-1/2 top-[16vh] z-50 w-[92vw] max-w-lg -translate-x-1/2 overflow-hidden rounded-2xl border border-[#E6E1D6] bg-white shadow-2xl">
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#0F172A]/20 backdrop-blur-[1px]" />
+        <Dialog.Content className="fixed left-1/2 top-[16vh] z-50 w-[92vw] max-w-lg -translate-x-1/2 overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl">
           <Dialog.Title className="sr-only">全局命令与搜索</Dialog.Title>
-          <div className="flex items-center gap-2 border-b border-[#E6E1D6] px-4 py-3">
-            <Search className="h-4 w-4 text-[#A8A29E]" />
+          <div className="flex items-center gap-2 border-b border-[#E2E8F0] px-4 py-3">
+            <Search className="h-4 w-4 text-[#94A3B8]" />
             <input
               autoFocus
               type="text"
@@ -261,14 +261,14 @@ export function CommandPalette({
                 }
               }}
               placeholder="搜索任务、资料、成员，或输入指令…"
-              className="w-full bg-transparent text-sm text-[#18181B] placeholder:text-[#A1A1AA] outline-none"
+              className="w-full bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
             />
-            {searching && <span className="text-[11px] text-[#A1A1AA]">检索中…</span>}
+            {searching && <span className="text-[11px] text-[#94A3B8]">检索中…</span>}
           </div>
 
           <div className="max-h-[54vh] overflow-y-auto p-2">
             {items.length === 0 ? (
-              <div className="px-4 py-8 text-center text-xs text-[#A1A1AA]">
+              <div className="px-4 py-8 text-center text-xs text-[#94A3B8]">
                 {query.trim() ? "没有找到匹配的日程、资料或成员" : "暂无快捷命令"}
               </div>
             ) : (
@@ -279,19 +279,19 @@ export function CommandPalette({
                   onMouseEnter={() => setActiveIdx(idx)}
                   onClick={() => item.run()}
                   className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-xs transition-colors ${
-                    idx === activeIdx ? "bg-[#F4F4F5] text-[#18181B]" : "text-[#52525B]"
+                    idx === activeIdx ? "bg-[#F1F5F9] text-[#0F172A]" : "text-[#475569]"
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     {getIcon(item.group)}
                     <div className="min-w-0">
-                      <div className="truncate font-medium text-[#18181B]">{item.title}</div>
+                      <div className="truncate font-medium text-[#0F172A]">{item.title}</div>
                       {item.subtitle && (
-                        <div className="truncate text-[11px] text-[#71717A]">{item.subtitle}</div>
+                        <div className="truncate text-[11px] text-[#64748B]">{item.subtitle}</div>
                       )}
                     </div>
                   </div>
-                  <span className="shrink-0 text-[10px] text-[#A1A1AA]">{item.group}</span>
+                  <span className="shrink-0 text-[10px] text-[#94A3B8]">{item.group}</span>
                 </button>
               ))
             )}

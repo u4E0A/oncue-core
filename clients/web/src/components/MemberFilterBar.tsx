@@ -81,8 +81,8 @@ export function MemberFilterBar({
         onClick={() => onSelect("ALL")}
         className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
           selectedMemberId === "ALL"
-            ? "border-[#1C1917] bg-[#1C1917] text-white"
-            : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
+            ? "border-[#0F172A] bg-[#0F172A] text-white"
+            : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
         }`}
       >
         {isCompactMode ? `全部成员 (${members.length})` : "全部成员"}
@@ -94,8 +94,8 @@ export function MemberFilterBar({
           onClick={() => onSelect(currentUserId)}
           className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
             selectedMemberId === currentUserId
-              ? "border-[#C84B31] bg-[#C84B31] text-white"
-              : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
+              ? "border-[#0E7490] bg-[#0E7490] text-white"
+              : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
           }`}
         >
           只看我{taskCounts[currentUserId] ? ` · ${taskCounts[currentUserId]}` : ""}
@@ -112,8 +112,8 @@ export function MemberFilterBar({
             onClick={() => onSelect(m.user_id)}
             className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
               active
-                ? "border-[#1C1917] bg-[#1C1917] text-white"
-                : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
+                ? "border-[#0F172A] bg-[#0F172A] text-white"
+                : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
             }`}
           >
             {m.display_name}
@@ -140,8 +140,8 @@ export function MemberFilterBar({
               aria-label="展开更多团队成员筛选"
               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                 popoverOpen
-                  ? "border-[#C84B31] bg-[#FDF1EE] text-[#C84B31]"
-                  : "border-[#E6E1D6] bg-white text-[#57534E] hover:border-[#CFC8B9] hover:text-[#1C1917]"
+                  ? "border-[#0E7490] bg-[#ECFEFF] text-[#0E7490]"
+                  : "border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]"
               }`}
             >
               <span>更多成员 (+{hiddenCount})</span>
@@ -152,17 +152,17 @@ export function MemberFilterBar({
             <Popover.Content
               align="start"
               sideOffset={6}
-              className="z-50 w-72 rounded-xl border border-[#E6E1D6] bg-white p-2.5 text-xs shadow-xl"
+              className="z-50 w-72 rounded-xl border border-[#E2E8F0] bg-white p-2.5 text-xs shadow-xl"
             >
               <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#A8A29E]" />
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
                 <input
                   autoFocus
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="筛选成员姓名、@账号或别名…"
-                  className="w-full rounded-lg border border-[#E6E1D6] bg-[#FBF9F5] py-1.5 pl-8 pr-2.5 text-xs text-[#1C1917] outline-none focus:border-[#C84B31] focus:bg-white"
+                  className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-1.5 pl-8 pr-2.5 text-xs text-[#0F172A] outline-none focus:border-[#0E7490] focus:bg-white"
                 />
               </div>
 
@@ -172,7 +172,7 @@ export function MemberFilterBar({
                     type="button"
                     onClick={() => setShadowOnly(false)}
                     className={`rounded-md px-2 py-0.5 font-medium ${
-                      !shadowOnly ? "bg-[#1C1917] text-white" : "bg-[#F4F1EA] text-[#57534E]"
+                      !shadowOnly ? "bg-[#0F172A] text-white" : "bg-[#F1F5F9] text-[#475569]"
                     }`}
                   >
                     全部 ({members.length})
@@ -181,7 +181,7 @@ export function MemberFilterBar({
                     type="button"
                     onClick={() => setShadowOnly(true)}
                     className={`rounded-md px-2 py-0.5 font-medium ${
-                      shadowOnly ? "bg-[#B45309] text-white" : "bg-[#F4F1EA] text-[#57534E]"
+                      shadowOnly ? "bg-[#B45309] text-white" : "bg-[#F1F5F9] text-[#475569]"
                     }`}
                   >
                     未认领席位
@@ -191,7 +191,7 @@ export function MemberFilterBar({
 
               <div className="mt-2 flex max-h-60 flex-col gap-0.5 overflow-y-auto pr-0.5">
                 {filteredPopoverMembers.length === 0 ? (
-                  <div className="py-5 text-center text-[11px] text-[#A8A29E]">
+                  <div className="py-5 text-center text-[11px] text-[#94A3B8]">
                     无匹配成员
                   </div>
                 ) : (
@@ -208,12 +208,12 @@ export function MemberFilterBar({
                         }}
                         className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
                           selected
-                            ? "bg-[#FDF1EE] text-[#7A271A]"
-                            : "hover:bg-[#F7F4EE] text-[#1C1917]"
+                            ? "bg-[#ECFEFF] text-[#164E63]"
+                            : "hover:bg-[#F4F7FA] text-[#0F172A]"
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-2">
-                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#F4F1EA] text-[10px] font-semibold text-[#1C1917]">
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[10px] font-semibold text-[#0F172A]">
                             {m.display_name.slice(0, 1)}
                           </span>
                           <div className="min-w-0">
@@ -226,17 +226,17 @@ export function MemberFilterBar({
                               )}
                             </div>
                             {m.username && (
-                              <div className="font-mono-num truncate text-[10px] text-[#78716C]">
+                              <div className="font-mono-num truncate text-[10px] text-[#64748B]">
                                 @{m.username}
                               </div>
                             )}
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
-                          <span className="font-mono-num text-[10px] text-[#78716C]">
+                          <span className="font-mono-num text-[10px] text-[#64748B]">
                             {count} 项
                           </span>
-                          {selected && <Check className="h-3.5 w-3.5 text-[#C84B31]" />}
+                          {selected && <Check className="h-3.5 w-3.5 text-[#0E7490]" />}
                         </div>
                       </button>
                     );
@@ -251,7 +251,7 @@ export function MemberFilterBar({
       <button
         type="button"
         onClick={onOpenInvite}
-        className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#D5CEC0] bg-white px-2.5 py-1 text-[11px] text-[#57534E] hover:border-[#C84B31] hover:text-[#C84B31]"
+        className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] text-[#475569] hover:border-[#0E7490] hover:text-[#0E7490]"
       >
         <UserPlus className="h-3 w-3" />
         邀请 / 成员

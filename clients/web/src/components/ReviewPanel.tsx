@@ -82,17 +82,17 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -8 }}
       transition={SPRING_GENTLE}
-      className="relative rounded-xl border border-[#F2C9BE] bg-white"
+      className="relative rounded-xl border border-[#A5F3FC] bg-white"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-[#F2C9BE] bg-[#FDF1EE]/75 px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-[#A5F3FC] bg-[#ECFEFF]/75 px-4 py-2.5">
         <div className="flex items-center gap-2 text-xs">
-          <strong className="text-[#7A271A]">核对拆解结果</strong>
+          <strong className="text-[#164E63]">核对拆解结果</strong>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => void onCancel()}
-            className="rounded-lg border border-[#E6E1D6] bg-white px-3 py-1 text-xs text-[#57534E] hover:bg-[#F4F1EA]"
+            className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1 text-xs text-[#475569] hover:bg-[#F1F5F9]"
           >
             放弃
           </button>
@@ -107,7 +107,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                 setCommitting(false);
               }
             }}
-            className="rounded-lg bg-[#C84B31] px-3 py-1 text-xs font-medium text-white hover:bg-[#AD3D26] disabled:opacity-50"
+            className="rounded-lg bg-[#0E7490] px-3 py-1 text-xs font-medium text-white hover:bg-[#155E75] disabled:opacity-50"
           >
             确认添加 ({drafts.length})
           </button>
@@ -121,7 +121,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
 
       <div className="grid grid-cols-1 md:grid-cols-2">
         <div className="max-h-96 overflow-y-auto p-4">
-          <div className="mb-2 text-[11px] font-medium text-[#A1A1AA]">原文分段</div>
+          <div className="mb-2 text-[11px] font-medium text-[#94A3B8]">原文分段</div>
           <div className="flex flex-col gap-2 text-sm leading-relaxed">
             {spans.map((sp) => {
               const linked = drafts.find((d) => d.draft_id === sp.draft_id);
@@ -142,9 +142,9 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                   className={`rounded px-1.5 py-1 transition-colors duration-150 ${
                     linked
                       ? active
-                        ? "bg-[#E0E7FF] text-[#18181B]"
-                        : "bg-[#EEF2FF]/75 text-[#18181B]"
-                      : "cursor-pointer text-[#A1A1AA] hover:border hover:border-dashed hover:border-[#D4D4D8] hover:text-[#52525B]"
+                        ? "bg-[#CFFAFE] text-[#0F172A]"
+                        : "bg-[#ECFEFF]/80 text-[#0F172A]"
+                      : "cursor-pointer text-[#94A3B8] hover:border hover:border-dashed hover:border-[#CBD5E1] hover:text-[#475569]"
                   }`}
                 >
                   {sp.excerpt}
@@ -155,7 +155,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                         e.stopPropagation();
                         addDraftFromExcerpt(sp.excerpt);
                       }}
-                      className="ml-2 inline-flex items-center gap-0.5 text-[11px] text-[#4F46E5]"
+                      className="ml-2 inline-flex items-center gap-0.5 text-[11px] text-[#0E7490]"
                     >
                       <Plus className="h-3 w-3" />
                       补录
@@ -167,8 +167,8 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
           </div>
         </div>
 
-        <div className="max-h-96 overflow-y-auto border-t border-[#EAEAEF] bg-[#FAFAFB] p-4 md:border-l md:border-t-0">
-          <div className="mb-2 text-[11px] font-medium text-[#A1A1AA]">
+        <div className="max-h-96 overflow-y-auto border-t border-[#E2E8F0] bg-[#F4F7FA] p-4 md:border-l md:border-t-0">
+          <div className="mb-2 text-[11px] font-medium text-[#94A3B8]">
             拆出 {drafts.length} 张微卡片
           </div>
           <div className="flex flex-col gap-2.5">
@@ -181,8 +181,8 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                   onMouseLeave={() => handleHoverCard(null)}
                   className={`rounded-lg border p-3 transition-colors duration-150 ${
                     active
-                      ? "border-[#4F46E5] bg-[#F5F7FF]"
-                      : "border-[#EAEAEF] bg-white"
+                      ? "border-[#0E7490] bg-[#ECFEFF]/60"
+                      : "border-[#E2E8F0] bg-white"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -191,14 +191,14 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                       maxLength={15}
                       value={d.title}
                       onChange={(e) => updateDraft(d.draft_id, { title: e.target.value })}
-                      className="w-full bg-transparent text-[13px] font-semibold text-[#18181B] outline-none"
+                      className="w-full bg-transparent text-[13px] font-semibold text-[#0F172A] outline-none"
                     />
                     <button
                       type="button"
                       onClick={() =>
                         setDrafts((prev) => prev.filter((x) => x.draft_id !== d.draft_id))
                       }
-                      className="shrink-0 text-xs text-[#A1A1AA] hover:text-[#18181B]"
+                      className="shrink-0 text-xs text-[#94A3B8] hover:text-[#0F172A]"
                     >
                       移除
                     </button>
@@ -212,7 +212,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                       className={`rounded-md border px-2 py-0.5 text-xs ${
                         d.assignee_id === "UNASSIGNED"
                           ? "border-dashed border-[#F59E0B] bg-[#FFFBEB] text-[#B45309]"
-                          : "border-[#EAEAEF] bg-[#F7F7F8] text-[#18181B]"
+                          : "border-[#E2E8F0] bg-[#F4F7FA] text-[#0F172A]"
                       }`}
                     >
                       <option value="UNASSIGNED">待指定 ▾</option>
@@ -237,7 +237,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                         }
                         updateDraft(d.draft_id, { time_mode: mode, exact_datetime: dt });
                       }}
-                      className="rounded-md border border-[#EAEAEF] bg-[#F7F7F8] px-2 py-0.5 text-xs text-[#52525B]"
+                      className="rounded-md border border-[#E2E8F0] bg-[#F4F7FA] px-2 py-0.5 text-xs text-[#475569]"
                     >
                       <option value="EXACT">
                         {d.exact_datetime
@@ -259,7 +259,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                       {d.missing_slots.map((ms) => (
                         <span
                           key={ms}
-                          className="rounded border border-dashed border-[#D4D4D8] bg-[#FAFAFA] px-2 py-0.5 text-[11px] text-[#71717A]"
+                          className="rounded border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-2 py-0.5 text-[11px] text-[#64748B]"
                         >
                           + 补{ms}
                         </span>

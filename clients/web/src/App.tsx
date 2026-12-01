@@ -543,7 +543,7 @@ function Workspace() {
       <>
         <Suspense
           fallback={
-            <div className="flex min-h-screen items-center justify-center bg-[#FBF9F5] text-xs text-[#78716C]">
+            <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-xs text-[#64748B]">
               正在载入系统管理后台…
             </div>
           }
@@ -563,7 +563,7 @@ function Workspace() {
 
   if (capQuery.isLoading || (meQuery.isLoading && !meQuery.error)) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#FBF9F5] text-xs text-[#78716C]">
+      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-xs text-[#64748B]">
         正在加载工作台…
       </div>
     );
@@ -595,12 +595,12 @@ function Workspace() {
 
   if (!user) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#FBF9F5] text-xs text-[#78716C]">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F8FAFC] text-xs text-[#64748B]">
         <p>无法连接到本地服务，请确认后端服务正在运行。</p>
         <button
           type="button"
           onClick={() => void qc.invalidateQueries()}
-          className="rounded-lg bg-[#1C1917] px-3 py-1.5 text-white hover:bg-[#292524]"
+          className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-white hover:bg-[#1E293B]"
         >
           重试连接
         </button>
@@ -726,7 +726,7 @@ function Workspace() {
           {showCalendarToolbar && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               {/* Animated layoutId mode switcher */}
-              <div className="inline-flex rounded-xl border border-[#E6E1D6] bg-[#F4F1EA] p-1">
+              <div className="inline-flex rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] p-1">
                 {(
                   [
                     { id: "timeline", label: "时间轴", key: "1" },
@@ -744,12 +744,12 @@ function Workspace() {
                       <motion.span
                         layoutId="cal-mode-pill"
                         transition={SPRING_SNAPPY}
-                        className="absolute inset-0 rounded-lg bg-[#1C1917] shadow-2xs"
+                        className="absolute inset-0 rounded-lg bg-[#0F172A] shadow-2xs"
                       />
                     )}
                     <span
                       className={`relative z-10 ${
-                        calMode === tab.id ? "text-[#FBF9F5]" : "text-[#57534E] hover:text-[#1C1917]"
+                        calMode === tab.id ? "text-[#F8FAFC]" : "text-[#475569] hover:text-[#0F172A]"
                       }`}
                     >
                       {tab.label}
@@ -780,8 +780,8 @@ function Workspace() {
                         onClick={() => setScopeFilter("ALL")}
                         className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                           scopeFilter === "ALL"
-                            ? "border-[#1C1917] bg-[#1C1917] text-white"
-                            : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
+                            ? "border-[#0F172A] bg-[#0F172A] text-white"
+                            : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
                         }`}
                       >
                         全部空间
@@ -793,8 +793,8 @@ function Workspace() {
                           onClick={() => setScopeFilter(s.scope_id)}
                           className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                             scopeFilter === s.scope_id
-                              ? "border-[#1C1917] bg-[#1C1917] text-white"
-                              : "border-[#E6E1D6] bg-white text-[#57534E] hover:text-[#1C1917]"
+                              ? "border-[#0F172A] bg-[#0F172A] text-white"
+                              : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
                           }`}
                         >
                           {s.effective_tier === "PERSONAL" ? "私事" : s.name}
@@ -805,7 +805,7 @@ function Workspace() {
                           <Popover.Trigger asChild>
                             <button
                               type="button"
-                              className="inline-flex items-center gap-1 rounded-full border border-[#E6E1D6] bg-white px-2.5 py-1 text-[11px] font-medium text-[#57534E] hover:border-[#CFC8B9] hover:text-[#1C1917]"
+                              className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]"
                             >
                               <span>更多空间 (+{overflowScopes.length})</span>
                               <ChevronDown className="h-3 w-3" />
@@ -815,14 +815,14 @@ function Workspace() {
                             <Popover.Content
                               align="end"
                               sideOffset={6}
-                              className="z-50 flex max-h-60 w-52 flex-col gap-0.5 overflow-y-auto rounded-xl border border-[#E6E1D6] bg-white p-1.5 text-xs shadow-xl"
+                              className="z-50 flex max-h-60 w-52 flex-col gap-0.5 overflow-y-auto rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-xl"
                             >
                               {overflowScopes.map((s) => (
                                 <button
                                   key={s.scope_id}
                                   type="button"
                                   onClick={() => setScopeFilter(s.scope_id)}
-                                  className="rounded-lg px-2.5 py-1.5 text-left text-[#1C1917] hover:bg-[#F7F4EE]"
+                                  className="rounded-lg px-2.5 py-1.5 text-left text-[#0F172A] hover:bg-[#F4F7FA]"
                                 >
                                   {s.effective_tier === "PERSONAL" ? "私事" : s.name}
                                 </button>
@@ -853,8 +853,8 @@ function Workspace() {
                     onClick={toggleShowCompletedBoard}
                     className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       showCompletedBoard
-                        ? "border-[#F2C9BE] bg-[#FDF1EE] text-[#C84B31]"
-                        : "border-[#E6E1D6] bg-white text-[#57534E]"
+                        ? "border-[#A5F3FC] bg-[#ECFEFF] text-[#0E7490]"
+                        : "border-[#E2E8F0] bg-white text-[#475569]"
                     }`}
                   >
                     显示已完成
@@ -866,8 +866,8 @@ function Workspace() {
                   onClick={toggleHideWaiting}
                   className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                     hideWaiting
-                      ? "border-[#F2C9BE] bg-[#FDF1EE] text-[#C84B31]"
-                      : "border-[#E6E1D6] bg-white text-[#57534E]"
+                      ? "border-[#A5F3FC] bg-[#ECFEFF] text-[#0E7490]"
+                      : "border-[#E2E8F0] bg-white text-[#475569]"
                   }`}
                 >
                   仅看可执行 (E)
@@ -882,14 +882,14 @@ function Workspace() {
               {[0, 1, 2].map((idx) => (
                 <div
                   key={idx}
-                  className="flex items-center gap-4 rounded-xl border border-[#E6E1D6] bg-white p-4"
+                  className="flex items-center gap-4 rounded-xl border border-[#E2E8F0] bg-white p-4"
                 >
-                  <div className="hidden h-8 w-20 animate-pulse rounded-md bg-[#F4F1EA] sm:block" />
+                  <div className="hidden h-8 w-20 animate-pulse rounded-md bg-[#F1F5F9] sm:block" />
                   <div className="flex flex-1 flex-col gap-2">
-                    <div className="h-3 w-24 animate-pulse rounded bg-[#F4F1EA]" />
-                    <div className="h-4 w-56 animate-pulse rounded bg-[#EAE5DA]" />
+                    <div className="h-3 w-24 animate-pulse rounded bg-[#F1F5F9]" />
+                    <div className="h-4 w-56 animate-pulse rounded bg-[#E2E8F0]" />
                   </div>
-                  <div className="h-7 w-14 animate-pulse rounded-lg bg-[#F4F1EA]" />
+                  <div className="h-7 w-14 animate-pulse rounded-lg bg-[#F1F5F9]" />
                 </div>
               ))}
             </div>

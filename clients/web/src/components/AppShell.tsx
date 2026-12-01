@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import * as Popover from "@radix-ui/react-popover";
 import {
   BookMarked,
   CalendarDays,
+  ChevronsUpDown,
   HelpCircle,
   Inbox,
   LogOut,
@@ -11,6 +13,7 @@ import {
   Search,
   Settings,
   Shield,
+  Users,
   WifiOff,
   X,
 } from "lucide-react";
@@ -34,8 +37,8 @@ interface AppShellProps {
 }
 
 const TIER_LABEL: Record<string, { text: string; cls: string }> = {
-  SHARED: { text: "共享", cls: "bg-[#EAE5DA] text-[#57534E]" },
-  SCOPED: { text: "隔离", cls: "bg-[#EAE5DA] text-[#57534E]" },
+  SHARED: { text: "共享", cls: "bg-[#E2E8F0] text-[#475569]" },
+  SCOPED: { text: "隔离", cls: "bg-[#E2E8F0] text-[#475569]" },
   FEDERATED: { text: "外部", cls: "bg-[#FEF3C7] text-[#92400E]" },
 };
 
@@ -68,6 +71,7 @@ export function AppShell({
   const [newTeamOpen, setNewTeamOpen] = useState(false);
   const [newTeamName, setNewTeamName] = useState("");
   const [creating, setCreating] = useState(false);
+  const [accountMenuSide, setAccountMenuSide] = useState<"desktop" | "mobile" | null>(null);
 
   const teamScopes = scopes.filter((s) => s.effective_tier !== "PERSONAL");
   const activeTeam = activeNav.startsWith("team:")
@@ -102,29 +106,16 @@ export function AppShell({
     }
   };
 
-  const renderSidebarBody = () => (
+  const renderSidebarBody = (side: "desktop" | "mobile") => (
     <div className="flex h-full flex-col justify-between">
       <div className="flex flex-col gap-5 p-3.5">
-        <div className="flex items-center justify-between px-1.5 pt-0.5">
+        <div className="flex items-center px-1.5 pt-0.5">
           <div className="flex items-center gap-2.5">
-            <CueMark className="h-6 w-6 shrink-0 shadow-[0_1px_3px_rgba(28,25,23,0.18)]" />
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[15px] font-semibold tracking-tight text-[#1C1917]">
-                OnCue
-              </span>
-              <span className="font-mono-num text-[9px] font-medium uppercase tracking-widest text-[#A8A29E]">
-                CUE
-              </span>
-            </div>
+            <CueMark className="h-6 w-6 shrink-0 shadow-[0_1px_3px_rgba(15,23,42,0.16)]" />
+            <span className="text-[15px] font-semibold tracking-tight text-[#0F172A]">
+              OnCue
+            </span>
           </div>
-          <button
-            type="button"
-            title="键盘快捷键 (?)"
-            onClick={() => setShortcutsOpen(true)}
-            className="font-mono-num rounded-md border border-transparent px-1.5 py-0.5 text-[11px] text-[#78716C] transition-colors hover:border-[#E6E1D6] hover:bg-white hover:text-[#1C1917]"
-          >
-            ?
-          </button>
         </div>
 
         <nav aria-label="主导航" className="flex flex-col gap-0.5">
@@ -134,7 +125,7 @@ export function AppShell({
             icon={<CalendarDays className="h-[15px] w-[15px]" />}
             label="我的排期"
             trailing={
-              <span className="font-mono-num text-[11px] text-[#78716C]">
+              <span className="font-mono-num text-[11px] text-[#64748B]">
                 {myScheduledCount}
               </span>
             }
@@ -146,7 +137,7 @@ export function AppShell({
             label="待处理"
             trailing={
               inboxCount > 0 ? (
-                <span className="font-mono-num rounded-full bg-[#C84B31] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
+                <span className="font-mono-num rounded-full bg-[#0E7490] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
                   {inboxCount}
                 </span>
               ) : null
@@ -158,7 +149,7 @@ export function AppShell({
             icon={<BookMarked className="h-[15px] w-[15px]" />}
             label="项目资料"
             trailing={
-              <span className="font-mono-num text-[11px] text-[#78716C]">
+              <span className="font-mono-num text-[11px] text-[#64748B]">
                 {factsCount}
               </span>
             }
@@ -167,12 +158,12 @@ export function AppShell({
 
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center justify-between px-2.5 pb-1">
-            <span className="text-[11px] font-medium text-[#78716C]">我的团队</span>
+            <span className="text-[11px] font-medium text-[#64748B]">我的团队</span>
             <button
               type="button"
               title="新建工作空间"
               onClick={() => setNewTeamOpen((v) => !v)}
-              className="rounded p-0.5 text-[#78716C] transition-colors hover:bg-white hover:text-[#1C1917]"
+              className="rounded p-0.5 text-[#64748B] transition-colors hover:bg-white hover:text-[#0F172A]"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -186,7 +177,7 @@ export function AppShell({
                 exit={{ opacity: 0, height: 0 }}
                 className="overflow-hidden px-1 pb-1.5"
               >
-                <div className="flex items-center gap-1 rounded-lg border border-[#E6E1D6] bg-white p-1">
+                <div className="flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white p-1">
                   <input
                     type="text"
                     value={newTeamName}
@@ -203,7 +194,7 @@ export function AppShell({
                     type="button"
                     disabled={creating}
                     onClick={() => void submitNewTeam()}
-                    className="rounded bg-[#1C1917] px-2 py-0.5 text-[11px] font-medium text-white hover:bg-[#292524]"
+                    className="rounded bg-[#0F172A] px-2 py-0.5 text-[11px] font-medium text-white hover:bg-[#1E293B]"
                   >
                     创建
                   </button>
@@ -223,7 +214,7 @@ export function AppShell({
                 icon={
                   <span
                     className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: sc.accent_color || "#C84B31" }}
+                    style={{ backgroundColor: sc.accent_color || "#0E7490" }}
                   />
                 }
                 label={sc.name}
@@ -238,47 +229,127 @@ export function AppShell({
         </div>
       </div>
 
-      <div className="border-t border-[#E6E1D6] p-3">
-        {user.is_instance_admin && onOpenAdmin && (
-          <button
-            type="button"
-            onClick={onOpenAdmin}
-            className="mb-1.5 flex w-full items-center gap-2 rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1.5 text-xs font-medium text-[#57534E] transition-colors hover:border-[#C84B31] hover:text-[#C84B31]"
-          >
-            <Shield className="h-3.5 w-3.5 text-[#C84B31]" />
-            <span>系统后台</span>
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => openSettings("account")}
-          className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-white/75"
+      <div className="border-t border-[#E2E8F0] p-3">
+        <Popover.Root
+          open={accountMenuSide === side}
+          onOpenChange={(open) => setAccountMenuSide(open ? side : null)}
         >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#1C1917] text-xs font-medium text-[#FBF9F5]">
-              {user.display_name.slice(0, 1)}
-            </div>
-            <div className="min-w-0">
-              <div className="truncate text-xs font-semibold text-[#1C1917]">
-                {user.display_name}
+          <Popover.Trigger asChild>
+            <button
+              type="button"
+              aria-label="账号菜单"
+              className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-white/80"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#0F172A] text-xs font-medium text-[#F8FAFC]">
+                  {user.display_name.slice(0, 1)}
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-[#0F172A]">
+                    {user.display_name}
+                  </div>
+                  <div className="truncate text-[11px] text-[#64748B]">
+                    @{user.username} · {String(Math.floor(user.preferences.work_start_min / 60)).padStart(2, "0")}:00–
+                    {String(Math.floor(user.preferences.work_end_min / 60)).padStart(2, "0")}:00
+                  </div>
+                </div>
               </div>
-              <div className="truncate text-[11px] text-[#78716C]">
-                @{user.username} · {String(Math.floor(user.preferences.work_start_min / 60)).padStart(2, "0")}:00–
-                {String(Math.floor(user.preferences.work_end_min / 60)).padStart(2, "0")}:00
+              <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+            </button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content
+              side="top"
+              align="start"
+              sideOffset={8}
+              className="z-50 w-[212px] rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-lg"
+            >
+              <div className="mb-1 border-b border-[#F1F5F9] px-2.5 py-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-semibold text-[#0F172A]">
+                    {user.display_name}
+                  </span>
+                  {user.is_instance_admin && (
+                    <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
+                      管理员
+                    </span>
+                  )}
+                </div>
+                <div className="font-mono-num truncate text-[11px] text-[#64748B]">
+                  @{user.username}
+                </div>
               </div>
-            </div>
-          </div>
-          <Settings className="h-3.5 w-3.5 shrink-0 text-[#78716C]" />
-        </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountMenuSide(null);
+                  setMobileSidebarOpen(false);
+                  openSettings("account");
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#334155] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+              >
+                <Settings className="h-3.5 w-3.5 text-[#64748B]" />
+                <span>账号与偏好设置</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountMenuSide(null);
+                  setMobileSidebarOpen(false);
+                  openSettings("scopes");
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#334155] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+              >
+                <Users className="h-3.5 w-3.5 text-[#64748B]" />
+                <span>工作区与成员管理</span>
+              </button>
+
+              {user.is_instance_admin && onOpenAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountMenuSide(null);
+                    setMobileSidebarOpen(false);
+                    onOpenAdmin();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#334155] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+                >
+                  <Shield className="h-3.5 w-3.5 text-[#64748B]" />
+                  <span>系统后台</span>
+                </button>
+              )}
+
+              {onLogout && (
+                <>
+                  <div className="my-1 border-t border-[#E2E8F0]" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuSide(null);
+                      setMobileSidebarOpen(false);
+                      void onLogout();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#64748B] transition-colors hover:bg-[#FFF1F2] hover:text-[#BE123C]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>退出登录</span>
+                  </button>
+                </>
+              )}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
       </div>
     </div>
   );
 
   return (
-    <div className="flex min-h-screen flex-row bg-[#FBF9F5] text-[#1C1917]">
+    <div className="flex min-h-screen flex-row bg-[#F8FAFC] text-[#0F172A]">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden w-[232px] shrink-0 border-r border-[#E6E1D6] bg-[#F4F1EA] md:block">
-        <div className="sticky top-0 h-screen">{renderSidebarBody()}</div>
+      <aside className="hidden w-[232px] shrink-0 border-r border-[#E2E8F0] bg-[#F1F5F9] md:block">
+        <div className="sticky top-0 h-screen">{renderSidebarBody("desktop")}</div>
       </aside>
 
       {/* Mobile Drawer Sidebar */}
@@ -290,24 +361,24 @@ export function AppShell({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setMobileSidebarOpen(false)}
-              className="fixed inset-0 z-40 bg-[#1C1917]/25 backdrop-blur-[1px] md:hidden"
+              className="fixed inset-0 z-40 bg-[#0F172A]/25 backdrop-blur-[1px] md:hidden"
             />
             <motion.aside
               initial={{ x: "-100%" }}
               animate={{ x: 0 }}
               exit={{ x: "-100%" }}
               transition={SPRING_SNAPPY}
-              className="fixed inset-y-0 left-0 z-50 w-[248px] border-r border-[#E6E1D6] bg-[#F4F1EA] md:hidden"
+              className="fixed inset-y-0 left-0 z-50 w-[248px] border-r border-[#E2E8F0] bg-[#F1F5F9] md:hidden"
             >
               <button
                 type="button"
                 aria-label="关闭侧栏"
                 onClick={() => setMobileSidebarOpen(false)}
-                className="absolute right-2 top-3 rounded p-1 text-[#78716C] md:hidden"
+                className="absolute right-2 top-3 rounded p-1 text-[#64748B] md:hidden"
               >
                 <X className="h-4 w-4" />
               </button>
-              {renderSidebarBody()}
+              {renderSidebarBody("mobile")}
             </motion.aside>
           </>
         )}
@@ -315,24 +386,24 @@ export function AppShell({
 
       {/* Main Column */}
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-[#E6E1D6] bg-[#FBF9F5]/92 px-4 backdrop-blur-sm md:px-7">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-[#E2E8F0] bg-[#F8FAFC]/92 px-4 backdrop-blur-sm md:px-7">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               aria-label="展开导航"
               onClick={() => setMobileSidebarOpen(true)}
-              className="rounded-md p-1.5 text-[#57534E] hover:bg-[#F4F1EA] md:hidden"
+              className="rounded-md p-1.5 text-[#475569] hover:bg-[#F1F5F9] md:hidden"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <h1 className="m-0 truncate text-[16px] font-semibold tracking-tight text-[#1C1917]">
+            <h1 className="m-0 truncate text-[16px] font-semibold tracking-tight text-[#0F172A]">
               {pageTitle}
             </h1>
-            <span className="font-mono-num hidden rounded-md border border-[#E6E1D6] bg-white px-2 py-0.5 text-[11px] font-medium text-[#57534E] md:inline">
+            <span className="font-mono-num hidden rounded-md border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11px] font-medium text-[#475569] md:inline">
               {todayStamp}
             </span>
             {headerSummary && (
-              <span className="hidden rounded-full bg-[#F4F1EA] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E] sm:inline">
+              <span className="hidden rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium text-[#475569] sm:inline">
                 {headerSummary}
               </span>
             )}
@@ -348,33 +419,23 @@ export function AppShell({
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
-              className="flex items-center gap-2 rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1.5 text-xs text-[#57534E] shadow-2xs transition-colors hover:border-[#D5CEC0] hover:text-[#1C1917]"
+              className="flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#475569] shadow-2xs transition-colors hover:border-[#CBD5E1] hover:text-[#0F172A]"
             >
-              <Search className="h-3.5 w-3.5 text-[#78716C]" />
+              <Search className="h-3.5 w-3.5 text-[#64748B]" />
               <span className="hidden sm:inline">搜索任务、资料或命令…</span>
-              <kbd className="font-mono-num rounded border border-[#E6E1D6] bg-[#F4F1EA] px-1 py-0.5 text-[10px] text-[#57534E]">
+              <kbd className="font-mono-num rounded border border-[#E2E8F0] bg-[#F1F5F9] px-1 py-0.5 text-[10px] text-[#475569]">
                 ⌘K
               </kbd>
             </button>
             <button
               type="button"
               onClick={() => setShortcutsOpen(true)}
-              className="hidden items-center gap-1 rounded-lg border border-[#E6E1D6] bg-white px-2 py-1.5 text-xs text-[#57534E] transition-colors hover:border-[#D5CEC0] hover:text-[#1C1917] sm:inline-flex"
-              title="键盘快捷键 (?)"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs text-[#475569] transition-colors hover:border-[#CBD5E1] hover:text-[#0F172A]"
+              aria-label="操作演示与快捷键"
+              title="操作演示与快捷键 (?)"
             >
               <HelpCircle className="h-3.5 w-3.5" />
             </button>
-            {onLogout && (
-              <button
-                type="button"
-                onClick={() => void onLogout()}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1.5 text-xs text-[#57534E] transition-colors hover:border-[#F2C9BE] hover:text-[#C84B31]"
-                title="退出当前账号"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">退出</span>
-              </button>
-            )}
           </div>
         </header>
 
@@ -408,20 +469,20 @@ function NavButton({
       type="button"
       onClick={onClick}
       className={`relative flex w-full items-center justify-between rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors ${
-        active ? "font-semibold text-[#1C1917]" : "text-[#57534E] hover:bg-white/60 hover:text-[#1C1917]"
+        active ? "font-semibold text-[#0F172A]" : "text-[#475569] hover:bg-white/60 hover:text-[#0F172A]"
       }`}
     >
       {active && (
         <motion.span
           layoutId="nav-active-pill"
           transition={SPRING_SNAPPY}
-          className="absolute inset-0 rounded-lg border border-[#E6E1D6] bg-white shadow-[0_1px_2px_rgba(28,25,23,0.05)]"
+          className="absolute inset-0 rounded-lg border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05)]"
         >
-          <span className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r-full bg-[#C84B31]" />
+          <span className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r-full bg-[#0E7490]" />
         </motion.span>
       )}
       <span className="relative z-10 flex min-w-0 items-center gap-2 pl-0.5">
-        <span className={active ? "text-[#C84B31]" : "text-[#78716C]"}>{icon}</span>
+        <span className={active ? "text-[#0E7490]" : "text-[#64748B]"}>{icon}</span>
         <span className="truncate">{label}</span>
       </span>
       {trailing && <span className="relative z-10">{trailing}</span>}

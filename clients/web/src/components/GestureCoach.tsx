@@ -55,12 +55,12 @@ function AnimatedPointerCursor({
         repeatDelay: 0.7,
         ease: "easeInOut",
       }}
-      className="pointer-events-none absolute left-0 top-0 z-30 drop-shadow-[0_2px_4px_rgba(24,24,27,0.22)]"
+      className="pointer-events-none absolute left-0 top-0 z-30 drop-shadow-[0_2px_4px_rgba(15,23,42,0.22)]"
     >
       <svg width="16" height="18" viewBox="0 0 16 18" fill="none" aria-hidden="true">
         <path
           d="M2.2 1.8L13.2 8.7L8.2 10.1L10.4 14.9L8.4 15.8L6.2 11L2.2 14.1V1.8Z"
-          fill="#18181B"
+          fill="#0F172A"
           stroke="#FFFFFF"
           strokeWidth="1.4"
           strokeLinejoin="round"
@@ -72,24 +72,24 @@ function AnimatedPointerCursor({
 
 function WeekDragDemo() {
   return (
-    <div className="relative h-[86px] w-full overflow-hidden rounded-lg border border-[#EAEAEF] bg-[#FAFAFB] p-2">
+    <div className="relative h-[86px] w-full overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] p-2">
       <div className="grid h-full grid-cols-3 gap-1.5">
         {["周三", "周四", "周五"].map((label, idx) => (
           <div
             key={label}
-            className="relative rounded-md border border-[#EAEAEF]/80 bg-white px-1.5 py-1"
+            className="relative rounded-md border border-[#E2E8F0]/80 bg-white px-1.5 py-1"
           >
-            <div className="font-mono-num text-[9px] text-[#A1A1AA]">{label}</div>
-            <div className="mt-2 h-px w-full bg-[#F4F4F5]" />
-            <div className="mt-4 h-px w-full bg-[#F4F4F5]" />
+            <div className="font-mono-num text-[9px] text-[#94A3B8]">{label}</div>
+            <div className="mt-2 h-px w-full bg-[#F1F5F9]" />
+            <div className="mt-4 h-px w-full bg-[#F1F5F9]" />
 
             {idx === 0 && (
-              <div className="mt-[-16px] h-[20px] rounded border border-dashed border-[#C7D2FE] bg-[#EEF2FF]/35" />
+              <div className="mt-[-16px] h-[20px] rounded border border-dashed border-[#A5F3FC] bg-[#ECFEFF]/50" />
             )}
 
             {idx === 1 && (
               <>
-                <div className="mt-[-16px] h-[18px] rounded border border-[#EAEAEF] border-l-2 border-l-[#A1A1AA] bg-[#F7F7F8] px-1 text-[9px] leading-[16px] text-[#71717A]">
+                <div className="mt-[-16px] h-[18px] rounded border border-[#E2E8F0] border-l-2 border-l-[#94A3B8] bg-[#F4F7FA] px-1 text-[9px] leading-[16px] text-[#64748B]">
                   下游发布
                 </div>
                 <motion.div
@@ -119,11 +119,11 @@ function WeekDragDemo() {
           y: [0, -1, 14, 14, 0],
           scale: [1, 1.03, 1.03, 1, 1],
           boxShadow: [
-            "0 1px 2px rgba(24,24,27,0.06)",
-            "0 6px 14px rgba(79,70,229,0.22)",
-            "0 6px 14px rgba(79,70,229,0.22)",
-            "0 1px 2px rgba(24,24,27,0.06)",
-            "0 1px 2px rgba(24,24,27,0.06)",
+            "0 1px 2px rgba(15,23,42,0.06)",
+            "0 6px 14px rgba(14,116,144,0.22)",
+            "0 6px 14px rgba(14,116,144,0.22)",
+            "0 1px 2px rgba(15,23,42,0.06)",
+            "0 1px 2px rgba(15,23,42,0.06)",
           ],
         }}
         transition={{
@@ -133,7 +133,7 @@ function WeekDragDemo() {
           repeatDelay: 0.7,
           ease: "easeInOut",
         }}
-        className="absolute left-[13px] top-[25px] z-20 flex h-[20px] w-[58px] items-center rounded border border-[#4F46E5] border-l-[3px] bg-white px-1.5 text-[9px] font-semibold text-[#18181B]"
+        className="absolute left-[13px] top-[25px] z-20 flex h-[20px] w-[58px] items-center rounded border border-[#0E7490] border-l-[3px] bg-white px-1.5 text-[9px] font-semibold text-[#0F172A]"
       >
         <motion.span
           animate={{
@@ -146,7 +146,7 @@ function WeekDragDemo() {
             repeat: Infinity,
             repeatDelay: 0.7,
           }}
-          className="pointer-events-none absolute -inset-1 rounded-md border border-[#4F46E5]/60"
+          className="pointer-events-none absolute -inset-1 rounded-md border border-[#0E7490]/60"
         />
         联调接口
       </motion.div>
@@ -165,9 +165,9 @@ function WeekDragDemo() {
 
 function WeekResizeDemo() {
   return (
-    <div className="relative h-[86px] w-full overflow-hidden rounded-lg border border-[#EAEAEF] bg-[#FAFAFB] p-2">
-      <div className="mx-auto flex h-full w-36 flex-col rounded-md border border-[#EAEAEF] bg-white px-2 py-1.5">
-        <div className="flex justify-between font-mono-num text-[9px] text-[#A1A1AA]">
+    <div className="relative h-[86px] w-full overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] p-2">
+      <div className="mx-auto flex h-full w-36 flex-col rounded-md border border-[#E2E8F0] bg-white px-2 py-1.5">
+        <div className="flex justify-between font-mono-num text-[9px] text-[#94A3B8]">
           <span>10:00</span>
           <span>12:00</span>
         </div>
@@ -182,19 +182,19 @@ function WeekResizeDemo() {
             repeatDelay: 0.7,
             ease: "easeInOut",
           }}
-          className="relative mt-1 flex flex-col justify-between overflow-hidden rounded border border-[#4F46E5] border-l-[3px] bg-[#EEF2FF]/65 px-2 py-1"
+          className="relative mt-1 flex flex-col justify-between overflow-hidden rounded border border-[#0E7490] border-l-[3px] bg-[#ECFEFF]/75 px-2 py-1"
         >
-          <div className="flex items-center justify-between text-[9px] font-semibold text-[#18181B]">
+          <div className="flex items-center justify-between text-[9px] font-semibold text-[#0F172A]">
             <span>评审原型</span>
             <motion.span
               animate={{ opacity: [0.6, 1, 1, 0.6] }}
               transition={{ duration: 3.0, repeat: Infinity, repeatDelay: 0.7 }}
-              className="font-mono-num text-[9px] text-[#4F46E5]"
+              className="font-mono-num text-[9px] text-[#0E7490]"
             >
               15m 吸附
             </motion.span>
           </div>
-          <div className="h-[3px] w-full rounded-full bg-[#4F46E5]/45" />
+          <div className="h-[3px] w-full rounded-full bg-[#0E7490]/45" />
         </motion.div>
       </div>
 
@@ -212,11 +212,11 @@ function WeekResizeDemo() {
 
 function WeekOtherCardDemo() {
   return (
-    <div className="relative grid h-[86px] w-full grid-cols-[1fr_76px] gap-1.5 overflow-hidden rounded-lg border border-[#EAEAEF] bg-[#FAFAFB] p-2">
-      <div className="flex items-center justify-center rounded-md border border-[#EAEAEF] bg-white p-2">
+    <div className="relative grid h-[86px] w-full grid-cols-[1fr_76px] gap-1.5 overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] p-2">
+      <div className="flex items-center justify-center rounded-md border border-[#E2E8F0] bg-white p-2">
         <motion.div
           animate={{
-            borderColor: ["#EAEAEF", "#4F46E5", "#4F46E5", "#EAEAEF"],
+            borderColor: ["#E2E8F0", "#0E7490", "#0E7490", "#E2E8F0"],
             scale: [1, 0.97, 1, 1],
           }}
           transition={{
@@ -228,7 +228,7 @@ function WeekOtherCardDemo() {
           className="w-full rounded border border-l-[3px] border-l-[#0EA5E9] bg-[#F8FAFC] px-2 py-1.5"
         >
           <div className="text-[9px] text-[#0284C7]">团队 · 队友</div>
-          <div className="mt-0.5 text-[10px] font-semibold text-[#18181B]">拍活动样片</div>
+          <div className="mt-0.5 text-[10px] font-semibold text-[#0F172A]">拍活动样片</div>
         </motion.div>
       </div>
 
@@ -243,10 +243,10 @@ function WeekOtherCardDemo() {
           repeat: Infinity,
           repeatDelay: 0.7,
         }}
-        className="flex flex-col justify-between rounded-md border border-[#C7D2FE] bg-white p-1.5"
+        className="flex flex-col justify-between rounded-md border border-[#A5F3FC] bg-white p-1.5"
       >
-        <div className="h-1.5 w-10 rounded bg-[#E4E4E7]" />
-        <div className="rounded bg-[#EEF2FF] px-1 py-1 text-center text-[8px] font-semibold text-[#4F46E5]">
+        <div className="h-1.5 w-10 rounded bg-[#E2E8F0]" />
+        <div className="rounded bg-[#ECFEFF] px-1 py-1 text-center text-[8px] font-semibold text-[#0E7490]">
           申请改期
         </div>
       </motion.div>
@@ -265,12 +265,12 @@ function WeekOtherCardDemo() {
 
 function ReviewLinkDemo() {
   return (
-    <div className="relative grid h-[86px] w-full grid-cols-2 gap-1.5 overflow-hidden rounded-lg border border-[#EAEAEF] bg-[#FAFAFB] p-2">
-      <div className="flex flex-col justify-center gap-1.5 rounded-md border border-[#EAEAEF] bg-white p-2">
-        <div className="h-2 w-4/5 rounded bg-[#F4F4F5]" />
+    <div className="relative grid h-[86px] w-full grid-cols-2 gap-1.5 overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] p-2">
+      <div className="flex flex-col justify-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white p-2">
+        <div className="h-2 w-4/5 rounded bg-[#F1F5F9]" />
         <motion.div
           animate={{
-            backgroundColor: ["#F4F4F5", "#E0E7FF", "#E0E7FF", "#F4F4F5"],
+            backgroundColor: ["#F1F5F9", "#CFFAFE", "#CFFAFE", "#F1F5F9"],
           }}
           transition={{
             duration: 3.2,
@@ -278,15 +278,15 @@ function ReviewLinkDemo() {
             repeat: Infinity,
             repeatDelay: 0.7,
           }}
-          className="h-2.5 w-full rounded border-l-2 border-[#4F46E5] px-1"
+          className="h-2.5 w-full rounded border-l-2 border-[#0E7490] px-1"
         />
-        <div className="h-2 w-2/3 rounded bg-[#F4F4F5]" />
+        <div className="h-2 w-2/3 rounded bg-[#F1F5F9]" />
       </div>
 
-      <div className="flex flex-col justify-between rounded-md border border-[#EAEAEF] bg-white p-1.5">
+      <div className="flex flex-col justify-between rounded-md border border-[#E2E8F0] bg-white p-1.5">
         <motion.div
           animate={{
-            borderColor: ["#EAEAEF", "#4F46E5", "#4F46E5", "#EAEAEF"],
+            borderColor: ["#E2E8F0", "#0E7490", "#0E7490", "#E2E8F0"],
           }}
           transition={{
             duration: 3.2,
@@ -296,11 +296,11 @@ function ReviewLinkDemo() {
           }}
           className="flex flex-col gap-1.5 rounded border p-1.5"
         >
-          <div className="text-[9px] font-semibold text-[#18181B]">拍活动样片</div>
+          <div className="text-[9px] font-semibold text-[#0F172A]">拍活动样片</div>
           <motion.div
             animate={{
-              backgroundColor: ["#FFFBEB", "#FFFBEB", "#EEF2FF", "#FFFBEB"],
-              color: ["#B45309", "#B45309", "#4F46E5", "#B45309"],
+              backgroundColor: ["#FFFBEB", "#FFFBEB", "#ECFEFF", "#FFFBEB"],
+              color: ["#B45309", "#B45309", "#0E7490", "#B45309"],
             }}
             transition={{
               duration: 3.2,
@@ -329,17 +329,17 @@ function ReviewLinkDemo() {
 
 function TaskLockDemo() {
   return (
-    <div className="relative flex h-[86px] w-full items-center justify-center overflow-hidden rounded-lg border border-[#EAEAEF] bg-[#FAFAFB] p-2">
-      <div className="flex w-44 items-center justify-between rounded-lg border border-[#EAEAEF] border-l-[3px] border-l-[#4F46E5] bg-white px-2.5 py-2">
+    <div className="relative flex h-[86px] w-full items-center justify-center overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] p-2">
+      <div className="flex w-44 items-center justify-between rounded-lg border border-[#E2E8F0] border-l-[3px] border-l-[#0E7490] bg-white px-2.5 py-2">
         <div>
-          <div className="text-[10px] font-semibold text-[#18181B]">医院复查</div>
-          <div className="font-mono-num text-[9px] text-[#A1A1AA]">15:00–16:30</div>
+          <div className="text-[10px] font-semibold text-[#0F172A]">医院复查</div>
+          <div className="font-mono-num text-[9px] text-[#94A3B8]">15:00–16:30</div>
         </div>
         <motion.div
           animate={{
             scale: [1, 1, 1.22, 1, 1],
-            backgroundColor: ["#F7F7F8", "#F7F7F8", "#FFFBEB", "#FFFBEB", "#F7F7F8"],
-            color: ["#A1A1AA", "#A1A1AA", "#B45309", "#B45309", "#A1A1AA"],
+            backgroundColor: ["#F4F7FA", "#F4F7FA", "#FFFBEB", "#FFFBEB", "#F4F7FA"],
+            color: ["#94A3B8", "#94A3B8", "#B45309", "#B45309", "#94A3B8"],
           }}
           transition={{
             duration: 2.8,
@@ -347,13 +347,13 @@ function TaskLockDemo() {
             repeat: Infinity,
             repeatDelay: 0.7,
           }}
-          className="relative flex h-6 w-6 items-center justify-center rounded-md border border-[#EAEAEF]"
+          className="relative flex h-6 w-6 items-center justify-center rounded-md border border-[#E2E8F0]"
         >
           <Lock className="h-3 w-3" />
           <motion.span
             animate={{ opacity: [1, 1, 0, 0, 1] }}
             transition={{ duration: 2.8, times: [0, 0.38, 0.45, 0.88, 1], repeat: Infinity, repeatDelay: 0.7 }}
-            className="absolute inset-0 flex items-center justify-center bg-[#F7F7F8] text-[#71717A]"
+            className="absolute inset-0 flex items-center justify-center bg-[#F4F7FA] text-[#64748B]"
           >
             <Unlock className="h-3 w-3" />
           </motion.span>
@@ -401,8 +401,8 @@ export function GestureCoachPopover({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -4, scale: 0.97 }}
           transition={SPRING_SNAPPY}
-          className={`pointer-events-auto w-[252px] rounded-xl border bg-white p-2.5 shadow-[0_14px_34px_rgba(24,24,27,0.12)] ${
-            isStruggle ? "border-[#FCD34D]" : "border-[#EAEAEF]"
+          className={`pointer-events-auto w-[252px] rounded-xl border bg-white p-2.5 shadow-[0_14px_34px_rgba(15,23,42,0.12)] ${
+            isStruggle ? "border-[#FCD34D]" : "border-[#E2E8F0]"
           } ${className}`}
         >
           <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -410,11 +410,11 @@ export function GestureCoachPopover({
               {isStruggle ? (
                 <RotateCcw className="h-3 w-3 shrink-0 text-[#D97706]" />
               ) : (
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C84B31]" />
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#0E7490]" />
               )}
               <span
                 className={`truncate text-[11px] font-medium ${
-                  isStruggle ? "text-[#92400E]" : "text-[#1C1917]"
+                  isStruggle ? "text-[#92400E]" : "text-[#0F172A]"
                 }`}
               >
                 {isStruggle ? meta.retryCaption : meta.caption}
@@ -424,7 +424,7 @@ export function GestureCoachPopover({
               type="button"
               aria-label="收起操作演示"
               onClick={coach.dismiss}
-              className="rounded p-0.5 text-[#A8A29E] transition-colors hover:bg-[#F4F1EA] hover:text-[#1C1917]"
+              className="rounded p-0.5 text-[#94A3B8] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
             >
               <X className="h-3 w-3" />
             </button>
@@ -449,10 +449,10 @@ export function GestureCoachGallery() {
       {items.map((item) => (
         <div
           key={item.id}
-          className="flex flex-col gap-1.5 rounded-xl border border-[#E6E1D6] bg-[#FBF9F5] p-2.5"
+          className="flex flex-col gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5"
         >
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#1C1917]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#C84B31]" />
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#0F172A]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#0E7490]" />
             <span>{item.title}</span>
           </div>
           <GestureDemoScene id={item.id} />

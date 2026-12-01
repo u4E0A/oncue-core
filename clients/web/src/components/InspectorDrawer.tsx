@@ -156,7 +156,7 @@ export function InspectorDrawer({
   const membersRecord = Object.fromEntries(members.map((m) => [m.user_id, m]));
   const canAccept = task ? canAcceptTask(task, currentUserId, membersRecord) : false;
   const meta = (task && STATE_META[task.state]) || STATE_META.READY;
-  const accent = scope?.accent_color || "#C84B31";
+  const accent = scope?.accent_color || "#0E7490";
 
   const isDirty =
     !!task &&
@@ -198,7 +198,7 @@ export function InspectorDrawer({
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.16 }}
-                className="fixed inset-0 z-40 bg-[#18181B]/25 backdrop-blur-[1.5px]"
+                className="fixed inset-0 z-40 bg-[#0F172A]/25 backdrop-blur-[1.5px]"
               />
             </Dialog.Overlay>
             <Dialog.Content asChild>
@@ -213,13 +213,13 @@ export function InspectorDrawer({
                     if (isDirty) void saveEdits();
                   }
                 }}
-                className="fixed bottom-0 right-0 top-0 z-50 flex w-full max-w-[430px] flex-col border-l border-[#E6E1D6] bg-[#FBF9F5] shadow-[-8px_0_30px_rgba(28,25,23,0.12)] outline-none"
+                className="fixed bottom-0 right-0 top-0 z-50 flex w-full max-w-[430px] flex-col border-l border-[#E2E8F0] bg-[#F8FAFC] shadow-[-8px_0_30px_rgba(15,23,42,0.12)] outline-none"
               >
             {/* Header */}
-            <div className="flex items-center justify-between border-b border-[#E6E1D6] bg-white px-5 py-3.5">
-              <div className="flex items-center gap-2 text-xs text-[#78716C]">
-                <SlidersHorizontal className="h-3.5 w-3.5 text-[#C84B31]" />
-                <Dialog.Title className="m-0 text-xs font-medium text-[#57534E]">
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-white px-5 py-3.5">
+              <div className="flex items-center gap-2 text-xs text-[#64748B]">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#0E7490]" />
+                <Dialog.Title className="m-0 text-xs font-medium text-[#475569]">
                   任务详情
                 </Dialog.Title>
               </div>
@@ -227,7 +227,7 @@ export function InspectorDrawer({
                 type="button"
                 aria-label="关闭详情"
                 onClick={closeInspector}
-                className="rounded-md p-1 text-[#78716C] hover:bg-[#F4F1EA] hover:text-[#1C1917]"
+                className="rounded-md p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -235,13 +235,13 @@ export function InspectorDrawer({
 
             <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
               {/* Space + State + Title */}
-              <div className="rounded-xl border border-[#E6E1D6] bg-white p-3.5 shadow-2xs">
+              <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-2xs">
                 <div className="mb-1.5 flex items-center gap-2 text-xs">
                   <span className="h-2 w-2 rounded-full" style={{ backgroundColor: accent }} />
                   <span className="font-medium" style={{ color: accent }}>
                     {isPersonal ? "私事" : scope?.name || task.scope_id}
                   </span>
-                  <span className="text-[#A8A29E]">·</span>
+                  <span className="text-[#94A3B8]">·</span>
                   <span className={`font-medium ${meta.textClass}`}>{meta.label}</span>
                 </div>
 
@@ -251,9 +251,9 @@ export function InspectorDrawer({
                     maxLength={15}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    className="w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-lg font-semibold text-[#1C1917] outline-none hover:border-[#E6E1D6] focus:border-[#C84B31]"
+                    className="w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-lg font-semibold text-[#0F172A] outline-none hover:border-[#E2E8F0] focus:border-[#0E7490]"
                   />
-                  <span className="font-mono-num shrink-0 text-[10px] text-[#78716C]">
+                  <span className="font-mono-num shrink-0 text-[10px] text-[#64748B]">
                     {title.length}/15
                   </span>
                 </div>
@@ -262,7 +262,7 @@ export function InspectorDrawer({
                     const m = members.find((x) => x.user_id === task.assignee_id);
                     if (!m) return null;
                     return (
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#57534E]">
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#475569]">
                         <span>负责人：{m.display_name}</span>
                         {m.status === "SHADOW" && (
                           <>
@@ -285,7 +285,7 @@ export function InspectorDrawer({
                                   pushToast({ message: msg, tone: "warn" });
                                 }
                               }}
-                              className="text-[11px] font-medium text-[#C84B31] hover:underline"
+                              className="text-[11px] font-medium text-[#0E7490] hover:underline"
                             >
                               生成认领邀请链接
                             </button>
@@ -297,7 +297,7 @@ export function InspectorDrawer({
                 )}
 
                 {task.locked_fields.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#78716C]">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#64748B]">
                     <span>
                       已人工锁定：
                       {task.locked_fields.map((f) => DIFF_FIELD_LABELS[f] || f).join("、")}
@@ -311,7 +311,7 @@ export function InspectorDrawer({
                           task.version
                         )
                       }
-                      className="underline hover:text-[#1C1917]"
+                      className="underline hover:text-[#0F172A]"
                     >
                       解除锁定
                     </button>
@@ -328,7 +328,7 @@ export function InspectorDrawer({
                   <div className="flex flex-col gap-1">
                     {task.pending_diff.map((d) => (
                       <div key={d.field_name} className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] font-medium text-[#57534E]">
+                        <span className="text-[11px] font-medium text-[#475569]">
                           {DIFF_FIELD_LABELS[d.field_name] || d.field_name}:
                         </span>
                         <span className="text-[#B91C1C] line-through">{String(d.before)}</span>
@@ -361,7 +361,7 @@ export function InspectorDrawer({
                           setRelayAssignee(members[0]?.user_id || "");
                           setRelayOpen((v) => !v);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#E6E1D6] bg-white px-3 py-1.5 text-xs font-medium text-[#1C1917] hover:bg-[#F4F1EA]"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#F1F5F9]"
                       >
                         <ArrowRightLeft className="h-3.5 w-3.5" />
                         完结并接力
@@ -375,12 +375,12 @@ export function InspectorDrawer({
                     <button
                       type="button"
                       onClick={() => void onAction(task, "accept")}
-                      className="rounded-lg bg-[#1C1917] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#292524]"
+                      className="rounded-lg bg-[#0F172A] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
                     >
                       接受安排
                     </button>
                   ) : (
-                    <span className="rounded-lg border border-[#E6E1D6] bg-[#F4F1EA] px-3 py-1.5 text-xs font-medium text-[#78716C]">
+                    <span className="rounded-lg border border-[#E2E8F0] bg-[#F1F5F9] px-3 py-1.5 text-xs font-medium text-[#64748B]">
                       等待对方确认
                     </span>
                   ))}
@@ -404,11 +404,11 @@ export function InspectorDrawer({
                     <button
                       type="button"
                       onClick={() => void onAction(task, "toggle_rigidity")}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#EAEAEF] bg-white px-3 py-1.5 text-xs text-[#52525B] hover:bg-[#F7F7F8]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#475569] hover:bg-[#F4F7FA]"
                     >
                       {task.rigidity === "HARD_LOCK" ? (
                         <>
-                          <Lock className="h-3.5 w-3.5 text-[#18181B]" />
+                          <Lock className="h-3.5 w-3.5 text-[#0F172A]" />
                           <span>已锁定时间</span>
                         </>
                       ) : (
@@ -424,7 +424,7 @@ export function InspectorDrawer({
                   <button
                     type="button"
                     onClick={() => setRescheduleOpen((v) => !v)}
-                    className="rounded-lg border border-[#EAEAEF] bg-white px-3 py-1.5 text-xs text-[#52525B] hover:bg-[#F7F7F8]"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#475569] hover:bg-[#F4F7FA]"
                   >
                     申请改期
                   </button>
@@ -433,12 +433,12 @@ export function InspectorDrawer({
 
               {/* Relay Sub-Form */}
               {relayOpen && (
-                <div className="flex flex-col gap-2 rounded-xl border border-[#EAEAEF] bg-[#F7F7F8] p-3 text-xs">
-                  <div className="font-semibold text-[#18181B]">完结当前任务并接力下一棒</div>
+                <div className="flex flex-col gap-2 rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3 text-xs">
+                  <div className="font-semibold text-[#0F172A]">完结当前任务并接力下一棒</div>
                   <select
                     value={relayAssignee}
                     onChange={(e) => setRelayAssignee(e.target.value)}
-                    className="rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1.5 text-xs"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
                   >
                     {members.map((m) => (
                       <option key={m.user_id} value={m.user_id}>
@@ -452,13 +452,13 @@ export function InspectorDrawer({
                     value={relayTitle}
                     onChange={(e) => setRelayTitle(e.target.value)}
                     placeholder="下一棒任务标题（≤ 15 字）"
-                    className="rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1.5 text-xs"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
                   />
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setRelayOpen(false)}
-                      className="text-[#71717A]"
+                      className="text-[#64748B]"
                     >
                       取消
                     </button>
@@ -472,7 +472,7 @@ export function InspectorDrawer({
                         });
                         closeInspector();
                       }}
-                      className="rounded-lg bg-[#18181B] px-3 py-1 font-medium text-white disabled:opacity-50"
+                      className="rounded-lg bg-[#0F172A] px-3 py-1 font-medium text-white disabled:opacity-50"
                     >
                       确认完结并接力
                     </button>
@@ -512,14 +512,14 @@ export function InspectorDrawer({
               )}
 
               {/* Checklist & Deliverable */}
-              <div className="flex flex-col gap-2 border-t border-[#EAEAEF] pt-3.5 text-xs">
-                <div className="flex items-center justify-between text-[#71717A]">
+              <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
+                <div className="flex items-center justify-between text-[#64748B]">
                   <span className="font-medium">执行清单（≤ 3 条）</span>
                   {checklist.length < 3 && (
                     <button
                       type="button"
                       onClick={() => setChecklist((c) => [...c, ""])}
-                      className="text-[11px] text-[#4F46E5] hover:underline"
+                      className="text-[11px] text-[#0E7490] hover:underline"
                     >
                       + 加一条
                     </button>
@@ -527,7 +527,7 @@ export function InspectorDrawer({
                 </div>
                 {checklist.map((item, idx) => (
                   <div key={idx} className="flex items-center gap-1.5">
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#D4D4D8]" />
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#CBD5E1]" />
                     <input
                       type="text"
                       maxLength={25}
@@ -545,25 +545,25 @@ export function InspectorDrawer({
                           setChecklist((prev) => prev.filter((_, i) => i !== idx));
                         }
                       }}
-                      className="flex-1 rounded border border-[#EAEAEF] px-2 py-1 text-xs outline-none focus:border-[#4F46E5]"
+                      className="flex-1 rounded border border-[#E2E8F0] px-2 py-1 text-xs outline-none focus:border-[#0E7490]"
                     />
                   </div>
                 ))}
 
-                <label className="mt-1 font-medium text-[#71717A]">交付物</label>
+                <label className="mt-1 font-medium text-[#64748B]">交付物</label>
                 <input
                   type="text"
                   value={deliverable}
                   onChange={(e) => setDeliverable(e.target.value)}
                   placeholder="可填写文档链接或交付物要求…"
-                  className="rounded-lg border border-[#EAEAEF] px-2.5 py-1.5 text-xs outline-none focus:border-[#4F46E5]"
+                  className="rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs outline-none focus:border-[#0E7490]"
                 />
               </div>
 
               {/* Time & Live Ripple Preview */}
-              <div className="flex flex-col gap-2 border-t border-[#E6E1D6] pt-3.5 text-xs">
+              <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
                 <div className="flex items-center justify-between">
-                  <label className="font-medium text-[#78716C]">时间与涟漪预览</label>
+                  <label className="font-medium text-[#64748B]">时间与涟漪预览</label>
                   <div className="flex items-center gap-1">
                     {(() => {
                       const presets = getQuickTimePresetDates(
@@ -577,7 +577,7 @@ export function InspectorDrawer({
                               setTimeMode("EXACT");
                               setDueLocal(toDatetimeLocalValue(presets.plusOneHour.toISOString()));
                             }}
-                            className="rounded-md bg-[#F4F1EA] px-1.5 py-0.5 text-[10px] font-medium text-[#57534E] hover:bg-[#FDF1EE] hover:text-[#C84B31]"
+                            className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569] hover:bg-[#ECFEFF] hover:text-[#0E7490]"
                           >
                             +1小时
                           </button>
@@ -587,14 +587,14 @@ export function InspectorDrawer({
                               setTimeMode("EXACT");
                               setDueLocal(toDatetimeLocalValue(presets.tomorrowMorning.toISOString()));
                             }}
-                            className="rounded-md bg-[#F4F1EA] px-1.5 py-0.5 text-[10px] font-medium text-[#57534E] hover:bg-[#FDF1EE] hover:text-[#C84B31]"
+                            className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569] hover:bg-[#ECFEFF] hover:text-[#0E7490]"
                           >
                             明天 10:00
                           </button>
                           <button
                             type="button"
                             onClick={() => setTimeMode("FLEXIBLE")}
-                            className="rounded-md bg-[#F4F1EA] px-1.5 py-0.5 text-[10px] font-medium text-[#57534E] hover:bg-[#FDF1EE] hover:text-[#C84B31]"
+                            className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569] hover:bg-[#ECFEFF] hover:text-[#0E7490]"
                           >
                             本周弹性
                           </button>
@@ -609,7 +609,7 @@ export function InspectorDrawer({
                     onChange={(e) =>
                       setTimeMode(e.target.value as "EXACT" | "FLEXIBLE" | "TBD")
                     }
-                    className="rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1.5 text-xs"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
                   >
                     <option value="EXACT">精确时间</option>
                     <option value="FLEXIBLE">弹性待办</option>
@@ -618,7 +618,7 @@ export function InspectorDrawer({
                   <select
                     value={durationMin}
                     onChange={(e) => setDurationMin(Number(e.target.value))}
-                    className="rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1.5 text-xs"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
                   >
                     <option value={30}>30 分钟</option>
                     <option value={60}>1 小时</option>
@@ -632,7 +632,7 @@ export function InspectorDrawer({
                     type="datetime-local"
                     value={dueLocal}
                     onChange={(e) => setDueLocal(e.target.value)}
-                    className="rounded-lg border border-[#E6E1D6] bg-white px-2.5 py-1.5 text-xs focus:border-[#C84B31]"
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#0E7490]"
                   />
                 )}
 
@@ -658,7 +658,7 @@ export function InspectorDrawer({
 
                 <div className="mt-1 flex items-center justify-end gap-2">
                   {isDirty && (
-                    <span className="text-[11px] font-medium text-[#C84B31]">
+                    <span className="text-[11px] font-medium text-[#0E7490]">
                       有未保存修改 (⌘S)
                     </span>
                   )}
@@ -668,8 +668,8 @@ export function InspectorDrawer({
                     onClick={() => void saveEdits()}
                     className={`rounded-lg px-4 py-1.5 text-xs font-medium text-white transition-colors ${
                       isDirty
-                        ? "bg-[#C84B31] hover:bg-[#AD3D26]"
-                        : "cursor-default bg-[#1C1917] opacity-40"
+                        ? "bg-[#0E7490] hover:bg-[#155E75]"
+                        : "cursor-default bg-[#0F172A] opacity-40"
                     }`}
                   >
                     保存修改
@@ -679,13 +679,13 @@ export function InspectorDrawer({
 
               {/* Handoff Section */}
               {!isPersonal && !task.contract_bridge_id && members.length > 0 && (
-                <div className="flex flex-col gap-2 border-t border-[#EAEAEF] pt-3.5 text-xs">
-                  <label className="font-medium text-[#71717A]">转派负责人</label>
+                <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
+                  <label className="font-medium text-[#64748B]">转派负责人</label>
                   <div className="flex gap-2">
                     <select
                       value={handoffTarget}
                       onChange={(e) => setHandoffTarget(e.target.value)}
-                      className="flex-1 rounded-lg border border-[#EAEAEF] bg-white px-2.5 py-1.5 text-xs"
+                      className="flex-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
                     >
                       {members.map((m) => (
                         <option key={m.user_id} value={m.user_id}>
@@ -700,13 +700,13 @@ export function InspectorDrawer({
                       onClick={() =>
                         void onAction(task, "handoff", { to_user_id: handoffTarget })
                       }
-                      className="rounded-lg border border-[#EAEAEF] px-3 py-1.5 font-medium text-[#18181B] hover:bg-[#F7F7F8] disabled:opacity-45"
+                      className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 font-medium text-[#0F172A] hover:bg-[#F4F7FA] disabled:opacity-45"
                     >
                       转派
                     </button>
                   </div>
                   {handoffRadar && (
-                    <div className="rounded-lg bg-[#F7F7F8] px-2.5 py-1.5 text-[11px] text-[#52525B]">
+                    <div className="rounded-lg bg-[#F4F7FA] px-2.5 py-1.5 text-[11px] text-[#475569]">
                       对方当前进行中 {handoffRadar.active_task_count} 项
                       {handoffRadar.suggested_slots[0] &&
                         ` · 最近空档 ${formatShortDateTime(handoffRadar.suggested_slots[0].start_at)}`}
@@ -717,17 +717,17 @@ export function InspectorDrawer({
 
               {/* Linked Facts */}
               {task.linked_facts.length > 0 && (
-                <div className="flex flex-col gap-2 border-t border-[#EAEAEF] pt-3.5 text-xs">
-                  <div className="font-medium text-[#71717A]">关联项目资料</div>
+                <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
+                  <div className="font-medium text-[#64748B]">关联项目资料</div>
                   {task.linked_facts.map((f) => (
                     <div
                       key={f.fact_id}
-                      className="rounded-lg border border-[#EAEAEF] bg-[#F7F7F8] p-2.5"
+                      className="rounded-lg border border-[#E2E8F0] bg-[#F4F7FA] p-2.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-[#18181B]">
+                        <span className="font-medium text-[#0F172A]">
                           {f.label}{" "}
-                          <span className="font-mono-num text-[10px] text-[#A1A1AA]">
+                          <span className="font-mono-num text-[10px] text-[#94A3B8]">
                             v{f.version}
                           </span>
                         </span>
@@ -741,7 +741,7 @@ export function InspectorDrawer({
                           </button>
                         )}
                       </div>
-                      <div className="font-mono-num mt-1 break-all text-[11px] text-[#52525B]">
+                      <div className="font-mono-num mt-1 break-all text-[11px] text-[#475569]">
                         {f.value}
                       </div>
                     </div>
@@ -751,7 +751,7 @@ export function InspectorDrawer({
 
               {/* Cancel Danger Zone */}
               {task.state !== "DONE" && task.state !== "CANCELLED_NOTICE" && (
-                <div className="border-t border-[#EAEAEF] pt-3.5 text-xs">
+                <div className="border-t border-[#E2E8F0] pt-3.5 text-xs">
                   {!cancelConfirmOpen ? (
                     <button
                       type="button"
@@ -774,7 +774,7 @@ export function InspectorDrawer({
                         <button
                           type="button"
                           onClick={() => setCancelConfirmOpen(false)}
-                          className="rounded px-2 py-1 text-[#52525B]"
+                          className="rounded px-2 py-1 text-[#475569]"
                         >
                           再想想
                         </button>
@@ -801,11 +801,11 @@ export function InspectorDrawer({
               )}
 
               {/* Collapsible Source & Audit Trail */}
-              <div className="border-t border-[#EAEAEF] pt-3.5 text-xs">
+              <div className="border-t border-[#E2E8F0] pt-3.5 text-xs">
                 <button
                   type="button"
                   onClick={() => setShowSource((v) => !v)}
-                  className="flex w-full items-center justify-between text-[#71717A] hover:text-[#18181B]"
+                  className="flex w-full items-center justify-between text-[#64748B] hover:text-[#0F172A]"
                 >
                   <span className="font-medium">原始记录与操作日志</span>
                   <ChevronDown
@@ -814,10 +814,10 @@ export function InspectorDrawer({
                 </button>
                 {showSource && (
                   <div className="mt-2.5 flex flex-col gap-2">
-                    <blockquote className="m-0 rounded-lg border-l-2 border-[#C84B31] bg-[#F4F1EA] px-3 py-2 text-xs text-[#57534E]">
+                    <blockquote className="m-0 rounded-lg border-l-2 border-[#0E7490] bg-[#F1F5F9] px-3 py-2 text-xs text-[#475569]">
                       {task.source_text || "通过结构化创建"}
                     </blockquote>
-                    <div className="flex flex-col gap-1 text-[11px] text-[#78716C]">
+                    <div className="flex flex-col gap-1 text-[11px] text-[#64748B]">
                       {audits.slice(0, 6).map((a) => (
                         <div key={a.audit_id} className="flex justify-between">
                           <span>{AUDIT_ACTION_LABELS[a.action] || a.action}</span>
