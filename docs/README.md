@@ -9,6 +9,7 @@ Welcome to the OnCue documentation portal. Resources are organized into practica
 | Guide | Audience | Summary |
 | ----- | -------- | ------- |
 | [Getting Started & Team Workflows](guides/getting-started.md) | Self-hosters, Teams | Cross-platform setup in `.venv/`, solo first-run, `SHADOW -> ACTIVE` teammate claims, BYOK model setup (`DeepSeek`, `OpenAI`, `Ollama`), shortcuts & troubleshooting |
+| [Container Deployment & Reverse Proxy](guides/deployment.md) | Self-hosters, DevOps | Multi-stage `Dockerfile`, `docker-compose.yml`, persistent `/data` WAL backups, production Nginx HTTPS + SSE unbuffered proxy config, and Caddy `Caddyfile` |
 | [Architecture, FSM & Deterministic Core](guides/architecture.md) | Core Contributors | Four-layer dependency diagram, 6-state / 11-action Task FSM, Two-Phase Rebalance sequence, perspective & ambiguity clamping rules, SQLite WAL/FTS5 persistence |
 | [REST API, SSE, Webhooks & MCP](guides/api-and-integrations.md) | Integrators, Agent Builders | Authentication tokens (`oncue_session`, `oc_pat_*`, `oc_bot_*`, `oc_brg_*`), `ETag`/`Idempotency-Key`, RFC 7807 errors, `curl` cookbook, HMAC-SHA256 verification, 8 MCP tools & 3 resources |
 | [Python Plugin & Adapter Development (SPI)](guides/plugin-development.md) | Plugin Authors | Writing and packaging extensions across all 7 `importlib.metadata` entry-point groups (`ChannelAdapter`, `IngestionParser`, `LLMProvider`, `CalendarSyncAdapter`, `DomainEventHook`, `StorageBackendFactory`, `CommercialExtension`) |

@@ -189,7 +189,7 @@ export function SiteSettingsTab({
               maxLength={80}
               value={siteSubtitle}
               onChange={(e) => setSiteSubtitle(e.target.value)}
-              placeholder="单人 / 团队统一排期工作台"
+              placeholder="团队协作与日程协调系统"
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
           </label>

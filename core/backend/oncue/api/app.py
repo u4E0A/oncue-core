@@ -192,7 +192,11 @@ def create_app(
             app.include_router(ext_router)
 
     # Serve built React SPA if present
-    dist_dir = Path(__file__).resolve().parents[3] / "clients" / "web" / "dist"
+    dist_dir = (
+        Path(cfg.static_dist_dir)
+        if cfg.static_dist_dir.strip()
+        else Path(__file__).resolve().parents[3] / "clients" / "web" / "dist"
+    )
     if dist_dir.exists() and (dist_dir / "index.html").exists():
         dist_root = dist_dir.resolve()
         assets_dir = dist_dir / "assets"

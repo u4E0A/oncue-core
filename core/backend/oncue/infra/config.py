@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     # Commercial AI daily quota limits (disabled by default in open-source edition)
     quota_enforcement_enabled: bool = Field(default=False)
 
+    # Optional explicit SPA static bundle path (useful in container deployments)
+    static_dist_dir: str = Field(default="")
+
     @property
     def sqlite_path(self) -> Path:
         return self.data_dir / self.sqlite_filename

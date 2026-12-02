@@ -59,8 +59,8 @@ OnCue 采用 **神经符号（Neuro-Symbolic）多语种分层架构**，将 **�
 ### 2. Schema-First 跨语种身份归因、Prompt 策略库与作息锚点换算
 - **4 场景视角硬矩阵**（`self_composer`、`im_dm`、`pasted_dm_to_me`、`pasted_dm_from_me`、`group_chat`）：支持中文（`你/我`）、英文（`you/I`）、日文（`あなた/私`）视角胶囊与 `PerspectiveMeta` 确定性映射。
 - **Schema-First 语义边界 + 同姓/同名与外部人防线**：不再依赖脆弱的中文硬编码正则，由 LLM 输出显式 `assignee_relation`（`self` / `addressee` / `delegated_member` / `outsider` / `ambiguous`）与 `flex_window_end`，`domain/` 内核核验花名册白名单、原文接地证据、同姓（如 `王伟`/`王磊` 遇 `小王`）与重名（如 `Alex Chen`/`Alex Kim` 遇 `Alex`）冲突并强制收敛为 `UNASSIGNED`。
-- **数据库版本化 Prompt、模型发现与站点运营控制台（`/admin`）**：管理员可在后台查看占位符变量、在线发布全部 6 类系统 Prompt 的新版本并回滚或恢复系统内置默认值；支持实时拉取服务商模型列表（`POST /api/v1/admin/settings/llm-models`、`POST /api/v1/me/llm-config/models`，兼容 `/models` 与 `/v1/models` 并在失败时保留手动填写）；同时支持在「站点设置」中配置站点名称、公开域名、全站公告（可选同步向全站推送站内通知）、独立推送站内通知（`POST /api/v1/admin/notifications/broadcast`）、备案信息、默认时区与一键 SQLite 在线热备份。社区核心默认关闭配额限制（`ONCUE_QUOTA_ENFORCEMENT_ENABLED=false`），付费计划与支付渠道可通过 Open-Core 商业扩展 SPI（`oncue.extensions.commercial`）在核心仓库外独立挂载。
-- **团队权限分级（平级 / 上下级）、直接拒绝与自然语言协商**：团队空间支持 `OWNER > ADMIN > MEMBER` 三级角色体系与「平级协作（`FLAT`）/ 上下级权责（`HIERARCHICAL`）」策略预设及三项细粒度开关（`allow_subordinate_direct_decline`、`allow_member_assign_others`、`allow_subordinate_cancel_superior_task`）。**直接拒绝（`decline`）**与**一段话讨价还价协商（`POST /tasks/{id}/negotiations/*`）**严格分离：执行人输入自然语言后由 LLM 解析并与确定性涟漪检测合并，支持发送前在预览卡逐项微调（未配置模型时自动降级为手动结构化表单），提交后在发起人待处理与通知中心生成结构化决策卡片（同意采纳 / 维持原安排 / 改派他人 / 留待认领 / 取消任务）。
+- **数据库版本化 Prompt、模型发现与站点运营控制台（`/admin`）**：管理员可在后台查看占位符变量、在线发布全部 8 类系统 Prompt 的新版本并回滚或恢复系统内置默认值；支持实时拉取服务商模型列表（`POST /api/v1/admin/settings/llm-models`、`POST /api/v1/me/llm-config/models`，兼容 `/models` 与 `/v1/models` 并在失败时保留手动填写）；同时支持在「站点设置」中配置站点名称、公开域名、全站公告（可选同步向全站推送站内通知）、独立推送站内通知（`POST /api/v1/admin/notifications/broadcast`）、备案信息、默认时区与一键 SQLite 在线热备份。社区核心默认关闭配额限制（`ONCUE_QUOTA_ENFORCEMENT_ENABLED=false`），付费计划与支付渠道可通过 Open-Core 商业扩展 SPI（`oncue.extensions.commercial`）在核心仓库外独立挂载。
+- **团队权限分级（平级 / 上下级）、直接拒绝、自然语言协商与双层智能推荐**：团队空间支持 `OWNER > ADMIN > MEMBER` 三级角色体系与「平级协作（`FLAT`）/ 上下级权责（`HIERARCHICAL`）」策略预设及三项细粒度开关（`allow_subordinate_direct_decline`、`allow_member_assign_others`、`allow_subordinate_cancel_superior_task`）。**直接拒绝（`decline`）**与**一段话讨价还价协商（`POST /tasks/{id}/negotiations/*`）**严格分离；同时在「快速直建」、直接拒绝理由与协商弹窗内提供**双层智能推荐**：Layer 1 离线零 Token 秒出基于雷达空闲窗口/成员负载/高频理由的候选胶囊（点击一键填充全套表单），配置大模型后可按需点击 Layer 2 生成上下文定制方案（`/suggestions/ai`）。
 - **持久化全局通知中心（顶栏铃铛）与纯异步 SSE 广播同步**：顶栏「通知中心」统一收纳日程任务提醒、协作指派/转派/协商事件、全站平台通知及账号安全提醒，支持按「全部 / 未读 / 日程任务 / 平台通知」过滤、展开明细、一键全部已读及直达详情跳转；后台配置更新与站内通知均通过 `"*"` SSE 异步广播同步至前端（无手动刷新按钮、无轮询定时器）。
 - **多人对话发言人还原**：基于 `发言人:` / `姓名 时间:` 前缀结合上下文全文识别群聊记录中的第一人称任务归属。
 - **个人作息确定性换算**：时间锚点（`WORK_START`、`NOON`、`WORK_END`、`EVENING`）按 **执行人个人偏好 > 空间默认档位** 与 IANA 时区确定性换算具体带时区时间戳。
@@ -175,7 +175,16 @@ npm --prefix core/clients/web run build
 
 浏览器访问 `http://127.0.0.1:8000`。首次运行时界面会自动引导创建首个账号（同时初始化 `personal/{user_id}` 私有空间与 `default` 默认工作区）。
 
-### 2. 前端热更新开发模式（可选）
+### 2. 容器化独立部署（Docker Compose）与 Nginx / Caddy 反向代理
+
+```bash
+docker compose up -d --build
+curl -s http://127.0.0.1:8000/healthz
+```
+
+容器卷持久化、WAL 在线备份及生产环境 **Nginx**（HTTPS、`X-Forwarded-Proto` 与 `proxy_buffering off` SSE 专用路由）和 **Caddy** 完整配置请见 [容器部署与反向代理指南](docs/guides/deployment.md)。
+
+### 3. 前端热更新开发模式（可选）
 
 保持 `oncue serve` 运行在 `:8000`，另开终端执行：
 
@@ -221,6 +230,8 @@ OnCue 生产环境不包含任何模拟 AI 回退逻辑。你可在 `.env` 中�
 | `ONCUE_LLM_MODEL` | `""` | 可选全局默认抽取模型 |
 | `ONCUE_LLM_PLANNING_MODEL` | `""` | 可选 `PlannerGraph` 专用模型覆盖 |
 | `ONCUE_LLM_NEGOTIATION_MODEL` | `""` | 可选 `NegotiationGraph` 专用模型覆盖 |
+| `ONCUE_STATIC_DIST_DIR` | `""` | 可选前端编译产物目录覆盖（Docker 镜像内默认为 `/app/web-dist`） |
+| `ONCUE_QUOTA_ENFORCEMENT_ENABLED` | `false` | 商业版每日配额开关联动（开源默认 `false` 不限制） |
 
 ---
 

@@ -4,24 +4,34 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from oncue.domain.errors import ForbiddenScopeError, NotFoundError
 from oncue.domain.models import (
     Principal,
     RadarSnapshot,
+    Scope,
+    ScopeMember,
     ScopeTier,
     TaskCard,
     TaskState,
     TimeMode,
 )
 from oncue.domain.ports import Clock, UnitOfWork
+from oncue.domain.rules.perspective import resolve_member_candidate
 from oncue.domain.rules.privacy import (
     ensure_permission,
     ensure_scope_access,
     is_personal_scope,
     sanitize_time_blocks,
 )
-from oncue.domain.rules.time_resolver import suggest_free_slots
+from oncue.domain.rules.suggestions import (
+    build_deterministic_scope_task_suggestions,
+    clamp_suggestion_checklist,
+    clamp_suggestion_title,
+    format_slot_label,
+)
+from oncue.domain.rules.time_resolver import resolve_work_window, suggest_free_slots
 from oncue.domain.services.common import list_accessible_scope_ids, member_scope_ids_for_shared_links
 
 
@@ -294,3 +304,245 @@ class ScheduleService:
                 "facts": facts,
                 "members": list(seen_members.values())[:10],
             }
+
+    def _scope_suggestion_context(
+        self,
+        uow: UnitOfWork,
+        principal: Principal,
+        scope_id: str,
+        *,
+        assignee_id: str | None = None,
+        write: bool = False,
+    ) -> dict[str, Any]:
+        scope: Scope | None = uow.scopes.get_scope(scope_id)
+        if scope is None:
+            raise NotFoundError("空间不存在。")
+        members = uow.scopes.list_members(scope_id)
+        is_member = principal.user_id is not None and any(m.user_id == principal.user_id for m in members)
+        links = uow.scopes.list_links(scope_id)
+        member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+        ensure_scope_access(
+            principal,
+            scope_id,
+            is_member=is_member,
+            links=links,
+            member_scope_ids=member_scope_ids,
+            write=write,
+        )
+        scope_tasks = uow.tasks.list_tasks_in_scope(scope_id, include_done=False)
+        members_with_load: list[tuple[ScopeMember, int]] = [
+            (
+                m,
+                sum(
+                    1
+                    for t in scope_tasks
+                    if t.assignee_id == m.user_id and t.state != TaskState.CANCELLED_NOTICE
+                ),
+            )
+            for m in members
+        ]
+        valid_ids = {m.user_id for m in members}
+        target_uid = assignee_id if (assignee_id and assignee_id in valid_ids) else None
+        if target_uid is None:
+            target_uid = principal.user_id if (principal.user_id and principal.user_id in valid_ids) else None
+        if target_uid is None and members:
+            target_uid = members[0].user_id
+        if target_uid is None:
+            target_uid = principal.user_id or "UNASSIGNED"
+
+        now = self._clock.now()
+        if target_uid != "UNASSIGNED":
+            blocks = uow.availability.list_blocks_for_user(
+                target_uid,
+                from_at=now,
+                to_at=now + timedelta(days=7),
+            )
+            prefs = uow.users.get_preferences(target_uid)
+            free_slots = suggest_free_slots(
+                search_from=now,
+                duration_minutes=60,
+                blocks=blocks,
+                prefs=prefs,
+                scope=scope,
+                max_suggestions=4,
+                horizon_days=7,
+            )
+        else:
+            free_slots = ()
+        return {
+            "scope": scope,
+            "members": members,
+            "members_with_load": members_with_load,
+            "scope_tasks": scope_tasks,
+            "target_uid": target_uid,
+            "free_slots": free_slots,
+            "now": now,
+        }
+
+    def get_scope_suggestions(
+        self,
+        principal: Principal,
+        scope_id: str,
+        *,
+        assignee_id: str | None = None,
+    ) -> dict[str, Any]:
+        ensure_permission(principal, "tasks:read")
+        with self._uow() as uow:
+            ctx = self._scope_suggestion_context(
+                uow, principal, scope_id, assignee_id=assignee_id, write=False
+            )
+            now: datetime = ctx["now"]
+            free_slots = ctx["free_slots"]
+            members_with_load: list[tuple[ScopeMember, int]] = ctx["members_with_load"]
+            task_suggestions = build_deterministic_scope_task_suggestions(
+                scope=ctx["scope"],
+                scope_tasks=ctx["scope_tasks"],
+                members_with_load=members_with_load,
+                preferred_assignee_id=ctx["target_uid"],
+                assignee_free_slots=free_slots,
+                current_user_id=principal.user_id or ctx["target_uid"],
+                now=now,
+            )
+            return {
+                "assignee_id": ctx["target_uid"],
+                "assignee_free_slots": [
+                    {
+                        "start_at": s.start_at.isoformat(),
+                        "end_at": s.end_at.isoformat(),
+                        "label": format_slot_label(s.start_at, now),
+                    }
+                    for s in free_slots
+                ],
+                "member_loads": [
+                    {
+                        "user_id": m.user_id,
+                        "display_name": m.display_name,
+                        "active_count": load,
+                        "status": m.status.value,
+                    }
+                    for m, load in members_with_load
+                ],
+                "task_suggestions": task_suggestions,
+            }
+
+    def build_scope_ai_suggest_context(
+        self,
+        principal: Principal,
+        scope_id: str,
+        *,
+        assignee_id: str | None = None,
+        hint: str = "",
+    ) -> dict[str, Any]:
+        ensure_permission(principal, "tasks:write")
+        with self._uow() as uow:
+            ctx = self._scope_suggestion_context(
+                uow, principal, scope_id, assignee_id=assignee_id, write=True
+            )
+            now: datetime = ctx["now"]
+            prefs = uow.users.get_preferences(ctx["target_uid"]) if ctx["target_uid"] != "UNASSIGNED" else None
+            work_start, work_end, tz_name = resolve_work_window(prefs, ctx["scope"])
+            return {
+                "scope": ctx["scope"],
+                "members": ctx["members"],
+                "member_loads": {m.user_id: load for m, load in ctx["members_with_load"]},
+                "free_slots": [
+                    {
+                        "start_at": s.start_at.isoformat(),
+                        "end_at": s.end_at.isoformat(),
+                        "label": format_slot_label(s.start_at, now),
+                    }
+                    for s in ctx["free_slots"]
+                ],
+                "recent_tasks": [
+                    {
+                        "task_id": t.task_id,
+                        "title": t.title,
+                        "state": t.state.value,
+                        "assignee_id": t.assignee_id,
+                        "due_at": t.due_at.isoformat() if t.due_at else None,
+                    }
+                    for t in ctx["scope_tasks"][:10]
+                ],
+                "calendar_ref": (
+                    f"Current datetime: {now.isoformat()} ({tz_name}); "
+                    f"Work hours: {work_start // 60:02d}:{work_start % 60:02d}-"
+                    f"{work_end // 60:02d}:{work_end % 60:02d}."
+                ),
+                "hint": hint.strip()[:200],
+            }
+
+    def reconcile_ai_task_suggestions(
+        self,
+        principal: Principal,
+        scope_id: str,
+        raw_items: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        ensure_permission(principal, "tasks:write")
+        with self._uow() as uow:
+            scope = uow.scopes.get_scope(scope_id)
+            if scope is None:
+                raise NotFoundError("空间不存在。")
+            members = uow.scopes.list_members(scope_id)
+            valid_ids = {m.user_id for m in members}
+            member_names = {m.user_id: m.display_name for m in members}
+            _, _, tz_name = resolve_work_window(
+                uow.users.get_preferences(principal.user_id) if principal.user_id else None,
+                scope,
+            )
+            default_uid = (
+                principal.user_id
+                if (principal.user_id and principal.user_id in valid_ids)
+                else (members[0].user_id if members else (principal.user_id or "UNASSIGNED"))
+            )
+
+            out: list[dict[str, Any]] = []
+            seen_titles: set[str] = set()
+            for idx, raw in enumerate(raw_items[:4]):
+                title = clamp_suggestion_title(str(raw.get("title") or ""))
+                if title in seen_titles:
+                    continue
+                seen_titles.add(title)
+                cand = raw.get("suggested_assignee_id")
+                matched = resolve_member_candidate(str(cand) if cand else None, members)
+                assignee_id = (
+                    matched
+                    if (matched and matched != "AMBIGUOUS" and matched in valid_ids)
+                    else default_uid
+                )
+                raw_due = raw.get("proposed_due_at")
+                due_iso: str | None = None
+                if isinstance(raw_due, str) and raw_due.strip():
+                    try:
+                        parsed_dt = datetime.fromisoformat(raw_due.strip())
+                        if parsed_dt.tzinfo is None:
+                            parsed_dt = parsed_dt.replace(tzinfo=ZoneInfo(tz_name))
+                        due_iso = parsed_dt.isoformat()
+                    except ValueError:
+                        due_iso = None
+                mode_raw = str(raw.get("time_mode") or ("EXACT" if due_iso else "FLEXIBLE")).upper()
+                if mode_raw not in (TimeMode.EXACT.value, TimeMode.FLEXIBLE.value, TimeMode.TBD.value):
+                    mode_raw = TimeMode.EXACT.value if due_iso else TimeMode.FLEXIBLE.value
+                if mode_raw == TimeMode.EXACT.value and due_iso is None:
+                    mode_raw = TimeMode.FLEXIBLE.value
+                dur = max(15, min(480, int(raw.get("duration_minutes") or 60)))
+                checklist = clamp_suggestion_checklist(
+                    list(raw.get("checklist") or [])
+                )
+                deliverable = str(raw.get("deliverable") or "").strip()[:80]
+                desc = str(raw.get("description") or "AI 结合团队上下文推荐").strip()[:80]
+                out.append(
+                    {
+                        "suggestion_id": f"ai_task_{idx + 1}",
+                        "source": "llm",
+                        "title": title,
+                        "checklist": checklist,
+                        "deliverable": deliverable,
+                        "assignee_id": assignee_id,
+                        "assignee_name": member_names.get(assignee_id, assignee_id),
+                        "duration_minutes": dur,
+                        "time_mode": mode_raw,
+                        "due_at": due_iso,
+                        "description": desc,
+                    }
+                )
+            return out

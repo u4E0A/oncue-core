@@ -1,0 +1,34 @@
+services:
+  oncue:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: oncue:latest
+    container_name: oncue
+    restart: unless-stopped
+    # Expose on loopback by default when running behind Nginx / Caddy on the same host.
+    # For direct LAN access without a reverse proxy, change to "8000:8000".
+    ports:
+      - "127.0.0.1:8000:8000"
+    # Optional: copy .env.example to .env and uncomment the block below to pass secrets/LLM defaults.
+    # env_file:
+    #   - .env
+    environment:
+      ONCUE_HOST: "0.0.0.0"
+      ONCUE_PORT: "8000"
+      ONCUE_DATA_DIR: "/data"
+      ONCUE_STATIC_DIST_DIR: "/app/web-dist"
+      ONCUE_ADMIN_ENABLED: "true"
+      ONCUE_QUOTA_ENFORCEMENT_ENABLED: "false"
+      ONCUE_DEFAULT_TIMEZONE: "Asia/Shanghai"
+      # Optional runtime overrides:
+      # ONCUE_SECRET_KEY: "your-fernet-base64-key"
+      # ONCUE_CORS_ORIGINS: "https://oncue.example.com"
+      # Note: configure custom public_base_url (domain/scheme) in /admin -> 站点设置 after first login.
+    volumes:
+      # Persistent SQLite WAL DB, LangGraph checkpoints, and .secret_key (owned by UID 1000).
+      # IMPORTANT: OnCue uses single-writer SQLite WAL; keep replicas at 1.
+      - oncue_data:/data
+
+volumes:
+  oncue_data:

@@ -33,15 +33,16 @@ import {
 } from "../lib/dateUtils";
 import { SPRING_DRAWER } from "../lib/motion";
 import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
-import type {
-  RadarSnapshot,
-  RippleImpact,
-  Scope,
-  ScopeMember,
-  TaskAction,
-  TaskCard,
-  TaskNegotiationItem,
-  TaskNegotiationLeaderDecision,
+import {
+  QUICK_DECLINE_REASONS,
+  type RadarSnapshot,
+  type RippleImpact,
+  type Scope,
+  type ScopeMember,
+  type TaskAction,
+  type TaskCard,
+  type TaskNegotiationItem,
+  type TaskNegotiationLeaderDecision,
 } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueSegmented } from "./ui/CueSegmented";
@@ -669,6 +670,26 @@ export function InspectorDrawer({
                   {declineOpen && (
                     <div className="flex flex-col gap-2.5 rounded-xl border border-[#FECACA] bg-[#FFF1F2]/75 p-3.5 text-xs">
                       <div className="font-semibold text-[#9F1239]">确认直接拒绝此任务</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-medium text-[#9F1239]">快捷原因：</span>
+                        {QUICK_DECLINE_REASONS.map((preset) => {
+                          const selected = declineReason === preset;
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setDeclineReason(preset)}
+                              className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
+                                selected
+                                  ? "border-[#BE123C] bg-[#FFE4E6] font-medium text-[#9F1239]"
+                                  : "border-[#FECACA] bg-white text-[#9F1239]/85 hover:bg-[#FFE4E6]/60"
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          );
+                        })}
+                      </div>
                       <input
                         type="text"
                         value={declineReason}

@@ -294,6 +294,11 @@ class ResolveTaskNegotiationRequest(BaseModel):
     checklist: list[str] | None = Field(default=None, max_length=3)
 
 
+class AIScopeSuggestionsRequest(BaseModel):
+    assignee_id: str | None = None
+    hint: str = Field(default="", max_length=200)
+
+
 class TaskActionRequest(BaseModel):
     action: TaskAction
     payload: dict[str, Any] = Field(default_factory=dict)

@@ -24,6 +24,7 @@ from oncue.domain.errors import LLMNotConfiguredError
 from oncue.domain.models import Principal
 from oncue.domain.prompts import PROMPT_SPECS
 from oncue.orchestrator.task_negotiation import parse_task_negotiation_message
+from oncue.orchestrator.task_suggestions import generate_ai_negotiation_suggestions
 
 router = APIRouter(prefix="/api/v1")
 
@@ -445,3 +446,50 @@ async def resolve_task_negotiation(
         "negotiation": neg_dto,
         "task": _serialize_tasks(container, principal, [task])[0],
     }
+
+
+@router.get("/tasks/{task_id}/negotiations/suggestions")
+async def get_task_negotiation_suggestions(
+    task_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    return container.negotiation_service.get_deterministic_suggestions(principal, task_id)
+
+
+@router.post("/tasks/{task_id}/negotiations/suggestions/ai")
+async def generate_task_negotiation_ai_suggestions(
+    task_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    ctx = container.negotiation_service.build_ai_suggest_context(principal, task_id)
+    llm = container.llm_provider.for_user(principal.user_id)
+    if not llm.is_configured():
+        raise LLMNotConfiguredError("尚未配置 LLM 模型，暂不可使用 AI 生成定制候选方案。")
+    if principal.user_id:
+        container.auth_service.consume_ai_quota_or_raise(principal.user_id)
+
+    with container.uow_factory() as uow:
+        override = uow.admin.get_active_prompt("task_negotiation_suggest")
+        prompt_tpl = (
+            override.content
+            if override is not None
+            else PROMPT_SPECS["task_negotiation_suggest"].default_content
+        )
+
+    out = await generate_ai_negotiation_suggestions(
+        llm=llm,
+        prompt_template=prompt_tpl,
+        task=ctx["task"],
+        scope_members=ctx["scope_members"],
+        member_loads=ctx["member_loads"],
+        free_slots=ctx["free_slots"],
+        calendar_ref=ctx["calendar_ref"],
+    )
+    items = container.negotiation_service.reconcile_ai_suggestions(
+        principal,
+        task_id,
+        [item.model_dump() for item in out.items],
+    )
+    return {"items": items}

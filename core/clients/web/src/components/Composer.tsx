@@ -10,10 +10,18 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiProblemError } from "../lib/api";
-import { formatShortDateTime } from "../lib/dateUtils";
+import { formatShortDateTime, toDatetimeLocalValue } from "../lib/dateUtils";
 import { SPRING_GENTLE } from "../lib/motion";
 import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
-import type { Capabilities, RadarSnapshot, RunRecord, Scope, ScopeMember } from "../lib/types";
+import type {
+  Capabilities,
+  RadarSnapshot,
+  RunRecord,
+  Scope,
+  ScopeMember,
+  ScopeSuggestionsResponse,
+  TaskAssignSuggestionItem,
+} from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueSegmented } from "./ui/CueSegmented";
 import { CueSelect } from "./ui/CueSelect";
@@ -96,6 +104,66 @@ export function Composer({
   const [qTimeMode, setQTimeMode] = useState<"EXACT" | "FLEXIBLE" | "TBD">("TBD");
   const [qAssignee, setQAssignee] = useState<string>(currentUserId);
   const [qDeliverable, setQDeliverable] = useState("");
+  const [scopeSuggestions, setScopeSuggestions] = useState<ScopeSuggestionsResponse | null>(null);
+  const [aiTaskSuggestions, setAiTaskSuggestions] = useState<TaskAssignSuggestionItem[]>([]);
+  const [loadingAiTasks, setLoadingAiTasks] = useState(false);
+
+  useEffect(() => {
+    setAiTaskSuggestions([]);
+  }, [quickOpen, targetScope]);
+
+  useEffect(() => {
+    if (!quickOpen || !targetScope) return;
+    let cancelled = false;
+    const effectiveAssignee = targetScope.startsWith("personal/")
+      ? currentUserId
+      : qAssignee || currentUserId;
+    Promise.resolve(api.getScopeSuggestions?.(targetScope, effectiveAssignee))
+      .then((res) => {
+        if (cancelled || !res) return;
+        setScopeSuggestions(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [quickOpen, targetScope, qAssignee, currentUserId]);
+
+  const applyTaskSuggestion = (item: TaskAssignSuggestionItem) => {
+    setQTitle(item.title);
+    setQChecklist(item.checklist.join("\n"));
+    setQDeliverable(item.deliverable || "");
+    if (!targetScope.startsWith("personal/") && item.assignee_id) {
+      setQAssignee(item.assignee_id);
+    }
+    setQTimeMode(item.time_mode);
+    if (item.time_mode === "EXACT" && item.due_at) {
+      setQDueLocal(toDatetimeLocalValue(item.due_at));
+    } else if (item.time_mode !== "EXACT") {
+      setQDueLocal("");
+    }
+  };
+
+  const handleGenerateAiTasks = async () => {
+    if (!targetScope) return;
+    setLoadingAiTasks(true);
+    try {
+      const effectiveAssignee = targetScope.startsWith("personal/")
+        ? currentUserId
+        : qAssignee || currentUserId;
+      const res = await api.generateAIScopeSuggestions(targetScope, {
+        assignee_id: effectiveAssignee,
+        hint: qTitle.trim() || undefined,
+      });
+      if (Array.isArray(res?.items)) {
+        setAiTaskSuggestions(res.items);
+      }
+    } catch {
+      // Keep deterministic recommendations visible when AI fails.
+    } finally {
+      setLoadingAiTasks(false);
+    }
+  };
 
   const composingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -820,6 +888,56 @@ export function Composer({
                       </button>
                     </div>
                     <div className="flex flex-col gap-2.5 text-xs">
+                      {((scopeSuggestions?.task_suggestions?.length ?? 0) > 0 ||
+                        aiTaskSuggestions.length > 0 ||
+                        Boolean(capabilities?.llm_configured)) && (
+                        <div className="flex flex-col gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-medium text-[#475569]">
+                              推荐任务（点击自动填充）
+                            </span>
+                            {capabilities?.llm_configured && (
+                              <button
+                                type="button"
+                                disabled={loadingAiTasks}
+                                onClick={() => void handleGenerateAiTasks()}
+                                className="rounded-md border border-[#CBD5E1] bg-white px-2 py-0.5 text-[11px] font-medium text-[#3B5BDB] transition-colors hover:border-[#3B5BDB] hover:bg-[#EEF2FF] disabled:opacity-50"
+                              >
+                                {loadingAiTasks ? "推理中..." : "AI 猜你想派"}
+                              </button>
+                            )}
+                          </div>
+                          {((scopeSuggestions?.task_suggestions?.length ?? 0) > 0 ||
+                            aiTaskSuggestions.length > 0) && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {[
+                                ...(scopeSuggestions?.task_suggestions ?? []),
+                                ...aiTaskSuggestions,
+                              ].map((sug) => (
+                                <button
+                                  key={sug.suggestion_id}
+                                  type="button"
+                                  title={sug.description}
+                                  onClick={() => applyTaskSuggestion(sug)}
+                                  className="inline-flex items-center gap-1 rounded-full border border-[#CBD5E1] bg-white px-2.5 py-0.5 text-[11px] text-[#334155] transition-colors hover:border-[#3B5BDB] hover:bg-[#EEF2FF] hover:text-[#3B5BDB]"
+                                >
+                                  {sug.source === "llm" && (
+                                    <span className="rounded bg-[#EEF2FF] px-1 text-[10px] font-semibold text-[#3B5BDB]">
+                                      AI
+                                    </span>
+                                  )}
+                                  <span>{sug.title}</span>
+                                  {sug.assignee_name && !targetScope.startsWith("personal/") && (
+                                    <span className="text-[10px] text-[#64748B]">
+                                      · {sug.assignee_name}
+                                    </span>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <div>
                         <div className="mb-1 flex justify-between text-[11px] text-[#64748B]">
                           <span>做什么（动词开头）</span>
@@ -880,8 +998,18 @@ export function Composer({
                               onChange={(e) => setQDueLocal(e.target.value)}
                               className="cue-field font-mono-num w-full rounded-lg px-2.5 py-1.5 text-xs"
                             />
-                            <div className="flex items-center gap-2 text-[11px] text-[#64748B]">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#64748B]">
                               <span>快捷填充：</span>
+                              {(scopeSuggestions?.assignee_free_slots ?? []).map((slot) => (
+                                <button
+                                  key={slot.start_at}
+                                  type="button"
+                                  onClick={() => setQDueLocal(toDatetimeLocalValue(slot.start_at))}
+                                  className="rounded border border-[#BFDBFE] bg-[#EFF6FF] px-1.5 py-0.5 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#DBEAFE]"
+                                >
+                                  {slot.label}
+                                </button>
+                              ))}
                               <button
                                 type="button"
                                 onClick={() => {

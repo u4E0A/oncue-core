@@ -232,7 +232,7 @@ export function AuthScreen({
   };
 
   const siteName = capabilities?.site?.site_name?.trim() || "OnCue";
-  const siteSubtitle = capabilities?.site?.site_subtitle?.trim() || "单人 / 团队统一排期工作台";
+  const siteSubtitle = capabilities?.site?.site_subtitle?.trim() || "团队协作与日程协调系统";
   const announcementBanner = capabilities?.site?.announcement_banner?.trim() || "";
   const footerText = capabilities?.site?.footer_text?.trim() || "";
   const icpNumber = capabilities?.site?.icp_number?.trim() || "";

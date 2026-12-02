@@ -423,6 +423,8 @@ async def test_admin_prompt_crud_versioning_rollback_and_hot_reload(tmp_path: Pa
                 "planner_fix",
                 "negotiation_options",
                 "task_negotiation_parse",
+                "task_negotiation_suggest",
+                "task_assign_suggest",
             ]
             assert listed.json()["items"][0]["active_version"] == 0
             assert listed.json()["items"][0]["is_override"] is False

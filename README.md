@@ -59,8 +59,8 @@ Every extracted or created task card enforces a scannable 4-element visual budge
 ### 2. Multilingual Schema-First Name & Perspective Alignment
 - **4-Scenario Perspective Matrix** (`self_composer`, `im_dm`, `pasted_dm_to_me`, `pasted_dm_from_me`, `group_chat`): Detects 2nd-person pronouns across Chinese/English/Japanese (`你`/`you`/`あなた`) and maps ownership deterministically using explicit `PerspectiveMeta`.
 - **Schema-First Attribution & Ambiguity Safety Net**: LLMs emit semantic `assignee_relation` (`self`, `addressee`, `delegated_member`, `outsider`, `ambiguous`, `unspecified`) rather than relying on fragile language-specific regexes. Unique `@mentions`, display names, handles, aliases, and grounded member tokens resolve to opaque `user_id`s; external outsiders, shared CJK surnames (`小王`), and colliding Latin first names (`Alex Chen` & `Alex Kim`) deterministically clamp to `UNASSIGNED`.
-- **DB-Versioned Prompt Management, Notification Center & Site Operations (`/admin`)**: Admins can inspect, update, test, and roll back all 6 system prompt templates in SQLite (`prompt_templates` + `/api/v1/admin/prompts/*`), discover provider models dynamically (`/api/v1/admin/settings/llm-models`, `/api/v1/me/llm-config/models` with manual fallback), configure custom domain (`public_base_url`), branding/banner (with optional notification broadcast)/ICP/default timezone (`站点设置`), push standalone platform notifications (`POST /api/v1/admin/notifications/broadcast`), and download 1-click WAL-safe SQLite hot backups (`GET /api/v1/admin/backup`). Quota limits remain disabled by default (`ONCUE_QUOTA_ENFORCEMENT_ENABLED=false`) and commercial billing/tiers plug in cleanly outside the open-source core via `oncue.extensions.commercial`.
-- **Team Governance, Direct Decline & Structured Task Bargaining**: Workspaces support `OWNER > ADMIN > MEMBER` roles with configurable `FLAT` (peer collaboration) or `HIERARCHICAL` (chain-of-command) presets plus granular switches (`allow_subordinate_direct_decline`, `allow_member_assign_others`, `allow_subordinate_cancel_superior_task`). **Direct Decline (`decline`)** and **AI-Assisted Task Bargaining (`/tasks/{id}/negotiations/parse`)** remain separate workflows: assignees can preview & edit AI-parsed counter-proposals (time, duration, deliverable, checklist, suggested reassignment) together with deterministic ripple checks before sending a structured decision card to the task leader (`accept` / `counter` / `reject` / `reassign` / `release_unassigned` / `cancel_task`).
+- **DB-Versioned Prompt Management, Notification Center & Site Operations (`/admin`)**: Admins can inspect, update, test, and roll back all 8 system prompt templates in SQLite (`prompt_templates` + `/api/v1/admin/prompts/*`), discover provider models dynamically (`/api/v1/admin/settings/llm-models`, `/api/v1/me/llm-config/models` with manual fallback), configure custom domain (`public_base_url`), branding/banner (with optional notification broadcast)/ICP/default timezone (`站点设置`), push standalone platform notifications (`POST /api/v1/admin/notifications/broadcast`), and download 1-click WAL-safe SQLite hot backups (`GET /api/v1/admin/backup`). Quota limits remain disabled by default (`ONCUE_QUOTA_ENFORCEMENT_ENABLED=false`) and commercial billing/tiers plug in cleanly outside the open-source core via `oncue.extensions.commercial`.
+- **Team Governance, Direct Decline, Structured Bargaining & Two-Tier Smart Recommendations**: Workspaces support `OWNER > ADMIN > MEMBER` roles with configurable `FLAT` (peer collaboration) or `HIERARCHICAL` (chain-of-command) presets plus granular switches (`allow_subordinate_direct_decline`, `allow_member_assign_others`, `allow_subordinate_cancel_superior_task`). **Direct Decline (`decline`)** and **AI-Assisted Task Bargaining (`/tasks/{id}/negotiations/parse`)** remain separate workflows. Both task assignment (`Quick Create`) and negotiation/decline dialogs provide **Two-Tier Smart Recommendations**: instant Layer 1 deterministic chips (computed offline from member availability radars, workloads, and common reasons that populate full forms in 1 click) plus optional Layer 2 on-demand AI semantic candidates (`/suggestions/ai`).
 - **Persistent Notification Center & Pure Async SSE Sync**: Top-bar notification bell (`NotificationBell` + `user_notifications` table) aggregates schedule alerts (due-soon cues, task assignments, handoffs, cancellations, fact semantic updates, rebalance requests), platform announcements, and security notices with category filters, detail inspection, one-click mark-all-read, and real-time `"*"` SSE broadcast synchronization (`instance.settings_updated`, `notification.created`) without manual polling.
 - **Speaker-Header Attribution**: Multi-speaker chat transcripts (`老陈: 我周五...`) preserve speaker identity per line across full raw logs.
 - **Deterministic Schedule Anchors**: Anchors (`WORK_START`, `NOON`, `WORK_END`, `EVENING`) resolve against each assignee's personal `UserPreferences` (`STANDARD_9_18`, `DEV_10_20`, or `CUSTOM`) and IANA timezone.
@@ -175,7 +175,16 @@ npm --prefix core/clients/web run build
 
 Open `http://127.0.0.1:8000` in your browser. On a fresh `.data/oncue.db`, OnCue guides you to register the first user (automatically creating `personal/{user_id}` and a `default` shared workspace).
 
-### 2. Frontend Hot-Reload Development Mode (Optional)
+### 2. Container Deployment (Docker Compose) & Reverse Proxy
+
+```bash
+docker compose up -d --build
+curl -s http://127.0.0.1:8000/healthz
+```
+
+For production HTTPS + unbuffered SSE (`proxy_buffering off`, `X-Forwarded-Proto`) with **Nginx** or **Caddy**, volume backups, and container environment options, see [Container Deployment & Reverse Proxy Guide](docs/guides/deployment.md).
+
+### 3. Frontend Hot-Reload Development Mode (Optional)
 
 Run the backend API on `:8000` (`./.venv/bin/python -m oncue serve`) and start Vite dev server in a second terminal:
 
@@ -221,6 +230,8 @@ Copy [`.env.example`](.env.example) to `.env` when overriding defaults. All sett
 | `ONCUE_LLM_MODEL` | `""` | Optional global extraction model name |
 | `ONCUE_LLM_PLANNING_MODEL` | `""` | Optional override model for `PlannerGraph` |
 | `ONCUE_LLM_NEGOTIATION_MODEL` | `""` | Optional override model for `NegotiationGraph` |
+| `ONCUE_STATIC_DIST_DIR` | `""` | Optional explicit path to compiled SPA assets (`/app/web-dist` in Docker) |
+| `ONCUE_QUOTA_ENFORCEMENT_ENABLED` | `false` | Opt-in commercial per-tier AI quota enforcement (`false` = unlimited) |
 
 ---
 

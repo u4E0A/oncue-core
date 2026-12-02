@@ -37,6 +37,8 @@ PROMPT_KEY_ORDER: tuple[PromptKey, ...] = (
     "planner_fix",
     "negotiation_options",
     "task_negotiation_parse",
+    "task_negotiation_suggest",
+    "task_assign_suggest",
 )
 
 PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
@@ -220,6 +222,50 @@ PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
             "   or 'UNASSIGNED', else null.\n"
             "5. Write a concise, objective `summary_for_recipient` (<= 160 chars)\n"
             "   in the same language as the assignee message."
+        ),
+    ),
+    "task_negotiation_suggest": PromptSpec(
+        key="task_negotiation_suggest",
+        title="任务协商候选方案生成 (Task Negotiation Suggest)",
+        description="结合任务详情、真实空闲窗与团队成员负载，生成可点击一键填充的协商候选方案。",
+        role="negotiation",
+        variables=("task_snapshot", "calendar_ref", "free_slots", "scope_members"),
+        default_content=(
+            "Generate 2-3 practical, distinct counter-proposal candidates that the assignee can click\n"
+            "to auto-fill a structured negotiation form for the task leader.\n\n"
+            "Task:\n{{task_snapshot}}\n\n"
+            "Calendar reference:\n{{calendar_ref}}\n\n"
+            "Assignee real conflict-free slots:\n{{free_slots}}\n\n"
+            "Workspace members and active task loads:\n{{scope_members}}\n\n"
+            "Rules:\n"
+            "1. Output strictly in the same language as the task title.\n"
+            "2. Keep each `label` short (<= 18 chars) suitable for a clickable chip.\n"
+            "3. Prefer real ISO datetimes from `free_slots` when proposing new times, and exact\n"
+            "   `user_id` values from `scope_members` when suggesting reassignment.\n"
+            "4. Fill `summary_for_recipient` and concrete fields so 1 click fills a complete proposal."
+        ),
+    ),
+    "task_assign_suggest": PromptSpec(
+        key="task_assign_suggest",
+        title="任务指派与后续动作候选 (Task Assign Suggest)",
+        description="基于工作区现有任务上下文与执行人空闲窗，生成可一键创建的关联任务或下一步候选。",
+        role="planning",
+        variables=("scope_snapshot", "calendar_ref", "free_slots", "scope_members", "recent_tasks", "hint"),
+        default_content=(
+            "Generate 3-4 actionable next-step or follow-up task candidates inside the workspace,\n"
+            "so the user can click any chip to auto-fill title, checklist, deliverable, and schedule.\n\n"
+            "Workspace:\n{{scope_snapshot}}\n\n"
+            "Calendar reference:\n{{calendar_ref}}\n\n"
+            "Assignee free slots:\n{{free_slots}}\n\n"
+            "Members and active loads:\n{{scope_members}}\n\n"
+            "Recent active tasks:\n{{recent_tasks}}\n\n"
+            "User optional focus hint:\n{{hint}}\n\n"
+            "Rules:\n"
+            "1. Keep `title` verb-first and <= 30 visual units\n"
+            "   (<= 15 CJK / 30 Latin chars) in the workspace language.\n"
+            "2. Keep `checklist` <= 3 items (each <= 50 visual units).\n"
+            "3. Use exact `user_id` from `scope_members` for `suggested_assignee_id`, or null.\n"
+            "4. Pick `proposed_due_at` from `free_slots` when `time_mode='EXACT'`, else null."
         ),
     ),
 }

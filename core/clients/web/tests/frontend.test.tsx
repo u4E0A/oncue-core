@@ -30,7 +30,7 @@ import {
   showDesktopNotification,
 } from "../src/lib/desktopNotifications";
 import { useUIStore } from "../src/store/uiStore";
-import type { Scope, ScopeMember, TaskCard } from "../src/lib/types";
+import { QUICK_DECLINE_REASONS, type Scope, type ScopeMember, type TaskCard } from "../src/lib/types";
 
 const SCOPES: Scope[] = [
   {
@@ -2505,5 +2505,381 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       })
     );
     expect(onSubmitted).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Smart suggestions & formal default subtitle", () => {
+  beforeEach(() => {
+    useUIStore.setState({ targetScope: "default" });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    cleanup();
+  });
+
+  it("renders formal default site subtitle when site config is omitted", () => {
+    render(<AuthScreen initialized={true} onAuthenticated={vi.fn()} />);
+    expect(screen.getByText("团队协作与日程协调系统")).toBeInTheDocument();
+    expect(screen.queryByText(/单人\s*\/\s*团队统一排期工作台/)).not.toBeInTheDocument();
+  });
+
+  it("supports Layer 1 instant suggestion auto-fill and Layer 2 AI suggestions in TaskNegotiateDialog", async () => {
+    const getSpy = vi.spyOn(api, "getTaskNegotiationSuggestions").mockResolvedValue({
+      negotiation_presets: [
+        {
+          suggestion_id: "neg_slot_1",
+          source: "deterministic",
+          label: "顺延至周五 10:30 空闲窗口",
+          description: "根据雷达空闲时段推荐顺延排期",
+          stance: "COUNTER_TERMS",
+          raw_message: "当前排期紧张，建议顺延到周五 10:30 空闲时段完成。",
+          summary_for_recipient: "建议延后至周五 10:30 完成交付",
+          proposed_changes: {
+            due_at: "2026-12-04T10:30:00+08:00",
+            duration_minutes: 90,
+            deliverable: "接口联调报告",
+          },
+          impact_summary: {
+            has_hard_conflict: false,
+            causes_cascade: false,
+            downstream_shift_count: 0,
+            downstream_titles: [],
+          },
+        },
+      ],
+      decline_reasons: [...QUICK_DECLINE_REASONS],
+    });
+    const aiSpy = vi.spyOn(api, "generateAINegotiationSuggestions").mockResolvedValue({
+      items: [
+        {
+          suggestion_id: "ai_neg_1",
+          source: "llm",
+          label: "AI 分阶段先交核心接口",
+          description: "先交付核心链路以保证联调不断档",
+          stance: "PROPOSE_CHANGES",
+          raw_message: "本周四先交付核心接口草案，剩余边界用例下周一补齐。",
+          summary_for_recipient: "建议拆分为先交核心接口草案，次周补齐用例",
+          proposed_changes: {
+            duration_minutes: 60,
+            deliverable: "核心接口草案",
+            checklist: ["提供订单主流程签名", "补齐异常码文档"],
+          },
+        },
+      ],
+    });
+    const submitSpy = vi.spyOn(api, "submitTaskNegotiation").mockResolvedValue({
+      negotiation: {
+        negotiation_id: "neg_s1",
+        task_id: "t_suggest_1",
+        scope_id: "default",
+        initiator_id: "u_zhou",
+        recipient_id: "u_me",
+        kind: "counter_proposal",
+        status: "OPEN",
+        stance: "PROPOSE_CHANGES",
+        raw_message: "本周四先交付核心接口草案，剩余边界用例下周一补齐。",
+        summary_for_recipient: "建议拆分为先交核心接口草案，次周补齐用例",
+        proposed_changes: { deliverable: "核心接口草案" },
+        impact_summary: {},
+        parse_source: "llm",
+        created_at: null,
+        updated_at: null,
+      },
+    });
+    const onSubmitted = vi.fn();
+
+    render(
+      <TaskNegotiateDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        task={{
+          task_id: "t_suggest_1",
+          scope_id: "default",
+          creator_id: "u_me",
+          assignee_id: "u_zhou",
+          pending_handoff_to: null,
+          state: "PENDING_CONFIRM",
+          title: "支付网关回调对账",
+          checklist: ["确认验签逻辑"],
+          deliverable: "完整对账单",
+          due_at: "2026-12-03T15:00:00+08:00",
+          duration_minutes: 90,
+          time_mode: "EXACT",
+          flex_window_end: null,
+          rigidity: "NEGOTIABLE",
+          depends_on: [],
+          fact_refs: [],
+          fact_ack_versions: {},
+          linked_facts: [],
+          missing_slots: [],
+          locked_fields: [],
+          pending_diff: [],
+          source_spans: [],
+          source_text: null,
+          contract_bridge_id: null,
+          upstream_cancelled: false,
+          external_refs: {},
+          version: 1,
+          created_at: "2026-12-02T09:00:00+08:00",
+          updated_at: "2026-12-02T09:00:00+08:00",
+        }}
+        members={MEMBERS.default}
+        llmConfigured={true}
+        onSubmitted={onSubmitted}
+      />
+    );
+
+    const presetChip = await screen.findByRole("button", { name: "顺延至周五 10:30 空闲窗口" });
+    expect(getSpy).toHaveBeenCalledWith("t_suggest_1");
+
+    fireEvent.click(presetChip);
+    expect(screen.getByPlaceholderText("简明概括本次调整建议")).toHaveValue(
+      "建议延后至周五 10:30 完成交付"
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "AI 生成定制方案" }));
+    });
+    expect(aiSpy).toHaveBeenCalledWith("t_suggest_1");
+    const aiChip = await screen.findByRole("button", { name: /AI 分阶段先交核心接口/ });
+    fireEvent.click(aiChip);
+
+    expect(screen.getByPlaceholderText("简明概括本次调整建议")).toHaveValue(
+      "建议拆分为先交核心接口草案，次周补齐用例"
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "确认发送给发起人" }));
+    });
+    expect(submitSpy).toHaveBeenCalledWith(
+      "t_suggest_1",
+      expect.objectContaining({
+        parse_source: "llm",
+        stance: "PROPOSE_CHANGES",
+        summary_for_recipient: "建议拆分为先交核心接口草案，次周补齐用例",
+      })
+    );
+    expect(onSubmitted).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads Layer 1 task recommendations and free-slot chips inside Composer quick create", async () => {
+    const scopeSugSpy = vi.spyOn(api, "getScopeSuggestions").mockResolvedValue({
+      assignee_id: "u_me",
+      assignee_free_slots: [
+        {
+          start_at: "2026-12-04T10:30:00+08:00",
+          end_at: "2026-12-04T11:30:00+08:00",
+          label: "周五 10:30 空闲",
+        },
+      ],
+      member_loads: [
+        { user_id: "u_zhou", display_name: "周越", active_count: 0, status: "ACTIVE" },
+      ],
+      task_suggestions: [
+        {
+          suggestion_id: "task_sug_1",
+          source: "deterministic",
+          title: "周度研发进度对齐",
+          checklist: ["同步本周阻塞项", "确认下周里程碑"],
+          deliverable: "会议纪要",
+          assignee_id: "u_zhou",
+          assignee_name: "周越",
+          duration_minutes: 30,
+          time_mode: "EXACT",
+          due_at: "2026-12-04T10:30:00+08:00",
+          description: "团队成员周越当前负载最低",
+        },
+      ],
+    });
+    const aiTaskSpy = vi.spyOn(api, "generateAIScopeSuggestions").mockResolvedValue({
+      items: [
+        {
+          suggestion_id: "ai_task_1",
+          source: "llm",
+          title: "核心接口限流压测",
+          checklist: ["配置 QPS 阈值"],
+          deliverable: "压测报告",
+          assignee_id: "u_me",
+          assignee_name: "我",
+          duration_minutes: 60,
+          time_mode: "EXACT",
+          due_at: "2026-12-04T10:30:00+08:00",
+          description: "AI 基于团队近期任务推荐",
+        },
+      ],
+    });
+    const createSpy = vi.spyOn(api, "createTask").mockResolvedValue({
+      task: {
+        task_id: "t_created_sug",
+        scope_id: "default",
+        creator_id: "u_me",
+        assignee_id: "u_me",
+        pending_handoff_to: null,
+        state: "READY",
+        title: "核心接口限流压测",
+        checklist: ["配置 QPS 阈值"],
+        deliverable: "压测报告",
+        due_at: "2026-12-04T10:30:00+08:00",
+        duration_minutes: 60,
+        time_mode: "EXACT",
+        flex_window_end: null,
+        rigidity: "NEGOTIABLE",
+        depends_on: [],
+        fact_refs: [],
+        fact_ack_versions: {},
+        linked_facts: [],
+        missing_slots: [],
+        locked_fields: [],
+        pending_diff: [],
+        source_spans: [],
+        source_text: null,
+        contract_bridge_id: null,
+        upstream_cancelled: false,
+        external_refs: {},
+        version: 1,
+        created_at: null,
+        updated_at: null,
+      },
+      events: [],
+    } as never);
+
+    const ref = createRef<HTMLTextAreaElement>();
+    render(
+      <Composer
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={{
+          api_version: "1",
+          server_version: "0.2.0",
+          initialized: true,
+          registration_open: true,
+          email_verification_required: false,
+          llm_configured: true,
+          llm_source: "managed_official",
+          allow_user_byok: false,
+          admin_enabled: true,
+          storage_backend: "sqlite",
+          llm_roles: { extraction: true, planning: true, negotiation: true },
+        }}
+        currentUserId="u_me"
+        liveStage={null}
+        textareaRef={ref}
+        onCreatedTask={vi.fn()}
+        onRunStarted={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "快速直建" }));
+    await waitFor(() => expect(scopeSugSpy).toHaveBeenCalled());
+
+    const taskChip = await screen.findByRole("button", { name: /周度研发进度对齐/ });
+    fireEvent.click(taskChip);
+
+    expect(screen.getByPlaceholderText("例如：测场地投影仪 / Check API logs")).toHaveValue(
+      "周度研发进度对齐"
+    );
+    expect(screen.getByPlaceholderText("交付物（可选）")).toHaveValue("会议纪要");
+
+    const slotBtn = await screen.findByRole("button", { name: "周五 10:30 空闲" });
+    fireEvent.click(slotBtn);
+    expect((screen.getByLabelText("截止时间") as HTMLInputElement).value).toMatch(/^2026-12-04T/);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "AI 猜你想派" }));
+    });
+    expect(aiTaskSpy).toHaveBeenCalled();
+
+    const aiTaskChip = await screen.findByRole("button", { name: /核心接口限流压测/ });
+    fireEvent.click(aiTaskChip);
+    expect(screen.getByPlaceholderText("例如：测场地投影仪 / Check API logs")).toHaveValue(
+      "核心接口限流压测"
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "创建微卡片" }));
+    });
+    expect(createSpy).toHaveBeenCalledWith(
+      "default",
+      expect.objectContaining({
+        title: "核心接口限流压测",
+        deliverable: "压测报告",
+      })
+    );
+  });
+
+  it("populates InboxView direct decline reason via quick-reason pills", async () => {
+    const declinableTask: TaskCard = {
+      task_id: "t_decline_pill",
+      scope_id: "default",
+      creator_id: "u_me",
+      assignee_id: "u_zhou",
+      pending_handoff_to: null,
+      state: "PENDING_CONFIRM",
+      title: "补充运维巡检脚本",
+      checklist: ["检查磁盘阈值"],
+      deliverable: "巡检脚本",
+      due_at: "2026-12-03T15:00:00+08:00",
+      duration_minutes: 60,
+      time_mode: "EXACT",
+      flex_window_end: null,
+      rigidity: "NEGOTIABLE",
+      depends_on: [],
+      fact_refs: [],
+      fact_ack_versions: {},
+      linked_facts: [],
+      missing_slots: [],
+      locked_fields: [],
+      pending_diff: [],
+      source_spans: [],
+      source_text: null,
+      contract_bridge_id: null,
+      upstream_cancelled: false,
+      external_refs: {},
+      permissions: {
+        can_direct_decline: true,
+        decline_block_reason: null,
+        can_negotiate: true,
+        can_cancel: false,
+        can_assign_others: false,
+      },
+      version: 1,
+      created_at: "2026-12-02T09:00:00+08:00",
+      updated_at: "2026-12-02T09:00:00+08:00",
+    };
+    const onTaskAction = vi.fn(async () => {});
+
+    render(
+      <InboxView
+        cancelledNotices={[]}
+        conflicts={[]}
+        pendingConfirm={[declinableTask]}
+        slotRequests={[]}
+        myRebalances={[]}
+        teamAApprovals={[]}
+        taskNegotiations={[]}
+        scopesById={{ default: SCOPES[0] }}
+        membersMap={Object.fromEntries(MEMBERS.default.map((m) => [m.user_id, m]))}
+        membersByScope={MEMBERS}
+        currentUserId="u_zhou"
+        onTaskAction={onTaskAction}
+        onRebalanceDecide={vi.fn(async () => {})}
+        onRebalanceTeamARespond={vi.fn(async () => {})}
+        onRebalanceWithdraw={vi.fn(async () => {})}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "拒绝" }));
+    fireEvent.click(screen.getByRole("button", { name: QUICK_DECLINE_REASONS[0] }));
+    expect(screen.getByPlaceholderText("请输入直接拒绝原因（选填，发起人将收到通知）")).toHaveValue(
+      QUICK_DECLINE_REASONS[0]
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "确认直接拒绝" }));
+    });
+    expect(onTaskAction).toHaveBeenCalledWith(declinableTask, "decline", {
+      reason: QUICK_DECLINE_REASONS[0],
+    });
   });
 });

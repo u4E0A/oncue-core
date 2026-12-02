@@ -6,6 +6,7 @@ import type {
   DirectoryUser,
   InvitePreview,
   LLMModelsResponse,
+  NegotiationSuggestionItem,
   NotificationCategory,
   RadarSnapshot,
   RebalanceItem,
@@ -15,13 +16,16 @@ import type {
   ScopeGovernanceMode,
   ScopeMember,
   ScopeRole,
+  ScopeSuggestionsResponse,
   TaskAction,
+  TaskAssignSuggestionItem,
   TaskCard,
   TaskNegotiationItem,
   TaskNegotiationLeaderDecision,
   TaskNegotiationParsePreview,
   TaskNegotiationProposedChanges,
   TaskNegotiationStance,
+  TaskNegotiationSuggestionsResponse,
   User,
   UserNotificationItem,
 } from "./types";
@@ -445,6 +449,34 @@ export const api = {
   ) =>
     request<{ negotiation: TaskNegotiationItem; task: TaskCard }>(
       `/api/v1/tasks/${encodeURIComponent(taskId)}/negotiations/${encodeURIComponent(negotiationId)}/resolve`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  getTaskNegotiationSuggestions: (taskId: string) =>
+    request<TaskNegotiationSuggestionsResponse>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/negotiations/suggestions`
+    ),
+  generateAINegotiationSuggestions: (taskId: string) =>
+    request<{ items: NegotiationSuggestionItem[] }>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/negotiations/suggestions/ai`,
+      { method: "POST" }
+    ),
+  getScopeSuggestions: (scopeId: string, assigneeId?: string) => {
+    const qs = new URLSearchParams();
+    if (assigneeId) qs.set("assignee_id", assigneeId);
+    const suffix = qs.toString() ? `?${qs}` : "";
+    return request<ScopeSuggestionsResponse>(
+      `/api/v1/scopes/${encodeURI(scopeId)}/suggestions${suffix}`
+    );
+  },
+  generateAIScopeSuggestions: (
+    scopeId: string,
+    payload: { assignee_id?: string; hint?: string } = {}
+  ) =>
+    request<{ items: TaskAssignSuggestionItem[] }>(
+      `/api/v1/scopes/${encodeURI(scopeId)}/suggestions/ai`,
       {
         method: "POST",
         body: JSON.stringify(payload),

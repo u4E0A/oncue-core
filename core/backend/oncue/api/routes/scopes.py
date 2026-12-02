@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query
 from oncue.api.deps import AppContainer, get_container, get_principal
 from oncue.api.schemas import (
     AddRegisteredMemberRequest,
+    AIScopeSuggestionsRequest,
     CreateBridgeRequest,
     CreateInviteRequest,
     CreateScopeLinkRequest,
@@ -24,8 +25,10 @@ from oncue.api.schemas import (
     scope_to_dto,
     task_to_dto,
 )
-from oncue.domain.errors import NotFoundError
+from oncue.domain.errors import LLMNotConfiguredError, NotFoundError
 from oncue.domain.models import Principal
+from oncue.domain.prompts import PROMPT_SPECS
+from oncue.orchestrator.task_suggestions import generate_ai_task_suggestions
 
 router = APIRouter(prefix="/api/v1")
 catchall_router = APIRouter(prefix="/api/v1")
@@ -75,6 +78,59 @@ async def get_scope_schedule(
         for f in uow.facts.list_facts_in_scope(scope_id):
             facts_by_id[f.fact_id] = f
         return {"items": build_task_dtos(uow, actor_user_id=principal.user_id, tasks=tasks, facts_by_id=facts_by_id)}
+
+
+@router.get("/scopes/{scope_id:path}/suggestions")
+async def get_scope_suggestions(
+    scope_id: str,
+    assignee_id: str | None = None,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    return container.schedule_service.get_scope_suggestions(
+        principal, scope_id, assignee_id=assignee_id
+    )
+
+
+@router.post("/scopes/{scope_id:path}/suggestions/ai")
+async def generate_scope_ai_suggestions(
+    scope_id: str,
+    body: AIScopeSuggestionsRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    ctx = container.schedule_service.build_scope_ai_suggest_context(
+        principal, scope_id, assignee_id=body.assignee_id, hint=body.hint
+    )
+    llm = container.llm_provider.for_user(principal.user_id)
+    if not llm.is_configured():
+        raise LLMNotConfiguredError("尚未配置 LLM 模型，暂不可使用 AI 生成任务推荐。")
+    if principal.user_id:
+        container.auth_service.consume_ai_quota_or_raise(principal.user_id)
+
+    with container.uow_factory() as uow:
+        override = uow.admin.get_active_prompt("task_assign_suggest")
+        prompt_tpl = (
+            override.content if override is not None else PROMPT_SPECS["task_assign_suggest"].default_content
+        )
+
+    out = await generate_ai_task_suggestions(
+        llm=llm,
+        prompt_template=prompt_tpl,
+        scope=ctx["scope"],
+        scope_members=ctx["members"],
+        member_loads=ctx["member_loads"],
+        free_slots=ctx["free_slots"],
+        recent_tasks=ctx["recent_tasks"],
+        calendar_ref=ctx["calendar_ref"],
+        hint=ctx["hint"],
+    )
+    items = container.schedule_service.reconcile_ai_task_suggestions(
+        principal,
+        scope_id,
+        [item.model_dump() for item in out.items],
+    )
+    return {"items": items}
 
 
 @router.get("/scopes/{scope_id:path}/members/{uid}/radar")

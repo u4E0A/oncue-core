@@ -111,3 +111,38 @@ class TaskNegotiationParseOutput(BaseModel):
         default="",
         description="Concise structured summary (<= 160 chars) for the task creator in the assignee's language",
     )
+
+
+class AINegotiationSuggestionItem(BaseModel):
+    label: str = Field(min_length=1, max_length=24)
+    description: str = Field(default="", max_length=80)
+    stance: Literal["COUNTER_TERMS", "PROPOSE_CHANGES", "REQUEST_REASSIGN", "SUGGEST_CANCEL"] = "COUNTER_TERMS"
+    proposed_due_at: str | None = None
+    proposed_anchor_date: str | None = None
+    proposed_anchor: Literal["WORK_START", "NOON", "WORK_END", "EVENING"] | None = None
+    proposed_duration_minutes: int | None = Field(default=None, ge=15, le=480)
+    proposed_time_mode: Literal["EXACT", "FLEXIBLE", "TBD"] | None = None
+    proposed_deliverable: str | None = None
+    proposed_checklist: list[str] | None = Field(default=None, max_length=3)
+    suggested_assignee_id: str | None = None
+    raw_message: str = Field(default="", max_length=300)
+    summary_for_recipient: str = Field(default="", max_length=160)
+
+
+class AINegotiationSuggestionsOutput(BaseModel):
+    items: list[AINegotiationSuggestionItem] = Field(default_factory=list, max_length=3)
+
+
+class AITaskSuggestionItem(BaseModel):
+    title: str = Field(min_length=1, max_length=30)
+    checklist: list[str] = Field(default_factory=list, max_length=3)
+    deliverable: str | None = None
+    suggested_assignee_id: str | None = None
+    time_mode: Literal["EXACT", "FLEXIBLE", "TBD"] = "FLEXIBLE"
+    proposed_due_at: str | None = None
+    duration_minutes: int = Field(default=60, ge=15, le=480)
+    description: str = Field(default="", max_length=80)
+
+
+class AITaskSuggestionsOutput(BaseModel):
+    items: list[AITaskSuggestionItem] = Field(default_factory=list, max_length=4)

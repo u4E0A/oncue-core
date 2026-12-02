@@ -104,6 +104,8 @@ PromptKey = Literal[
     "planner_fix",
     "negotiation_options",
     "task_negotiation_parse",
+    "task_negotiation_suggest",
+    "task_assign_suggest",
 ]
 
 
@@ -552,7 +554,7 @@ class InstanceSettings:
     smtp_use_tls: bool = True
     public_base_url: str = ""
     site_name: str = "OnCue"
-    site_subtitle: str = "单人 / 团队统一排期工作台"
+    site_subtitle: str = "团队协作与日程协调系统"
     announcement_banner: str = ""
     footer_text: str = ""
     icp_number: str = ""

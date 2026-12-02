@@ -197,6 +197,64 @@ export interface TaskNegotiationParsePreview {
   impact_summary: TaskNegotiationImpactSummary;
 }
 
+export interface NegotiationSuggestionItem {
+  suggestion_id: string;
+  source: "deterministic" | "llm";
+  label: string;
+  description: string;
+  stance: Exclude<TaskNegotiationStance, "DIRECT_DECLINE">;
+  raw_message: string;
+  summary_for_recipient: string;
+  proposed_changes: TaskNegotiationProposedChanges;
+  impact_summary?: TaskNegotiationImpactSummary;
+  suggested_assignee_name?: string | null;
+}
+
+export interface TaskNegotiationSuggestionsResponse {
+  negotiation_presets: NegotiationSuggestionItem[];
+  decline_reasons: string[];
+}
+
+export interface FreeSlotChip {
+  start_at: string;
+  end_at: string;
+  label: string;
+}
+
+export interface MemberLoadChip {
+  user_id: string;
+  display_name: string;
+  active_count: number;
+  status: "ACTIVE" | "SHADOW";
+}
+
+export interface TaskAssignSuggestionItem {
+  suggestion_id: string;
+  source: "deterministic" | "llm";
+  title: string;
+  checklist: string[];
+  deliverable: string;
+  assignee_id: string;
+  assignee_name: string;
+  duration_minutes: number;
+  time_mode: TimeMode;
+  due_at: string | null;
+  description: string;
+}
+
+export interface ScopeSuggestionsResponse {
+  assignee_id: string;
+  assignee_free_slots: FreeSlotChip[];
+  member_loads: MemberLoadChip[];
+  task_suggestions: TaskAssignSuggestionItem[];
+}
+
+export const QUICK_DECLINE_REASONS: readonly string[] = [
+  "本周已有高优先级排期冲突，暂无法承接",
+  "需先确认前置依赖与输入条件后再推进",
+  "当前并发任务较多，建议顺延排期或改派",
+];
+
 export interface TaskNegotiationItem {
   negotiation_id: string;
   task_id: string;

@@ -81,7 +81,7 @@ export function AdminConsole({
   // Site settings form
   const [publicBaseUrl, setPublicBaseUrl] = useState("");
   const [siteName, setSiteName] = useState("OnCue");
-  const [siteSubtitle, setSiteSubtitle] = useState("单人 / 团队统一排期工作台");
+  const [siteSubtitle, setSiteSubtitle] = useState("团队协作与日程协调系统");
   const [announcementBanner, setAnnouncementBanner] = useState("");
   const [notifyOnBanner, setNotifyOnBanner] = useState(false);
   const [footerText, setFooterText] = useState("");
@@ -129,7 +129,7 @@ export function AdminConsole({
     setEmailVerifReq(s.email_verification_required);
     setPublicBaseUrl(s.public_base_url || "");
     setSiteName(s.site_name || "OnCue");
-    setSiteSubtitle(s.site_subtitle ?? "单人 / 团队统一排期工作台");
+    setSiteSubtitle(s.site_subtitle ?? "团队协作与日程协调系统");
     setAnnouncementBanner(s.announcement_banner || "");
     setFooterText(s.footer_text || "");
     setIcpNumber(s.icp_number || "");
@@ -157,7 +157,7 @@ export function AdminConsole({
     settings !== null &&
     (publicBaseUrl.trim().replace(/\/+$/, "") !== (settings.public_base_url || "") ||
       (siteName.trim() || "OnCue") !== (settings.site_name || "OnCue") ||
-      siteSubtitle.trim() !== (settings.site_subtitle ?? "单人 / 团队统一排期工作台") ||
+      siteSubtitle.trim() !== (settings.site_subtitle ?? "团队协作与日程协调系统") ||
       announcementBanner.trim() !== (settings.announcement_banner || "") ||
       footerText.trim() !== (settings.footer_text || "") ||
       icpNumber.trim() !== (settings.icp_number || "") ||
@@ -207,7 +207,7 @@ export function AdminConsole({
           if (!siteDirty) {
             setPublicBaseUrl(ov.settings.public_base_url || "");
             setSiteName(ov.settings.site_name || "OnCue");
-            setSiteSubtitle(ov.settings.site_subtitle ?? "单人 / 团队统一排期工作台");
+            setSiteSubtitle(ov.settings.site_subtitle ?? "团队协作与日程协调系统");
             setAnnouncementBanner(ov.settings.announcement_banner || "");
             setFooterText(ov.settings.footer_text || "");
             setIcpNumber(ov.settings.icp_number || "");

@@ -13,14 +13,15 @@ import {
 } from "lucide-react";
 import { formatShortDateTime } from "../lib/dateUtils";
 import { SPRING_SNAPPY } from "../lib/motion";
-import type {
-  RebalanceItem,
-  Scope,
-  ScopeMember,
-  TaskAction,
-  TaskCard,
-  TaskNegotiationItem,
-  TaskNegotiationLeaderDecision,
+import {
+  QUICK_DECLINE_REASONS,
+  type RebalanceItem,
+  type Scope,
+  type ScopeMember,
+  type TaskAction,
+  type TaskCard,
+  type TaskNegotiationItem,
+  type TaskNegotiationLeaderDecision,
 } from "../lib/types";
 import { CueSelect } from "./ui/CueSelect";
 import { useUIStore } from "../store/uiStore";
@@ -656,28 +657,55 @@ export function InboxView({
                   </div>
                 </div>
                 {taskDeclineOpenId === task.task_id && canDecline && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[#FFF1F2]/70 px-3 py-2 text-xs">
-                    <input
-                      type="text"
-                      value={taskDeclineReasons[task.task_id] || ""}
-                      onChange={(e) =>
-                        setTaskDeclineReasons((p) => ({ ...p, [task.task_id]: e.target.value }))
-                      }
-                      placeholder="拒绝原因（选填）"
-                      className="cue-field min-w-[160px] flex-1 rounded-lg px-2.5 py-1 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await onTaskAction(task, "decline", {
-                          reason: taskDeclineReasons[task.task_id] || "",
-                        });
-                        setTaskDeclineOpenId(null);
-                      }}
-                      className="rounded-lg bg-[#BE123C] px-3 py-1 font-medium text-white hover:bg-[#9F1239]"
-                    >
-                      确认拒绝
-                    </button>
+                  <div className="flex flex-col gap-2 rounded-lg bg-[#FFF1F2]/70 px-3 py-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-medium text-[#9F1239]">快捷原因：</span>
+                      {QUICK_DECLINE_REASONS.map((preset) => {
+                        const selected = (taskDeclineReasons[task.task_id] || "") === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() =>
+                              setTaskDeclineReasons((p) => ({
+                                ...p,
+                                [task.task_id]: preset,
+                              }))
+                            }
+                            className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
+                              selected
+                                ? "border-[#BE123C] bg-[#FFE4E6] font-medium text-[#9F1239]"
+                                : "border-[#FECACA] bg-white text-[#9F1239]/85 hover:bg-[#FFE4E6]/60"
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={taskDeclineReasons[task.task_id] || ""}
+                        onChange={(e) =>
+                          setTaskDeclineReasons((p) => ({ ...p, [task.task_id]: e.target.value }))
+                        }
+                        placeholder="拒绝原因（选填）"
+                        className="cue-field min-w-[160px] flex-1 rounded-lg px-2.5 py-1 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onTaskAction(task, "decline", {
+                            reason: taskDeclineReasons[task.task_id] || "",
+                          });
+                          setTaskDeclineOpenId(null);
+                        }}
+                        className="rounded-lg bg-[#BE123C] px-3 py-1 font-medium text-white hover:bg-[#9F1239]"
+                      >
+                        确认拒绝
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -831,31 +859,58 @@ export function InboxView({
 
                 {taskDeclineOpenId === task.task_id &&
                   (task.permissions?.can_direct_decline ?? true) && (
-                    <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[#FFF1F2]/75 px-3 py-2 text-xs">
-                      <input
-                        type="text"
-                        value={taskDeclineReasons[task.task_id] || ""}
-                        onChange={(e) =>
-                          setTaskDeclineReasons((p) => ({
-                            ...p,
-                            [task.task_id]: e.target.value,
-                          }))
-                        }
-                        placeholder="请输入直接拒绝原因（选填，发起人将收到通知）"
-                        className="cue-field min-w-[180px] flex-1 rounded-lg px-2.5 py-1 text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await onTaskAction(task, "decline", {
-                            reason: taskDeclineReasons[task.task_id] || "",
-                          });
-                          setTaskDeclineOpenId(null);
-                        }}
-                        className="rounded-lg bg-[#BE123C] px-3 py-1 font-medium text-white hover:bg-[#9F1239]"
-                      >
-                        确认直接拒绝
-                      </button>
+                    <div className="flex flex-col gap-2 rounded-lg bg-[#FFF1F2]/75 px-3 py-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-medium text-[#9F1239]">快捷原因：</span>
+                        {QUICK_DECLINE_REASONS.map((preset) => {
+                          const selected = (taskDeclineReasons[task.task_id] || "") === preset;
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() =>
+                                setTaskDeclineReasons((p) => ({
+                                  ...p,
+                                  [task.task_id]: preset,
+                                }))
+                              }
+                              className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
+                                selected
+                                  ? "border-[#BE123C] bg-[#FFE4E6] font-medium text-[#9F1239]"
+                                  : "border-[#FECACA] bg-white text-[#9F1239]/85 hover:bg-[#FFE4E6]/60"
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={taskDeclineReasons[task.task_id] || ""}
+                          onChange={(e) =>
+                            setTaskDeclineReasons((p) => ({
+                              ...p,
+                              [task.task_id]: e.target.value,
+                            }))
+                          }
+                          placeholder="请输入直接拒绝原因（选填，发起人将收到通知）"
+                          className="cue-field min-w-[180px] flex-1 rounded-lg px-2.5 py-1 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onTaskAction(task, "decline", {
+                              reason: taskDeclineReasons[task.task_id] || "",
+                            });
+                            setTaskDeclineOpenId(null);
+                          }}
+                          className="rounded-lg bg-[#BE123C] px-3 py-1 font-medium text-white hover:bg-[#9F1239]"
+                        >
+                          确认直接拒绝
+                        </button>
+                      </div>
                     </div>
                   )}
 

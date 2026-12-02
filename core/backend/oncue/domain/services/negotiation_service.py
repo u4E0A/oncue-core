@@ -26,7 +26,12 @@ from oncue.domain.rules.governance import can_assign_to_member, can_negotiate_ta
 from oncue.domain.rules.negotiation_reconcile import reconcile_negotiation_proposal
 from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access, ensure_task_readable
 from oncue.domain.rules.state_machine import validate_task_invariants
-from oncue.domain.rules.time_resolver import find_overlapping_blocks, resolve_work_window
+from oncue.domain.rules.suggestions import (
+    DEFAULT_DECLINE_REASONS,
+    build_deterministic_negotiation_suggestions,
+    format_slot_label,
+)
+from oncue.domain.rules.time_resolver import find_overlapping_blocks, resolve_work_window, suggest_free_slots
 from oncue.domain.services.common import emit_domain_event, member_scope_ids_for_shared_links
 
 
@@ -598,3 +603,183 @@ class TaskNegotiationService:
             )
         else:
             uow.availability.delete_blocks_by_source("task", task.task_id)
+
+    def get_deterministic_suggestions(self, principal: Principal, task_id: str) -> dict[str, Any]:
+        ensure_permission(principal, "tasks:read")
+        now = self._clock.now()
+        with self._uow() as uow:
+            task = uow.tasks.get_task(task_id)
+            if task is None:
+                raise NotFoundError("任务不存在。")
+            members = uow.scopes.list_members(task.scope_id)
+            is_member = principal.user_id is not None and any(m.user_id == principal.user_id for m in members)
+            links = uow.scopes.list_links(task.scope_id)
+            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+            ensure_task_readable(
+                principal, task, is_scope_member=is_member, links=links, member_scope_ids=member_scope_ids
+            )
+            scope = uow.scopes.get_scope(task.scope_id)
+            target_uid = (
+                task.pending_handoff_to
+                if task.pending_handoff_to
+                else (task.assignee_id if task.assignee_id != "UNASSIGNED" else (principal.user_id or task.creator_id))
+            )
+            blocks = uow.availability.list_blocks_for_user(
+                target_uid,
+                from_at=now,
+                to_at=now + timedelta(days=7),
+            )
+            prefs = uow.users.get_preferences(target_uid)
+            free_slots = suggest_free_slots(
+                search_from=now,
+                duration_minutes=task.duration_minutes,
+                blocks=blocks,
+                prefs=prefs,
+                scope=scope,
+                max_suggestions=3,
+                horizon_days=7,
+            )
+            scope_tasks = uow.tasks.list_tasks_in_scope(task.scope_id, include_done=False)
+            members_with_load = [
+                (
+                    m,
+                    sum(
+                        1
+                        for t in scope_tasks
+                        if t.assignee_id == m.user_id
+                        and t.task_id != task.task_id
+                        and t.state != TaskState.CANCELLED_NOTICE
+                    ),
+                )
+                for m in members
+            ]
+            actor_uid = principal.user_id or target_uid
+            presets = build_deterministic_negotiation_suggestions(
+                task=task,
+                free_slots=free_slots,
+                members_with_load=members_with_load,
+                actor_user_id=actor_uid,
+                now=now,
+            )
+            member_names = {m.user_id: m.display_name for m in members}
+            for item in presets:
+                item["impact_summary"] = self._compute_impact(
+                    uow, task=task, changes=item["proposed_changes"]
+                )
+                sug_uid = item["proposed_changes"].get("suggested_assignee_id")
+                if isinstance(sug_uid, str) and sug_uid:
+                    item["suggested_assignee_name"] = (
+                        "待认领池" if sug_uid == "UNASSIGNED" else member_names.get(sug_uid, sug_uid)
+                    )
+            return {
+                "negotiation_presets": presets,
+                "decline_reasons": list(DEFAULT_DECLINE_REASONS),
+            }
+
+    def build_ai_suggest_context(self, principal: Principal, task_id: str) -> dict[str, Any]:
+        ctx = self.build_parse_context(principal, task_id)
+        task: TaskCard = ctx["task"]
+        scope = ctx["scope"]
+        members: list[Any] = ctx["scope_members"]
+        now: datetime = ctx["now"]
+        target_uid = principal.user_id or task.assignee_id
+        with self._uow() as uow:
+            blocks = uow.availability.list_blocks_for_user(
+                target_uid,
+                from_at=now,
+                to_at=now + timedelta(days=7),
+            )
+            prefs = uow.users.get_preferences(target_uid)
+            free_slots = suggest_free_slots(
+                search_from=now,
+                duration_minutes=task.duration_minutes,
+                blocks=blocks,
+                prefs=prefs,
+                scope=scope,
+                max_suggestions=4,
+                horizon_days=7,
+            )
+            scope_tasks = uow.tasks.list_tasks_in_scope(task.scope_id, include_done=False)
+            member_loads = {
+                m.user_id: sum(
+                    1
+                    for t in scope_tasks
+                    if t.assignee_id == m.user_id and t.task_id != task.task_id
+                )
+                for m in members
+            }
+        return {
+            **ctx,
+            "free_slots": [
+                {
+                    "start_at": s.start_at.isoformat(),
+                    "end_at": s.end_at.isoformat(),
+                    "label": format_slot_label(s.start_at, now),
+                }
+                for s in free_slots
+            ],
+            "member_loads": member_loads,
+        }
+
+    def reconcile_ai_suggestions(
+        self,
+        principal: Principal,
+        task_id: str,
+        raw_items: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        ensure_permission(principal, "tasks:act")
+        if not principal.user_id:
+            raise ForbiddenScopeError("任务协商需要明确的用户身份。")
+        with self._uow() as uow:
+            task = uow.tasks.get_task(task_id)
+            if task is None:
+                raise NotFoundError("任务不存在。")
+            scope = uow.scopes.get_scope(task.scope_id)
+            members = uow.scopes.list_members(task.scope_id)
+            prefs_by_user = self._load_member_prefs(uow, members)
+            member_names = {m.user_id: m.display_name for m in members}
+
+            items: list[dict[str, Any]] = []
+            for idx, raw in enumerate(raw_items[:3]):
+                raw_msg = str(raw.get("raw_message") or raw.get("summary_for_recipient") or "").strip()
+                clean_stance, clean_summary, changes = reconcile_negotiation_proposal(
+                    task=task,
+                    scope=scope,
+                    scope_members=members,
+                    prefs_by_user=prefs_by_user,
+                    raw_message=raw_msg,
+                    stance=raw.get("stance"),
+                    proposed_due_at=raw.get("proposed_due_at"),
+                    proposed_anchor_date=raw.get("proposed_anchor_date"),
+                    proposed_anchor=raw.get("proposed_anchor"),
+                    proposed_duration_minutes=raw.get("proposed_duration_minutes"),
+                    proposed_time_mode=raw.get("proposed_time_mode"),
+                    proposed_deliverable=raw.get("proposed_deliverable"),
+                    proposed_checklist=raw.get("proposed_checklist"),
+                    suggested_assignee_id=raw.get("suggested_assignee_id"),
+                    summary_for_recipient=raw.get("summary_for_recipient"),
+                )
+                impact = self._compute_impact(uow, task=task, changes=changes)
+                sug_uid = changes.get("suggested_assignee_id")
+                sug_name = (
+                    "待认领池"
+                    if sug_uid == "UNASSIGNED"
+                    else (member_names.get(sug_uid, sug_uid) if isinstance(sug_uid, str) else None)
+                )
+                label = str(raw.get("label") or clean_summary[:18]).strip()[:24] or "AI 推荐方案"
+                desc = str(raw.get("description") or "结合当前排期与任务内容智能生成").strip()[:80]
+                items.append(
+                    {
+                        "suggestion_id": f"ai_neg_{idx + 1}",
+                        "source": "llm",
+                        "label": label,
+                        "description": desc,
+                        "stance": clean_stance,
+                        "raw_message": raw_msg or clean_summary,
+                        "summary_for_recipient": clean_summary,
+                        "proposed_changes": changes,
+                        "impact_summary": impact,
+                        "suggested_assignee_name": sug_name,
+                    }
+                )
+            return items

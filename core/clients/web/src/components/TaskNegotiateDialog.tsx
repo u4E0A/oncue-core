@@ -10,6 +10,7 @@ import type {
   TaskNegotiationImpactSummary,
   TaskNegotiationProposedChanges,
   TaskNegotiationStance,
+  NegotiationSuggestionItem,
 } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueSelect } from "./ui/CueSelect";
@@ -48,6 +49,10 @@ export function TaskNegotiateDialog({
   const [parsing, setParsing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [parseNotice, setParseNotice] = useState<string | null>(null);
+  const [presets, setPresets] = useState<NegotiationSuggestionItem[]>([]);
+  const [aiPresets, setAiPresets] = useState<NegotiationSuggestionItem[]>([]);
+  const [loadingAiPresets, setLoadingAiPresets] = useState(false);
+  const [activeSuggestionId, setActiveSuggestionId] = useState<string | null>(null);
 
   const [stance, setStance] = useState<BargainStance>("COUNTER_TERMS");
   const [summaryForRecipient, setSummaryForRecipient] = useState("");
@@ -76,7 +81,60 @@ export function TaskNegotiateDialog({
     setChecklistText(task.checklist.join("\n"));
     setSuggestedAssigneeId("");
     setImpact(null);
+    setPresets([]);
+    setAiPresets([]);
+    setLoadingAiPresets(false);
+    setActiveSuggestionId(null);
+
+    let cancelled = false;
+    Promise.resolve(api.getTaskNegotiationSuggestions?.(task.task_id))
+      .then((res) => {
+        if (cancelled) return;
+        if (Array.isArray(res?.negotiation_presets)) {
+          setPresets(res.negotiation_presets);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [open, task, llmConfigured]);
+
+  const applySuggestion = (sug: NegotiationSuggestionItem) => {
+    setActiveSuggestionId(sug.suggestion_id);
+    setRawMessage(sug.raw_message);
+    setParseSource(sug.source === "llm" ? "llm" : "manual");
+    setStance(sug.stance);
+    setSummaryForRecipient(sug.summary_for_recipient);
+    const ch = sug.proposed_changes || {};
+    setDueLocal(ch.due_at ? toDatetimeLocalValue(ch.due_at) : toDatetimeLocalValue(task?.due_at ?? null));
+    if (typeof ch.duration_minutes === "number") {
+      setDurationMin(String(ch.duration_minutes));
+    } else if (task) {
+      setDurationMin(String(task.duration_minutes));
+    }
+    setDeliverable(ch.deliverable ?? task?.deliverable ?? "");
+    setChecklistText(ch.checklist ? ch.checklist.join("\n") : (task?.checklist ?? []).join("\n"));
+    setSuggestedAssigneeId(ch.suggested_assignee_id ?? "");
+    setImpact(sug.impact_summary ?? null);
+    setPreviewReady(true);
+    setParseNotice(`已套用「${sug.label}」，可在下方结构化提案中微调后发送。`);
+  };
+
+  const handleGenerateAiSuggestions = async () => {
+    if (!task) return;
+    setLoadingAiPresets(true);
+    try {
+      const res = await api.generateAINegotiationSuggestions(task.task_id);
+      if (Array.isArray(res?.items) && res.items.length > 0) {
+        setAiPresets(res.items);
+      }
+    } catch {
+      setParseNotice("AI 生成定制方案失败，可继续使用推荐方案或手动填写。");
+    } finally {
+      setLoadingAiPresets(false);
+    }
+  };
 
   // Live deterministic ripple re-check whenever user tweets due time / duration inside preview
   useEffect(() => {
@@ -222,6 +280,52 @@ export function TaskNegotiateDialog({
           </div>
 
           <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4 text-xs">
+            {(presets.length > 0 || aiPresets.length > 0 || llmConfigured) && (
+              <div className="flex flex-col gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-[#334155]">
+                    推荐方案（点击一键填充）
+                  </span>
+                  {llmConfigured && (
+                    <button
+                      type="button"
+                      disabled={loadingAiPresets}
+                      onClick={() => void handleGenerateAiSuggestions()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 py-0.5 text-[11px] font-medium text-[#3B5BDB] transition-colors hover:border-[#3B5BDB] hover:bg-[#EEF2FF] disabled:opacity-50"
+                    >
+                      {loadingAiPresets ? "生成中..." : "AI 生成定制方案"}
+                    </button>
+                  )}
+                </div>
+                {(presets.length > 0 || aiPresets.length > 0) && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {[...presets, ...aiPresets].map((sug) => {
+                      const active = activeSuggestionId === sug.suggestion_id;
+                      return (
+                        <button
+                          key={sug.suggestion_id}
+                          type="button"
+                          title={sug.description}
+                          onClick={() => applySuggestion(sug)}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
+                            active
+                              ? "border-[#3B5BDB] bg-[#EEF2FF] font-medium text-[#3B5BDB]"
+                              : "border-[#CBD5E1] bg-white text-[#334155] hover:border-[#94A3B8] hover:bg-[#F1F5F9]"
+                          }`}
+                        >
+                          {sug.source === "llm" && (
+                            <span className="rounded bg-[#EEF2FF] px-1 text-[10px] font-semibold text-[#3B5BDB]">
+                              AI
+                            </span>
+                          )}
+                          <span>{sug.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="flex flex-col gap-1.5">
               <label className="font-medium text-[#0F172A]">
                 用一段话说明你的原因或替代方案（将附带给任务发起人，可先用 AI 结构化预览）：

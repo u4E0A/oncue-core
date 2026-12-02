@@ -78,6 +78,10 @@ Supported `action` values on `POST /api/v1/tasks/{task_id}/actions`:
 - `PATCH /api/v1/scopes/{scope_id}`: Update workspace settings including `governance_mode` (`FLAT` | `HIERARCHICAL`), `allow_subordinate_direct_decline`, `allow_member_assign_others`, and `allow_subordinate_cancel_superior_task` (`OWNER` / `ADMIN` only).
 - `PATCH /api/v1/scopes/{scope_id}/members/{member_user_id}/role`: Change member role between `OWNER`, `ADMIN`, and `MEMBER` (guards sole remaining `OWNER` and blocks `ADMIN` from modifying `OWNER` accounts).
 - `POST /api/v1/tasks/{task_id}/negotiations/parse`: Parse natural-language assignee counter-proposal text via the configured LLM (`task_negotiation_parse` prompt) + run deterministic ripple impact calculation without persisting yet (`503 LLM_NOT_CONFIGURED` if unconfigured).
+- `GET /api/v1/tasks/{task_id}/negotiations/suggestions`: Layer 1 instant deterministic negotiation candidates (free-slot reschedules, deliverable deferral, lowest-load peer reassignment) and quick decline reasons (`0` LLM tokens).
+- `POST /api/v1/tasks/{task_id}/negotiations/suggestions/ai`: Optional Layer 2 context-aware AI negotiation candidates (`task_negotiation_suggest` prompt, `503 LLM_NOT_CONFIGURED` if unconfigured).
+- `GET /api/v1/scopes/{scope_id}/suggestions`: Layer 1 workspace task assignment suggestions, member active workloads, and selected assignee's next free radar slots (`0` LLM tokens).
+- `POST /api/v1/scopes/{scope_id}/suggestions/ai`: Optional Layer 2 AI-generated task assignment suggestions (`task_assign_suggest` prompt, `503 LLM_NOT_CONFIGURED` if unconfigured).
 - `POST /api/v1/tasks/{task_id}/negotiations`: Submit reviewed counter-proposal to the task creator / leader (works with either `"llm"` parsed output or `"manual"` structured payload).
 - `GET /api/v1/tasks/{task_id}/negotiations`: Retrieve the task's structured negotiation & decline history.
 - `POST /api/v1/tasks/{task_id}/negotiations/{negotiation_id}/resolve`: Resolve an `OPEN` negotiation or `direct_decline` record (`decision`: `accept` | `counter` | `reject` | `reassign` | `release_unassigned` | `cancel_task`).

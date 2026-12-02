@@ -2192,7 +2192,7 @@ class SQLiteAdminRepository(_BaseRepo):
             site_subtitle=(
                 str(row["site_subtitle"] or "")
                 if "site_subtitle" in cols
-                else "单人 / 团队统一排期工作台"
+                else "团队协作与日程协调系统"
             ),
             announcement_banner=(
                 str(row["announcement_banner"] or "") if "announcement_banner" in cols else ""
