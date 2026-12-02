@@ -95,7 +95,7 @@ OnCue defaults to zero-config local **SQLite WAL** (`ONCUE_DATABASE_URL=""`), an
 
 ### Docker Compose Stacks for PostgreSQL & MySQL
 
-The default Docker image installs `"core/backend[databases]"` (`psycopg[binary]`, `psycopg_pool`, and `pymysql`), so all three engines work immediately:
+The default Docker image installs `"core/backend[all]"` (`psycopg[binary]`, `psycopg_pool`, `pymysql`, and `boto3`), so all three database engines and S3-compatible object storage work immediately:
 
 ```bash
 # PostgreSQL 16 + OnCue
@@ -133,6 +133,49 @@ Migrations run automatically at startup under an engine-native advisory lock (`p
   ```bash
   mysqldump --single-transaction -h <host> -u <user> -p <database> > oncue-backup.sql
   ```
+
+---
+
+## 2.5 Task Attachment Storage (Local Filesystem / AWS S3 / MinIO)
+
+Task cards (`TaskCard`) support lightweight persistent file attachments (`POST /api/v1/tasks/{task_id}/attachments`, `GET /api/v1/attachments/{attachment_id}/download`, `DELETE /api/v1/attachments/{attachment_id}`), backed by pluggable `oncue.storage.blob` backends (`local` and `s3`). Metadata (`task_attachments`) is stored in SQLite / PostgreSQL / MySQL while binary payloads live in local disk or S3-compatible object storage via standard `boto3`.
+
+### Docker Compose with MinIO
+
+```bash
+# Start MinIO + OnCue configured with ONCUE_BLOB_BACKEND=s3
+ONCUE_S3_ACCESS_KEY_ID=oncueadmin \
+ONCUE_S3_SECRET_ACCESS_KEY=strong_minio_password \
+docker compose -f docker-compose.minio.yml up -d --build
+```
+
+For source installs in `.venv/`, include the `s3` (or `all`) extra strictly inside the project virtualenv:
+
+```bash
+./.venv/bin/python -m pip install -e "core/backend[s3]"
+```
+
+### Blob & S3 Configuration Reference
+
+| Variable | Default | Purpose |
+| -------- | ------- | ------- |
+| `ONCUE_BLOB_BACKEND` | `local` | Active blob storage backend (`local` filesystem or `s3` via `boto3`) |
+| `ONCUE_BLOB_LOCAL_DIR` | `""` -> `<ONCUE_DATA_DIR>/blobs` | Local root directory used when `ONCUE_BLOB_BACKEND=local` |
+| `ONCUE_ATTACHMENT_MAX_BYTES` | `20971520` (`20 MiB`) | Single-file upload limit (`413 ATTACHMENT_TOO_LARGE` when exceeded) |
+| `ONCUE_ATTACHMENT_MAX_PER_TASK` | `20` | Maximum number of attachments attached to a single `TaskCard` |
+| `ONCUE_S3_ENDPOINT_URL` | `""` | Custom S3-compatible endpoint (e.g. `http://minio:9000`; leave empty for AWS S3) |
+| `ONCUE_S3_PUBLIC_ENDPOINT_URL` | `""` | Optional browser-reachable endpoint used when signing `302` presigned URLs |
+| `ONCUE_S3_BUCKET` | `""` | Target S3/MinIO bucket (required when `ONCUE_BLOB_BACKEND=s3`) |
+| `ONCUE_S3_REGION` | `us-east-1` | Bucket region (`s3v4` signing) |
+| `ONCUE_S3_ACCESS_KEY_ID` / `ONCUE_S3_SECRET_ACCESS_KEY` | `""` | Access credentials (optional on AWS IAM role / EC2 / ECS environments) |
+| `ONCUE_S3_KEY_PREFIX` | `oncue` | Prefix prepended to keys (`<prefix>/tasks/<scope_hash>/YYYY/MM/<att_id>`) |
+| `ONCUE_S3_FORCE_PATH_STYLE` | `true` | Path-style addressing (`path` for MinIO/local gateways, `false` for AWS virtual-hosted buckets) |
+| `ONCUE_S3_AUTO_CREATE_BUCKET` | `false` | Auto-creates bucket if missing at startup via `head_bucket` / `create_bucket` |
+| `ONCUE_S3_PRESIGN_DOWNLOAD` | `false` | If `false`, OnCue proxies downloads with `nosniff` and safe inline headers; if `true`, returns `302` to a SigV4 presigned URL (requires CORS on bucket for XHR/fetch downloads) |
+| `ONCUE_S3_PRESIGN_TTL_SECONDS` | `300` | Presigned URL validity window in seconds |
+
+> [!NOTE]
+> When increasing `ONCUE_ATTACHMENT_MAX_BYTES` above `20 MiB` behind Nginx, raise `client_max_body_size` in `/etc/nginx/conf.d/oncue.conf` accordingly.
 
 ---
 

@@ -1,4 +1,5 @@
 import type { AdminSettings, PlanTier } from "../../lib/types";
+export { formatBytes } from "../../lib/format";
 
 export type AdminNav =
   | "overview"
@@ -43,12 +44,6 @@ export const ACTION_LABELS: Record<string, string> = {
   "cli.email_verification": "CLI 邮箱验证",
   "cli.verify_email": "CLI 人工验证",
 };
-
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 export function formatDateTime(iso: string | null): string {
   if (!iso) return "—";

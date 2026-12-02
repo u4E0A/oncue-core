@@ -36,6 +36,15 @@ databases = [
   "psycopg_pool>=3.2.0",
   "pymysql>=1.1.1",
 ]
+s3 = [
+  "boto3>=1.35.0",
+]
+all = [
+  "psycopg[binary]>=3.2.0",
+  "psycopg_pool>=3.2.0",
+  "pymysql>=1.1.1",
+  "boto3>=1.35.0",
+]
 dev = [
   "pytest>=8.3.0",
   "pytest-asyncio>=0.24.0",
@@ -61,6 +70,10 @@ openai_compatible = "oncue.infra.llm.openai_compatible:OpenAICompatibleLLMProvid
 sqlite = "oncue.infra.sqlite.factory:SQLiteStorageBackendFactory"
 postgresql = "oncue.infra.postgres.factory:PostgreSQLStorageBackendFactory"
 mysql = "oncue.infra.mysql.factory:MySQLStorageBackendFactory"
+
+[project.entry-points."oncue.storage.blob"]
+local = "oncue.infra.blob.factory:LocalBlobStorageFactory"
+s3 = "oncue.infra.blob.factory:S3BlobStorageFactory"
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -98,6 +111,10 @@ module = [
   "psycopg_pool.*",
   "pymysql",
   "pymysql.*",
+  "boto3",
+  "boto3.*",
+  "botocore",
+  "botocore.*",
 ]
 ignore_missing_imports = true
 follow_untyped_imports = true
@@ -109,4 +126,5 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
   "live_llm: end-to-end tests requiring a live BYOK LLM endpoint configured via ONCUE_TEST_LLM_* env vars",
   "live_db: end-to-end tests requiring a live PostgreSQL or MySQL instance via ONCUE_TEST_POSTGRES_URL / ONCUE_TEST_MYSQL_URL env vars",
+  "live_s3: end-to-end tests requiring a live S3 or MinIO endpoint configured via ONCUE_TEST_S3_ENDPOINT and ONCUE_TEST_S3_BUCKET env vars",
 ]

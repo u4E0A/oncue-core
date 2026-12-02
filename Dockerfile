@@ -15,7 +15,7 @@ RUN npm run build
 # ---- Stage 2: Runtime API + Static Web Assets ----
 FROM python:3.12-slim AS runtime
 
-ARG ONCUE_EXTRAS=databases
+ARG ONCUE_EXTRAS=all
 
 WORKDIR /app
 

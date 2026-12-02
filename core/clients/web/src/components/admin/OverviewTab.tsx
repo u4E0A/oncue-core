@@ -5,6 +5,7 @@ interface OverviewTabProps {
   stats: AdminStats;
   settings: AdminSettings;
   storageBackend?: "sqlite" | "postgresql" | "mysql";
+  blobBackend?: "local" | "s3";
   commercial: CommercialInfo | null;
   auditLogs: AdminAuditLogItem[];
   onNavigate: (nav: AdminNav) => void;
@@ -16,10 +17,16 @@ const STORAGE_BACKEND_LABELS: Record<"sqlite" | "postgresql" | "mysql", string> 
   mysql: "MySQL",
 };
 
+const BLOB_BACKEND_LABELS: Record<"local" | "s3", string> = {
+  local: "本地存储",
+  s3: "S3 / MinIO",
+};
+
 export function OverviewTab({
   stats,
   settings,
   storageBackend = "sqlite",
+  blobBackend = "local",
   commercial,
   auditLogs,
   onNavigate,
@@ -91,6 +98,13 @@ export function OverviewTab({
           <div className="flex items-center justify-between px-4 py-3">
             <span className="text-[#6B7280]">已加载扩展</span>
             <span className="text-[#111827]">{extensionSummary}</span>
+          </div>
+          <div className="flex items-center justify-between px-4 py-3">
+            <span className="text-[#6B7280]">附件对象存储</span>
+            <span className="font-mono-num text-[#111827]">
+              {BLOB_BACKEND_LABELS[blobBackend] ?? "本地存储"} · {stats.total_attachments ?? 0} 个（
+              {formatBytes(stats.attachment_size_bytes ?? 0)}）
+            </span>
           </div>
           <div className="flex items-center justify-between px-4 py-3">
             <span className="text-[#6B7280]">注册策略</span>

@@ -86,8 +86,9 @@ OnCue 采用 **神经符号（Neuro-Symbolic）多语种分层架构**，将 **�
 - 支持 `Last-Event-ID` 增量重放的实时 SSE 流（`/api/v1/me/events`、`/api/v1/scopes/{scope_id}/events`）
 - HMAC-SHA256 签名 Outbound Webhooks（`X-OnCue-Signature-256`）与投递日志重放
 - 内置标准 MCP Server（`oncue mcp` stdio 与 `POST /api/v1/mcp` HTTP JSON-RPC）
-- 个人 iCalendar 只读订阅（`/api/v1/me/calendar.ics`）与 7 大 Python SPI 扩展组（含位于 [`extensions/README.md`](extensions/README.md) 的 `oncue.extensions.commercial` 商业化扩展点）
+- 个人 iCalendar 只读订阅（`/api/v1/me/calendar.ics`）与 8 大 Python SPI 扩展组（含位于 [`extensions/README.md`](extensions/README.md) 的 `oncue.extensions.commercial` 商业化扩展点）
 - 多数据库后端支持（通过 `ONCUE_DATABASE_URL` 无缝切换 SQLite WAL、PostgreSQL 与 MySQL 8.0+ / MariaDB，内含原生 SQL LangGraph 检查点持久化，可通过 `pip install -e "core/backend[databases]"` 安装驱动）
+- 任务卡片二进制附件挂载与可插拔对象存储（`oncue.storage.blob`：默认本地存储，以及基于标准 `boto3` 的 AWS S3 / MinIO 兼容方案，可通过 `pip install -e "core/backend[s3]"` 或 `[all]` 安装）
 
 ---
 
@@ -236,6 +237,10 @@ OnCue 生产环境不包含任何模拟 AI 回退逻辑。你可在 `.env` 中�
 | `ONCUE_LLM_NEGOTIATION_MODEL` | `""` | 可选 `NegotiationGraph` 专用模型覆盖 |
 | `ONCUE_STATIC_DIST_DIR` | `""` | 可选前端编译产物目录覆盖（Docker 镜像内默认为 `/app/web-dist`） |
 | `ONCUE_QUOTA_ENFORCEMENT_ENABLED` | `false` | 商业版每日配额开关联动（开源默认 `false` 不限制） |
+| `ONCUE_BLOB_BACKEND` | `local` | 任务附件存储后端（`local` 本地目录或 `s3` / MinIO 对象存储） |
+| `ONCUE_BLOB_LOCAL_DIR` | `""` -> `<ONCUE_DATA_DIR>/blobs` | 本地附件存储根目录（仅 `local` 后端使用） |
+| `ONCUE_ATTACHMENT_MAX_BYTES` | `20971520` | 单个任务附件大小上限（默认 `20 MiB`，超出返回 `413`） |
+| `ONCUE_S3_ENDPOINT_URL` / `ONCUE_S3_BUCKET` | `""` | S3 / MinIO 兼容端点与存储桶名称（需安装 `[s3]` 或 `[all]`） |
 
 ---
 

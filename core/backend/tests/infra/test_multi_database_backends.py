@@ -211,8 +211,14 @@ def test_schema_parity_across_sqlite_postgres_and_mysql(tmp_path: Path) -> None:
     finally:
         conn.close()
 
-    pg_sql = (MIGRATIONS_ROOT / "postgres" / "migrations" / "0001_init.sql").read_text(encoding="utf-8")
-    my_sql = (MIGRATIONS_ROOT / "mysql" / "migrations" / "0001_init.sql").read_text(encoding="utf-8")
+    pg_sql = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((MIGRATIONS_ROOT / "postgres" / "migrations").glob("*.sql"))
+    )
+    my_sql = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((MIGRATIONS_ROOT / "mysql" / "migrations").glob("*.sql"))
+    )
 
     pg_tables, _ = _extract_tables_and_columns(pg_sql)
     my_tables, my_bodies = _extract_tables_and_columns(my_sql)
@@ -338,6 +344,8 @@ class _RecordingDBConnection:
                     "verified_email_users": 0,
                 }
             )
+        if "TOTAL_BYTES" in upper and "COUNT(*)" in upper:
+            return _RecordingCursor(row={"cnt": 0, "total_bytes": 0})
         if "COUNT(*)" in upper:
             return _RecordingCursor(row={"cnt": 0})
         if "SELECT call_count FROM ai_usage_daily" in translated:

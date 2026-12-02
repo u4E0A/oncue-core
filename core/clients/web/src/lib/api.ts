@@ -19,6 +19,7 @@ import type {
   ScopeSuggestionsResponse,
   TaskAction,
   TaskAssignSuggestionItem,
+  TaskAttachmentItem,
   TaskCard,
   TaskNegotiationItem,
   TaskNegotiationLeaderDecision,
@@ -537,6 +538,59 @@ export const api = {
     request<{ run: RunRecord }>(`/api/v1/runs/${encodeURIComponent(runId)}`, {
       method: "DELETE",
     }),
+  listTaskAttachments: (taskId: string) =>
+    request<{ items: TaskAttachmentItem[] }>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/attachments`
+    ),
+  uploadTaskAttachment: async (taskId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return request<{ attachment: TaskAttachmentItem }>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/attachments`,
+      { method: "POST", body: fd }
+    );
+  },
+  deleteTaskAttachment: (attachmentId: string) =>
+    request<{ deleted: boolean; attachment_id: string }>(
+      `/api/v1/attachments/${encodeURIComponent(attachmentId)}`,
+      { method: "DELETE" }
+    ),
+  downloadTaskAttachment: async (att: TaskAttachmentItem): Promise<void> => {
+    const headers = new Headers();
+    const tok = getStoredToken();
+    if (tok) {
+      headers.set("Authorization", `Bearer ${tok}`);
+    }
+    const url = att.download_url || `/api/v1/attachments/${encodeURIComponent(att.attachment_id)}/download`;
+    const resp = await fetch(url, {
+      method: "GET",
+      headers,
+      credentials: "include",
+    });
+    if (!resp.ok) {
+      let body: Record<string, unknown> = {};
+      try {
+        body = (await resp.json()) as Record<string, unknown>;
+      } catch {
+        body = {};
+      }
+      throw new ApiProblemError(
+        resp.status,
+        String(body.code || "HTTP_ERROR"),
+        String(body.detail || resp.statusText || "下载附件失败"),
+        (body.meta as Record<string, unknown>) || {}
+      );
+    }
+    const blob = await resp.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = att.filename || "attachment";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  },
   uploadFileForParse: async (file: File) => {
     const fd = new FormData();
     fd.append("file", file);

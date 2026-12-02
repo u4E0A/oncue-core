@@ -18,6 +18,8 @@ def test_entry_point_plugin_discovery_and_parsers() -> None:
     assert "sqlite" in snap["storage_backends"]
     assert "postgresql" in snap["storage_backends"]
     assert "mysql" in snap["storage_backends"]
+    assert "local" in snap["blob_storages"]
+    assert "s3" in snap["blob_storages"]
     assert "openai_compatible" in snap["llm_providers"]
     assert "commercial_extensions" in snap
     assert snap["commercial_extensions"] == []

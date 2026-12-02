@@ -11,10 +11,11 @@ from fastapi import Header, Request
 from oncue.adapters.registry import PluginRegistry, discover_plugins
 from oncue.domain.commercial import BillingProvider, CommercialExtension
 from oncue.domain.errors import ValidationError
-from oncue.domain.models import Principal, User
-from oncue.domain.ports import UnitOfWork
+from oncue.domain.models import BlobBackendKind, Principal, User
+from oncue.domain.ports import BlobStorage, UnitOfWork
 from oncue.domain.services import (
     AdminService,
+    AttachmentService,
     AuthService,
     BridgeService,
     CalendarService,
@@ -27,6 +28,7 @@ from oncue.domain.services import (
     TaskService,
     WebhookService,
 )
+from oncue.infra.blob.factory import create_blob_storage
 from oncue.infra.config import Settings, SortableIdGenerator, SystemClock
 from oncue.infra.event_bus import HybridEventBus
 from oncue.infra.llm.openai_compatible import OpenAICompatibleLLMProvider
@@ -67,6 +69,9 @@ class AppContainer:
     bridge_service: BridgeService
     calendar_service: CalendarService
     notification_service: NotificationService
+    blob_storage: BlobStorage
+    attachment_service: AttachmentService
+    blob_backend: BlobBackendKind
     storage_backend: BackendKind
     checkpointer_mgr: ManagedCheckpointer
     graph_runner: GraphRunner | None
@@ -122,6 +127,15 @@ class AppContainer:
         bridge_service = BridgeService(uow_factory, clock, id_gen)
         calendar_service = CalendarService(uow_factory, clock, id_gen)
         notification_service = NotificationService(uow_factory, clock, id_gen)
+        blob_storage = create_blob_storage(cfg)
+        attachment_service = AttachmentService(
+            uow_factory,
+            clock,
+            id_gen,
+            blob_storage,
+            max_file_bytes=cfg.attachment_max_bytes,
+            max_per_task=cfg.attachment_max_per_task,
+        )
 
         checkpointer_mgr = storage_rt.checkpointer_mgr
         dispatcher = BackgroundDispatcher(
@@ -155,6 +169,9 @@ class AppContainer:
             bridge_service=bridge_service,
             calendar_service=calendar_service,
             notification_service=notification_service,
+            blob_storage=blob_storage,
+            attachment_service=attachment_service,
+            blob_backend=blob_storage.backend_id,
             storage_backend=storage_rt.backend_id,
             checkpointer_mgr=checkpointer_mgr,
             graph_runner=None,

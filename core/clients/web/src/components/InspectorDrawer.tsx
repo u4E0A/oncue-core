@@ -11,7 +11,11 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Download,
   FileText,
+  Loader2,
+  Paperclip,
+  Upload,
   Lock,
   MessageSquare,
   MoreHorizontal,
@@ -23,6 +27,8 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiProblemError, resolvePublicBaseUrl } from "../lib/api";
+import { formatBytes } from "../lib/format";
+import type { TaskAttachmentItem } from "../lib/types";
 import {
   canAcceptTask,
   formatShortDateTime,
@@ -102,6 +108,8 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   negotiation_reassign: "协商改派他人",
   negotiation_release_unassigned: "释放待认领",
   negotiation_cancel_task: "同意取消任务",
+  attachment_added: "上传附件",
+  attachment_removed: "删除附件",
 };
 
 const DURATION_OPTIONS = [
@@ -151,11 +159,17 @@ export function InspectorDrawer({
   const [drawerNegReply, setDrawerNegReply] = useState<Record<string, string>>({});
   const [drawerNegBusyId, setDrawerNegBusyId] = useState<string | null>(null);
   const [showSource, setShowSource] = useState(false);
+  const [attachments, setAttachments] = useState<TaskAttachmentItem[]>([]);
+  const [attachmentsLoading, setAttachmentsLoading] = useState(false);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [deletingAttachmentId, setDeletingAttachmentId] = useState<string | null>(null);
+  const [attachmentDragOver, setAttachmentDragOver] = useState(false);
   const [audits, setAudits] = useState<
     Array<{ audit_id: string; action: string; created_at: string }>
   >([]);
 
   const ghostInputRef = useRef<HTMLInputElement | null>(null);
+  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
 
   const resetFormFromTask = (src: TaskCard) => {
     setTitle(src.title);
@@ -186,6 +200,20 @@ export function InspectorDrawer({
       .listTaskNegotiations(task.task_id)
       .then((res) => setNegotiations(res.items))
       .catch(() => setNegotiations([]));
+    setAttachments([]);
+    setUploadingAttachment(false);
+    setDeletingAttachmentId(null);
+    setAttachmentDragOver(false);
+    if (typeof api.listTaskAttachments === "function") {
+      setAttachmentsLoading(true);
+      void api
+        .listTaskAttachments(task.task_id)
+        .then((res) => setAttachments(res.items || []))
+        .catch(() => setAttachments([]))
+        .finally(() => setAttachmentsLoading(false));
+    } else {
+      setAttachmentsLoading(false);
+    }
   }, [task]);
 
   // Live ripple preview when user adjusts dueLocal or duration
@@ -245,6 +273,35 @@ export function InspectorDrawer({
       durationMin !== task.duration_minutes ||
       (timeMode === "EXACT" && dueLocal !== toDatetimeLocalValue(task.due_at)) ||
       JSON.stringify(effectiveChecklist) !== JSON.stringify(task.checklist));
+
+  const uploadFiles = async (files: File[]) => {
+    if (!files.length || !task || typeof api.uploadTaskAttachment !== "function") {
+      return;
+    }
+    setUploadingAttachment(true);
+    try {
+      for (const f of files) {
+        const res = await api.uploadTaskAttachment(task.task_id, f);
+        setAttachments((prev) => [...prev, res.attachment]);
+      }
+      void api
+        .taskHistory(task.task_id)
+        .then((h) => setAudits(h.items))
+        .catch(() => undefined);
+      pushToast({
+        message:
+          files.length > 1 ? `已上传 ${files.length} 个附件` : `已上传「${files[0].name}」`,
+        tone: "info",
+      });
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiProblemError ? err.detail : "上传附件失败",
+        tone: "warn",
+      });
+    } finally {
+      setUploadingAttachment(false);
+    }
+  };
 
   const saveEdits = async () => {
     if (!task) return;
@@ -964,6 +1021,160 @@ export function InspectorDrawer({
                           >
                             <X className="h-3 w-3" />
                           </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-[#475569]">
+                          <Paperclip className="h-3.5 w-3.5 text-[#64748B]" />
+                          <span>附件</span>
+                          {attachments.length > 0 && (
+                            <span className="font-mono-num rounded-full bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-semibold text-[#475569]">
+                              {attachments.length}
+                            </span>
+                          )}
+                        </span>
+                        <div>
+                          <input
+                            ref={attachmentInputRef}
+                            type="file"
+                            multiple
+                            aria-label="上传任务附件"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const picked = e.target.files ? Array.from(e.target.files) : [];
+                              e.target.value = "";
+                              await uploadFiles(picked);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={uploadingAttachment}
+                            onClick={() => attachmentInputRef.current?.click()}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] transition-colors hover:border-[#0E7490] hover:text-[#0E7490] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {uploadingAttachment ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Upload className="h-3 w-3" />
+                            )}
+                            <span>{uploadingAttachment ? "上传中…" : "添加附件"}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setAttachmentDragOver(true);
+                        }}
+                        onDragLeave={() => setAttachmentDragOver(false)}
+                        onDrop={async (e) => {
+                          e.preventDefault();
+                          setAttachmentDragOver(false);
+                          const dropped = e.dataTransfer?.files
+                            ? Array.from(e.dataTransfer.files)
+                            : [];
+                          await uploadFiles(dropped);
+                        }}
+                        className={`rounded-xl border transition-colors ${
+                          attachmentDragOver
+                            ? "border-[#0E7490] bg-[#ECFEFF]/50"
+                            : "border-[#CBD5E1] bg-white"
+                        }`}
+                      >
+                        {attachmentsLoading ? (
+                          <div className="flex items-center gap-2 px-3 py-2.5 text-[11px] text-[#64748B]">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            <span>正在加载附件…</span>
+                          </div>
+                        ) : attachments.length === 0 ? (
+                          <div className="px-3 py-2.5 text-[11px] text-[#94A3B8]">
+                            暂无附件，可拖拽文件到此处或点击右上角「添加附件」上传
+                          </div>
+                        ) : (
+                          <ul className="divide-y divide-[#F1F5F9]">
+                            {attachments.map((att) => (
+                              <li
+                                key={att.attachment_id}
+                                className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-[#F8FAFC]/80"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div
+                                    title={att.filename}
+                                    className="truncate text-xs font-medium text-[#0F172A]"
+                                  >
+                                    {att.filename}
+                                  </div>
+                                  <div className="font-mono-num mt-0.5 flex items-center gap-1.5 text-[10px] text-[#64748B]">
+                                    <span>{formatBytes(att.size_bytes)}</span>
+                                    <span>·</span>
+                                    <span>{att.storage_backend === "s3" ? "S3 / MinIO" : "本地存储"}</span>
+                                  </div>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    aria-label={`下载附件 ${att.filename}`}
+                                    title="下载附件"
+                                    onClick={async () => {
+                                      if (typeof api.downloadTaskAttachment !== "function") return;
+                                      try {
+                                        await api.downloadTaskAttachment(att);
+                                      } catch (err) {
+                                        pushToast({
+                                          message:
+                                            err instanceof ApiProblemError
+                                              ? err.detail
+                                              : "下载附件失败",
+                                          tone: "warn",
+                                        });
+                                      }
+                                    }}
+                                    className="rounded-md p-1 text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0E7490]"
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`删除附件 ${att.filename}`}
+                                    title="删除附件"
+                                    disabled={deletingAttachmentId === att.attachment_id}
+                                    onClick={async () => {
+                                      if (typeof api.deleteTaskAttachment !== "function") return;
+                                      setDeletingAttachmentId(att.attachment_id);
+                                      try {
+                                        await api.deleteTaskAttachment(att.attachment_id);
+                                        setAttachments((prev) =>
+                                          prev.filter((x) => x.attachment_id !== att.attachment_id)
+                                        );
+                                        void api
+                                          .taskHistory(task.task_id)
+                                          .then((h) => setAudits(h.items))
+                                          .catch(() => undefined);
+                                        pushToast({ message: `已删除「${att.filename}」`, tone: "info" });
+                                      } catch (err) {
+                                        pushToast({
+                                          message:
+                                            err instanceof ApiProblemError
+                                              ? err.detail
+                                              : "删除附件失败",
+                                          tone: "warn",
+                                        });
+                                      } finally {
+                                        setDeletingAttachmentId(null);
+                                      }
+                                    }}
+                                    className="rounded-md p-1 text-[#94A3B8] transition-colors hover:bg-[#FEF2F2] hover:text-[#DC2626] disabled:opacity-40"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
                         )}
                       </div>
                     </div>

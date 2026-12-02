@@ -86,8 +86,9 @@ Every extracted or created task card enforces a scannable 4-element visual budge
 - Real-time SSE (`/api/v1/me/events`, `/api/v1/scopes/{scope_id}/events`) with `Last-Event-ID` replay
 - Outbound Webhooks with HMAC-SHA256 signatures (`X-OnCue-Signature-256`) and delivery replay
 - Built-in MCP Server (stdio via `oncue mcp` and HTTP JSON-RPC via `POST /api/v1/mcp`)
-- Read-only iCalendar feed (`/api/v1/me/calendar.ics`) & 7 Python `importlib.metadata` SPI groups (including out-of-core `oncue.extensions.commercial` billing SPI under [`extensions/README.md`](extensions/README.md))
+- Read-only iCalendar feed (`/api/v1/me/calendar.ics`) & 8 Python `importlib.metadata` SPI groups (including out-of-core `oncue.extensions.commercial` billing SPI under [`extensions/README.md`](extensions/README.md))
 - Pluggable database runtime via `ONCUE_DATABASE_URL` (`sqlite`, `postgresql`, `mysql` registered under `oncue.storage.backend`) with pooled PostgreSQL & MySQL drivers and native SQL LangGraph checkpointing (`pip install -e "core/backend[databases]"`)
+- Task card binary attachments (`local` filesystem default or AWS S3 / MinIO via standard `boto3`, registered under `oncue.storage.blob`; install `pip install -e "core/backend[s3]"` or `[all]`)
 
 ---
 
@@ -236,6 +237,10 @@ Copy [`.env.example`](.env.example) to `.env` when overriding defaults. All sett
 | `ONCUE_LLM_NEGOTIATION_MODEL` | `""` | Optional override model for `NegotiationGraph` |
 | `ONCUE_STATIC_DIST_DIR` | `""` | Optional explicit path to compiled SPA assets (`/app/web-dist` in Docker) |
 | `ONCUE_QUOTA_ENFORCEMENT_ENABLED` | `false` | Opt-in commercial per-tier AI quota enforcement (`false` = unlimited) |
+| `ONCUE_BLOB_BACKEND` | `local` | Task attachment storage backend (`local` filesystem or `s3` via `boto3`) |
+| `ONCUE_BLOB_LOCAL_DIR` | `""` -> `<ONCUE_DATA_DIR>/blobs` | Local blob storage directory when `ONCUE_BLOB_BACKEND=local` |
+| `ONCUE_ATTACHMENT_MAX_BYTES` | `20971520` | Max size per task attachment (`20 MiB`; returns `413 ATTACHMENT_TOO_LARGE` when exceeded) |
+| `ONCUE_S3_ENDPOINT_URL` / `ONCUE_S3_BUCKET` | `""` | S3-compatible endpoint (MinIO / R2 / AWS S3) and bucket name (`[s3]` or `[all]` extra) |
 
 ---
 

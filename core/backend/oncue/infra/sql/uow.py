@@ -41,6 +41,7 @@ from oncue.domain.models import (
     ScopeTier,
     SourceSpan,
     SubstantiveFieldDiff,
+    TaskAttachment,
     TaskAuditEntry,
     TaskCard,
     TaskNegotiation,
@@ -2619,6 +2620,9 @@ class SQLAdminRepository(_BaseRepo):
         ).fetchone()
 
         size_bytes = self._dialect.query_db_size_bytes(self._conn, db_path)
+        att_row = self._conn.execute(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM task_attachments"
+        ).fetchone()
 
         return InstanceStats(
             total_users=int(u_row["total_users"]) if u_row else 0,
@@ -2632,6 +2636,10 @@ class SQLAdminRepository(_BaseRepo):
             total_tasks=int(tsk_row["cnt"]) if tsk_row else 0,
             pending_notifications=int(notif_row["cnt"]) if notif_row else 0,
             db_size_bytes=size_bytes,
+            total_attachments=int(att_row["cnt"]) if att_row else 0,
+            attachment_size_bytes=(
+                int(att_row["total_bytes"]) if att_row and att_row["total_bytes"] is not None else 0
+            ),
         )
 
     @staticmethod
@@ -2742,6 +2750,89 @@ class SQLAdminRepository(_BaseRepo):
         return cur.rowcount
 
 
+class SQLAttachmentRepository(_BaseRepo):
+    def create(self, attachment: TaskAttachment) -> None:
+        self._begin_write()
+        created = _dt_to_str(attachment.created_at) or datetime.now(UTC).isoformat()
+        self._conn.execute(
+            """
+            INSERT INTO task_attachments (
+              attachment_id, task_id, scope_id, uploader_id, filename,
+              content_type, size_bytes, sha256, storage_backend, object_key, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                attachment.attachment_id,
+                attachment.task_id,
+                attachment.scope_id,
+                attachment.uploader_id,
+                attachment.filename,
+                attachment.content_type,
+                attachment.size_bytes,
+                attachment.sha256,
+                attachment.storage_backend,
+                attachment.object_key,
+                created,
+            ),
+        )
+
+    def get(self, attachment_id: str) -> TaskAttachment | None:
+        row = self._conn.execute(
+            "SELECT * FROM task_attachments WHERE attachment_id = ?",
+            (attachment_id,),
+        ).fetchone()
+        return self._to_attachment(row) if row is not None else None
+
+    def list_for_task(self, task_id: str) -> list[TaskAttachment]:
+        rows = self._conn.execute(
+            "SELECT * FROM task_attachments WHERE task_id = ? ORDER BY created_at ASC, attachment_id ASC",
+            (task_id,),
+        ).fetchall()
+        return [self._to_attachment(r) for r in rows]
+
+    def count_for_task(self, task_id: str) -> int:
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS cnt FROM task_attachments WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()
+        return int(row["cnt"]) if row else 0
+
+    def delete(self, attachment_id: str) -> bool:
+        self._begin_write()
+        cur = self._conn.execute(
+            "DELETE FROM task_attachments WHERE attachment_id = ?",
+            (attachment_id,),
+        )
+        return cur.rowcount > 0
+
+    def count_and_total_bytes(self) -> tuple[int, int]:
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM task_attachments"
+        ).fetchone()
+        if not row:
+            return 0, 0
+        return (
+            int(row["cnt"]),
+            int(row["total_bytes"]) if row["total_bytes"] is not None else 0,
+        )
+
+    @staticmethod
+    def _to_attachment(row: RowMapping) -> TaskAttachment:
+        return TaskAttachment(
+            attachment_id=str(row["attachment_id"]),
+            task_id=str(row["task_id"]),
+            scope_id=str(row["scope_id"]),
+            uploader_id=str(row["uploader_id"]),
+            filename=str(row["filename"]),
+            content_type=str(row["content_type"]),
+            size_bytes=int(row["size_bytes"]),
+            sha256=str(row["sha256"]),
+            storage_backend=str(row["storage_backend"]),
+            object_key=str(row["object_key"]),
+            created_at=_str_to_dt(row["created_at"]),
+        )
+
+
 class SQLUnitOfWork:
     def __init__(self, conn_factory: Callable[[], DBConnection], dialect: SQLDialect) -> None:
         self._conn_factory = conn_factory
@@ -2766,6 +2857,7 @@ class SQLUnitOfWork:
         self.bridges = SQLBridgeRepository(self._conn, self._ensure_write_tx, self._dialect)
         self.idempotency = SQLIdempotencyRepository(self._conn, self._ensure_write_tx, self._dialect)
         self.admin = SQLAdminRepository(self._conn, self._ensure_write_tx, self._dialect)
+        self.attachments = SQLAttachmentRepository(self._conn, self._ensure_write_tx, self._dialect)
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:

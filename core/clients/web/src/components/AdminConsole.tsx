@@ -63,6 +63,7 @@ export function AdminConsole({
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [settings, setSettings] = useState<AdminSettings | null>(null);
   const [storageBackend, setStorageBackend] = useState<"sqlite" | "postgresql" | "mysql">("sqlite");
+  const [blobBackend, setBlobBackend] = useState<"local" | "s3">("local");
   const [commercial, setCommercial] = useState<CommercialInfo | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [userTotal, setUserTotal] = useState(0);
@@ -201,6 +202,7 @@ export function AdminConsole({
         const ov = await adminApi.overview();
         setStats(ov.stats);
         setStorageBackend(ov.storage_backend ?? "sqlite");
+        setBlobBackend(ov.blob_backend ?? "local");
         setCommercial(ov.commercial ?? null);
         if (!preserveDirty) {
           syncSettingsForms(ov.settings);
@@ -754,6 +756,7 @@ export function AdminConsole({
               stats={stats}
               settings={settings}
               storageBackend={storageBackend}
+              blobBackend={blobBackend}
               commercial={commercial}
               auditLogs={auditLogs}
               onNavigate={setNav}

@@ -255,6 +255,20 @@ export const QUICK_DECLINE_REASONS: readonly string[] = [
   "当前并发任务较多，建议顺延排期或改派",
 ];
 
+export interface TaskAttachmentItem {
+  attachment_id: string;
+  task_id: string;
+  scope_id: string;
+  uploader_id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  storage_backend: "local" | "s3" | string;
+  download_url: string;
+  created_at: string | null;
+}
+
 export interface TaskNegotiationItem {
   negotiation_id: string;
   task_id: string;
@@ -437,6 +451,9 @@ export interface Capabilities {
   site?: SiteConfig;
   commercial?: CommercialInfo;
   storage_backend: string;
+  blob_backend?: "local" | "s3";
+  max_attachment_bytes?: number;
+  max_attachments_per_task?: number;
   llm_configured: boolean;
   llm_source?: "user_byok" | "managed_official" | "none";
   ai_quota?: AIQuotaInfo | null;
@@ -500,6 +517,8 @@ export interface AdminStats {
   total_tasks: number;
   pending_notifications: number;
   db_size_bytes: number;
+  total_attachments?: number;
+  attachment_size_bytes?: number;
 }
 
 export interface AdminAuditLogItem {

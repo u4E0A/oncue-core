@@ -13,6 +13,7 @@ SPI_GROUPS: tuple[str, ...] = (
     "oncue.parsers.ingest",
     "oncue.hooks.domain",
     "oncue.storage.backend",
+    "oncue.storage.blob",
     "oncue.extensions.commercial",
 )
 
@@ -25,6 +26,7 @@ class PluginRegistry:
     parsers: dict[str, Any] = field(default_factory=dict)
     hooks: dict[str, Any] = field(default_factory=dict)
     storage_backends: dict[str, Any] = field(default_factory=dict)
+    blob_storages: dict[str, Any] = field(default_factory=dict)
     commercial_extensions: dict[str, Any] = field(default_factory=dict)
 
     def snapshot_names(self) -> dict[str, list[str]]:
@@ -35,6 +37,7 @@ class PluginRegistry:
             "parsers": sorted(self.parsers.keys()),
             "hooks": sorted(self.hooks.keys()),
             "storage_backends": sorted(self.storage_backends.keys()),
+            "blob_storages": sorted(self.blob_storages.keys()),
             "commercial_extensions": sorted(self.commercial_extensions.keys()),
         }
 
@@ -48,6 +51,7 @@ def discover_plugins() -> PluginRegistry:
         "oncue.parsers.ingest": reg.parsers,
         "oncue.hooks.domain": reg.hooks,
         "oncue.storage.backend": reg.storage_backends,
+        "oncue.storage.blob": reg.blob_storages,
         "oncue.extensions.commercial": reg.commercial_extensions,
     }
     eps = entry_points()

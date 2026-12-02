@@ -82,7 +82,7 @@ def create_app(
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["ETag", "X-Request-ID", "Idempotent-Replayed"],
+        expose_headers=["ETag", "Content-Disposition", "X-Request-ID", "Idempotent-Replayed"],
     )
 
     @app.middleware("http")

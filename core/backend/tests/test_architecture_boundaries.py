@@ -23,6 +23,8 @@ FORBIDDEN_IN_DOMAIN = {
     "psycopg",
     "psycopg_pool",
     "pymysql",
+    "boto3",
+    "botocore",
     "cryptography",
     "unittest",
 }
@@ -63,9 +65,25 @@ def test_orchestrator_layer_never_imports_sqlite_or_api() -> None:
         forbidden = {
             m
             for m in imports
-            if m in {"sqlite3", "psycopg", "psycopg_pool", "pymysql", "fastapi", "starlette"}
+            if m in {
+                "sqlite3",
+                "psycopg",
+                "psycopg_pool",
+                "pymysql",
+                "boto3",
+                "botocore",
+                "fastapi",
+                "starlette",
+            }
             or m.startswith(
-                ("oncue.api", "oncue.infra.sqlite", "oncue.infra.sql", "oncue.infra.postgres", "oncue.infra.mysql")
+                (
+                    "oncue.api",
+                    "oncue.infra.sqlite",
+                    "oncue.infra.sql",
+                    "oncue.infra.postgres",
+                    "oncue.infra.mysql",
+                    "oncue.infra.blob",
+                )
             )
         }
         assert not forbidden, f"{py_file} violates orchestrator boundary: {forbidden}"
@@ -77,8 +95,15 @@ def test_api_layer_never_imports_sqlite3_directly() -> None:
         return
     for py_file in api_dir.rglob("*.py"):
         imports = _collect_imports(py_file)
-        direct_db = imports & {"sqlite3", "psycopg", "psycopg_pool", "pymysql"}
-        assert not direct_db, f"{py_file} must not import raw DB drivers directly: {direct_db}"
+        direct_db = imports & {
+            "sqlite3",
+            "psycopg",
+            "psycopg_pool",
+            "pymysql",
+            "boto3",
+            "botocore",
+        }
+        assert not direct_db, f"{py_file} must not import raw DB or blob SDK drivers directly: {direct_db}"
 
 
 def test_production_code_contains_zero_mock_providers_or_unittest_mock() -> None:

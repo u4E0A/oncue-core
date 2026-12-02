@@ -86,6 +86,13 @@ Supported `action` values on `POST /api/v1/tasks/{task_id}/actions`:
 - `GET /api/v1/tasks/{task_id}/negotiations`: Retrieve the task's structured negotiation & decline history.
 - `POST /api/v1/tasks/{task_id}/negotiations/{negotiation_id}/resolve`: Resolve an `OPEN` negotiation or `direct_decline` record (`decision`: `accept` | `counter` | `reject` | `reassign` | `release_unassigned` | `cancel_task`).
 
+### Task Card Binary Attachments (`local` / `boto3` S3 / MinIO)
+
+- `GET /api/v1/tasks/{task_id}/attachments`: List persistent attachments linked to the `TaskCard` (`items`: `attachment_id`, `filename`, `content_type`, `size_bytes`, `sha256`, `storage_backend`, `download_url`, `created_at`).
+- `POST /api/v1/tasks/{task_id}/attachments`: Multipart `file` upload (`tasks:write`). Rejects empty payloads (`422`), payloads exceeding `ONCUE_ATTACHMENT_MAX_BYTES` (`413 ATTACHMENT_TOO_LARGE`), and exceeding `ONCUE_ATTACHMENT_MAX_PER_TASK` (`422`).
+- `GET /api/v1/attachments/{attachment_id}/download?inline=false`: Streams or presign-redirects (`302` when `ONCUE_S3_PRESIGN_DOWNLOAD=true`) the payload. Always sets `X-Content-Type-Options: nosniff`, `ETag`, and RFC 5987 UTF-8 `Content-Disposition`; even with `?inline=true`, only safe raster images (`png`/`jpeg`/`webp`/`gif`) render inline while `.svg`/`.html`/other types force `attachment`.
+- `DELETE /api/v1/attachments/{attachment_id}`: Permitted for uploader, task creator/assignee, or workspace `OWNER`/`ADMIN`; deletes both metadata and stored blob and writes an audit entry.
+
 ```bash
 # Mark READY task complete (starts 5s Undo Grace Window on downstream unlock)
 curl -X POST http://127.0.0.1:8000/api/v1/tasks/t_123/actions \

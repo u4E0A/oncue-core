@@ -129,6 +129,7 @@ async def admin_overview(
         "stats": admin_stats_to_dto(stats),
         "settings": _settings_dto(container, settings, smtp_configured),
         "storage_backend": container.storage_backend,
+        "blob_backend": container.blob_backend,
         "commercial": commercial_to_dto(
             container.commercial_extensions, container.billing_provider
         ),

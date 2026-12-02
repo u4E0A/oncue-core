@@ -1,6 +1,7 @@
 """Pure-Python deterministic domain services."""
 
 from oncue.domain.services.admin_service import AdminService
+from oncue.domain.services.attachment_service import AttachmentService
 from oncue.domain.services.auth_service import ALL_USER_PERMISSIONS, AuthService, RegisterOutcome
 from oncue.domain.services.fact_service import FactService
 from oncue.domain.services.integration_service import BridgeService, CalendarService, WebhookService
@@ -14,6 +15,7 @@ from oncue.domain.services.task_service import TaskService
 __all__ = [
     "ALL_USER_PERMISSIONS",
     "AdminService",
+    "AttachmentService",
     "AuthService",
     "BridgeService",
     "CalendarService",

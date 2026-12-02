@@ -58,6 +58,24 @@ class Settings(BaseSettings):
     database_pool_size: int = Field(default=10, ge=1, le=200)
     database_pool_timeout: float = Field(default=30.0, ge=1.0, le=300.0)
 
+    # Task attachment blob storage (`local` filesystem or `s3` for AWS S3 / MinIO / R2 / OSS)
+    blob_backend: Literal["local", "s3"] = Field(default="local")
+    blob_local_dir: str = Field(default="")
+    attachment_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=512 * 1024 * 1024)
+    attachment_max_per_task: int = Field(default=20, ge=1, le=200)
+
+    s3_endpoint_url: str = Field(default="")
+    s3_public_endpoint_url: str = Field(default="")
+    s3_bucket: str = Field(default="")
+    s3_region: str = Field(default="us-east-1")
+    s3_access_key_id: str = Field(default="")
+    s3_secret_access_key: str = Field(default="")
+    s3_key_prefix: str = Field(default="oncue")
+    s3_force_path_style: bool = Field(default=True)
+    s3_presign_download: bool = Field(default=False)
+    s3_presign_ttl_seconds: int = Field(default=300, ge=30, le=3600)
+    s3_auto_create_bucket: bool = Field(default=False)
+
     @property
     def storage_backend(self) -> Literal["sqlite", "postgresql", "mysql"]:
         raw = self.database_url.strip()
@@ -135,6 +153,13 @@ class Settings(BaseSettings):
     @property
     def checkpoints_path(self) -> Path:
         return self.data_dir / self.checkpoints_filename
+
+    @property
+    def resolved_blob_local_dir(self) -> Path:
+        raw = self.blob_local_dir.strip()
+        if raw:
+            return Path(raw)
+        return self.data_dir / "blobs"
 
     @property
     def cors_origin_list(self) -> list[str]:

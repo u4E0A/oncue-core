@@ -628,6 +628,26 @@ class InstanceStats:
     total_tasks: int
     pending_notifications: int
     db_size_bytes: int
+    total_attachments: int = 0
+    attachment_size_bytes: int = 0
+
+
+BlobBackendKind = Literal["local", "s3"]
+
+
+@dataclass(slots=True)
+class TaskAttachment:
+    attachment_id: str
+    task_id: str
+    scope_id: str
+    uploader_id: str
+    filename: str
+    content_type: str
+    size_bytes: int
+    sha256: str
+    storage_backend: str
+    object_key: str
+    created_at: datetime | None = None
 
 
 TaskNegotiationKind = Literal["counter_proposal", "direct_decline"]

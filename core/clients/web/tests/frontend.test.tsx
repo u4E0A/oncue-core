@@ -3004,4 +3004,144 @@ describe("Smart suggestions & formal default subtitle", () => {
     expect(screen.getAllByText("MySQL").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/mysqldump --single-transaction/)).toBeInTheDocument();
   });
+
+  it("manages task attachments inside InspectorDrawer and displays S3 blob stats in OverviewTab", async () => {
+    vi.spyOn(api, "taskHistory").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "listTaskNegotiations").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "ripplePreview").mockResolvedValue({
+      task_id: "t_att",
+      proposed_due_at: new Date(2026, 11, 2, 10, 0, 0).toISOString(),
+      proposed_duration_minutes: 60,
+      has_hard_conflict: false,
+      has_negotiable_conflict: false,
+      causes_cascade: false,
+      conflicting_blocks: [],
+      downstream_impacts: [],
+    });
+    vi.spyOn(api, "radar").mockResolvedValue({
+      user_id: "u_me",
+      active_task_count: 1,
+      blocks: [],
+      suggested_slots: [],
+    });
+
+    const initialAtt = {
+      attachment_id: "att_1",
+      task_id: "t_att",
+      scope_id: "default",
+      uploader_id: "u_me",
+      filename: "测试计划.pdf",
+      content_type: "application/pdf",
+      size_bytes: 2048,
+      sha256: "abc123",
+      storage_backend: "local",
+      download_url: "/api/v1/attachments/att_1/download",
+      created_at: "2026-12-03T10:00:00+08:00",
+    };
+    const uploadedAtt = {
+      attachment_id: "att_2",
+      task_id: "t_att",
+      scope_id: "default",
+      uploader_id: "u_me",
+      filename: "架构图.png",
+      content_type: "image/png",
+      size_bytes: 4096,
+      sha256: "def456",
+      storage_backend: "s3",
+      download_url: "/api/v1/attachments/att_2/download",
+      created_at: "2026-12-03T10:05:00+08:00",
+    };
+
+    const listSpy = vi.spyOn(api, "listTaskAttachments").mockResolvedValue({ items: [initialAtt] });
+    const uploadSpy = vi
+      .spyOn(api, "uploadTaskAttachment")
+      .mockResolvedValue({ attachment: uploadedAtt });
+    const downloadSpy = vi.spyOn(api, "downloadTaskAttachment").mockResolvedValue();
+    const deleteSpy = vi
+      .spyOn(api, "deleteTaskAttachment")
+      .mockResolvedValue({ deleted: true, attachment_id: "att_2" });
+
+    const sampleTask = makeTask({
+      task_id: "t_att",
+      title: "验证任务附件挂载",
+    });
+    useUIStore.setState({ inspectedTaskId: "t_att" });
+
+    render(
+      <>
+        <InspectorDrawer
+          task={sampleTask}
+          scope={SCOPES[0]}
+          members={MEMBERS.default}
+          currentUserId="u_me"
+          onPatchTask={vi.fn(async () => {})}
+          onAction={vi.fn()}
+          onAckFact={vi.fn()}
+        />
+        <OverviewTab
+          stats={{
+            total_users: 4,
+            active_users: 4,
+            disabled_users: 0,
+            admin_users: 1,
+            verified_email_users: 4,
+            active_sessions: 2,
+            active_admin_sessions: 1,
+            total_scopes: 2,
+            total_tasks: 12,
+            pending_notifications: 0,
+            db_size_bytes: 2 * 1024 * 1024,
+            total_attachments: 5,
+            attachment_size_bytes: 3 * 1024 * 1024,
+          }}
+          settings={{
+            registration_mode: "open",
+            email_verification_required: false,
+            smtp_configured: false,
+            smtp_host: "",
+            smtp_port: 587,
+            smtp_username: "",
+            has_smtp_password: false,
+            smtp_from: "",
+            smtp_use_tls: true,
+            public_base_url: "",
+            site_name: "OnCue",
+            site_subtitle: "团队协作与日程协调系统",
+            updated_at: null,
+          }}
+          storageBackend="postgresql"
+          blobBackend="s3"
+          commercial={null}
+          auditLogs={[]}
+          onNavigate={vi.fn()}
+        />
+      </>
+    );
+
+    expect(await screen.findByText("测试计划.pdf")).toBeInTheDocument();
+    expect(screen.getByText("2.0 KB")).toBeInTheDocument();
+    expect(screen.getByText("S3 / MinIO · 5 个（3.00 MB）")).toBeInTheDocument();
+    expect(listSpy).toHaveBeenCalledWith("t_att");
+
+    const fileInput = screen.getByLabelText("上传任务附件") as HTMLInputElement;
+    const pngFile = new File(["png"], "架构图.png", { type: "image/png" });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [pngFile] } });
+    });
+
+    expect(uploadSpy).toHaveBeenCalledWith("t_att", pngFile);
+    expect(await screen.findByText("架构图.png")).toBeInTheDocument();
+    expect(screen.getByText("4.0 KB")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "下载附件 测试计划.pdf" }));
+    expect(downloadSpy).toHaveBeenCalledWith(initialAtt);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "删除附件 架构图.png" }));
+    });
+    expect(deleteSpy).toHaveBeenCalledWith("att_2");
+    await waitFor(() => {
+      expect(screen.queryByText("架构图.png")).not.toBeInTheDocument();
+    });
+  });
 });

@@ -27,6 +27,7 @@ from oncue.domain.models import (
     ScopeRole,
     ScopeTier,
     TaskAction,
+    TaskAttachment,
     TaskCard,
     TaskNegotiation,
     TaskNegotiationLeaderDecision,
@@ -521,6 +522,8 @@ def admin_stats_to_dto(stats: InstanceStats) -> dict[str, Any]:
         "total_tasks": stats.total_tasks,
         "pending_notifications": stats.pending_notifications,
         "db_size_bytes": stats.db_size_bytes,
+        "total_attachments": stats.total_attachments,
+        "attachment_size_bytes": stats.attachment_size_bytes,
     }
 
 
@@ -917,4 +920,20 @@ def user_notification_to_dto(n: UserNotification) -> dict[str, Any]:
         "read": n.read_at is not None,
         "read_at": n.read_at.isoformat() if n.read_at else None,
         "created_at": n.created_at.isoformat() if n.created_at else None,
+    }
+
+
+def attachment_to_dto(att: TaskAttachment) -> dict[str, Any]:
+    return {
+        "attachment_id": att.attachment_id,
+        "task_id": att.task_id,
+        "scope_id": att.scope_id,
+        "uploader_id": att.uploader_id,
+        "filename": att.filename,
+        "content_type": att.content_type,
+        "size_bytes": att.size_bytes,
+        "sha256": att.sha256,
+        "storage_backend": att.storage_backend,
+        "download_url": f"/api/v1/attachments/{att.attachment_id}/download",
+        "created_at": att.created_at.isoformat() if att.created_at else None,
     }
