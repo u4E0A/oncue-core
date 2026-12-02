@@ -1,5 +1,8 @@
 # OnCue 人机交互（HCI）、动效微交互与前端工程规范
 
+> [!NOTE]
+> **历史设计规格（Phase 1 基线）**：本文档保留自早期设计阶段，部分细节（如 SQLite-only 约束、早期的 11 动作/7 SPI/5 Prompt 计数及早期视觉配色）已被后续迭代演进。当前运行契约、API 规范与扩展接口请以 [`docs/guides/`](../README.md)、实时 `/api/v1/openapi.json` 及 `core/backend/oncue/domain/` 源码为准。
+
 > **文档状态**：权威规范（与 [`spec.md`](spec.md) 同效）  
 > **视觉参考基线**：[`docs/prototypes/oncue_ref.html`](../prototypes/oncue_ref.html)（注：原型中部分演示简化项须按第 10 节差异修正表升级为正式版）  
 > **核心目标**：让用户在跨团队协作的高噪环境中感受到**安静、跟手、安全、可预测、零后悔**，真正喜欢并高频打开使用。

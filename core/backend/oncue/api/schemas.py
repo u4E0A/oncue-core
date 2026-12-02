@@ -809,7 +809,7 @@ def rebalance_to_dto(
             "proposed_new_end_at": tx.proposed_new_end_at.isoformat(),
             "slack_summary": tx.slack_summary,
             "sanitized_reason": (
-                f"因突发高优排期冲突，申请顺延至 {tx.proposed_new_start_at.strftime('%m/%d %H:%M')}"
+                f"因临时日程冲突，申请顺延至 {tx.proposed_new_start_at.strftime('%m/%d %H:%M')}"
                 f"（{tx.slack_summary}）。"
             ),
             "status": tx.status.value,

@@ -1,4 +1,4 @@
-"""Entry-point based plugin auto-discovery across all 6 standard SPI groups."""
+"""Entry-point based plugin auto-discovery across all 8 standard SPI groups."""
 
 from __future__ import annotations
 

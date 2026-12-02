@@ -193,7 +193,7 @@ export function TaskCardRow({
                     <strong className="text-[#0F172A]">{getUserLabel(task.assignee_id)}</strong>
                     {membersMap[task.assignee_id]?.status === "SHADOW" && (
                       <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] text-[#92400E]">
-                        未关联账号
+                        未加入
                       </span>
                     )}
                   </>
@@ -295,7 +295,7 @@ export function TaskCardRow({
                       className="z-50 flex w-48 flex-col gap-1 rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-lg"
                     >
                       <div className="px-2 py-1 text-[10px] font-medium text-[#64748B]">
-                        {timingHint?.kind === "overdue" ? "顺延过期任务" : "快捷改期"}
+                        {timingHint?.kind === "overdue" ? "调整逾期任务" : "快捷改期"}
                       </div>
                       {afterNowSlotIso && (
                         <button
@@ -306,7 +306,7 @@ export function TaskCardRow({
                           }}
                           className="flex items-center justify-between rounded-lg bg-[#ECFEFF]/80 px-2 py-1.5 text-left font-medium text-[#0E7490] transition-colors hover:bg-[#ECFEFF]"
                         >
-                          <span>移至此刻后</span>
+                          <span>顺延至此刻后</span>
                           <span className="font-mono-num text-[10px]">
                             {String(new Date(afterNowSlotIso).getHours()).padStart(2, "0")}:
                             {String(new Date(afterNowSlotIso).getMinutes()).padStart(2, "0")}
@@ -353,7 +353,7 @@ export function TaskCardRow({
                           }}
                           className="mt-0.5 border-t border-[#E2E8F0] px-2 pt-1.5 pb-1 text-left text-[11px] text-[#475569] transition-colors hover:text-[#0F172A]"
                         >
-                          转入弹性待办
+                          转为本周弹性
                         </button>
                       )}
                     </Popover.Content>
@@ -393,13 +393,13 @@ export function TaskCardRow({
                   onClick={() => void onAction(task, "ack_cancel")}
                   className="inline-flex min-w-[68px] items-center justify-center rounded-lg bg-[#BE123C] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#9F1239]"
                 >
-                  确认知晓
+                  知晓并移出
                 </button>
               )}
 
               <button
                 type="button"
-                aria-label="展开右侧详情抽屉"
+                aria-label="查看任务详情"
                 onClick={() => openInspector(task.task_id)}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#94A3B8] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
               >
@@ -545,7 +545,7 @@ export function TaskCardRow({
                             onChange={(e) => setSaveAsFact(e.target.checked)}
                             className="accent-[#0E7490]"
                           />
-                          同时沉淀到项目资料
+                          同时保存到项目资料
                         </label>
                       )}
                       <div className="mt-3 flex justify-end gap-2">
@@ -574,7 +574,7 @@ export function TaskCardRow({
                           }}
                           className="rounded-md bg-[#0F172A] px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
                         >
-                          填入卡片
+                          保存
                         </button>
                       </div>
                     </Popover.Content>

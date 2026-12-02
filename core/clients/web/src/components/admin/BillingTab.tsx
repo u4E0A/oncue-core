@@ -27,6 +27,24 @@ interface BillingTabProps {
 
 type BillingSubTab = "channels" | "plans" | "currencies" | "orders";
 
+const ORDER_STATUS_LABELS: Record<AdminBillingOrderItem["status"], string> = {
+  pending: "待支付",
+  paid: "已支付",
+  failed: "下单失败",
+  expired: "已超时",
+  refunded: "已退款",
+  canceled: "已取消",
+};
+
+const SUB_STATUS_LABELS: Record<AdminBillingSubscriptionItem["status"], string> = {
+  free: "免费版",
+  active: "生效中",
+  trialing: "试用中",
+  past_due: "宽限期",
+  canceled: "已取消",
+  expired: "已过期",
+};
+
 interface ChannelDraft {
   display_name: string;
   enabled: boolean;
@@ -748,7 +766,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                         <span>{p.display_name}</span>
                         {p.is_default_free && (
                           <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] text-[#0E7490]">
-                            默认免费档
+                            默认免费版
                           </span>
                         )}
                       </div>
@@ -884,9 +902,9 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                     onChange={(e) => setPlanForm({ ...planForm, tier: e.target.value as PlanTier })}
                     className="mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
                   >
-                    <option value="free">free（免费档）</option>
-                    <option value="pro">pro（专业档）</option>
-                    <option value="unlimited">unlimited（旗舰档）</option>
+                    <option value="free">free（免费版）</option>
+                    <option value="pro">pro（专业版）</option>
+                    <option value="unlimited">unlimited（无限额）</option>
                   </select>
                 </label>
 
@@ -1450,7 +1468,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                     setGrantIdent("");
                     await loadBillingAdmin();
                     onMutated?.();
-                    pushToast({ message: "已回收至默认免费档", tone: "info" });
+                    pushToast({ message: "已回收至免费版", tone: "info" });
                   } catch (err) {
                     pushToast({
                       message: err instanceof ApiProblemError ? err.detail : "操作失败",
@@ -1535,7 +1553,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                         <td className="font-mono-num px-3 py-2">
                           {o.channel_id} · {formatBillingPrice(o.amount_cents, o.currency, currencies)}
                         </td>
-                        <td className="px-3 py-2">{o.status}</td>
+                        <td className="px-3 py-2">{ORDER_STATUS_LABELS[o.status] ?? o.status}</td>
                         <td className="font-mono-num px-3 py-2 text-[11px] text-[#6B7280]">
                           {formatDateTime(o.created_at)}
                         </td>
@@ -1576,7 +1594,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                         <td className="px-3 py-2">
                           {s.plan_name} ({s.plan_tier})
                         </td>
-                        <td className="px-3 py-2">{s.status}</td>
+                        <td className="px-3 py-2">{SUB_STATUS_LABELS[s.status] ?? s.status}</td>
                         <td className="font-mono-num px-3 py-2 text-[11px] text-[#6B7280]">
                           {s.channel_id || "—"}
                         </td>

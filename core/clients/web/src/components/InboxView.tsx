@@ -62,7 +62,7 @@ const FIELD_LABEL: Record<string, string> = {
   due_at: "交付时间",
   duration_minutes: "预计耗时",
   deliverable: "交付物",
-  checklist: "执行清单",
+  checklist: "执行步骤",
   assignee_id: "负责人",
 };
 
@@ -114,8 +114,8 @@ export function InboxView({
         <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-[#ECFDF5] text-[#047857]">
           <Check className="h-5 w-5" />
         </div>
-        <h3 className="text-sm font-semibold text-[#0F172A]">收件箱已清空</h3>
-        <p className="mt-1 text-xs text-[#64748B]">所有待确认、时间冲突与协作请求都已妥善处理。</p>
+        <h3 className="text-sm font-semibold text-[#0F172A]">暂无待处理事项</h3>
+        <p className="mt-1 text-xs text-[#64748B]">所有待确认与协作请求均已处理</p>
       </div>
     );
   }
@@ -127,7 +127,7 @@ export function InboxView({
         <section className="flex flex-col gap-2.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-[#0E7490]">
             <MessageSquare className="h-4 w-4" />
-            <span>任务协商与拒绝反馈 ({taskNegotiations.length})</span>
+            <span>协商与拒绝（{taskNegotiations.length}）</span>
           </div>
           {taskNegotiations.map((neg) => {
             const scope = scopesById[neg.scope_id];
@@ -162,7 +162,7 @@ export function InboxView({
                             : "bg-[#ECFEFF] text-[#0E7490]"
                         }`}
                       >
-                        {isDecline ? "直接拒绝 · 待重新指派" : "协商提案"}
+                        {isDecline ? "已拒绝 · 待重新指派" : "协商调整"}
                       </span>
                       <span className="text-[11px] text-[#64748B]">
                         {scope?.name || "工作区"} · 来自 {neg.initiator_name || neg.initiator_id}
@@ -198,7 +198,7 @@ export function InboxView({
                     )}
                     {ch.duration_minutes && (
                       <span className="font-mono-num rounded bg-[#F1F5F9] px-2 py-0.5 text-[#0F172A]">
-                        工时：{ch.duration_minutes} 分钟
+                        时长：{ch.duration_minutes} 分钟
                       </span>
                     )}
                     {ch.deliverable && (
@@ -208,7 +208,7 @@ export function InboxView({
                     )}
                     {ch.suggested_assignee_id && (
                       <span className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[#0F172A]">
-                        建议改派：{neg.suggested_assignee_name || ch.suggested_assignee_id}
+                        建议转派：{neg.suggested_assignee_name || ch.suggested_assignee_id}
                       </span>
                     )}
                   </div>
@@ -216,9 +216,9 @@ export function InboxView({
 
                 {hasImpactWarning && (
                   <div className="mt-2 rounded-lg bg-[#FEF2F2] px-3 py-1.5 text-[11px] text-[#991B1B]">
-                    {neg.impact_summary.has_hard_conflict && "存在目标时段冲突。"}
+                    {neg.impact_summary.has_hard_conflict && "目标时段与已锁定日程冲突。"}
                     {neg.impact_summary.causes_cascade &&
-                      `可能波及下游任务（${(neg.impact_summary.downstream_titles || []).join("、") || "存在级联顺延"}）。`}
+                      `可能影响后续任务（${(neg.impact_summary.downstream_titles || []).join("、") || "将顺延排期"}）。`}
                   </div>
                 )}
 
@@ -252,7 +252,7 @@ export function InboxView({
                       onChange={(e) =>
                         setNegReplies((p) => ({ ...p, [neg.negotiation_id]: e.target.value }))
                       }
-                      placeholder="回复一句说明或批注（选填）"
+                      placeholder="补充说明（选填）"
                       className="cue-field w-full rounded-lg px-2.5 py-1.5 text-xs"
                     />
                     <div className="flex flex-wrap items-center gap-2">
@@ -274,7 +274,7 @@ export function InboxView({
                             }}
                             className="rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
                           >
-                            同意并应用建议
+                            采纳建议
                           </button>
                           <button
                             type="button"
@@ -329,7 +329,7 @@ export function InboxView({
                             }}
                             className="rounded-lg bg-[#0E7490] px-2.5 py-1.5 font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
                           >
-                            改派给 Ta
+                            确认改派
                           </button>
                         </div>
                       )}
@@ -351,7 +351,7 @@ export function InboxView({
                           }}
                           className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[#475569] hover:border-[#0F172A]"
                         >
-                          留待认领
+                          转为待指派
                         </button>
                       )}
 
@@ -387,7 +387,7 @@ export function InboxView({
         <section className="flex flex-col gap-2.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-[#B91C1C]">
             <XCircle className="h-4 w-4" />
-            <span>重要通知 · 前置任务已取消 ({cancelledNotices.length})</span>
+            <span>任务取消通知（{cancelledNotices.length}）</span>
           </div>
           {cancelledNotices.map((task) => (
             <motion.div
@@ -400,8 +400,8 @@ export function InboxView({
                 <div className="text-sm font-medium text-[#0F172A]">{task.title}</div>
                 <div className="mt-0.5 text-xs text-[#991B1B]">
                   {task.upstream_cancelled
-                    ? "上游依赖任务已取消，请确认是否一并关闭或前往详情调整。"
-                    : "该任务已通知取消。"}
+                    ? "前置任务已取消，请知晓后移出或查看详情"
+                    : "该任务已取消，请知晓后移出"}
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -417,7 +417,7 @@ export function InboxView({
                   onClick={() => void onTaskAction(task, "ack_cancel")}
                   className="rounded-lg bg-[#DC2626] px-3 py-1 text-xs font-medium text-white hover:bg-red-700"
                 >
-                  收到并移出日程
+                  知晓并移出
                 </button>
               </div>
             </motion.div>
@@ -430,7 +430,7 @@ export function InboxView({
         <section className="flex flex-col gap-2.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-[#B45309]">
             <AlertTriangle className="h-4 w-4" />
-            <span>冲突与日程协调 ({myRebalances.length + conflicts.length})</span>
+            <span>冲突与协调（{myRebalances.length + conflicts.length}）</span>
           </div>
 
           {myRebalances.map((rb) => {
@@ -448,7 +448,7 @@ export function InboxView({
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="rounded bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-medium text-[#92400E]">
-                        高优先级插入协调
+                        排期调整协调
                       </span>
                       <span className="font-mono-num text-[11px] text-[#64748B]">
                         第 {rb.attempt_count} 轮
@@ -468,13 +468,13 @@ export function InboxView({
                   </div>
                   <span className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-white px-2.5 py-0.5 text-[11px] text-[#475569]">
                     <ShieldCheck className="h-3.5 w-3.5 text-[#10B981]" />
-                    仅交换空闲窗口，对方不可见您的原任务详情
+                    仅交换空闲时段，对方不可见你的原任务详情
                   </span>
                 </div>
 
                 {rb.last_rejection_reason && (
                   <div className="mt-2 rounded-lg bg-white/80 px-3 py-1.5 text-xs text-[#B45309]">
-                    上游反馈：{rb.last_rejection_reason}
+                    发起方反馈：{rb.last_rejection_reason}
                   </div>
                 )}
 
@@ -515,7 +515,7 @@ export function InboxView({
                       }}
                       className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
                     >
-                      仅顺延原任务并请上游确认
+                      顺延并待确认
                     </button>
 
                     {candidates.length > 0 && (
@@ -603,7 +603,7 @@ export function InboxView({
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="rounded bg-[#FFFBEB] px-1.5 py-0.5 text-[11px] font-medium text-[#B45309]">
-                        时间重叠
+                        排期冲突
                       </span>
                       <span className="text-[11px] text-[#64748B]">{scope?.name}</span>
                     </div>
@@ -643,7 +643,7 @@ export function InboxView({
                           className="inline-flex cursor-not-allowed items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-xs text-[#94A3B8]"
                         >
                           <Ban className="h-3.5 w-3.5" />
-                          不可直接拒
+                          不可拒绝
                         </button>
                       )
                     )}
@@ -652,7 +652,7 @@ export function InboxView({
                       onClick={() => openInspector(task.task_id)}
                       className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
                     >
-                      打开改期 / 雷达
+                      查看并改期
                     </button>
                   </div>
                 </div>
@@ -719,7 +719,7 @@ export function InboxView({
         <section className="flex flex-col gap-2.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-[#3B5BDB]">
             <UserCheck className="h-4 w-4" />
-            <span>待确认事项 ({teamAApprovals.length + pendingConfirm.length})</span>
+            <span>待确认事项（{teamAApprovals.length + pendingConfirm.length}）</span>
           </div>
 
           {teamAApprovals.map((rb) => (
@@ -729,10 +729,10 @@ export function InboxView({
             >
               <div>
                 <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[11px] font-medium text-[#3B5BDB]">
-                  下游顺延申请
+                  顺延申请
                 </span>
                 <div className="mt-1 text-sm font-medium text-[#0F172A]">
-                  {rb.team_a_task_title || "下游任务"} → 申请改为{" "}
+                  {rb.team_a_task_title || "关联任务"} → 申请改为{" "}
                   <span className="font-mono-num">
                     {formatShortDateTime(rb.proposed_new_start_at)}
                   </span>
@@ -747,7 +747,7 @@ export function InboxView({
                   onClick={() => void onRebalanceTeamARespond(rb.rebalance_id, "reject")}
                   className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#475569] hover:text-[#BE123C]"
                 >
-                  不同意（退回协调）
+                  拒绝顺延
                 </button>
                 <button
                   type="button"
@@ -763,6 +763,12 @@ export function InboxView({
           {pendingConfirm.map((task) => {
             const scope = scopesById[task.scope_id];
             const isIncomingHandoff = task.pending_handoff_to === currentUserId;
+            const hasPendingDiff = Boolean(task.pending_diff && task.pending_diff.length > 0);
+            const acceptLabel = isIncomingHandoff
+              ? "接受转派"
+              : hasPendingDiff
+                ? "确认变更"
+                : "接受";
             return (
               <div
                 key={task.task_id}
@@ -801,7 +807,7 @@ export function InboxView({
                       onClick={() => openInspector(task.task_id)}
                       className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs text-[#475569] hover:bg-[#F1F5F9]"
                     >
-                      调整 / 详查
+                      查看详情
                     </button>
                     {(task.permissions?.can_negotiate ?? task.creator_id !== currentUserId) &&
                       onOpenNegotiate && (
@@ -836,7 +842,7 @@ export function InboxView({
                           className="inline-flex cursor-not-allowed items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-xs text-[#94A3B8]"
                         >
                           <Ban className="h-3 w-3" />
-                          不可直接拒
+                          不可拒绝
                         </button>
                       )
                     )}
@@ -845,7 +851,7 @@ export function InboxView({
                       onClick={() => void onTaskAction(task, "accept")}
                       className="rounded-lg bg-[#0F172A] px-3 py-1 text-xs font-medium text-white hover:bg-[#1E293B]"
                     >
-                      ✓ 确认排期
+                      {acceptLabel}
                     </button>
                   </div>
                 </div>
@@ -895,7 +901,7 @@ export function InboxView({
                               [task.task_id]: e.target.value,
                             }))
                           }
-                          placeholder="请输入直接拒绝原因（选填，发起人将收到通知）"
+                          placeholder="拒绝原因（选填）"
                           className="cue-field min-w-[180px] flex-1 rounded-lg px-2.5 py-1 text-xs"
                         />
                         <button
@@ -908,7 +914,7 @@ export function InboxView({
                           }}
                           className="rounded-lg bg-[#BE123C] px-3 py-1 font-medium text-white hover:bg-[#9F1239]"
                         >
-                          确认直接拒绝
+                          确认拒绝
                         </button>
                       </div>
                     </div>
@@ -939,7 +945,7 @@ export function InboxView({
         <section className="flex flex-col gap-2.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-[#475569]">
             <Clock className="h-4 w-4" />
-            <span>待补充信息 ({slotRequests.length})</span>
+            <span>待补充信息（{slotRequests.length}）</span>
           </div>
           {slotRequests.map((task) => {
             const drafts = slotDrafts[task.task_id] || {};
@@ -956,7 +962,7 @@ export function InboxView({
                     onClick={() => openInspector(task.task_id)}
                     className="text-xs text-[#0E7490] hover:underline"
                   >
-                    打开详情
+                    查看详情
                   </button>
                 </div>
                 <div className="flex flex-col gap-2">

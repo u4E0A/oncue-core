@@ -68,14 +68,14 @@ class FactService:
     ) -> tuple[CanonicalFact, list[DomainEvent]]:
         ensure_permission(principal, "facts:write")
         if not label.strip() or not definition.strip() or not value.strip():
-            raise ValidationError("公共事实的 label、definition 与 value 均不能为空。")
+            raise ValidationError("项目资料的名称、说明和内容均不能为空。")
         fid = fact_id or self._id_gen.new_id("fact")
 
         with self._uow() as uow:
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
             if uow.facts.get_fact(fid) is not None:
-                raise ValidationError(f"公共事实 '{fid}' 已存在。")
+                raise ValidationError(f"项目资料「{fid}」已存在。")
             fact = CanonicalFact(
                 fact_id=fid,
                 scope_id=scope_id,
@@ -116,7 +116,7 @@ class FactService:
         with self._uow() as uow:
             fact = uow.facts.get_fact(fact_id)
             if fact is None:
-                raise NotFoundError("公共事实不存在。")
+                raise NotFoundError("项目资料不存在。")
             is_member = (
                 principal.user_id is not None and uow.scopes.get_member(fact.scope_id, principal.user_id) is not None
             )
@@ -132,7 +132,7 @@ class FactService:
 
             if update_mode == "value_only":
                 if value is None or not value.strip():
-                    raise ValidationError("value_only 模式必须提供新的 value。")
+                    raise ValidationError("仅更新内容模式需填写新的资料内容。")
                 fact.value = value.strip()
                 fact.version += 1
                 fact.updated_at = self._clock.now()
@@ -153,7 +153,7 @@ class FactService:
                 )
             else:
                 if definition is None or not definition.strip():
-                    raise ValidationError("semantic_definition 模式必须提供新的 definition。")
+                    raise ValidationError("修改说明模式需填写新的说明描述。")
                 fact.definition = definition.strip()[:240]
                 if value is not None and value.strip():
                     fact.value = value.strip()
@@ -184,7 +184,7 @@ class FactService:
         with self._uow() as uow:
             fact = uow.facts.get_fact(fact_id)
             if fact is None:
-                raise NotFoundError("公共事实不存在。")
+                raise NotFoundError("项目资料不存在。")
             is_member = (
                 principal.user_id is not None and uow.scopes.get_member(fact.scope_id, principal.user_id) is not None
             )
@@ -216,7 +216,7 @@ class FactService:
             task = uow.tasks.get_task(task_id)
             fact = uow.facts.get_fact(fact_id)
             if task is None or fact is None:
-                raise NotFoundError("任务或公共事实不存在。")
+                raise NotFoundError("任务或项目资料不存在。")
             is_member = (
                 principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
             )

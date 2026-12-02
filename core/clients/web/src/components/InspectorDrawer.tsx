@@ -77,10 +77,10 @@ interface InspectorDrawerProps {
 
 const DIFF_FIELD_LABELS: Record<string, string> = {
   title: "任务标题",
-  checklist: "执行清单",
+  checklist: "执行步骤",
   deliverable: "交付物",
-  due_at: "排期时间",
-  duration_minutes: "预估时长",
+  due_at: "开始时间",
+  duration_minutes: "预计时长",
   time_mode: "时间模式",
   depends_on: "前置依赖",
   rigidity: "时间锁定",
@@ -95,18 +95,18 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   complete: "标记完成",
   undo_complete: "撤销完成",
   handoff: "转派他人",
-  complete_and_relay: "完结并接力",
+  complete_and_relay: "完成并交接",
   toggle_rigidity: "切换时间锁定",
   cancel: "取消任务",
   ack_cancel: "确认取消通知",
-  fill_slot: "补全待定槽位",
-  request_slot_fill: "请求发起人补充",
-  negotiation_submitted: "发起协商提案",
+  fill_slot: "补充待定信息",
+  request_slot_fill: "请发起人补充",
+  negotiation_submitted: "发起协商",
   negotiation_accept: "采纳协商建议",
-  negotiation_counter: "提出反提案",
+  negotiation_counter: "提出替代方案",
   negotiation_reject: "维持原安排",
-  negotiation_reassign: "协商改派他人",
-  negotiation_release_unassigned: "释放待认领",
+  negotiation_reassign: "协商转派他人",
+  negotiation_release_unassigned: "转为待指派",
   negotiation_cancel_task: "同意取消任务",
   attachment_added: "上传附件",
   attachment_removed: "删除附件",
@@ -342,7 +342,7 @@ export function InspectorDrawer({
         value: m.user_id,
         label: m.display_name,
         avatarText: m.display_name.slice(0, 1),
-        badge: m.status === "SHADOW" ? "未关联" : undefined,
+        badge: m.status === "SHADOW" ? "未加入" : undefined,
       })),
     [members]
   );
@@ -422,7 +422,7 @@ export function InspectorDrawer({
                                 className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#0F172A] hover:bg-[#F1F5F9]"
                               >
                                 <ArrowRightLeft className="h-3.5 w-3.5 text-[#0E7490]" />
-                                <span>完结并接力…</span>
+                                <span>完成并交接…</span>
                               </button>
                             )}
                             {["PENDING_CONFIRM", "READY", "WAITING"].includes(task.state) &&
@@ -457,7 +457,7 @@ export function InspectorDrawer({
                                 <Trash2 className="h-3.5 w-3.5" />
                                 <span>
                                   {task.permissions?.can_cancel === false
-                                    ? "取消受限（权限策略）"
+                                    ? "不可取消"
                                     : "取消此任务"}
                                 </span>
                               </button>
@@ -525,7 +525,7 @@ export function InspectorDrawer({
                                     ariaLabel="重新指派负责人"
                                     size="sm"
                                     value=""
-                                    placeholder="选择团队成员重新指派…"
+                                    placeholder="选择成员指派…"
                                     onValueChange={(nextUid) => {
                                       if (!nextUid) return;
                                       void onPatchTask(
@@ -548,7 +548,7 @@ export function InspectorDrawer({
                             {m.status === "SHADOW" && (
                               <>
                                 <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] text-[#92400E]">
-                                  未关联账号
+                                  未加入
                                 </span>
                                 <button
                                   type="button"
@@ -559,7 +559,7 @@ export function InspectorDrawer({
                                       const url = `${base}/?invite=${inv.invite_code}`;
                                       await navigator.clipboard?.writeText(url).catch(() => {});
                                       pushToast({
-                                        message: `已复制「${m.display_name}」专属认领链接：${url}`,
+                                        message: `已复制「${m.display_name}」的邀请链接：${url}`,
                                         tone: "success",
                                       });
                                     } catch (err) {
@@ -570,7 +570,7 @@ export function InspectorDrawer({
                                   }}
                                   className="text-[11px] font-medium text-[#0E7490] hover:underline"
                                 >
-                                  生成认领邀请链接
+                                  生成邀请链接
                                 </button>
                               </>
                             )}
@@ -625,7 +625,11 @@ export function InspectorDrawer({
                             onClick={() => void onAction(task, "accept")}
                             className="rounded-lg bg-[#0F172A] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
                           >
-                            接受安排
+                            {task.pending_handoff_to === currentUserId
+                              ? "接受转派"
+                              : task.pending_diff.length > 0
+                                ? "确认变更"
+                                : "接受"}
                           </button>
                         ) : (
                           <span className="inline-block rounded-lg border border-[#E2E8F0] bg-[#F1F5F9] px-3 py-1.5 text-xs font-medium text-[#64748B]">
@@ -658,7 +662,7 @@ export function InspectorDrawer({
                               className="inline-flex cursor-not-allowed items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs text-[#94A3B8]"
                             >
                               <Ban className="h-3.5 w-3.5" />
-                              不可直接拒
+                              不可拒绝
                             </button>
                           )
                         ))}
@@ -675,7 +679,7 @@ export function InspectorDrawer({
                             className="inline-flex items-center gap-1 rounded-lg border border-[#A5F3FC] bg-[#ECFEFF] px-3 py-1.5 text-xs font-medium text-[#0E7490] hover:bg-[#CFFAFE]"
                           >
                             <MessageSquare className="h-3.5 w-3.5" />
-                            协商 / 讨价还价
+                            协商
                           </button>
                         )}
 
@@ -688,7 +692,7 @@ export function InspectorDrawer({
                           }}
                           className="rounded-lg bg-[#B45309] px-4 py-1.5 text-xs font-medium text-white"
                         >
-                          确认知晓取消
+                          知晓并移出
                         </button>
                       )}
                     </div>
@@ -726,7 +730,7 @@ export function InspectorDrawer({
                   {/* Secondary Contextual Sub-Forms triggered from Header `···` */}
                   {declineOpen && (
                     <div className="flex flex-col gap-2.5 rounded-xl border border-[#FECACA] bg-[#FFF1F2]/75 p-3.5 text-xs">
-                      <div className="font-semibold text-[#9F1239]">确认直接拒绝此任务</div>
+                      <div className="font-semibold text-[#9F1239]">确认拒绝此任务</div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-[11px] font-medium text-[#9F1239]">快捷原因：</span>
                         {QUICK_DECLINE_REASONS.map((preset) => {
@@ -751,7 +755,7 @@ export function InspectorDrawer({
                         type="text"
                         value={declineReason}
                         onChange={(e) => setDeclineReason(e.target.value)}
-                        placeholder="请输入拒绝原因（选填，任务将退回未分配池并通知发起人）"
+                        placeholder="拒绝原因（选填）"
                         className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
                       />
                       <div className="flex justify-end gap-2">
@@ -778,20 +782,20 @@ export function InspectorDrawer({
 
                   {relayOpen && (
                     <div className="flex flex-col gap-2.5 rounded-xl border border-[#CBD5E1] bg-white p-3.5 text-xs shadow-2xs">
-                      <div className="font-semibold text-[#0F172A]">完结当前任务并接力下一棒</div>
+                      <div className="font-semibold text-[#0F172A]">完成并交接下一步</div>
                       <CueSelect
-                        ariaLabel="接力执行人"
+                        ariaLabel="交接给成员"
                         value={relayAssignee}
                         onValueChange={setRelayAssignee}
                         options={memberOptions}
-                        placeholder="选择下一棒同事…"
+                        placeholder="选择接收人…"
                       />
                       <input
                         type="text"
                         maxLength={30}
                         value={relayTitle}
                         onChange={(e) => setRelayTitle(e.target.value)}
-                        placeholder="输入下一棒任务标题（≤ 15 汉字 / 30 字符）"
+                        placeholder="输入后续任务标题（最多 30 字符）"
                         className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
                       />
                       <div className="flex justify-end gap-2">
@@ -814,7 +818,7 @@ export function InspectorDrawer({
                           }}
                           className="rounded-lg bg-[#0E7490] px-3 py-1 font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
                         >
-                          确认完结并接力
+                          确认交接
                         </button>
                       </div>
                     </div>
@@ -860,8 +864,8 @@ export function InspectorDrawer({
                         <AlertTriangle className="h-3.5 w-3.5" />
                         <span>
                           {task.state === "READY"
-                            ? "该任务已可执行，取消后将向执行者发送终止提醒！"
-                            : "确认归档取消此任务？"}
+                            ? "取消后将通知当前负责人，请确认是否继续"
+                            : "确认取消此任务？"}
                         </span>
                       </div>
                       <div className="mt-2.5 flex justify-end gap-2">
@@ -870,7 +874,7 @@ export function InspectorDrawer({
                           onClick={() => setCancelConfirmOpen(false)}
                           className="rounded-md px-2.5 py-1 text-[#475569] hover:bg-white/70"
                         >
-                          再想想
+                          暂不取消
                         </button>
                         <button
                           type="button"
@@ -896,7 +900,7 @@ export function InspectorDrawer({
                   {task.pending_diff.length > 0 && (
                     <div className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/70 p-3 text-xs">
                       <div className="mb-1.5 font-semibold text-[#3B5BDB]">
-                        需求有实质变更，请核对后重新确认
+                        任务内容有变更，请核对后确认
                       </div>
                       <div className="flex flex-col gap-1">
                         {task.pending_diff.map((d) => (
@@ -916,7 +920,7 @@ export function InspectorDrawer({
                   {/* Figurative Checklist Card (Zero "+ 加一条" Button) & Deliverable */}
                   <div className="flex flex-col gap-3 border-t border-[#E2E8F0] pt-3.5 text-xs">
                     <div className="flex items-center justify-between text-[#475569]">
-                      <span className="font-medium">执行清单</span>
+                      <span className="font-medium">执行步骤</span>
                       <span className="font-mono-num text-[11px] text-[#94A3B8]">
                         {effectiveChecklist.length}/3
                       </span>
@@ -1092,7 +1096,7 @@ export function InspectorDrawer({
                           </div>
                         ) : attachments.length === 0 ? (
                           <div className="px-3 py-2.5 text-[11px] text-[#94A3B8]">
-                            暂无附件，可拖拽文件到此处或点击右上角「添加附件」上传
+                            暂无附件，可拖拽文件到此处或点击添加
                           </div>
                         ) : (
                           <ul className="divide-y divide-[#F1F5F9]">
@@ -1110,8 +1114,6 @@ export function InspectorDrawer({
                                   </div>
                                   <div className="font-mono-num mt-0.5 flex items-center gap-1.5 text-[10px] text-[#64748B]">
                                     <span>{formatBytes(att.size_bytes)}</span>
-                                    <span>·</span>
-                                    <span>{att.storage_backend === "s3" ? "S3 / MinIO" : "本地存储"}</span>
                                   </div>
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1">
@@ -1189,7 +1191,7 @@ export function InspectorDrawer({
                       value={timeMode}
                       onValueChange={setTimeMode}
                       options={[
-                        { value: "EXACT", label: "精确时间" },
+                        { value: "EXACT", label: "指定时间" },
                         { value: "FLEXIBLE", label: "本周弹性" },
                         { value: "TBD", label: "待定" },
                       ]}
@@ -1202,14 +1204,14 @@ export function InspectorDrawer({
                             <Calendar className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
                             <input
                               type="datetime-local"
-                              aria-label="截止时间"
+                              aria-label="开始时间"
                               value={dueLocal}
                               onChange={(e) => setDueLocal(e.target.value)}
                               className="font-mono-num min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] outline-none"
                             />
                           </div>
                           <CueSelect
-                            ariaLabel="预估时长"
+                            ariaLabel="预计时长"
                             leadingIcon={<Clock className="h-3.5 w-3.5" />}
                             value={String(durationMin)}
                             onValueChange={(v) => setDurationMin(Number(v))}
@@ -1269,14 +1271,14 @@ export function InspectorDrawer({
                         )}
                         <span>
                           {ripple.has_hard_conflict
-                            ? "警告：目标时段撞上刚性锁定，保存将被拦截。"
+                            ? "目标时段与已锁定日程冲突，无法保存"
                             : ripple.downstream_impacts.length === 0
-                              ? "无关联下游任务，可放心调整。"
+                              ? "无后续关联任务"
                               : ripple.causes_cascade
-                                ? `提示：将影响 ${
+                                ? `将带动 ${
                                     ripple.downstream_impacts.filter((d) => d.requires_shift).length
-                                  } 项下游顺延。`
-                                : `余量充足：下游 ${ripple.downstream_impacts.length} 项任务无需顺延。`}
+                                  } 项后续任务顺延`
+                                : `余量充足，${ripple.downstream_impacts.length} 项后续任务无需顺延`}
                         </span>
                       </div>
                     )}
@@ -1365,7 +1367,7 @@ export function InspectorDrawer({
                     <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
                       <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
                         <MessageSquare className="h-3.5 w-3.5 text-[#0E7490]" />
-                        <span>协商与拒绝记录 ({negotiations.length})</span>
+                        <span>协商与拒绝记录（{negotiations.length}）</span>
                       </div>
                       {negotiations.map((neg) => {
                         const myMember = members.find((m) => m.user_id === currentUserId);
@@ -1383,7 +1385,7 @@ export function InspectorDrawer({
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-medium text-[#0F172A]">
                                 {neg.initiator_name || neg.initiator_id} ·{" "}
-                                {neg.kind === "direct_decline" ? "直接拒绝" : "协商提案"}
+                                {neg.kind === "direct_decline" ? "直接拒绝" : "协商调整"}
                               </span>
                               <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] text-[#475569]">
                                 {neg.status === "OPEN"
@@ -1391,7 +1393,7 @@ export function InspectorDrawer({
                                   : neg.status === "ACCEPTED"
                                   ? "已采纳"
                                   : neg.status === "COUNTERED"
-                                  ? "已回提方案"
+                                  ? "已提出替代方案"
                                   : neg.status === "REJECTED"
                                   ? "已驳回"
                                   : "已撤回"}
@@ -1414,7 +1416,7 @@ export function InspectorDrawer({
                                       [neg.negotiation_id]: e.target.value,
                                     }))
                                   }
-                                  placeholder="批注回复（选填）"
+                                  placeholder="补充说明（选填）"
                                   className="cue-field rounded-lg px-2 py-1 text-[11px]"
                                 />
                                 <div className="flex flex-wrap gap-1.5">
@@ -1443,7 +1445,7 @@ export function InspectorDrawer({
                                       }}
                                       className="rounded-md bg-[#0F172A] px-2.5 py-1 text-[11px] font-medium text-white"
                                     >
-                                      同意建议
+                                      采纳建议
                                     </button>
                                   )}
                                   {neg.kind !== "direct_decline" && (
@@ -1524,7 +1526,7 @@ export function InspectorDrawer({
                     {showSource && (
                       <div className="mt-2.5 flex flex-col gap-2">
                         <blockquote className="m-0 rounded-lg border-l-2 border-[#0E7490] bg-[#F1F5F9] px-3 py-2 text-xs text-[#475569]">
-                          {task.source_text || "通过结构化创建"}
+                          {task.source_text || "手动创建"}
                         </blockquote>
                         <div className="flex flex-col gap-1 text-[11px] text-[#64748B]">
                           {audits.slice(0, 6).map((a) => (
@@ -1564,7 +1566,7 @@ export function InspectorDrawer({
                           onClick={() => void saveEdits()}
                           className="rounded-lg bg-[#0E7490] px-4 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-[#155E75] disabled:opacity-45"
                         >
-                          保存更改 (⌘S)
+                          保存更改（⌘S）
                         </button>
                       </div>
                     </motion.div>

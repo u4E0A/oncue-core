@@ -329,7 +329,7 @@ function makeCapabilities(billingEnabled: boolean): Capabilities {
           billing_enabled: true,
           extensions: [
             {
-              extension_id: "oncue-billing",
+              extension_id: "example-billing",
               display_name: "OnCue 商业计费与支付",
               version: "0.1.0",
               admin_panels: [{ id: "billing", label: "计费与支付", path: "/admin?tab=billing" }],
@@ -472,7 +472,7 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
       </AppShell>
     );
     fireEvent.click(screen.getByLabelText("账号菜单"));
-    const menuBillingBtn = screen.getByRole("button", { name: "订阅与账单" });
+    const menuBillingBtn = screen.getByRole("button", { name: "套餐与账单" });
     fireEvent.click(menuBillingBtn);
     expect(useUIStore.getState().settingsOpen).toBe(true);
     expect(useUIStore.getState().settingsTab).toBe("billing");

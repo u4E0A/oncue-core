@@ -18,19 +18,40 @@ const FILTER_TABS: Array<{ id: FilterTab; label: string }> = [
   { id: "all", label: "全部" },
   { id: "unread", label: "未读" },
   { id: "schedule", label: "日程任务" },
-  { id: "platform", label: "平台通知" },
+  { id: "platform", label: "系统通知" },
 ];
+
+const KIND_LABELS: Record<string, string> = {
+  due_soon_worker: "定时提醒",
+  due_soon: "即将开始",
+  task_due_soon: "即将开始",
+  platform_notice: "系统通知",
+  task_negotiation: "协商更新",
+  task_assigned: "任务指派",
+  task_cancelled: "任务取消",
+  rebalance: "排期协调",
+  fact_updated: "项目资料更新",
+  slot_request: "待补充信息",
+  announcement: "全站公告",
+};
+
+const SOURCE_LABELS: Record<string, string> = {
+  due_soon_worker: "定时提醒",
+  scheduler: "排期调度",
+  admin: "管理员",
+  system: "系统",
+};
 
 const DETAIL_KEY_LABELS: Record<string, string> = {
   sender: "发布人",
   actor: "操作人",
   source: "触发来源",
   scope_id: "工作区",
-  due_at: "截止时间",
+  due_at: "开始时间",
   label: "项目资料",
-  task_id: "任务编号",
-  rebalance_id: "协商编号",
 };
+
+const HIDDEN_DETAIL_KEYS = new Set(["event_type", "task_id", "rebalance_id"]);
 
 function formatNotifTime(iso: string | null): string {
   if (!iso) return "";
@@ -206,7 +227,7 @@ export function NotificationBell() {
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#0E7490] hover:bg-[#ECFEFF] disabled:opacity-40"
             >
               <CheckCheck className="h-3.5 w-3.5" />
-              一键全部已读
+              全部已读
             </button>
           </div>
 
@@ -241,7 +262,7 @@ export function NotificationBell() {
                 const expanded = expandedId === item.notif_id;
                 const actionMeta = getActionMeta(item);
                 const detailEntries = Object.entries(item.detail || {}).filter(
-                  ([k, v]) => k !== "event_type" && v !== null && v !== undefined && String(v) !== ""
+                  ([k, v]) => !HIDDEN_DETAIL_KEYS.has(k) && v !== null && v !== undefined && String(v) !== ""
                 );
 
                 return (
@@ -292,13 +313,15 @@ export function NotificationBell() {
                             {formatNotifTime(item.created_at)}
                           </span>
                         </div>
-                        <p
-                          className={`mt-0.5 text-[11px] leading-relaxed text-[#475569] ${
-                            expanded ? "" : "line-clamp-2"
-                          }`}
-                        >
-                          {item.body || "无补充正文"}
-                        </p>
+                        {item.body ? (
+                          <p
+                            className={`mt-0.5 text-[11px] leading-relaxed text-[#475569] ${
+                              expanded ? "" : "line-clamp-2"
+                            }`}
+                          >
+                            {item.body}
+                          </p>
+                        ) : null}
                       </div>
                     </button>
 
@@ -310,10 +333,12 @@ export function NotificationBell() {
                             {item.category === "security"
                               ? "安全提醒"
                               : item.category === "platform"
-                                ? "平台通知"
+                                ? "系统通知"
                                 : "日程任务"}
                           </span>
-                          <span className="font-mono-num">{item.kind}</span>
+                          {KIND_LABELS[item.kind.toLowerCase()] ? (
+                            <span>{KIND_LABELS[item.kind.toLowerCase()]}</span>
+                          ) : null}
                         </div>
 
                         {detailEntries.length > 0 && (
@@ -327,7 +352,11 @@ export function NotificationBell() {
                                   {DETAIL_KEY_LABELS[k] || k}
                                 </span>
                                 <span className="font-mono-num truncate text-[#0F172A]">
-                                  {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                                  {typeof v === "object"
+                                    ? JSON.stringify(v)
+                                    : k === "source"
+                                      ? SOURCE_LABELS[String(v)] || String(v)
+                                      : String(v)}
                                 </span>
                               </div>
                             ))}

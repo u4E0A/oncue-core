@@ -158,19 +158,19 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
           />
         </label>
         <label className="text-[#475569]">
-          到期前提醒提前量
+          开始前提醒时间
           <CueSelect
-            ariaLabel="到期前提醒提前量"
+            ariaLabel="开始前提醒时间"
             className="mt-1 w-full"
             value={String(dueSoonMinutes)}
             onValueChange={(v) => setDueSoonMinutes(Number(v))}
             options={[
-              { value: "0", label: "关闭到期前提醒" },
-              { value: "15", label: "到期前 15 分钟" },
-              { value: "30", label: "到期前 30 分钟" },
-              { value: "60", label: "到期前 1 小时" },
-              { value: "120", label: "到期前 2 小时" },
-              { value: "240", label: "到期前 4 小时" },
+              { value: "0", label: "关闭开始前提醒" },
+              { value: "15", label: "开始前 15 分钟" },
+              { value: "30", label: "开始前 30 分钟" },
+              { value: "60", label: "开始前 1 小时" },
+              { value: "120", label: "开始前 2 小时" },
+              { value: "240", label: "开始前 4 小时" },
             ]}
           />
         </label>
@@ -185,9 +185,9 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
               <BellOff className="h-4 w-4 text-[#64748B]" />
             )}
             <div>
-              <div className="font-semibold text-[#0F172A]">系统桌面消息框提醒</div>
+              <div className="font-semibold text-[#0F172A]">桌面通知</div>
               <div className="mt-0.5 text-[11px] text-[#64748B]">
-                日程临近截止或前置任务就绪时，调用系统/浏览器消息框推送提醒（遵循免打扰时段）。
+                日程开始前或前置任务就绪时，通过浏览器发送桌面通知（遵循免打扰时段）
               </div>
             </div>
           </div>
@@ -205,9 +205,9 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
             {desktopPerm === "unsupported"
               ? "当前环境不支持"
               : desktopPerm === "denied"
-                ? "浏览器已拦截权限"
+                ? "通知权限已禁用"
                 : desktopEnabled && desktopPerm === "granted"
-                  ? "已开启系统弹窗"
+                  ? "已开启"
                   : "未开启"}
           </span>
         </div>
@@ -220,7 +220,7 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
                 if (desktopEnabled && desktopPerm === "granted") {
                   setDesktopNotificationEnabled(false);
                   setDesktopEnabled(false);
-                  pushToast({ message: "已关闭桌面系统消息框提醒", tone: "info" });
+                  pushToast({ message: "已关闭桌面通知", tone: "info" });
                   return;
                 }
                 const perm = await requestDesktopNotificationPermission();
@@ -228,10 +228,10 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
                 if (perm === "granted") {
                   setDesktopNotificationEnabled(true);
                   setDesktopEnabled(true);
-                  pushToast({ message: "已开启桌面系统消息框提醒", tone: "success" });
+                  pushToast({ message: "已开启桌面通知", tone: "success" });
                 } else if (perm === "denied") {
                   pushToast({
-                    message: "浏览器已阻止通知权限，请在地址栏右侧站点设置中手动允许通知。",
+                    message: "浏览器已拦截通知权限，请在浏览器站点设置中允许",
                     tone: "warn",
                   });
                 }
@@ -239,8 +239,8 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
               className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[11px] font-medium text-[#0F172A] hover:border-[#0E7490]"
             >
               {desktopEnabled && desktopPerm === "granted"
-                ? "关闭桌面弹窗"
-                : "授权并开启系统弹窗"}
+                ? "关闭桌面通知"
+                : "开启桌面通知"}
             </button>
           )}
 
@@ -250,12 +250,12 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
               onClick={() => {
                 const sent = showDesktopNotification({
                   title: "OnCue 日程提醒测试",
-                  body: "到期前与前置就绪提醒将通过此系统消息框通知您。",
+                  body: "日程开始前与前置任务就绪时将通过桌面通知提醒你",
                 });
                 if (sent) {
-                  pushToast({ message: "已发送测试系统通知", tone: "success" });
+                  pushToast({ message: "已发送测试通知", tone: "success" });
                 } else {
-                  pushToast({ message: "系统通知未能弹出，请检查系统勿扰模式", tone: "warn" });
+                  pushToast({ message: "桌面通知未能弹出，请检查系统勿扰模式", tone: "warn" });
                 }
               }}
               className="rounded-lg bg-[#0E7490] px-3 py-1.5 text-[11px] font-medium text-white hover:bg-[#155E75]"

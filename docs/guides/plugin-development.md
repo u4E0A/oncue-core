@@ -1,10 +1,10 @@
 # Python Plugin & Adapter Development (SPI)
 
-OnCue discovers third-party and commercial extensions dynamically at runtime using Python standard [`importlib.metadata.entry_points`](https://docs.python.org/3/library/importlib.metadata.html#entry-points) without modifying core code ([`core/backend/oncue/adapters/registry.py`](../../core/backend/oncue/adapters/registry.py)).
+OnCue discovers adapters and extensions dynamically at runtime using Python standard [`importlib.metadata.entry_points`](https://docs.python.org/3/library/importlib.metadata.html#entry-points) without modifying core code ([`core/backend/oncue/adapters/registry.py`](../../core/backend/oncue/adapters/registry.py)).
 
 ---
 
-## 1. Registered SPI Groups
+## 1. Registered SPI Groups (8 Total)
 
 | Entry-Point Group | Domain Protocol | Purpose |
 | ----------------- | --------------- | ------- |
@@ -13,8 +13,9 @@ OnCue discovers third-party and commercial extensions dynamically at runtime usi
 | `oncue.adapters.calendar` | `CalendarSyncAdapter` (`oncue.domain.ports`) | External calendar busy-slot importers (Google Calendar, CalDAV) |
 | `oncue.parsers.ingest` | `IngestionParser` (`oncue.domain.ports`) | Custom document/transcript preprocessors (`.vtt`, `.docx`, Feishu Minutes) |
 | `oncue.hooks.domain` | `DomainEventHook` (`oncue.domain.ports`) | Read-only event observers (audit export, telemetry, custom routing) |
-| `oncue.storage.backend` | `StorageBackendFactory` (`oncue.domain.ports`) | Custom persistence backends (e.g., PostgreSQL UoW + repositories) |
-| `oncue.extensions.commercial` | `CommercialExtension` & `BillingProvider` (`oncue.domain.commercial`) | Out-of-core paid plans, payment gateways, webhooks, and mounted billing routers ([`extensions/README.md`](../../extensions/README.md)) |
+| `oncue.storage.backend` | `StorageBackendFactory` (`oncue.domain.ports`) | Database persistence backends (built-in: `sqlite`, `postgresql`, `mysql`) |
+| `oncue.storage.blob` | `BlobStorageFactory` (`oncue.domain.ports`) | Task attachment blob backends (built-in: `local`, `s3` via `boto3`) |
+| `oncue.extensions.commercial` | `CommercialExtension` & `BillingProvider` (`oncue.domain.commercial`) | Out-of-core paid plans, payment gateways, multi-DB `run_storage_migrations`, and mounted billing routers ([`extensions/README.md`](../../extensions/README.md)) |
 
 All formal `Protocol` definitions and dataclasses live in [`core/backend/oncue/domain/ports.py`](../../core/backend/oncue/domain/ports.py) and [`core/backend/oncue/domain/commercial.py`](../../core/backend/oncue/domain/commercial.py).
 
@@ -73,7 +74,7 @@ class VttTranscriptParser:
 
 ## 3. Example 2: IM Channel Adapter (`ChannelAdapter`)
 
-Declare exact `AdapterCapabilities` and translate platform-agnostic `InteractiveCardSpec` payloads (`task_confirm`, `task_unlocked`, `task_conflict`, `task_cancelled`, `rebalance_choice`, `rebalance_team_a`, `slot_fill_request`):
+Declare `AdapterCapabilities` and translate `InteractiveCardSpec` payloads (`task_confirm`, `task_unlocked`, `task_conflict`, `task_cancelled`, `rebalance_choice`, `rebalance_team_a`, `slot_fill_request`):
 
 ```python
 from __future__ import annotations
@@ -116,20 +117,19 @@ class CustomWebhookChannelAdapter:
         )
 
     async def dispatch_action(self, action: OutboundAction) -> str | None:
-        # Render action.card into native card JSON or fall back to action.fallback_text
         return f"ext_msg_{action.correlation_id}"
 
     async def update_message(self, external_message_id: str, action: OutboundAction) -> None:
         return None
 ```
 
-*(Note: When integrating IM direct messages, map platform `external_sender_id` and `external_receiver_id` to OnCue `user_id`s to build Scenario 2 `PerspectiveMeta(..., input_mode="im_dm")`.)*
+*(Note: For IM direct messages, map platform `external_sender_id` and `external_receiver_id` to OnCue `user_id`s to build Scenario 2 `PerspectiveMeta(..., input_mode="im_dm")`.)*
 
 ---
 
 ## 4. Packaging & Verifying Entry Points
 
-Declare your adapters inside your plugin package's `pyproject.toml`:
+Declare your adapters in your plugin package's `pyproject.toml`:
 
 ```toml
 [project]
@@ -145,11 +145,11 @@ vtt = "oncue_plugin_custom.parsers:VttTranscriptParser"
 custom_chat = "oncue_plugin_custom.channel:CustomWebhookChannelAdapter"
 ```
 
-Install into OnCue's project `.venv` cleanly in editable mode and verify discovery:
+Install into OnCue's project `.venv` and verify discovery:
 
 ```bash
 ./.venv/bin/python -m pip install -e /path/to/oncue-plugin-custom
 ./.venv/bin/python -c "from oncue.adapters.registry import discover_plugins; print(discover_plugins().snapshot_names())"
 ```
 
-For full protocol details, see the authoritative SPI contract in [`docs/specs/extensibility-and-api.md`](../specs/extensibility-and-api.md).
+Refer to [`core/backend/oncue/domain/ports.py`](../../core/backend/oncue/domain/ports.py) and [`core/backend/oncue/domain/commercial.py`](../../core/backend/oncue/domain/commercial.py) for live signatures, and [`docs/specs/extensibility-and-api.md`](../specs/extensibility-and-api.md) for the historical design baseline.

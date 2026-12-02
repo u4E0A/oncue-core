@@ -227,7 +227,7 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
                     : sub.status === "past_due"
                       ? "宽限期"
                       : sub.status === "expired"
-                        ? "已过期（回落免费档）"
+                        ? "已过期（当前为免费版）"
                         : "免费版"}
                 </span>
               </div>
@@ -312,7 +312,7 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
           {activeCheckout.paid ? (
             <div className="mt-3 flex items-center gap-2 rounded-lg bg-[#ECFDF5] px-3 py-2 text-[#047857]">
               <Check className="h-4 w-4" />
-              <span>您的套餐订阅已激活，页面配额已实时更新。</span>
+              <span>套餐订阅已激活，配额已实时更新</span>
             </div>
           ) : activeCheckout.res.checkout_mode === "qrcode" && activeCheckout.res.qr_code_url ? (
             <div className="mt-3 flex flex-col items-center gap-2.5 sm:flex-row">
@@ -322,7 +322,7 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
                 className="h-44 w-44 rounded-lg border border-[#E2E8F0] bg-white p-2 shadow-2xs"
               />
               <div className="flex flex-col gap-2 text-[11px] text-[#475569]">
-                <p>请使用对应客户端扫码完成支付，系统会自动同步支付结果。</p>
+                <p>请使用对应应用扫码支付，完成后页面将自动刷新。</p>
                 {activeCheckout.res.expires_at && (
                   <p className="font-mono-num text-[#64748B]">
                     二维码有效期至 {new Date(activeCheckout.res.expires_at).toLocaleTimeString("zh-CN")}
@@ -416,7 +416,7 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
             >
               {currencies.map((c) => (
                 <option key={c.code} value={c.code}>
-                  {c.code} · {c.name} ({c.symbol})
+                  {c.code} · {c.name}（{c.symbol}）
                 </option>
               ))}
             </select>
@@ -431,7 +431,7 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
               {availableChannels.map((ch) => (
                 <option key={ch.channel_id} value={ch.channel_id}>
                   {ch.display_name}
-                  {ch.environment === "sandbox" ? " (测试)" : ""}
+                  {ch.environment === "sandbox" ? "（测试）" : ""}
                 </option>
               ))}
             </select>

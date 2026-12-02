@@ -887,7 +887,7 @@ class SQLFactRepository(_BaseRepo):
             if cur.rowcount == 0:
                 latest = self.get_fact(fact.fact_id)
                 raise VersionConflictError(
-                    "公共事实已被其他人更新，请刷新最新版本后重试。",
+                    "项目资料已被其他人更新，请刷新后重试。",
                     meta={"current_version": latest.version if latest else None},
                 )
 
@@ -1465,7 +1465,7 @@ class SQLRebalanceRepository(_BaseRepo):
             if cur.rowcount == 0:
                 latest = self.get(tx.rebalance_id)
                 raise VersionConflictError(
-                    "跨团腾挪事务已被并发修改，请刷新后重试。",
+                    "跨团队协调状态已被他人修改，请刷新后重试。",
                     meta={"current_version": latest.version if latest else None},
                 )
 

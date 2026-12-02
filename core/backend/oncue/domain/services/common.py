@@ -27,37 +27,37 @@ def _build_schedule_notification_copy(
     if event_type == "task.created":
         return (f"新任务指派：{title}", "你被指定为该任务负责人，请在日程中确认或跟进。", "task", task_id)
     if event_type == "task.handed_off":
-        return (f"任务转交：{title}", "协作者将该任务转交给了你，请前往确认安排。", "task", task_id)
+        return (f"任务转派：{title}", "协作者将该任务转派给了你，请确认是否接手。", "task", task_id)
     if event_type == "task.slot_requested":
-        return (f"待补充信息：{title}", "协作者请求补充该任务的待定槽位信息。", "task", task_id)
+        return (f"待补充信息：{title}", "协作者请求补充该任务的待定信息。", "task", task_id)
     if event_type == "task.cancelled":
-        return (f"任务已取消：{title}", "该协作任务已取消，请在待处理中确认知晓。", "inbox", task_id)
+        return (f"任务已取消：{title}", "该任务已取消，请在待处理中知晓并移出。", "inbox", task_id)
     if event_type == "task.declined":
-        reason = str(payload.get("summary") or payload.get("reason") or "执行人已直接拒绝该任务，请重新指派或调整。")
+        reason = str(payload.get("summary") or payload.get("reason") or "负责人已拒绝该任务，请重新指派或调整。")
         return (f"任务被拒绝：{title}", reason[:160], "inbox", task_id)
     if event_type == "task.negotiation_submitted":
-        summary = str(payload.get("summary") or "执行人提出了新的时间或范围协商建议，请查看决策。")
+        summary = str(payload.get("summary") or "负责人发起了时间或内容协商，请查看并处理。")
         return (f"收到任务协商：{title}", summary[:160], "inbox", task_id)
     if event_type == "task.negotiation_resolved":
-        summary = str(payload.get("summary") or "发起人已回复并处理了你的任务协商。")
+        summary = str(payload.get("summary") or "发起人已处理你的任务协商。")
         return (f"协商已处理：{title}", summary[:160], "task", task_id)
     if event_type == "fact.definition_changed":
         label = str(payload.get("label") or "项目资料")
         fact_id = str(payload.get("fact_id") or "") or None
-        return (f"资料口径变更：{label}", "规范事实定义已更新，请核对关联任务卡片。", "facts", fact_id)
+        return (f"项目资料变更：{label}", "项目资料说明已更新，请核对关联任务。", "facts", fact_id)
     if event_type == "rebalance.requested":
         reb_id = str(payload.get("rebalance_id") or "") or None
-        b_title = str(payload.get("team_b_title") or "存在跨团排期冲突，请协调处理。")
-        return ("收到跨团排期协商", b_title, "inbox", reb_id)
+        b_title = str(payload.get("team_b_title") or "存在跨团队日程冲突，请协调处理。")
+        return ("收到跨团队日程协调", b_title, "inbox", reb_id)
     if event_type == "rebalance.deferred_to_team_a":
         reb_id = str(payload.get("rebalance_id") or "") or None
-        return ("协作者申请顺延排期", "请在待处理中查看替代时段并审批。", "inbox", reb_id)
+        return ("协作者申请调整时间", "请在待处理中查看替代时段并审批。", "inbox", reb_id)
     if event_type == "rebalance.approved":
         reb_id = str(payload.get("rebalance_id") or "") or None
-        return ("跨团协商已同意", "相关任务的排期时段已自动更新。", "inbox", reb_id)
+        return ("跨团队协调已同意", "相关任务的时间已自动更新。", "inbox", reb_id)
     if event_type == "rebalance.rejected_rollback":
         reb_id = str(payload.get("rebalance_id") or "") or None
-        return ("跨团协商已退回", "系统已将相关排期回滚至原有时间。", "inbox", reb_id)
+        return ("跨团队协调已退回", "相关任务已恢复为原定时间。", "inbox", reb_id)
     return None
 
 

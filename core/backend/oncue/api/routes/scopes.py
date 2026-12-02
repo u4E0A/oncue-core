@@ -104,7 +104,7 @@ async def generate_scope_ai_suggestions(
     )
     llm = container.llm_provider.for_user(principal.user_id)
     if not llm.is_configured():
-        raise LLMNotConfiguredError("尚未配置 LLM 模型，暂不可使用 AI 生成任务推荐。")
+        raise LLMNotConfiguredError("尚未配置 AI 模型，暂无法生成任务推荐。")
     if principal.user_id:
         container.auth_service.consume_ai_quota_or_raise(principal.user_id)
 
@@ -360,4 +360,4 @@ async def get_scope(
         sc = e["scope"]
         if getattr(sc, "scope_id", None) == scope_id:
             return {"scope": scope_to_dto(sc, effective_tier=str(e["effective_tier"]))}  # type: ignore[arg-type]
-    raise NotFoundError("空间不存在或无权访问。")
+    raise NotFoundError("工作区不存在或无权访问。")

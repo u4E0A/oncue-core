@@ -43,7 +43,7 @@ interface AppShellProps {
 
 const TIER_LABEL: Record<string, { text: string; cls: string }> = {
   SHARED: { text: "共享", cls: "bg-[#E2E8F0] text-[#475569]" },
-  SCOPED: { text: "隔离", cls: "bg-[#E2E8F0] text-[#475569]" },
+  SCOPED: { text: "仅忙闲", cls: "bg-[#E2E8F0] text-[#475569]" },
   FEDERATED: { text: "外部", cls: "bg-[#FEF3C7] text-[#92400E]" },
 };
 
@@ -167,10 +167,10 @@ export function AppShell({
 
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center justify-between px-2.5 pb-1">
-            <span className="text-[11px] font-medium text-[#64748B]">我的团队</span>
+            <span className="text-[11px] font-medium text-[#64748B]">工作区</span>
             <button
               type="button"
-              title="新建工作空间"
+              title="新建工作区"
               onClick={() => setNewTeamOpen((v) => !v)}
               className="rounded p-0.5 text-[#64748B] transition-colors hover:bg-white hover:text-[#0F172A]"
             >
@@ -196,7 +196,7 @@ export function AppShell({
                         void submitNewTeam();
                       }
                     }}
-                    placeholder="空间名…"
+                    placeholder="工作区名称…"
                     className="min-w-0 flex-1 bg-transparent px-1.5 py-0.5 text-xs outline-none"
                   />
                   <button
@@ -312,7 +312,7 @@ export function AppShell({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#334155] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
               >
                 <Users className="h-3.5 w-3.5 text-[#64748B]" />
-                <span>工作区与成员管理</span>
+                <span>工作区与成员</span>
               </button>
 
               {billingEnabled && (
@@ -326,7 +326,7 @@ export function AppShell({
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#334155] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
                 >
                   <CreditCard className="h-3.5 w-3.5 text-[#64748B]" />
-                  <span>订阅与账单</span>
+                  <span>套餐与账单</span>
                 </button>
               )}
 
@@ -341,7 +341,7 @@ export function AppShell({
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#334155] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
                 >
                   <Shield className="h-3.5 w-3.5 text-[#64748B]" />
-                  <span>系统后台</span>
+                  <span>管理后台</span>
                 </button>
               )}
 
@@ -434,7 +434,7 @@ export function AppShell({
             {reconnecting && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-medium text-[#B45309]">
                 <WifiOff className="h-3 w-3" />
-                实时连接中断，正在重连…
+                连接中断，正在重连…
               </span>
             )}
           </div>

@@ -1,10 +1,11 @@
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import type { DraftProposal, RunRecord } from "../lib/types";
+import type { DraftProposal, RunRecord, ScopeMember, TimeMode } from "../lib/types";
 
 interface StagingModalProps {
   run: RunRecord;
+  membersMap?: Record<string, ScopeMember>;
   onCommit: (payload: {
     approved_tasks: DraftProposal[];
     approved_facts: Array<{ label: string; definition: string; value: string }>;
@@ -12,7 +13,13 @@ interface StagingModalProps {
   onCancel: () => Promise<void>;
 }
 
-export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
+const TIME_MODE_LABELS: Record<TimeMode, string> = {
+  EXACT: "指定时间",
+  FLEXIBLE: "本周弹性",
+  TBD: "待定",
+};
+
+export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: StagingModalProps) {
   const drafts = run.interrupt_payload?.drafts || [];
   const facts = run.interrupt_payload?.fact_candidates || [];
   const obsolete = run.interrupt_payload?.obsolete_notes || [];
@@ -51,10 +58,10 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
           <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5">
             <div>
               <Dialog.Title className="text-sm font-semibold text-[#0F172A]">
-                批量导入暂存盒
+                批量导入确认
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-xs text-[#64748B]">
-                已自动分片去重，勾选需要入库的排期任务与公共资料
+                勾选需要导入的任务和项目资料
               </Dialog.Description>
             </div>
             <button
@@ -69,11 +76,15 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
           <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4 text-xs">
             <div>
               <div className="mb-2 font-medium text-[#64748B]">
-                待导入任务 ({drafts.length})
+                待导入任务（{drafts.length}）
               </div>
               <div className="flex flex-col gap-1.5">
                 {drafts.map((d) => {
                   const checked = selectedDraftIds.has(d.draft_id);
+                  const assigneeName =
+                    d.assignee_id === "UNASSIGNED"
+                      ? "待指定"
+                      : membersMap[d.assignee_id]?.display_name || d.assignee_id;
                   return (
                     <label
                       key={d.draft_id}
@@ -92,7 +103,7 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
                       <div>
                         <div className="text-[13px] font-medium text-[#0F172A]">{d.title}</div>
                         <div className="mt-0.5 text-[11px] text-[#64748B]">
-                          负责人: {d.assignee_id} · {d.time_mode}
+                          负责人：{assigneeName} · {TIME_MODE_LABELS[d.time_mode] || d.time_mode}
                         </div>
                       </div>
                     </label>
@@ -104,7 +115,7 @@ export function StagingModal({ run, onCommit, onCancel }: StagingModalProps) {
             {facts.length > 0 && (
               <div>
                 <div className="mb-2 font-medium text-[#64748B]">
-                  项目资料 ({facts.length})
+                  项目资料（{facts.length}）
                 </div>
                 <div className="flex flex-col gap-1.5">
                   {facts.map((f, idx) => {

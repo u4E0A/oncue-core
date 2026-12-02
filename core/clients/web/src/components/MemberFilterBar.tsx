@@ -85,7 +85,7 @@ export function MemberFilterBar({
             : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
         }`}
       >
-        {isCompactMode ? `全部成员 (${members.length})` : "全部成员"}
+        {isCompactMode ? `全部成员（${members.length}）` : "全部成员"}
       </button>
 
       {isCompactMode && selfInTeam && (
@@ -117,8 +117,8 @@ export function MemberFilterBar({
             }`}
           >
             {m.display_name}
-            {m.status === "SHADOW" ? " · 待认领" : ""}
-            {count > 0 ? ` (${count})` : ""}
+            {m.status === "SHADOW" ? " · 未加入" : ""}
+            {count > 0 ? `（${count}）` : ""}
           </button>
         );
       })}
@@ -144,7 +144,7 @@ export function MemberFilterBar({
                   : "border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]"
               }`}
             >
-              <span>更多成员 (+{hiddenCount})</span>
+              <span>更多成员（+{hiddenCount}）</span>
               <ChevronDown className="h-3 w-3" />
             </button>
           </Popover.Trigger>
@@ -175,7 +175,7 @@ export function MemberFilterBar({
                       !shadowOnly ? "bg-[#0F172A] text-white" : "bg-[#F1F5F9] text-[#475569]"
                     }`}
                   >
-                    全部 ({members.length})
+                    全部（{members.length}）
                   </button>
                   <button
                     type="button"
@@ -184,7 +184,7 @@ export function MemberFilterBar({
                       shadowOnly ? "bg-[#B45309] text-white" : "bg-[#F1F5F9] text-[#475569]"
                     }`}
                   >
-                    未认领席位
+                    待认领成员
                   </button>
                 </div>
               )}
@@ -221,7 +221,7 @@ export function MemberFilterBar({
                               <span className="truncate">{m.display_name}</span>
                               {m.status === "SHADOW" && (
                                 <span className="rounded bg-[#FEF3C7] px-1 py-0.2 text-[9px] text-[#92400E]">
-                                  未认领
+                                  未加入
                                 </span>
                               )}
                             </div>

@@ -8,24 +8,24 @@ const COACH_META: Record<
   { caption: string; retryCaption: string }
 > = {
   week_drag_reschedule: {
-    caption: "拖卡片改期 · 停顿显涟漪",
-    retryCaption: "按住拖到目标时段 · 停顿显涟漪",
+    caption: "拖动卡片改期 · 停顿预览影响",
+    retryCaption: "按住拖到目标时段 · 停顿预览影响",
   },
   week_resize_duration: {
-    caption: "拖底边调整预估时长",
+    caption: "拖底边调整预计时长",
     retryCaption: "贴近卡片下边缘上下拉动",
   },
   week_other_card_locked: {
     caption: "他人任务点开申请改期",
-    retryCaption: "他人任务不可直拖 · 点开申请改期",
+    retryCaption: "他人任务无法拖动 · 点开申请改期",
   },
   review_bidirectional_link: {
-    caption: "悬停对照 · 点胶囊改指派",
-    retryCaption: "点右侧胶囊指派或点「+ 补录」",
+    caption: "悬停对照原文 · 点标签改指派",
+    retryCaption: "点右侧标签改指派，或点「+ 补录」",
   },
   task_lock_guard: {
-    caption: "上锁锁定个人重要时段",
-    retryCaption: "仅本人负责的任务可加锁",
+    caption: "锁定个人重要时段",
+    retryCaption: "仅负责人可锁定时间",
   },
 };
 
@@ -300,7 +300,7 @@ function WeekDragDemo() {
         >
           → 顺延预览
         </motion.span>
-        <span className="truncate">下游发布</span>
+        <span className="truncate">后续发布</span>
       </motion.div>
 
       {/* Draggable card 联调接口 locked to cursor during grab */}
@@ -416,7 +416,7 @@ function WeekResizeDemo() {
             transition={WEEK_RESIZE_TRANSITION}
             className="font-mono-num text-[7px] leading-none text-[#0E7490]/80"
           >
-            15m 吸附
+            15 分钟吸附
           </motion.span>
           <div className="h-[3px] w-8 rounded-full bg-[#0E7490]/55" />
         </div>

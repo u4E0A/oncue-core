@@ -249,7 +249,7 @@ export function WeekGridView({
       }
 
       if (activeRipple?.has_hard_conflict) {
-        pushToast({ message: "目标时段撞上刚性锁定安排，已恢复原位", tone: "warn" });
+        pushToast({ message: "目标时段已被锁定，已恢复原位", tone: "warn" });
         setActiveCoachKind("move");
         dragCoach.recordFailure();
         return;
@@ -446,7 +446,7 @@ export function WeekGridView({
                         <button
                           key={h}
                           type="button"
-                          title={`点击在此时间段新建 (${slotLabel})`}
+                          title={`在此新建任务（${slotLabel}）`}
                           onClick={() => {
                             if (llmConfigured) {
                               setComposerPrefill(`${d.shortLabel} ${hh}:00 `);
@@ -635,7 +635,7 @@ export function WeekGridView({
                         <div className="flex items-center justify-between gap-1">
                           <span className="truncate text-[11px] font-semibold">{drag.task.title}</span>
                           <span className="font-mono-num shrink-0 text-[10px] opacity-80">
-                            {drag.currentDurationMin}m
+                            {drag.currentDurationMin} 分钟
                           </span>
                         </div>
                         <div className="font-mono-num flex items-center justify-between text-[10px]">
@@ -653,7 +653,7 @@ export function WeekGridView({
                           </span>
                           <span className="font-medium">
                             {ripple?.has_hard_conflict
-                              ? "撞上刚性锁"
+                              ? "时段已锁定"
                               : ripple?.causes_cascade
                                 ? `顺延 ${ripple.downstream_impacts.filter((d) => d.requires_shift).length} 项`
                                 : "无冲突"}

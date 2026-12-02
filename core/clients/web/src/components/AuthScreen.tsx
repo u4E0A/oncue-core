@@ -151,19 +151,19 @@ export function AuthScreen({
 
     if (mode === "register") {
       if (!EMAIL_RE.test(email.trim())) {
-        setError("请输入有效的绑定邮箱地址。");
+        setError("请输入有效的邮箱地址");
         return;
       }
       if (username.trim() && !USERNAME_RE.test(username.trim())) {
-        setError("账号 ID 需为 2–32 位字母、数字、下划线、点或连字符。");
+        setError("用户名需为 2–32 位字母、数字、下划线、点或连字符");
         return;
       }
       if (password.length < 6) {
-        setError("密码至少需要 6 位。");
+        setError("密码至少需要 6 位");
         return;
       }
       if (password !== confirmPassword) {
-        setError("两次输入的密码不一致。");
+        setError("两次输入的密码不一致");
         return;
       }
     }
@@ -176,7 +176,7 @@ export function AuthScreen({
         setStoredToken(res.session_token);
         if (res.invite_claimed) {
           pushToast({
-            message: `已接受邀请加入团队，并自动认领 ${res.invite_claimed.reclaimed_tasks} 条待认领任务`,
+            message: `已加入工作区，认领 ${res.invite_claimed.reclaimed_tasks} 项待办`,
             tone: "success",
           });
         }
@@ -191,7 +191,7 @@ export function AuthScreen({
         });
         if (res.invite_claimed) {
           pushToast({
-            message: `已接受邀请加入团队，并自动认领 ${res.invite_claimed.reclaimed_tasks} 条待认领任务`,
+            message: `已加入工作区，认领 ${res.invite_claimed.reclaimed_tasks} 项待办`,
             tone: "success",
           });
         }
@@ -199,7 +199,7 @@ export function AuthScreen({
           setPendingVerify({
             ident: res.user.username,
             email: res.user.email || email.trim(),
-            message: res.message || "账号已创建，请先完成邮箱验证后再登录。",
+            message: res.message || "账号已创建，请先验证邮箱后再登录",
           });
           setUserEditedMode(true);
           setMode("login");
@@ -259,9 +259,9 @@ export function AuthScreen({
           <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/75 p-3 text-xs text-[#164E63]">
             <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#0E7490]" />
             <div>
-              <div className="font-semibold">首次使用，创建你的首个系统管理员账号</div>
+              <div className="font-semibold">初始化管理员账号</div>
               <p className="mt-0.5 text-[11px] leading-relaxed text-[#155E75]">
-                首位注册成员自动拥有系统后台权限；个人可直接独立排期，随时可通过 @handle 搜索或邀请链接拉入协作者。
+                首个注册账号自动成为管理员，后续可随时邀请成员加入
               </p>
             </div>
           </div>
@@ -285,7 +285,7 @@ export function AuthScreen({
             <div className="flex items-start gap-2">
               <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
               <div className="min-w-0 flex-1">
-                <div className="font-semibold">等待完成邮箱验证</div>
+                <div className="font-semibold">请验证邮箱</div>
                 <p className="mt-1 text-[11px] leading-relaxed">{pendingVerify.message}</p>
                 <div className="mt-2.5 flex items-center justify-between text-[11px]">
                   <button
@@ -330,7 +330,7 @@ export function AuthScreen({
                 <div className="mt-0.5 flex items-center gap-1 text-[11px]">
                   <UserCheck className="h-3.5 w-3.5" />
                   <span>
-                    将认领席位「{invitePreview.shadow_display_name}」及其 {invitePreview.shadow_task_count} 项待办任务
+                    将关联「{invitePreview.shadow_display_name}」及其 {invitePreview.shadow_task_count} 项待办
                   </span>
                 </div>
               )}
@@ -356,7 +356,7 @@ export function AuthScreen({
               mode === "login" ? "bg-white text-[#0F172A] shadow-2xs" : "text-[#64748B]"
             }`}
           >
-            登录账号
+            登录
           </button>
           <button
             type="button"
@@ -369,32 +369,32 @@ export function AuthScreen({
               mode === "register" ? "bg-white text-[#0F172A] shadow-2xs" : "text-[#64748B]"
             }`}
           >
-            注册新成员
+            注册
           </button>
         </div>
 
         {initialized && mode === "register" && regMode === "closed" && (
           <div className="mb-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
-            当前实例已关闭公开注册，请联系系统管理员创建或开启注册。
+            当前未开放注册，请联系管理员
           </div>
         )}
 
         {initialized && mode === "register" && regMode === "invite_only" && !inviteCode.trim() && (
           <div className="mb-3 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
-            当前实例为「仅限邀请注册」，请在下方填写团队邀请码后创建账号。
+            当前仅限邀请注册，请填写下方邀请码
           </div>
         )}
 
         {initialized && mode === "register" && emailVerifOn && regMode !== "closed" && (
           <div className="mb-3 rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/75 px-3 py-2 text-[11px] text-[#164E63]">
-            当前实例已开启<strong>邮箱验证</strong>：注册后需通过邮件链接或管理员验证令牌激活登录。
+            注册后需先<strong>验证邮箱</strong>才能登录
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3 text-xs">
           {mode === "login" ? (
             <label className="text-[#475569]">
-              <span>账号 ID 或绑定邮箱</span>
+              <span>用户名或邮箱</span>
               <input
                 required
                 type="text"
@@ -408,8 +408,8 @@ export function AuthScreen({
             <>
               <label className="text-[#475569]">
                 <div className="flex items-center justify-between">
-                  <span>绑定邮箱</span>
-                  <span className="text-[11px] text-[#94A3B8]">唯一凭证，用于登录与精准搜索</span>
+                  <span>邮箱</span>
+                  <span className="text-[11px] text-[#94A3B8]">用于登录和接收通知</span>
                 </div>
                 <input
                   required
@@ -430,7 +430,7 @@ export function AuthScreen({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="text-[#475569]">
                   <div className="flex items-center justify-between">
-                    <span>账号 ID（可自定）</span>
+                    <span>用户名（选填）</span>
                   </div>
                   <div className="relative mt-1">
                     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono-num text-xs text-[#94A3B8]">
@@ -450,7 +450,7 @@ export function AuthScreen({
                 </label>
 
                 <label className="text-[#475569]">
-                  <span>账号昵称</span>
+                  <span>昵称</span>
                   <input
                     required
                     type="text"
@@ -536,7 +536,7 @@ export function AuthScreen({
               type="text"
               value={inviteCode}
               onChange={(e) => setInviteCode(e.target.value)}
-              placeholder="如收到邀请或认领链接请填写"
+              placeholder="填写邀请码"
               className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs text-[#0F172A] outline-none focus:border-[#0E7490]"
             />
           </label>
@@ -557,10 +557,10 @@ export function AuthScreen({
               : mode === "login"
                 ? invitePreview
                   ? `登录并加入「${invitePreview.scope_name}」`
-                  : "登录进入工作台"
+                  : "立即登录"
                 : invitePreview
                   ? `注册并加入「${invitePreview.scope_name}」`
-                  : "创建账号并进入"}
+                  : "创建账号"}
           </button>
         </form>
       </div>

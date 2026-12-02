@@ -113,14 +113,14 @@ class GraphRunner:
     ) -> RunRecord:
         ensure_permission(principal, "ingest:run")
         if not principal.user_id:
-            raise ForbiddenScopeError("AI 编排入口需要真实用户主体。")
+            raise ForbiddenScopeError("AI 拆解需要登录用户身份。")
         with self._uow_factory() as uow:
             is_member = uow.scopes.get_member(scope_id, principal.user_id) is not None
             ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
 
         if not self._llm_configured_fn(principal.user_id):
             raise LLMNotConfiguredError(
-                "尚未配置可用服务端大模型，请联系管理员在系统后台配置，或使用零 LLM 结构化直建。"
+                "尚未配置可用 AI 模型，请联系管理员在系统后台配置，或使用「直接创建」。"
             )
         if self._quota_check_fn is not None:
             self._quota_check_fn(principal.user_id)
@@ -184,9 +184,9 @@ class GraphRunner:
     ) -> RunRecord:
         ensure_permission(principal, "rebalance:act")
         if not principal.user_id:
-            raise ForbiddenScopeError("协商编排需要真实用户身份。")
+            raise ForbiddenScopeError("协商分析需要登录用户身份。")
         if not self._llm_configured_fn(principal.user_id):
-            raise LLMNotConfiguredError("尚未配置可用服务端大模型。")
+            raise LLMNotConfiguredError("尚未配置可用 AI 模型。")
         if self._quota_check_fn is not None:
             self._quota_check_fn(principal.user_id)
 
@@ -220,9 +220,9 @@ class GraphRunner:
     def get_run(self, principal: Principal, run_id: str) -> RunRecord:
         rec = self._runs.get(run_id)
         if rec is None:
-            raise NotFoundError("编排运行记录不存在。")
+            raise NotFoundError("处理记录不存在。")
         if rec.owner_user_id != principal.user_id:
-            raise ForbiddenScopeError("无权查看他人编排运行记录。")
+            raise ForbiddenScopeError("无权查看他人的处理记录。")
         return rec
 
     async def resume_run(

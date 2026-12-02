@@ -89,16 +89,16 @@ def can_change_member_role(
 ) -> tuple[bool, str | None]:
     """Enforce OWNER > ADMIN > MEMBER role modification boundaries and sole-owner safety."""
     if actor_member is None or actor_member.role not in ("OWNER", "ADMIN"):
-        return False, "只有工作区所有者（OWNER）或负责人（ADMIN）可以调整成员角色。"
+        return False, "只有工作区所有者或管理员可以调整成员角色。"
 
     if actor_member.role == "ADMIN":
         if target_member.role == "OWNER" or new_role == "OWNER":
-            return False, "只有所有者（OWNER）可以授予或变更所有者权限。"
+            return False, "只有所有者可以授予或变更所有者权限。"
         if target_member.role == "ADMIN" and target_member.user_id != actor_member.user_id:
-            return False, "负责人（ADMIN）不能调整其他平级负责人的角色，请由所有者操作。"
+            return False, "管理员不能调整其他管理员的角色，请由所有者操作。"
 
     if target_member.role == "OWNER" and new_role != "OWNER" and owner_count <= 1:
-        return False, "团队必须至少保留一位所有者（OWNER），请先将其他成员设为所有者后再降级。"
+        return False, "工作区至少保留一位所有者，请先将其他成员设为所有者后再调整。"
 
     return True, None
 
@@ -125,10 +125,10 @@ def can_assign_to_member(
     target_rank = member_role_rank(target_member)
 
     if not scope.governance.allow_member_assign_others and actor_member.role == "MEMBER":
-        return False, "当前团队权限设置禁止普通成员将任务指派或转派给他人。"
+        return False, "当前工作区权限设置不允许普通成员指派或转派任务。"
 
     if scope.governance.mode == "HIERARCHICAL" and target_member is not None and target_rank > actor_rank:
-        return False, "上下级权责模式下不可直接向更高层级成员派发任务，请由上级指派或发起协商。"
+        return False, "当前权限模式下无法直接向更高层级成员指派任务，请由对方指派或发起协商。"
 
     return True, None
 
@@ -144,7 +144,7 @@ def can_direct_decline(
     if task.pending_handoff_to == actor_user_id:
         return True, None
     if task.assignee_id != actor_user_id:
-        return False, "只有当前执行人或待接收转交人可以直接拒绝该任务。"
+        return False, "只有当前负责人或待接收转派人可以拒绝该任务。"
     if scope is None or is_personal_scope(scope) or task.creator_id == actor_user_id:
         return True, None
     if scope.governance.allow_subordinate_direct_decline:
@@ -153,7 +153,7 @@ def can_direct_decline(
     actor_rank = member_role_rank(members_by_user.get(actor_user_id))
     creator_rank = member_role_rank(members_by_user.get(task.creator_id))
     if creator_rank > actor_rank:
-        return False, "上下级权责模式下不可直接拒绝上级指派的任务，请改用「协商 / 讨价还价」提交原因与替代方案。"
+        return False, "当前权限模式下无法直接拒绝上级指派的任务，请通过「协商」说明原因或提交替代方案。"
     return True, None
 
 
@@ -173,7 +173,7 @@ def can_cancel_task(
     actor_rank = member_role_rank(members_by_user.get(actor_user_id))
     creator_rank = member_role_rank(members_by_user.get(task.creator_id))
     if creator_rank > actor_rank:
-        return False, "上下级权责模式下不可直接取消上级发起的任务，请通过「协商 / 讨价还价」建议取消或调整。"
+        return False, "当前权限模式下无法直接取消上级发起的任务，请通过「协商」申请取消或调整。"
     return True, None
 
 
@@ -182,9 +182,9 @@ def can_negotiate_task(*, actor_user_id: str, task: TaskCard) -> tuple[bool, str
     if task.state in (TaskState.DONE, TaskState.CANCELLED_NOTICE):
         return False, "已完成或已取消的任务无法发起协商。"
     if actor_user_id not in (task.assignee_id, task.pending_handoff_to):
-        return False, "仅当前执行人（或待接收人）可针对该任务发起协商。"
+        return False, "仅当前负责人或待接收人可针对该任务发起协商。"
     if task.creator_id == actor_user_id and task.pending_handoff_to != actor_user_id:
-        return False, "自己创建的个人/自派任务可直接编辑修改，无需发起下级协商。"
+        return False, "自己负责的个人或自建任务可直接修改，无需发起协商。"
     return True, None
 
 

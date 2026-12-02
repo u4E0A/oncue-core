@@ -167,7 +167,7 @@ class OpenAICompatibleLLMProvider:
 
         if not base_url or not model:
             raise LLMNotConfiguredError(
-                "尚未配置可用服务端大模型，请联系管理员在系统后台配置，或使用确定性快速直建。"
+                "尚未配置可用 AI 模型，请联系管理员在系统后台配置，或使用「直接创建」。"
             )
 
         host = (urlparse(base_url).hostname or "").lower()
@@ -177,7 +177,7 @@ class OpenAICompatibleLLMProvider:
                 api_key = "ollama"
             else:
                 raise LLMNotConfiguredError(
-                    "尚未配置服务端大模型 API Key，请联系管理员在系统后台完善配置。"
+                    "尚未配置 AI 模型 API Key，请联系管理员在系统后台完善配置。"
                 )
 
         return base_url, api_key, model, origin
@@ -256,7 +256,7 @@ class OpenAICompatibleLLMProvider:
             last_exc = exc
 
         raise LLMUpstreamError(
-            f"大模型结构化调用失败: {last_exc}",
+            f"AI 服务调用失败：{last_exc}",
             meta={"role": role},
         ) from last_exc
 
@@ -279,7 +279,7 @@ class OpenAICompatibleLLMProvider:
             }
         except Exception as exc:
             raise LLMUpstreamError(
-                f"模型连通性测试失败: {exc}",
+                f"模型连通性测试失败：{exc}",
                 meta={"model": model},
             ) from exc
 

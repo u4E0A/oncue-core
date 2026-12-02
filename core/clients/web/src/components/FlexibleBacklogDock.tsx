@@ -61,7 +61,7 @@ export function FlexibleBacklogDock({
 
   return (
     <section
-      aria-label="本周弹性待办"
+      aria-label="本周弹性任务"
       className="rounded-xl border border-[#CBD5E1] bg-gradient-to-r from-[#F8FAFC] via-white to-[#ECFEFF]/55 px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -69,7 +69,7 @@ export function FlexibleBacklogDock({
           <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#ECFEFF] text-[#0E7490]">
             <Layers className="h-3.5 w-3.5" />
           </span>
-          <span className="text-xs font-semibold text-[#0F172A]">本周弹性待办</span>
+          <span className="text-xs font-semibold text-[#0F172A]">本周弹性任务</span>
           <span className="font-mono-num rounded-full border border-[#A5F3FC] bg-[#ECFEFF] px-2 py-0.5 text-[10px] font-semibold text-[#0E7490]">
             {tasks.length} 项待排期
           </span>
@@ -82,7 +82,7 @@ export function FlexibleBacklogDock({
               onClick={() => setExpandedAll((v) => !v)}
               className="rounded-md px-2 py-0.5 text-[11px] font-medium text-[#0E7490] hover:bg-[#ECFEFF]"
             >
-              {expandedAll ? "仅显示前 3 项" : `展开全部 (+${hiddenCount})`}
+              {expandedAll ? "仅显示前 3 项" : `展开全部（+${hiddenCount}）`}
             </button>
           )}
           <button
@@ -140,7 +140,7 @@ export function FlexibleBacklogDock({
                     {task.title}
                   </button>
                   <span className="font-mono-num shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] text-[#475569]">
-                    {task.duration_minutes}m
+                    {task.duration_minutes} 分钟
                   </span>
                   {task.state !== "READY" && stateMeta && (
                     <span
@@ -164,7 +164,7 @@ export function FlexibleBacklogDock({
                         className="inline-flex items-center gap-1 rounded-md border border-[#A5F3FC] bg-[#ECFEFF] px-2 py-1 text-[11px] font-medium text-[#0E7490] transition-colors hover:bg-[#CFFAFE] disabled:opacity-50"
                       >
                         <CalendarClock className="h-3 w-3" />
-                        <span>排到此刻后</span>
+                        <span>顺延至此刻后</span>
                       </button>
                       <button
                         type="button"
@@ -183,7 +183,7 @@ export function FlexibleBacklogDock({
                       onClick={() => void onAction(task, "accept")}
                       className="rounded-md bg-[#0E7490] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#155E75] disabled:opacity-50"
                     >
-                      确认
+                      接受
                     </button>
                   )}
                   {task.state === "READY" && (

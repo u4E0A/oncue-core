@@ -87,7 +87,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "perform_task_action",
-        "description": "Execute one of the 11 deterministic FSM task actions.",
+        "description": "Execute one of the 12 deterministic FSM task actions.",
         "inputSchema": {
             "type": "object",
             "required": ["task_id", "action"],

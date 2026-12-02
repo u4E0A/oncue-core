@@ -77,7 +77,7 @@ export function AccountTab({
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="text-[#475569]">
-            账号 ID（@handle）
+            用户名
             <div className="relative mt-1">
               <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono-num text-[#94A3B8]">
                 @
@@ -222,7 +222,7 @@ export function AccountTab({
 
       <div className="rounded-xl border border-[#E2E8F0] p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <span className="font-semibold text-[#0F172A]">活跃登录会话 ({sessions.length})</span>
+          <span className="font-semibold text-[#0F172A]">活跃登录会话（{sessions.length}）</span>
           <div className="flex items-center gap-2">
             <button
               type="button"

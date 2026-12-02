@@ -148,7 +148,7 @@ function Workspace() {
   useEffect(() => {
     if (typeof document === "undefined") return;
     const baseName = capabilities?.site?.site_name?.trim() || "OnCue";
-    document.title = pathname === "/admin" ? `${baseName} · 系统管理后台` : baseName;
+    document.title = pathname === "/admin" ? `${baseName} · 管理后台` : baseName;
   }, [capabilities?.site?.site_name, pathname]);
 
   // Clear invalid/expired stored session token cleanly in an effect (never during render)
@@ -168,7 +168,7 @@ function Workspace() {
       .acceptInvite(code)
       .then((res) => {
         pushToast({
-          message: `已加入新团队并认领 ${res.reclaimed_tasks} 条待办任务`,
+          message: `已加入工作区，认领 ${res.reclaimed_tasks} 项待办`,
           tone: "success",
         });
         window.history.replaceState({}, "", window.location.pathname);
@@ -193,11 +193,11 @@ function Workspace() {
           .getOrder(orderId)
           .then((res) => {
             if (res.order.status === "paid") {
-              pushToast({ message: "订阅支付成功，权益已生效", tone: "success" });
+              pushToast({ message: "支付成功，套餐已生效", tone: "success" });
             } else if (resultFlag === "cancel") {
               pushToast({ message: "已取消支付", tone: "info" });
             } else {
-              pushToast({ message: "正在确认支付结果，请稍后在「订阅与账单」查看", tone: "info" });
+              pushToast({ message: "正在确认支付结果，请稍后在「套餐与账单」查看", tone: "info" });
             }
             void qc.invalidateQueries();
           })
@@ -360,7 +360,7 @@ function Workspace() {
   const handleApiError = (err: unknown) => {
     if (err instanceof ApiProblemError) {
       if (err.status === 409) {
-        pushToast({ message: "日程刚刚被更新，已为您自动同步最新状态", tone: "warn" });
+        pushToast({ message: "日程已更新，已自动同步", tone: "warn" });
         invalidateAll();
         return;
       }
@@ -407,13 +407,13 @@ function Workspace() {
           message:
             res.task.rigidity === "HARD_LOCK"
               ? `已锁定「${task.title}」`
-              : `已解锁「${task.title}」为可协商`,
+              : `已取消锁定「${task.title}」`,
           tone: "info",
         });
       } else if (action === "accept") {
-        pushToast({ message: `已确认「${task.title}」`, tone: "success" });
+        pushToast({ message: `已接受「${task.title}」`, tone: "success" });
       } else if (action === "decline") {
-        pushToast({ message: `已直接拒绝「${task.title}」并通知发起人`, tone: "info" });
+        pushToast({ message: `已拒绝「${task.title}」，已通知发起人`, tone: "info" });
       }
     } catch (err) {
       handleApiError(err);
@@ -440,7 +440,7 @@ function Workspace() {
           : payload.decision === "cancel_task"
           ? "已取消该任务"
           : payload.decision === "release_unassigned"
-          ? "已保留为待认领任务"
+          ? "已转为待指派"
           : "协商反馈已处理";
       pushToast({ message: label, tone: "success" });
     } catch (err) {
@@ -599,21 +599,21 @@ function Workspace() {
 
     invalidateAll();
     if (snapshots.length === 0) {
-      pushToast({ message: "未迁移成功（目标时段存在刚性锁定冲突）", tone: "warn" });
+      pushToast({ message: "无法调整：目标时段已被锁定", tone: "warn" });
       return;
     }
 
     const modeLabel =
       mode === "flexible"
-        ? "已转入弹性待办"
+        ? "已转为本周弹性"
         : mode === "tomorrow"
           ? "已顺延至明天"
-          : "已顺延至此刻之后";
+          : "已顺延至此刻后";
     pushToast({
       message:
         blockedCount > 0
           ? `${snapshots.length} 项${modeLabel}（${blockedCount} 项因冲突保持原位）`
-          : `${snapshots.length} 项过期任务${modeLabel}`,
+          : `${snapshots.length} 项逾期任务${modeLabel}`,
       tone: blockedCount > 0 ? "warn" : "success",
       undoLabel: "撤销",
       onUndo: async () => {
@@ -651,7 +651,7 @@ function Workspace() {
         <Suspense
           fallback={
             <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-xs text-[#64748B]">
-              正在载入系统管理后台…
+              正在加载管理后台…
             </div>
           }
         >
@@ -704,7 +704,7 @@ function Workspace() {
   if (!user) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F8FAFC] text-xs text-[#64748B]">
-        <p>无法连接到本地服务，请确认后端服务正在运行。</p>
+        <p>无法连接服务器，请检查网络后重试</p>
         <button
           type="button"
           onClick={() => void qc.invalidateQueries()}
@@ -734,10 +734,10 @@ function Workspace() {
       ? `今日 ${todayCount} 项 · ${readyCount} 项可执行`
       : activeNav === "inbox"
         ? inboxCount > 0
-          ? `${inboxCount} 项待拍板`
+          ? `${inboxCount} 项待处理`
           : "已清空"
         : activeNav === "facts"
-          ? `共 ${facts.length} 条可信资料`
+          ? `共 ${facts.length} 条资料`
           : `${activeTeamMembers.length} 位成员 · ${visibleViewTasks.length} 项进行中`;
 
   const isMainLoading =
@@ -778,7 +778,7 @@ function Workspace() {
             const res = await api.createScope({ name });
             invalidateAll();
             setActiveNav(`team:${res.scope.scope_id}`);
-            pushToast({ message: `已创建团队「${res.scope.name}」`, tone: "success" });
+            pushToast({ message: `已创建工作区「${res.scope.name}」`, tone: "success" });
           } catch (err) {
             handleApiError(err);
           }
@@ -806,7 +806,6 @@ function Workspace() {
                 if (run.status === "COMPLETED") {
                   invalidateAll();
                   setActiveRun(null);
-                  pushToast({ message: "已完成录入与排期", tone: "success" });
                 }
               }}
             />
@@ -827,7 +826,7 @@ function Workspace() {
                     await api.resumeRun(activeRun.run_id, { approved_tasks: drafts });
                     setActiveRun(null);
                     invalidateAll();
-                    pushToast({ message: `已创建 ${drafts.length} 条任务卡片`, tone: "success" });
+                    pushToast({ message: `已创建 ${drafts.length} 项任务`, tone: "success" });
                   } catch (err) {
                     handleApiError(err);
                   }
@@ -847,8 +846,8 @@ function Workspace() {
                 {(
                   [
                     { id: "timeline", label: "时间轴", key: "1" },
-                    { id: "week", label: "7 日周网格", key: "2" },
-                    { id: "board", label: "状态看板", key: "3" },
+                    { id: "week", label: "周视图", key: "2" },
+                    { id: "board", label: "看板", key: "3" },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -901,7 +900,7 @@ function Workspace() {
                             : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
                         }`}
                       >
-                        全部空间
+                        全部工作区
                       </button>
                       {inlineScopes.map((s) => (
                         <button
@@ -924,7 +923,7 @@ function Workspace() {
                               type="button"
                               className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]"
                             >
-                              <span>更多空间 (+{overflowScopes.length})</span>
+                              <span>更多（+{overflowScopes.length}）</span>
                               <ChevronDown className="h-3 w-3" />
                             </button>
                           </Popover.Trigger>
@@ -987,7 +986,10 @@ function Workspace() {
                       : "border-[#E2E8F0] bg-white text-[#475569]"
                   }`}
                 >
-                  仅看可执行 (E)
+                  仅看可执行
+                  <kbd className="font-mono-num ml-1 rounded border border-[#CBD5E1]/80 bg-[#F8FAFC] px-1 text-[10px] text-[#64748B]">
+                    E
+                  </kbd>
                 </button>
               </div>
             </div>
@@ -1020,7 +1022,7 @@ function Workspace() {
               {activeNav === "inbox" && inboxData ? (
                 <Suspense
                   fallback={
-                    <div className="py-10 text-center text-xs text-[#64748B]">正在载入待处理…</div>
+                    <div className="py-10 text-center text-xs text-[#64748B]">正在加载…</div>
                   }
                 >
                   <LazyInboxView
@@ -1052,7 +1054,7 @@ function Workspace() {
                         await api.rebalanceTeamARespond(id, decision);
                         invalidateAll();
                         pushToast({
-                          message: decision === "approve" ? "已同意新时间" : "已退回下游重新协调",
+                          message: decision === "approve" ? "已同意新时间" : "已退回重新协调",
                           tone: "info",
                         });
                       } catch (err) {
@@ -1073,7 +1075,7 @@ function Workspace() {
               ) : activeNav === "facts" ? (
                 <Suspense
                   fallback={
-                    <div className="py-10 text-center text-xs text-[#64748B]">正在载入项目资料…</div>
+                    <div className="py-10 text-center text-xs text-[#64748B]">正在加载…</div>
                   }
                 >
                   <LazyFactsView
@@ -1095,8 +1097,8 @@ function Workspace() {
                         pushToast({
                           message:
                             payload.update_mode === "semantic_definition"
-                              ? `已修改口径，已标记 ${res.affected_task_ids.length} 项关联任务需核对`
-                              : "内容值已静默同步至关联卡片",
+                              ? `说明已更新，${res.affected_task_ids.length} 项关联任务需核对`
+                              : "内容已同步到关联任务",
                           tone: "success",
                         });
                       } catch (err) {
@@ -1134,7 +1136,7 @@ function Workspace() {
                   />
                   <Suspense
                     fallback={
-                      <div className="py-10 text-center text-xs text-[#64748B]">正在载入周视图…</div>
+                      <div className="py-10 text-center text-xs text-[#64748B]">正在加载…</div>
                     }
                   >
                     <LazyWeekGridView
@@ -1151,7 +1153,7 @@ function Workspace() {
               ) : (
                 <Suspense
                   fallback={
-                    <div className="py-10 text-center text-xs text-[#64748B]">正在载入状态看板…</div>
+                    <div className="py-10 text-center text-xs text-[#64748B]">正在加载…</div>
                   }
                 >
                   <LazyStatusBoardView
@@ -1176,6 +1178,7 @@ function Workspace() {
           <Suspense fallback={null}>
             <LazyStagingModal
               run={activeRun}
+              membersMap={membersMap}
               onCommit={async (payload) => {
                 try {
                   await api.resumeRun(activeRun.run_id, payload);

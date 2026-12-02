@@ -14,7 +14,7 @@ const SHORTCUT_GROUPS = [
     items: [
       { keys: "⌘K / Ctrl+K", desc: "命令与搜索" },
       { keys: "C", desc: "聚焦输入框" },
-      { keys: "1 / 2 / 3", desc: "时间轴 / 周网格 / 看板" },
+      { keys: "1 / 2 / 3", desc: "时间轴 / 周视图 / 看板" },
       { keys: "?", desc: "打开帮助" },
       { keys: "Esc", desc: "关闭浮层" },
     ],
@@ -51,7 +51,7 @@ export function ShortcutsModal({ open, onOpenChange }: ShortcutsModalProps) {
                     : "text-[#64748B] hover:text-[#0F172A]"
                 }`}
               >
-                手势演示
+                操作演示
               </button>
               <button
                 type="button"

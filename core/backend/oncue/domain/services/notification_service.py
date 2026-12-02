@@ -23,7 +23,7 @@ class NotificationService:
         self._id_gen = id_gen
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator, no-any-return]
+        return self._uow_factory()  # type: ignore[operator]
 
     def list_notifications(
         self,

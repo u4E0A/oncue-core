@@ -1,60 +1,66 @@
 # OnCue Extensions (`extensions/`)
 
-OnCue follows an **Open-Core** repository layout:
+OnCue uses an **Open-Core** architecture:
 
-- `core/` — MIT-licensed open-source coordination kernel, LangGraph orchestrator, FastAPI backend, MCP server, and React workspace (`core/backend`, `core/clients/web`). Self-hosted teams run everything under `core/` directly with zero commercial limits or payment dependencies.
-- `extensions/` — Optional add-on packages (e.g., commercial billing & payment gateways, paid tier catalogs, enterprise SSO/SAML, compliance exports). Extension packages live outside `core/` and plug into `core/` exclusively through stable Python entry-point SPI contracts without modifying open-source core files.
+- `core/` — **Apache-2.0-licensed** open-source runtime (`core/backend`, `core/clients/web`). Self-hosted deployments run everything under `core/` independently with no commercial restrictions or quota gates (`ONCUE_QUOTA_ENFORCEMENT_ENABLED=false`).
+- `extensions/` — Integration boundary for optional add-on packages (commercial billing, payment gateways, paid quota plans, enterprise SSO, compliance exports). External packages live outside `core/` in separate repositories and attach at runtime via Python `importlib.metadata` entry points without modifying open-source core files.
 
 ---
 
 ## Commercial & Payment Extension SPI
 
-Commercial plugins register an entry point under group **`oncue.extensions.commercial`** in their own `pyproject.toml`:
+External commercial packages register an entry point under **`oncue.extensions.commercial`** in their own `pyproject.toml`:
 
 ```toml
 [project.entry-points."oncue.extensions.commercial"]
-billing = "oncue_billing_ext:BillingCommercialExtension"
+billing = "example_billing_ext:ExampleBillingExtension"
 ```
 
 ### Contracts (`oncue.domain.commercial`)
 
-Your extension class implements [`CommercialExtension`](../core/backend/oncue/domain/commercial.py):
+Your extension implements [`CommercialExtension`](../core/backend/oncue/domain/commercial.py):
 
-1. `extension_id`, `display_name`, `version`: Metadata surfaced in `GET /api/v1/capabilities` under `commercial.extensions` and in `/admin` **概览 -> 已加载扩展**.
-2. `run_migrations(db_path: Path)`: Runs your isolated schema migrations (prefix tables with `ext_<name>_*`, e.g., `ext_billing_orders`, `ext_billing_plans`, `ext_billing_channels`). Never alter core tables directly.
+1. `extension_id`, `display_name`, `version`: Metadata surfaced in `GET /api/v1/capabilities` under `commercial.extensions` and in `/admin` -> `概览`.
+2. `run_storage_migrations(container)` *(preferred for multi-DB)* / `run_migrations(db_path: Path)` *(SQLite legacy fallback)*:
+   - During `AppContainer.build()` (`core/backend/oncue/api/deps.py`), OnCue checks `hasattr(ext, "run_storage_migrations")` first and passes the container (exposing `sql_conn_factory`, `sql_dialect`, and `storage_backend` across SQLite, PostgreSQL, and MySQL).
+   - Extensions must create isolated tables prefixed with `ext_<name>_*` (for example `ext_billing_plans`, `ext_billing_orders`) and never alter core tables directly.
 3. `billing_provider(container) -> BillingProvider | None`: Optional entitlement & payment adapter implementing:
    - `list_plans() -> list[PlanDefinition]`
-   - `resolve_entitlement(user, settings) -> EntitlementSnapshot` — automatically invoked by `AuthService._compute_quota_snapshot` when enforcing per-user AI call allowances.
-   - `create_checkout(req: CheckoutSessionRequest) -> CheckoutSessionResult` — Stripe / Alipay / WeChat Pay / Paddle session or QR creation.
-   - `handle_webhook(headers, raw_body) -> PaymentWebhookResult` — signature verification, idempotent order settlement, and tier updates.
+   - `resolve_entitlement(user, settings) -> EntitlementSnapshot` — enforces **4 quota dimensions** across core services:
+     1. `daily_ai_limit` (`AuthService`)
+     2. `max_team_members` (`ScopeService`)
+     3. `max_attachment_bytes` (`AttachmentService`)
+     4. `max_storage_bytes` (`AttachmentService`)
+   - `create_checkout(req: CheckoutSessionRequest) -> CheckoutSessionResult`
+   - `handle_webhook(headers, raw_body) -> PaymentWebhookResult`
    - `health_summary() -> dict[str, Any]`
-4. `get_api_router(container) -> APIRouter | None`: FastAPI router automatically mounted into `create_app()` (for example `/api/v1/billing/plans`, `/api/v1/billing/checkout`, `/api/v1/billing/webhooks/{channel}`, `/api/v1/admin/billing/*`).
-5. `admin_nav_panels() -> list[dict[str, str]]`: Optional admin UI metadata descriptors for commercial tabs.
+4. `get_api_router(container) -> APIRouter | None`: FastAPI router automatically mounted before the SPA catch-all in `create_app()`.
+5. `admin_nav_panels() -> list[dict[str, str]]`: Optional admin UI tab descriptors.
+
+### Web UI Integration & Runtime Toggle
+
+- `core/clients/web` includes lazy-loaded commercial panels (`SettingsDialog` -> `套餐与账单`, `AdminConsole` -> `计费与支付`) that remain completely hidden unless `GET /api/v1/capabilities` reports `commercial.billing_enabled = true`.
+- Set `ONCUE_COMMERCIAL_EXTENSIONS_ENABLED=false` to disable loading `oncue.extensions.commercial` entry points without uninstalling packages.
 
 ---
 
-## Recommended Extension Folder Structure
+## Independent Mounting Example
 
 ```text
 extensions/
-  README.md
-  billing-stripe-alipay/           # Example private/commercial plugin package
-    pyproject.toml                 # Registers entry point under oncue.extensions.commercial
-    oncue_billing/
-      __init__.py                  # Implements CommercialExtension + BillingProvider
-      migrations/
-        0001_billing_tables.sql    # ext_billing_plans, ext_billing_channels, ext_billing_orders
-      routes.py                    # Checkout, webhook verification, invoice & admin config APIs
-      gateways/
-        stripe.py
-        alipay.py
-        wechat_pay.py
+  README.md                        # This contract overview (optional local/private packages mount into .venv)
 ```
 
-Install an extension into the same `.venv`:
+Install an external commercial package (wheel or editable checkout) into the same project `.venv/`:
 
 ```bash
-./.venv/Scripts/python.exe -m pip install -e extensions/billing-stripe-alipay
+# macOS / Linux
+./.venv/bin/python -m pip install /path/to/your_billing_extension-0.1.0-py3-none-any.whl
 ```
 
-On server startup, `oncue` automatically discovers the entry point, applies isolated migrations, enforces entitlements from `BillingProvider`, and mounts its FastAPI routes.
+```powershell
+# Windows (PowerShell)
+.\.venv\Scripts\python.exe -m pip install <path-to-wheel>\your_billing_extension-0.1.0-py3-none-any.whl
+```
+
+On server restart (`oncue serve`), `oncue-core` discovers the entry point, runs dialect-matched migrations, applies `BillingProvider` entitlements, and mounts the extension's FastAPI routes.

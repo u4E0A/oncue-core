@@ -145,7 +145,7 @@ class TaskService:
 
         with self._uow() as uow:
             if uow.scopes.get_scope(scope_id) is None:
-                raise NotFoundError(f"空间 '{scope_id}' 不存在。")
+                raise NotFoundError("工作区不存在。")
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
 
@@ -156,7 +156,7 @@ class TaskService:
             if target_assignee != "UNASSIGNED":
                 assignee_member = uow.scopes.get_member(scope_id, target_assignee)
                 if assignee_member is None:
-                    raise ValidationError(f"成员 '{target_assignee}' 不属于空间 '{scope_id}'。")
+                    raise ValidationError("目标成员不在当前工作区内。")
 
             task_id = self._id_gen.new_id("task")
             dep_ids = list(dict.fromkeys(depends_on or []))
@@ -205,7 +205,7 @@ class TaskService:
                             scope=scope,
                         )
                         raise HardLockConflictError(
-                            "目标时段已有刚性锁定安排，无法直接排入。",
+                            "目标时段已有锁定日程，无法直接排入。",
                             meta={
                                 "conflicting_blocks": [
                                     {
@@ -333,7 +333,7 @@ class TaskService:
             )
             ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
             if task.state in {TaskState.DONE, TaskState.CANCELLED_NOTICE}:
-                raise InvalidStateTransitionError("已完结或已取消的任务不允许直接编辑四要素。")
+                raise InvalidStateTransitionError("已完成或已取消的任务不支持直接修改。")
 
             prev_version = task.version
             before_snapshot = {
@@ -418,7 +418,7 @@ class TaskService:
                 hard_overlaps = [b for b in overlaps if b.rigidity == Rigidity.HARD_LOCK]
                 if hard_overlaps:
                     raise HardLockConflictError(
-                        "目标时段已有刚性锁定安排，无法改期到此时间。",
+                        "目标时段已有锁定日程，无法改期到此时间。",
                         meta={
                             "conflicting_blocks": [
                                 {
@@ -491,7 +491,7 @@ class TaskService:
                 if clean_assignee != "UNASSIGNED":
                     target_member = uow.scopes.get_member(task.scope_id, clean_assignee)
                     if target_member is None:
-                        raise NotFoundError("指派对象不在当前工作空间中。")
+                        raise NotFoundError("指派对象不在当前工作区内。")
                 if clean_assignee != task.assignee_id:
                     task.assignee_id = clean_assignee
                     task.pending_handoff_to = None
@@ -588,7 +588,7 @@ class TaskService:
             if action == TaskAction.ACCEPT:
                 if task.pending_handoff_to:
                     if principal.user_id != task.pending_handoff_to:
-                        raise ForbiddenScopeError("仅目标接手人可确认接受此转派任务。")
+                        raise ForbiddenScopeError("仅目标接手人可接受此转派任务。")
                     task.assignee_id = task.pending_handoff_to
                     task.pending_handoff_to = None
                 elif not is_personal_scope(task.scope_id):
@@ -601,7 +601,7 @@ class TaskService:
                             (assignee_member is None or assignee_member.status != MemberStatus.SHADOW)
                             and principal.user_id != task.assignee_id
                         ):
-                            raise ForbiddenScopeError("仅任务负责人本人可确认接受该安排。")
+                            raise ForbiddenScopeError("仅任务负责人可确认接受该任务。")
                 all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
                 task.state = TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING
                 task.pending_diff = []
@@ -721,9 +721,9 @@ class TaskService:
                     raise ValidationError("转派必须指定目标成员 to_user_id。")
                 target_member = uow.scopes.get_member(task.scope_id, to_uid)
                 if target_member is None:
-                    raise ValidationError("目标成员不在当前工作空间内。")
+                    raise ValidationError("目标成员不在当前工作区内。")
                 if is_personal_scope(task.scope_id):
-                    raise ValidationError("个人私事不允许转派给他人。")
+                    raise ValidationError("个人私事不支持转派给他人。")
                 self._ensure_can_assign(
                     uow,
                     actor_id=principal.user_id or task.creator_id,
@@ -765,7 +765,7 @@ class TaskService:
                 next_uid = str(data.get("next_assignee_id", "")).strip()
                 next_title = str(data.get("next_title", "")).strip()
                 if not next_uid or not next_title:
-                    raise ValidationError("完结并接力必须提供 next_assignee_id 与 next_title。")
+                    raise ValidationError("完成并交接需指定下一位负责人和任务标题。")
                 self._ensure_can_assign(
                     uow,
                     actor_id=principal.user_id or task.creator_id,
@@ -774,7 +774,7 @@ class TaskService:
                 )
                 next_member = uow.scopes.get_member(task.scope_id, next_uid)
                 if next_member is None:
-                    raise ValidationError("接力成员不在当前空间。")
+                    raise ValidationError("交接对象不在当前工作区内。")
 
                 # Capture original non-done downstream tasks before completing
                 downstream_before = uow.tasks.list_downstream_tasks(task.task_id, include_done=False)
@@ -788,9 +788,9 @@ class TaskService:
                 try:
                     next_dur = int(data.get("next_duration_minutes", 60))
                 except (TypeError, ValueError) as exc:
-                    raise ValidationError("接力任务时长必须为整数分钟。") from exc
+                    raise ValidationError("下一步任务的预计时长需为整数（分钟）。") from exc
                 if next_dur < 1 or next_dur > 1440:
-                    raise ValidationError("接力任务时长需在 1 至 1440 分钟之间。")
+                    raise ValidationError("下一步任务的预计时长需在 1 至 1440 分钟之间。")
 
                 next_due: datetime | None = None
                 if data.get("next_due_at"):
@@ -866,7 +866,7 @@ class TaskService:
 
             elif action == TaskAction.TOGGLE_RIGIDITY:
                 if principal.user_id != task.assignee_id and not is_personal_scope(task.scope_id):
-                    raise ValidationError("仅任务本人可上锁或解锁个人排期刚性。")
+                    raise ValidationError("仅任务负责人可调整时间锁定状态。")
                 raw_rig = data.get("rigidity")
                 if raw_rig in {Rigidity.HARD_LOCK.value, Rigidity.NEGOTIABLE.value}:
                     task.rigidity = Rigidity(raw_rig)
@@ -939,7 +939,7 @@ class TaskService:
                                 "new_state": task.state.value,
                                 "handoff_declined": True,
                                 "reason": reason,
-                                "summary": reason or "接力转交已被对方拒绝，任务已退回给你处理。",
+                                "summary": reason or "转派已被对方拒绝，任务已退回给你处理。",
                                 "version": task.version,
                             },
                         )
@@ -957,7 +957,7 @@ class TaskService:
                     uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
 
                     neg_id: str | None = None
-                    summary_msg = reason or "执行人已直接拒绝该任务，当前已退回未分配状态，请重新指派或调整。"
+                    summary_msg = reason or "对方已拒绝该任务，当前处于待重新分配状态，请重新指派或调整。"
                     if task.creator_id != decliner_id:
                         neg = TaskNegotiation(
                             negotiation_id=self._id_gen.new_id("neg"),
@@ -1097,10 +1097,10 @@ class TaskService:
                 slot_id = str(data.get("slot_id", ""))
                 val = str(data.get("value", "")).strip()
                 if not slot_id or not val:
-                    raise ValidationError("回填槽位必须提供 slot_id 与 value。")
+                    raise ValidationError("补充信息需提供字段标识和内容。")
                 target_slot = next((s for s in task.missing_slots if s.slot_id == slot_id), None)
                 if target_slot is None:
-                    raise NotFoundError("指定空槽位不存在。")
+                    raise NotFoundError("未找到对应的待补充项。")
                 task.missing_slots = [s for s in task.missing_slots if s.slot_id != slot_id]
                 if bool(data.get("save_as_fact", False)):
                     from oncue.domain.models import CanonicalFact
@@ -1161,7 +1161,7 @@ class TaskService:
                     else:
                         updated_slots.append(s)
                 if not found:
-                    raise NotFoundError("指定空槽位不存在。")
+                    raise NotFoundError("未找到对应的待补充项。")
                 task.missing_slots = updated_slots
                 task.version += 1
                 task.updated_at = now
@@ -1289,7 +1289,7 @@ class TaskService:
                         task=child,
                         trigger_kind="UNLOCKED",
                         title=f"前置已就绪：{child.title}",
-                        body=f"上游「{completed_task.title}」已完成，可以开始推进。",
+                        body=f"前置任务「{completed_task.title}」已完成，可以开始处理。",
                         now=now,
                         prefs=prefs,
                         scope=scope,

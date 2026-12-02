@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { BookMarked, Calendar, CheckSquare, Compass, PlusCircle, Search, Settings, Users } from "lucide-react";
 import { api } from "../lib/api";
-import { formatShortDateTime } from "../lib/dateUtils";
+import { formatShortDateTime, STATE_META } from "../lib/dateUtils";
 import type { CalMode, CanonicalFact, NavTarget, Scope, TaskCard } from "../lib/types";
 
 interface CommandPaletteProps {
@@ -81,9 +81,9 @@ export function CommandPalette({
       for (const t of searchResults.tasks) {
         out.push({
           id: `t:${t.task_id}`,
-          group: "任务卡片",
+          group: "任务",
           title: t.title,
-          subtitle: `${formatShortDateTime(t.due_at)} · ${t.state}`,
+          subtitle: `${formatShortDateTime(t.due_at)} · ${STATE_META[t.state]?.label ?? t.state}`,
           run: () => {
             onOpenInspector(t.task_id);
             onOpenChange(false);
@@ -94,7 +94,7 @@ export function CommandPalette({
         out.push({
           id: `f:${f.fact_id}`,
           group: "项目资料",
-          title: `${f.label}: ${f.value}`,
+          title: `${f.label}：${f.value}`,
           subtitle: f.definition,
           run: () => {
             onSelectNav("facts");
@@ -122,7 +122,7 @@ export function CommandPalette({
       {
         id: "act:composer",
         group: "快速动作",
-        title: "快速记录新事项或粘贴聊天文本",
+        title: "新建任务或粘贴文本",
         subtitle: "快捷键 C",
         run: () => {
           onOpenChange(false);
@@ -132,7 +132,7 @@ export function CommandPalette({
       {
         id: "nav:timeline",
         group: "视图切换",
-        title: "切换到时间轴列表",
+        title: "切换到时间轴",
         subtitle: "快捷键 1",
         run: () => {
           onSelectNav("me");
@@ -143,7 +143,7 @@ export function CommandPalette({
       {
         id: "nav:week",
         group: "视图切换",
-        title: "切换到 7 日周网格",
+        title: "切换到周视图",
         subtitle: "快捷键 2",
         run: () => {
           onSelectNav("me");
@@ -154,7 +154,7 @@ export function CommandPalette({
       {
         id: "nav:board",
         group: "视图切换",
-        title: "切换到状态看板",
+        title: "切换到看板",
         subtitle: "快捷键 3",
         run: () => {
           onSelectNav("me");
@@ -165,7 +165,7 @@ export function CommandPalette({
       {
         id: "nav:inbox",
         group: "导航",
-        title: "打开收件箱 / 待确认",
+        title: "打开待处理",
         run: () => {
           onSelectNav("inbox");
           onOpenChange(false);
@@ -184,8 +184,8 @@ export function CommandPalette({
         .filter((s) => s.effective_tier !== "PERSONAL")
         .map((s) => ({
           id: `scope:${s.scope_id}`,
-          group: "团队空间",
-          title: `进入团队：${s.name}`,
+          group: "工作区",
+          title: `进入工作区：${s.name}`,
           run: () => {
             onSelectNav(`team:${s.scope_id}`);
             onOpenChange(false);
@@ -194,7 +194,7 @@ export function CommandPalette({
       {
         id: "set:llm",
         group: "设置与扩展",
-        title: "查看 AI 服务与额度",
+        title: "AI 服务设置",
         run: () => {
           onOpenChange(false);
           onOpenSettings("llm");
@@ -219,9 +219,9 @@ export function CommandPalette({
   }, [items.length]);
 
   const getIcon = (group: string) => {
-    if (group === "任务卡片") return <CheckSquare className="h-3.5 w-3.5 text-[#0E7490]" />;
+    if (group === "任务") return <CheckSquare className="h-3.5 w-3.5 text-[#0E7490]" />;
     if (group === "项目资料") return <BookMarked className="h-3.5 w-3.5 text-[#157347]" />;
-    if (group === "团队空间" || group === "工作区成员") return <Users className="h-3.5 w-3.5 text-[#64748B]" />;
+    if (group === "工作区" || group === "工作区成员") return <Users className="h-3.5 w-3.5 text-[#64748B]" />;
     if (group === "快速动作") return <PlusCircle className="h-3.5 w-3.5 text-[#0E7490]" />;
     if (group === "设置与扩展") return <Settings className="h-3.5 w-3.5 text-[#64748B]" />;
     if (group === "视图切换") return <Calendar className="h-3.5 w-3.5 text-[#64748B]" />;
@@ -263,13 +263,13 @@ export function CommandPalette({
               placeholder="搜索任务、资料、成员，或输入指令…"
               className="w-full bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
             />
-            {searching && <span className="text-[11px] text-[#94A3B8]">检索中…</span>}
+            {searching && <span className="text-[11px] text-[#94A3B8]">搜索中…</span>}
           </div>
 
           <div className="max-h-[54vh] overflow-y-auto p-2">
             {items.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-[#94A3B8]">
-                {query.trim() ? "没有找到匹配的日程、资料或成员" : "暂无快捷命令"}
+                {query.trim() ? "未找到匹配的任务、资料或成员" : "暂无快捷命令"}
               </div>
             ) : (
               items.map((item, idx) => (

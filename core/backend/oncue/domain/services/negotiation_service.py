@@ -344,7 +344,7 @@ class TaskNegotiationService:
                 if not target_uid or target_uid == "UNASSIGNED":
                     raise ValidationError("改派必须指定一位有效的团队成员。")
                 if target_uid not in members_map:
-                    raise NotFoundError("目标改派成员不在当前工作空间中。")
+                    raise NotFoundError("目标成员不在当前工作区内。")
                 ok, block_reason = can_assign_to_member(
                     scope=scope,
                     actor_user_id=principal.user_id,
@@ -482,7 +482,7 @@ class TaskNegotiationService:
             if clean_next and clean_next != task.assignee_id:
                 if clean_next != "UNASSIGNED":
                     if clean_next not in members_map:
-                        raise NotFoundError("建议转派成员不在当前工作空间中。")
+                        raise NotFoundError("建议转派成员不在当前工作区内。")
                     ok, reason = can_assign_to_member(
                         scope=scope,
                         actor_user_id=actor_id,

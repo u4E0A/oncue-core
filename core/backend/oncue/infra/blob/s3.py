@@ -152,7 +152,7 @@ class S3BlobStorage:
             code = _error_code(exc)
             status = _error_http_status(exc)
             if code in {"NoSuchKey", "404", "NotFound"} or status == 404:
-                raise NotFoundError("附件二进制对象在对象存储中不存在。") from exc
+                raise NotFoundError("附件文件不存在或已被清理。") from exc
             raise
         body = resp["Body"]
         try:

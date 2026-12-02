@@ -184,7 +184,7 @@ export function UserDrawer({
                 <div className="flex items-center justify-between gap-3 border-t border-[#F3F4F6] pt-3">
                   <div>
                     <div className="font-medium text-[#111827]">AI 服务套餐</div>
-                    <div className="text-[11px] text-[#6B7280]">调整该账号每日官方 AI 编排额度</div>
+                    <div className="text-[11px] text-[#6B7280]">调整该账号每日 AI 调用额度</div>
                   </div>
                   <CueSelect
                     ariaLabel="用户 AI 套餐等级"

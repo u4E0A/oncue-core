@@ -19,10 +19,10 @@ from oncue.domain.models import (
 from oncue.domain.rules.text_width import truncate_visual_width
 
 DEFAULT_DECLINE_REASONS: tuple[str, ...] = (
-    "本周已有高优先级排期冲突，暂无法承接",
-    "需先确认前置依赖与输入条件后再推进",
-    "当前并发任务较多，建议顺延排期或改派",
-    "该事项更适合由对应模块负责同事接手",
+    "本周已有其他重要安排，暂无法接手",
+    "需先确认前置依赖与输入条件后再开始",
+    "当前工作量较饱和，建议延期或转派",
+    "该事项更适合由对应模块同事负责",
 )
 
 
@@ -229,9 +229,9 @@ def build_deterministic_scope_task_suggestions(
             _push_item(
                 suggestion_id=f"det_ctx_conflict_{idx}",
                 title=f"对齐：{t.title}",
-                checklist=["核对阻塞或冲突时段", "确定替代负责人与最新截止时间"],
+                checklist=["核对阻塞或冲突时段", "确定替代负责人与最新时间"],
                 deliverable="明确后的排期结论",
-                description=f"围绕待协调事项「{t.title}」生成跟进卡{slot_hint}",
+                description=f"围绕待协调事项「{t.title}」生成跟进任务{slot_hint}",
                 assignee_id=default_assignee,
                 duration_minutes=30,
             )
@@ -242,7 +242,7 @@ def build_deterministic_scope_task_suggestions(
                 title=f"验收：{t.title}",
                 checklist=["对照交付物逐项复核", "确认关联数据与文档已归档"],
                 deliverable=f"「{t.title}」验收结论",
-                description=f"接续「{t.title}」自动推荐的验收与收口动作{slot_hint}",
+                description=f"接续「{t.title}」推荐的验收与收口任务{slot_hint}",
                 assignee_id=reviewer,
                 duration_minutes=30,
             )
@@ -253,17 +253,17 @@ def build_deterministic_scope_task_suggestions(
             (
                 "det_personal_focus",
                 "整理今日核心待办",
-                ["梳理高优先级事项", "锁定两小时专注窗口"],
-                "今日执行排期清单",
-                "快速规划个人当日重点时间块",
+                ["梳理高优先级事项", "预留两小时专注时段"],
+                "今日工作安排",
+                "规划个人当日重点时间段",
                 45,
             ),
             (
                 "det_personal_review",
                 "复盘本周任务进度",
-                ["盘点已完成卡片", "重排未完成弹性待办"],
-                "本周进度复盘纪要",
-                "定期清理弹性待办与日程余量",
+                ["盘点已完成任务", "调整未完成弹性任务"],
+                "本周进度复盘",
+                "定期清理本周弹性任务并调整安排",
                 30,
             ),
         ]
@@ -272,25 +272,25 @@ def build_deterministic_scope_task_suggestions(
             (
                 "det_team_sync",
                 "组织本周需求进度对齐",
-                ["汇总各模块进度状态", "识别跨人阻塞与风险点"],
-                "团队同步结论与行动项",
+                ["汇总各模块进度状态", "识别跨成员阻塞与风险点"],
+                "团队同步结论与后续事项",
                 f"团队常规对齐建议{slot_hint}",
                 45,
             ),
             (
                 "det_team_integration",
                 "梳理接口与联调风险",
-                ["核对关键接口交付物", "对齐联调与回归窗口"],
-                "联调准入检查清单",
-                f"降低下游级联冲突风险{slot_hint}",
+                ["核对关键接口交付内容", "对齐联调与回归窗口"],
+                "联调准入检查表",
+                f"提前确认依赖并降低改期风险{slot_hint}",
                 60,
             ),
             (
                 "det_team_docs",
-                "沉淀项目规范与资料",
-                ["整理关键参数与口径定义", "同步至项目资料库引用"],
-                "更新后的规范事实卡",
-                f"保持多卡片引用口径一致{slot_hint}",
+                "整理项目规范与资料",
+                ["梳理关键参数与口径说明", "同步更新到项目资料库"],
+                "更新后的项目资料",
+                f"保持团队任务引用口径一致{slot_hint}",
                 45,
             ),
         ]

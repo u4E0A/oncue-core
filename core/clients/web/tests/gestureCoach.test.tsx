@@ -180,11 +180,11 @@ describe("GestureCoach engine & targeted contextual replay", () => {
     expect(screen.queryByText(/拖拽卡片可改期（15 分钟吸附）/)).not.toBeInTheDocument();
 
     // First-visit animation auto-plays
-    expect(screen.getByText("拖卡片改期 · 停顿显涟漪")).toBeInTheDocument();
+    expect(screen.getByText("拖动卡片改期 · 停顿预览影响")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "收起操作演示" }));
     await waitFor(() => {
-      expect(screen.queryByText("拖卡片改期 · 停顿显涟漪")).not.toBeInTheDocument();
+      expect(screen.queryByText("拖动卡片改期 · 停顿预览影响")).not.toBeInTheDocument();
     });
 
     // 1. Two failed drags on another member's card replay targeted 'open to request reschedule' guidance
@@ -195,12 +195,12 @@ describe("GestureCoach engine & targeted contextual replay", () => {
       dispatchPointer(window, "pointerup", 130, 140);
     }
     await waitFor(() => {
-      expect(screen.getByText("他人任务不可直拖 · 点开申请改期")).toBeInTheDocument();
+      expect(screen.getByText("他人任务无法拖动 · 点开申请改期")).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole("button", { name: "收起操作演示" }));
     await waitFor(() => {
-      expect(screen.queryByText("他人任务不可直拖 · 点开申请改期")).not.toBeInTheDocument();
+      expect(screen.queryByText("他人任务无法拖动 · 点开申请改期")).not.toBeInTheDocument();
     });
 
     // 2. Two failed no-op drags on own card (drag 12px inside same slot -> snaps back without rescheduling)
@@ -211,7 +211,7 @@ describe("GestureCoach engine & targeted contextual replay", () => {
       dispatchPointer(window, "pointerup", 202, 200);
     }
     await waitFor(() => {
-      expect(screen.getByText("按住拖到目标时段 · 停顿显涟漪")).toBeInTheDocument();
+      expect(screen.getByText("按住拖到目标时段 · 停顿预览影响")).toBeInTheDocument();
     });
   });
 
@@ -236,7 +236,7 @@ describe("GestureCoach engine & targeted contextual replay", () => {
       />,
     );
 
-    expect(screen.queryByText("拖卡片改期 · 停顿显涟漪")).not.toBeInTheDocument();
+    expect(screen.queryByText("拖动卡片改期 · 停顿预览影响")).not.toBeInTheDocument();
     expect(getCoachState("week_drag_reschedule").seenCount).toBe(0);
 
     rerender(
@@ -251,7 +251,7 @@ describe("GestureCoach engine & targeted contextual replay", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("拖卡片改期 · 停顿显涟漪")).toBeInTheDocument();
+      expect(screen.getByText("拖动卡片改期 · 停顿预览影响")).toBeInTheDocument();
     });
     expect(getCoachState("week_drag_reschedule").seenCount).toBe(1);
   });
@@ -266,7 +266,7 @@ describe("GestureCoach engine & targeted contextual replay", () => {
     expect(cursors).toHaveLength(4);
 
     expect(screen.getByTestId("demo-drag-card")).toHaveTextContent("联调接口");
-    expect(screen.getByText("下游发布")).toBeInTheDocument();
+    expect(screen.getByText("后续发布")).toBeInTheDocument();
 
     expect(document.body.querySelector('[data-cursor-mode="grab"]')).not.toBeNull();
     expect(document.body.querySelector('[data-cursor-mode="resize-y"]')).not.toBeNull();

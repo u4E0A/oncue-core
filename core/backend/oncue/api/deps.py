@@ -290,4 +290,4 @@ def parse_if_match(if_match: str | None = Header(default=None)) -> int | None:
     try:
         return int(cleaned)
     except ValueError as exc:
-        raise ValidationError(f"无效的 If-Match ETag 格式: {if_match}") from exc
+        raise ValidationError("资源版本标识格式无效，请刷新后重试。") from exc

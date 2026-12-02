@@ -15,7 +15,6 @@ from langgraph.types import interrupt
 
 from oncue.domain.context_builder import ContextBuilder
 from oncue.domain.models import (
-    AssigneeRelation,
     DraftTaskProposal,
     PerspectiveMeta,
     Principal,
@@ -172,7 +171,7 @@ def _item_to_proposal(item: ExtractedTaskItem) -> DraftTaskProposal:
         anchor_date=item.anchor_date,
         anchor=TimeAnchor(item.anchor) if item.anchor else None,
         duration_minutes=item.duration_minutes,
-        assignee_relation=cast(AssigneeRelation, item.assignee_relation),
+        assignee_relation=item.assignee_relation,
         flex_window_end=item.flex_window_end,
         depends_on_draft_ids=list(item.depends_on_draft_ids),
         fact_refs=list(item.fact_refs),

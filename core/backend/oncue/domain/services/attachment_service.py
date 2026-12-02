@@ -82,7 +82,7 @@ class AttachmentService:
         self._billing_provider = provider
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator, no-any-return]
+        return self._uow_factory()  # type: ignore[no-any-return]
 
     def _enforce_attachment_limits(
         self,
@@ -114,7 +114,7 @@ class AttachmentService:
         if ent.max_attachment_bytes is not None and incoming_bytes > ent.max_attachment_bytes:
             limit_mb = max(1, round(ent.max_attachment_bytes / (1024 * 1024)))
             raise PlanLimitExceededError(
-                f"单个附件大小超出当前套餐上限（最大 {limit_mb} MB），请升级方案或压缩文件。",
+                f"单个附件大小超出当前套餐上限（最大 {limit_mb} MB），请升级套餐或压缩文件。",
                 http_status=413,
                 meta={
                     "limit_kind": "max_attachment_bytes",
@@ -133,7 +133,7 @@ class AttachmentService:
             if used_bytes + incoming_bytes > ent.max_storage_bytes:
                 limit_mb = max(1, round(ent.max_storage_bytes / (1024 * 1024)))
                 raise PlanLimitExceededError(
-                    f"附件存储空间已达当前套餐上限（总容量 {limit_mb} MB），请清理旧附件或升级方案。",
+                    f"附件存储空间已达当前套餐上限（总容量 {limit_mb} MB），请清理旧附件或升级套餐。",
                     meta={
                         "limit_kind": "max_storage_bytes",
                         "used_bytes": used_bytes,
@@ -346,7 +346,7 @@ class AttachmentService:
                 )
             )
             if not is_privileged:
-                raise ForbiddenScopeError("仅有上传者、任务相关人或工作区管理员可删除此附件。")
+                raise ForbiddenScopeError("仅上传者、任务相关成员或工作区管理员可删除此附件。")
 
             uow.attachments.delete(att.attachment_id)
             uow.tasks.append_audit(

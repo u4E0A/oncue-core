@@ -73,7 +73,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
   const formatMemberOption = (m: ScopeMember) => {
     const handleText = m.username ? ` (@${m.username})` : "";
     const aliasText = m.unique_aliases.length > 0 ? ` · ${m.unique_aliases[0]}` : "";
-    const shadowText = m.status === "SHADOW" ? " · 未关联账号" : "";
+    const shadowText = m.status === "SHADOW" ? " · 未加入" : "";
     return `${m.display_name}${handleText}${aliasText}${shadowText}`;
   };
 
@@ -87,7 +87,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
     >
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-[#A5F3FC] bg-[#ECFEFF]/75 px-4 py-2.5">
         <div className="flex items-center gap-2 text-xs">
-          <strong className="text-[#164E63]">核对拆解结果</strong>
+          <strong className="text-[#164E63]">核对待办事项</strong>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -110,7 +110,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
             }}
             className="rounded-lg bg-[#0E7490] px-3 py-1 text-xs font-medium text-white hover:bg-[#155E75] disabled:opacity-50"
           >
-            确认添加 ({drafts.length})
+            确认添加（{drafts.length}）
           </button>
         </div>
       </div>
@@ -170,7 +170,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
 
         <div className="max-h-96 overflow-y-auto border-t border-[#E2E8F0] bg-[#F4F7FA] p-4 md:border-l md:border-t-0">
           <div className="mb-2 text-[11px] font-medium text-[#94A3B8]">
-            拆出 {drafts.length} 张微卡片
+            已提取 {drafts.length} 项任务
           </div>
           <div className="flex flex-col gap-2.5">
             {drafts.map((d) => {
@@ -253,9 +253,9 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                         },
                         {
                           value: "FLEXIBLE",
-                          label: d.flex_window_end ? `弹性（${d.flex_window_end} 前）` : "本周弹性待办",
+                          label: d.flex_window_end ? `本周弹性（${d.flex_window_end} 前）` : "本周弹性",
                         },
-                        { value: "TBD", label: "待定时间" },
+                        { value: "TBD", label: "待定" },
                       ]}
                     />
                   </div>

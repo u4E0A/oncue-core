@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -61,7 +61,7 @@ class AdminService:
         self._session_ttl_minutes = session_ttl_minutes
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator, no-any-return]
+        return self._uow_factory()  # type: ignore[operator]
 
     @staticmethod
     def _ensure_not_last_active_admin(uow: UnitOfWork, target: User, message: str) -> None:
@@ -582,7 +582,7 @@ class AdminService:
                 if plan_tier not in {"free", "pro", "unlimited"}:
                     raise ValidationError("无效的 AI 套餐等级。")
                 if plan_tier != target.plan_tier:
-                    tier_labels = {"free": "免费版", "pro": "专业版", "unlimited": "无限额"}
+                    tier_labels = {"free": "免费版", "pro": "专业版", "unlimited": "团队版"}
                     target.plan_tier = plan_tier
                     actions.append(f"AI 套餐调整为{tier_labels[plan_tier]}")
 
@@ -715,7 +715,7 @@ class AdminService:
     def _validate_prompt_key(prompt_key: str) -> PromptSpec:
         if prompt_key not in PROMPT_SPECS:
             raise NotFoundError(f"未知 Prompt 策略键：'{prompt_key}'。")
-        return PROMPT_SPECS[cast(PromptKey, prompt_key)]
+        return PROMPT_SPECS[prompt_key]
 
     @staticmethod
     def _prompt_view(

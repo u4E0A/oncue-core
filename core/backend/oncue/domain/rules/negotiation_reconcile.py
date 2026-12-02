@@ -31,7 +31,7 @@ VALID_BARGAIN_STANCES: tuple[TaskNegotiationStance, ...] = (
 
 def _clamp_stance(raw: str | None, *, suggested_assignee_id: str | None) -> TaskNegotiationStance:
     if raw in VALID_BARGAIN_STANCES:
-        return raw  # type: ignore[return-value]
+        return raw
     if suggested_assignee_id is not None:
         return "REQUEST_REASSIGN"
     return "PROPOSE_CHANGES"

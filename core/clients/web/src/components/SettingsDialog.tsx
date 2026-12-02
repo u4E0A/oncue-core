@@ -115,7 +115,7 @@ export function SettingsDialog({
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[94vw] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl">
           <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5">
             <Dialog.Title className="text-sm font-semibold text-[#0F172A]">
-              偏好设置与开放能力
+              设置
             </Dialog.Title>
             <Dialog.Close className="rounded-lg p-1 text-[#64748B] hover:bg-[#F1F5F9]">
               <X className="h-4 w-4" />
@@ -126,11 +126,11 @@ export function SettingsDialog({
             {(
               [
                 { id: "account", label: "账号与安全" },
-                { id: "prefs", label: "工作节奏与偏好" },
+                { id: "prefs", label: "日程偏好" },
                 { id: "llm", label: quotaEnabled ? "AI 服务与额度" : "AI 模型服务" },
-                ...(billingEnabled ? [{ id: "billing" as const, label: "订阅与账单" }] : []),
-                { id: "scopes", label: "空间成员与隐私边界" },
-                { id: "dev", label: "开发者（Token / Webhook / MCP）" },
+                ...(billingEnabled ? [{ id: "billing" as const, label: "套餐与账单" }] : []),
+                { id: "scopes", label: "工作区与成员" },
+                { id: "dev", label: "开发者" },
               ] as const
             ).map((t) => (
               <button
@@ -197,7 +197,7 @@ export function SettingsDialog({
             {settingsTab === "billing" && billingEnabled && (
               <Suspense
                 fallback={
-                  <div className="py-10 text-center text-xs text-[#64748B]">加载订阅与账单…</div>
+                  <div className="py-10 text-center text-xs text-[#64748B]">正在加载…</div>
                 }
               >
                 <LazyBillingSettingsTab open={open} onChanged={onChanged} />

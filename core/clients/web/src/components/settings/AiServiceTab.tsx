@@ -83,8 +83,8 @@ export function AiServiceTab({
   const badgeText = quotaEnabled
     ? llmConfigured
       ? llmSource === "user_byok"
-        ? "已就绪 · 开发者覆盖"
-        : "已就绪 · 官方托管"
+        ? "已就绪 · 自定义"
+        : "已就绪 · 站点托管"
       : "站点尚未配置模型"
     : llmConfigured
       ? llmSource === "user_byok"
@@ -135,10 +135,10 @@ export function AiServiceTab({
             </span>
             <div>
               <div className="font-semibold text-[#0F172A]">
-                {quotaEnabled ? "官方托管 AI 编排服务" : "AI 模型服务"}
+                {quotaEnabled ? "站点托管 AI 服务" : "AI 模型服务"}
               </div>
               <div className="text-[11px] text-[#64748B]">
-                由服务端统一接入大模型，密钥保存在后端，不会下发至浏览器。
+                由服务端统一接入模型，密钥保存在后端
               </div>
             </div>
           </div>
@@ -164,14 +164,14 @@ export function AiServiceTab({
                 )}
                 {aiQuota?.unlimited_reason === "user_byok" && (
                   <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
-                    使用个人 API Key
+                    自定义接口
                   </span>
                 )}
               </div>
             </div>
 
             <div>
-              <div className="text-[11px] text-[#64748B]">今日 AI 智能拆解与协商额度</div>
+              <div className="text-[11px] text-[#64748B]">今日 AI 拆解与协商额度</div>
               {dailyLimit !== null ? (
                 <div className="mt-1">
                   <div className="flex items-center justify-between font-mono-num text-[11px] font-medium text-[#0F172A]">
@@ -200,9 +200,9 @@ export function AiServiceTab({
               <div className="text-[11px] text-[#64748B]">接入方式</div>
               <div className="mt-1 text-xs font-semibold text-[#0F172A]">
                 {llmSource === "user_byok"
-                  ? "个人接口（BYOK）"
+                  ? "自定义接口"
                   : llmConfigured
-                    ? "实例默认模型"
+                    ? "站点默认模型"
                     : "未配置"}
               </div>
             </div>
@@ -214,7 +214,7 @@ export function AiServiceTab({
         )}
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
-          <span>确定性日程可直接使用「快速直建」，无需调用大模型。</span>
+          <span>确定性日程可直接使用「快速新建」，无需调用 AI</span>
           <div className="flex flex-wrap items-center gap-2">
             {billingEnabled && onOpenBilling && (
               <button
@@ -222,7 +222,7 @@ export function AiServiceTab({
                 onClick={onOpenBilling}
                 className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#0E7490] px-2.5 py-1 font-medium text-white hover:bg-[#155E75]"
               >
-                升级或管理订阅
+                套餐与账单
               </button>
             )}
             {user.is_instance_admin && onOpenAdmin && (
@@ -234,7 +234,7 @@ export function AiServiceTab({
                 }}
                 className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#A5F3FC] bg-white px-2.5 py-1 font-medium text-[#0E7490] hover:bg-[#ECFEFF]"
               >
-                <span>{quotaEnabled ? "去系统后台配置官方模型与额度" : "前往后台配置模型"}</span>
+                <span>{quotaEnabled ? "前往后台配置模型与额度" : "前往后台配置模型"}</span>
                 <ExternalLink className="h-3 w-3" />
               </button>
             )}
@@ -247,10 +247,10 @@ export function AiServiceTab({
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="font-semibold text-[#0F172A]">
-                开发者高级选项 · 自定义个人 API (BYOK)
+                自定义模型接口
               </div>
               <div className="mt-0.5 text-[11px] text-[#64748B]">
-                当前实例已允许开发者/桌面客户端覆盖个人模型配置。留空或清除后将回落至服务端默认模型。
+                当前站点允许使用个人模型接口，清除后将恢复使用站点默认模型
               </div>
             </div>
             {llmSource === "user_byok" && (
@@ -265,12 +265,12 @@ export function AiServiceTab({
                   setHasKey(false);
                   setApiKey("");
                   setLlmSource("managed_official");
-                  pushToast({ message: "已清除个人覆盖，恢复使用实例默认模型", tone: "info" });
+                  pushToast({ message: "已清除个人配置，恢复使用站点默认模型", tone: "info" });
                   onChanged();
                 }}
                 className="rounded border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1 text-[11px] font-medium text-[#DC2626]"
               >
-                恢复实例默认
+                恢复站点默认
               </button>
             )}
           </div>
@@ -376,7 +376,7 @@ export function AiServiceTab({
                   const res = await api.testLLMConfig();
                   setLlmTestResult({
                     ok: true,
-                    msg: `连接成功 (${res.model}, ${res.latency_ms} ms)：${res.preview}`,
+                    msg: `连接成功（${res.model}，${res.latency_ms} ms）：${res.preview}`,
                   });
                 } catch (err) {
                   const msg = err instanceof ApiProblemError ? err.detail : "连通性验证失败";
@@ -404,12 +404,12 @@ export function AiServiceTab({
                 setApiKey("");
                 setLlmSource("user_byok");
                 setLlmConfigured(true);
-                pushToast({ message: "开发者模型配置已更新", tone: "success" });
+                pushToast({ message: "自定义模型配置已保存", tone: "success" });
                 onChanged();
               }}
               className="rounded-lg bg-[#0F172A] px-4 py-2 font-medium text-white disabled:opacity-40"
             >
-              保存个人覆盖
+              保存配置
             </button>
           </div>
         </div>

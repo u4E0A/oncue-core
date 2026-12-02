@@ -1,3 +1,4 @@
+import { Lock } from "lucide-react";
 import { motion } from "motion/react";
 import { canAcceptTask, formatShortDateTime } from "../lib/dateUtils";
 import { SPRING_SNAPPY } from "../lib/motion";
@@ -54,7 +55,7 @@ export function StatusBoardView({
             </div>
 
             {colTasks.length === 0 ? (
-              <div className="py-8 text-center text-xs text-[#94A3B8]">空</div>
+              <div className="py-8 text-center text-xs text-[#94A3B8]">暂无任务</div>
             ) : (
               colTasks.map((t) => {
                 const sc = scopesById[t.scope_id];
@@ -84,7 +85,16 @@ export function StatusBoardView({
                     </div>
                     <div className="text-[13px] font-semibold text-[#0F172A]">{t.title}</div>
                     <div className="flex items-center justify-between text-[11px] text-[#64748B]">
-                      <span>{t.rigidity === "HARD_LOCK" ? "🔒 刚性" : "可协商"}</span>
+                      <span className="inline-flex items-center gap-1">
+                        {t.rigidity === "HARD_LOCK" ? (
+                          <>
+                            <Lock className="h-3 w-3" />
+                            <span>已锁定</span>
+                          </>
+                        ) : (
+                          "可协商"
+                        )}
+                      </span>
                       {t.state === "PENDING_CONFIRM" &&
                         (showAcceptBtn ? (
                           <button

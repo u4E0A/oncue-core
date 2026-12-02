@@ -59,7 +59,7 @@ class NotFoundError(DomainError):
 class VersionConflictError(DomainError):
     code = "VERSION_CONFLICT"
     http_status = 409
-    title = "Resource version conflict (optimistic lock mismatch)"
+    title = "Resource version conflict"
 
 
 class IdempotencyConflictError(DomainError):
@@ -77,25 +77,25 @@ class InvalidStateTransitionError(DomainError):
 class HardLockConflictError(DomainError):
     code = "HARD_LOCK_CONFLICT"
     http_status = 409
-    title = "Target time slot conflicts with a hard-locked schedule block"
+    title = "Target time slot conflicts with a locked schedule block"
 
 
 class CycleDetectedError(DomainError):
     code = "CYCLE_DETECTED"
     http_status = 422
-    title = "Dependency edge would introduce a cycle in the task DAG"
+    title = "Task dependencies contain a circular dependency"
 
 
 class LLMNotConfiguredError(DomainError):
     code = "LLM_NOT_CONFIGURED"
     http_status = 503
-    title = "No live LLM provider is configured (no mock fallback is permitted)"
+    title = "No AI provider is configured"
 
 
 class LLMUpstreamError(DomainError):
     code = "LLM_UPSTREAM_ERROR"
     http_status = 502
-    title = "Upstream LLM provider request failed or returned invalid structured output"
+    title = "Upstream AI provider request failed"
 
 
 class RateLimitedError(DomainError):
@@ -107,7 +107,7 @@ class RateLimitedError(DomainError):
 class AIQuotaExceededError(DomainError):
     code = "AI_QUOTA_EXCEEDED"
     http_status = 429
-    title = "Daily AI orchestration quota exceeded"
+    title = "Daily AI usage quota exceeded"
 
 
 class PlanLimitExceededError(DomainError):

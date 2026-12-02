@@ -263,7 +263,7 @@ describe("Unified AuthScreen registration, validation & invite preview", () => {
   it("defaults to registration with first-run banner when instance is uninitialized and blocks password mismatch", () => {
     render(<AuthScreen initialized={false} onAuthenticated={vi.fn()} />);
 
-    expect(screen.getByText("首次使用，创建你的首个系统管理员账号")).toBeInTheDocument();
+    expect(screen.getByText("初始化管理员账号")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("再次输入密码")).toBeInTheDocument();
 
     const pwInput = screen.getByPlaceholderText("至少 6 位");
@@ -272,16 +272,16 @@ describe("Unified AuthScreen registration, validation & invite preview", () => {
     fireEvent.change(confirmInput, { target: { value: "different456" } });
 
     expect(screen.getByText("两次输入的密码不一致")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "创建账号并进入" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "创建账号" })).toBeDisabled();
   });
 
   it("switches cleanly between login and register when initialized=true", () => {
     render(<AuthScreen initialized={true} onAuthenticated={vi.fn()} />);
 
     expect(screen.queryByPlaceholderText("再次输入密码")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "登录进入工作台" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "立即登录" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "注册新成员" }));
+    fireEvent.click(screen.getByRole("button", { name: "注册" }));
     expect(screen.getByPlaceholderText("再次输入密码")).toBeInTheDocument();
   });
 
@@ -317,7 +317,7 @@ describe("Unified AuthScreen registration, validation & invite preview", () => {
     await waitFor(() => {
       expect(screen.getByText(/老陈 邀请你加入「Project-X」/)).toBeInTheDocument();
     });
-    expect(screen.getByText(/将认领席位「阿杰」及其 2 项待办任务/)).toBeInTheDocument();
+    expect(screen.getByText(/将关联「阿杰」及其 2 项待办/)).toBeInTheDocument();
     const displayInput = screen.getByPlaceholderText("例如 林希") as HTMLInputElement;
     expect(displayInput.value).toBe("阿杰");
   });
@@ -431,7 +431,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     );
 
     expect(screen.getByText("交付：精选 10 张高清单片")).toBeInTheDocument();
-    expect(screen.getByText("未关联账号")).toBeInTheDocument();
+    expect(screen.getByText("未加入")).toBeInTheDocument();
 
     const factBtn = screen.getByRole("button", { name: /主会场地址/ });
     fireEvent.click(factBtn);
@@ -502,8 +502,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     expect(screen.queryByText(/内部 UID/)).not.toBeInTheDocument();
     expect(screen.getByText("邮箱已验证")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "空间成员与隐私边界" }));
-    fireEvent.change(screen.getByPlaceholderText("输入 @账号ID、昵称或完整绑定邮箱搜索…"), {
+    fireEvent.click(screen.getByRole("button", { name: "工作区与成员" }));
+    fireEvent.change(screen.getByPlaceholderText("输入用户名、昵称或绑定邮箱搜索…"), {
       target: { value: "zhou" },
     });
 
@@ -853,10 +853,10 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       />
     );
 
-    expect(screen.getByRole("button", { name: "全部成员 (15)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "全部成员（15）" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "只看我" })).toBeInTheDocument();
     const moreBtn = screen.getByRole("button", { name: "展开更多团队成员筛选" });
-    expect(moreBtn).toHaveTextContent("更多成员 (+10)");
+    expect(moreBtn).toHaveTextContent("更多成员（+10）");
 
     fireEvent.click(moreBtn);
     const searchInput = await screen.findByPlaceholderText("筛选成员姓名、@账号或别名…");
@@ -919,13 +919,13 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       );
       const clockIdx = firstCardBtns.indexOf("快捷改期");
       const completeIdx = firstCardBtns.indexOf("完成");
-      const inspectorIdx = firstCardBtns.indexOf("展开右侧详情抽屉");
+      const inspectorIdx = firstCardBtns.indexOf("查看任务详情");
       expect(clockIdx).toBeGreaterThan(-1);
       expect(completeIdx).toBe(clockIdx + 1);
       expect(inspectorIdx).toBe(completeIdx + 1);
 
       // Verify NowCue batch overdue popover trigger appears for the 2 overdue tasks
-      const migrateBtn = screen.getByRole("button", { name: /顺延 2 项过期/ });
+      const migrateBtn = screen.getByRole("button", { name: /调整 2 项逾期/ });
       fireEvent.click(migrateBtn);
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: /顺延至此刻后/ }));
@@ -985,7 +985,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     expect(useUIStore.getState().shortcutsOpen).toBe(true);
 
     // Logout & Admin must not be prominently rendered outside the account menu
-    expect(screen.queryByRole("button", { name: /系统后台/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /管理后台/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /退出/ })).not.toBeInTheDocument();
 
     // Open account popover from bottom-left profile trigger
@@ -993,8 +993,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     fireEvent.click(menuTrigger);
 
     expect(await screen.findByRole("button", { name: "账号与偏好设置" })).toBeInTheDocument();
-    const scopeMgmtBtn = screen.getByRole("button", { name: "工作区与成员管理" });
-    expect(screen.getByRole("button", { name: "系统后台" })).toBeInTheDocument();
+    const scopeMgmtBtn = screen.getByRole("button", { name: "工作区与成员" });
+    expect(screen.getByRole("button", { name: "管理后台" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "退出登录" })).toBeInTheDocument();
 
     fireEvent.click(scopeMgmtBtn);
@@ -1002,7 +1002,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     expect(useUIStore.getState().settingsTab).toBe("scopes");
 
     fireEvent.click(menuTrigger);
-    const adminItem = await screen.findByRole("button", { name: "系统后台" });
+    const adminItem = await screen.findByRole("button", { name: "管理后台" });
     fireEvent.click(adminItem);
     expect(onOpenAdmin).toHaveBeenCalledTimes(1);
 
@@ -1013,7 +1013,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     });
     expect(onLogout).toHaveBeenCalledTimes(1);
 
-    // Non-admin user must not see 系统后台 inside the popover
+    // Non-admin user must not see 管理后台 inside the popover
     rerender(
       <AppShell
         user={{ ...adminUser, is_instance_admin: false }}
@@ -1032,7 +1032,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "账号菜单" }));
     await screen.findByRole("button", { name: "退出登录" });
-    expect(screen.queryByRole("button", { name: "系统后台" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "管理后台" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "账号菜单" }));
   });
 
@@ -1073,7 +1073,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         />
       );
 
-      const dock = screen.getByRole("region", { name: "本周弹性待办" });
+      const dock = screen.getByRole("region", { name: "本周弹性任务" });
       expect(dock).toBeInTheDocument();
       expect(screen.getByText("1 项待排期")).toBeInTheDocument();
       expect(screen.getByText("整理周报模板")).toBeInTheDocument();
@@ -1086,7 +1086,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       expect(container.querySelector("section button")).toBeTruthy();
 
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "排到此刻后" }));
+        fireEvent.click(screen.getByRole("button", { name: "顺延至此刻后" }));
       });
       expect(onQuickReschedule).toHaveBeenCalledTimes(1);
       expect(onQuickReschedule.mock.calls[0][0].task_id).toBe("t_flex_1");
@@ -1167,16 +1167,16 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     );
 
     expect(await screen.findByText("已用 3 / 20 次")).toBeInTheDocument();
-    expect(screen.getByText("官方托管 AI 编排服务")).toBeInTheDocument();
+    expect(screen.getByText("站点托管 AI 服务")).toBeInTheDocument();
     expect(screen.getByText("免费版")).toBeInTheDocument();
     expect(screen.queryByPlaceholderText("https://api.openai.com/v1")).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText("sk-...")).not.toBeInTheDocument();
 
     // Switch to prefs tab and save due_soon_minutes = 60 via CueSelect
-    fireEvent.click(screen.getByRole("button", { name: "工作节奏与偏好" }));
-    const dueCombo = await screen.findByRole("combobox", { name: "到期前提醒提前量" });
+    fireEvent.click(screen.getByRole("button", { name: "日程偏好" }));
+    const dueCombo = await screen.findByRole("combobox", { name: "开始前提醒时间" });
     fireEvent.click(dueCombo);
-    const dueOption = await screen.findByRole("option", { name: "到期前 1 小时" });
+    const dueOption = await screen.findByRole("option", { name: "开始前 1 小时" });
     fireEvent.click(dueOption);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "保存偏好" }));
@@ -1227,7 +1227,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "AI 服务与额度" }));
     expect(await screen.findByDisplayValue("https://dev.local/v1")).toBeInTheDocument();
-    expect(screen.getByText(/开发者高级选项/)).toBeInTheDocument();
+    expect(screen.getByText("自定义模型接口")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("https://api.openai.com/v1")).toBeInTheDocument();
   });
 
@@ -1353,7 +1353,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     const aiNavBtn = await screen.findByRole("button", { name: "AI 模型与额度" });
     fireEvent.click(aiNavBtn);
 
-    expect(await screen.findByText("官方服务端大模型路由")).toBeInTheDocument();
+    expect(await screen.findByText("站点大模型路由")).toBeInTheDocument();
     const freeLimitInput = screen.getByLabelText(/免费版每日 AI 额度/);
     fireEvent.change(freeLimitInput, { target: { value: "35" } });
     await act(async () => {
@@ -1484,7 +1484,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     );
 
     // Wait for async taskHistory / ripple effects inside InspectorDrawer
-    expect(await screen.findByText("无关联下游任务，可放心调整。")).toBeInTheDocument();
+    expect(await screen.findByText("无后续关联任务")).toBeInTheDocument();
 
     // "+ 加一条" button is gone; replaced by direct inline dashed ghost row
     expect(screen.queryByRole("button", { name: /\+ 加一条/ })).not.toBeInTheDocument();
@@ -1510,16 +1510,16 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
 
     // Segmented mode control + custom CueSelect duration
     expect(screen.getByRole("radiogroup", { name: "时间模式" })).toBeInTheDocument();
-    const durCombo = screen.getByRole("combobox", { name: "预估时长" });
+    const durCombo = screen.getByRole("combobox", { name: "预计时长" });
     fireEvent.click(durCombo);
     const opt90 = await screen.findByRole("option", { name: "1.5 小时" });
     fireEvent.click(opt90);
     expect(durCombo).toHaveTextContent("1.5 小时");
 
     // Secondary actions stay tucked in the header overflow menu until opened
-    expect(screen.queryByRole("button", { name: /完结并接力/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /完成并交接/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "更多任务操作" }));
-    expect(await screen.findByRole("button", { name: /完结并接力/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /完成并交接/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /申请改期/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /取消此任务/ })).toBeInTheDocument();
   });
@@ -1566,7 +1566,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         vi.advanceTimersByTime(3000);
       });
       expect(screen.getByText("已等待 6 秒")).toBeInTheDocument();
-      expect(screen.getByText(/内容较丰富，正在耐心梳理中/)).toBeInTheDocument();
+      expect(screen.getByText(/内容较长，正在处理请稍候/)).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -2081,8 +2081,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     expect(await screen.findByText("任务即将到期：提交周报")).toBeInTheDocument();
     expect(screen.getByText("系统升级公告")).toBeInTheDocument();
 
-    // Filter to 平台通知
-    fireEvent.click(screen.getByRole("button", { name: "平台通知" }));
+    // Filter to 系统通知
+    fireEvent.click(screen.getByRole("button", { name: "系统通知" }));
     expect(screen.queryByText("任务即将到期：提交周报")).not.toBeInTheDocument();
     expect(screen.getByText("系统升级公告")).toBeInTheDocument();
 
@@ -2094,7 +2094,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     await waitFor(() => {
       expect(markOneSpy).toHaveBeenCalledWith("unot_sched_1");
     });
-    expect(await screen.findByText("due_soon_worker")).toBeInTheDocument();
+    expect(await screen.findByText("定时提醒")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "查看任务" }));
     expect(useUIStore.getState().inspectedTaskId).toBe("task_abc_1");
@@ -2104,7 +2104,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       fireEvent.click(screen.getByRole("button", { name: "通知中心" }));
     });
     await act(async () => {
-      fireEvent.click(await screen.findByRole("button", { name: "一键全部已读" }));
+      fireEvent.click(await screen.findByRole("button", { name: "全部已读" }));
     });
     expect(markAllSpy).toHaveBeenCalled();
     expect(screen.queryByTestId("notification-unread-badge")).not.toBeInTheDocument();
@@ -2301,7 +2301,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
 
     await act(async () => {
       fireEvent.click(
-        screen.getByRole("switch", { name: "允许下级直接拒绝上级指派的任务" })
+        screen.getByRole("switch", { name: "允许成员直接拒绝上级指派的任务" })
       );
     });
     expect(updateScopeSpy).toHaveBeenCalledWith("default", {
@@ -2412,17 +2412,17 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       />
     );
 
-    const blockedBtn = screen.getByRole("button", { name: "不可直接拒" });
+    const blockedBtn = screen.getByRole("button", { name: "不可拒绝" });
     expect(blockedBtn).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "协商" }));
     expect(onOpenNegotiate).toHaveBeenCalledWith(blockedTask);
 
-    fireEvent.change(screen.getByPlaceholderText("回复一句说明或批注（选填）"), {
+    fireEvent.change(screen.getByPlaceholderText("补充说明（选填）"), {
       target: { value: "同意分阶段交付" },
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "同意并应用建议" }));
+      fireEvent.click(screen.getByRole("button", { name: "采纳建议" }));
     });
     expect(onResolveNegotiation).toHaveBeenCalledWith("t_other", "neg_1", {
       decision: "accept",
@@ -2480,12 +2480,12 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       />
     );
 
-    const textarea = screen.getByPlaceholderText(/本周四下午有两个评审会赶不完/);
+    const textarea = screen.getByPlaceholderText(/周四下午冲突，建议顺延至周五 10:00/);
     fireEvent.change(textarea, {
       target: { value: "本周四赶不完，申请延后到周五上午，并先交核心接口。" },
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "AI 解析为结构化提案" }));
+      fireEvent.click(screen.getByRole("button", { name: "AI 解析方案" }));
     });
     expect(parseSpy).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/集成回归测试/)).toBeInTheDocument();
@@ -2495,7 +2495,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       target: { value: "更新后的摘要：延后到周五并交核心接口" },
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "确认发送给发起人" }));
+      fireEvent.click(screen.getByRole("button", { name: "发送方案" }));
     });
 
     expect(submitSpy).toHaveBeenCalledWith(
@@ -2641,7 +2641,7 @@ describe("Smart suggestions & formal default subtitle", () => {
     );
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "AI 生成定制方案" }));
+      fireEvent.click(screen.getByRole("button", { name: "AI 生成推荐" }));
     });
     expect(aiSpy).toHaveBeenCalledWith("t_suggest_1");
     const aiChip = await screen.findByRole("button", { name: /AI 分阶段先交核心接口/ });
@@ -2652,7 +2652,7 @@ describe("Smart suggestions & formal default subtitle", () => {
     );
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "确认发送给发起人" }));
+      fireEvent.click(screen.getByRole("button", { name: "发送方案" }));
     });
     expect(submitSpy).toHaveBeenCalledWith(
       "t_suggest_1",
@@ -2772,34 +2772,34 @@ describe("Smart suggestions & formal default subtitle", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "快速直建" }));
+    fireEvent.click(screen.getByRole("button", { name: "快速新建" }));
     await waitFor(() => expect(scopeSugSpy).toHaveBeenCalled());
 
     const taskChip = await screen.findByRole("button", { name: /周度研发进度对齐/ });
     fireEvent.click(taskChip);
 
-    expect(screen.getByPlaceholderText("例如：测场地投影仪 / Check API logs")).toHaveValue(
+    expect(screen.getByPlaceholderText("例如：调试会议室投影仪")).toHaveValue(
       "周度研发进度对齐"
     );
-    expect(screen.getByPlaceholderText("交付物（可选）")).toHaveValue("会议纪要");
+    expect(screen.getByPlaceholderText("交付物（选填）")).toHaveValue("会议纪要");
 
     const slotBtn = await screen.findByRole("button", { name: "周五 10:30 空闲" });
     fireEvent.click(slotBtn);
-    expect((screen.getByLabelText("截止时间") as HTMLInputElement).value).toMatch(/^2026-12-04T/);
+    expect((screen.getByLabelText("开始时间") as HTMLInputElement).value).toMatch(/^2026-12-04T/);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "AI 猜你想派" }));
+      fireEvent.click(screen.getByRole("button", { name: "AI 推荐" }));
     });
     expect(aiTaskSpy).toHaveBeenCalled();
 
     const aiTaskChip = await screen.findByRole("button", { name: /核心接口限流压测/ });
     fireEvent.click(aiTaskChip);
-    expect(screen.getByPlaceholderText("例如：测场地投影仪 / Check API logs")).toHaveValue(
+    expect(screen.getByPlaceholderText("例如：调试会议室投影仪")).toHaveValue(
       "核心接口限流压测"
     );
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "创建微卡片" }));
+      fireEvent.click(screen.getByRole("button", { name: "创建任务" }));
     });
     expect(createSpy).toHaveBeenCalledWith(
       "default",
@@ -2873,12 +2873,12 @@ describe("Smart suggestions & formal default subtitle", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "拒绝" }));
     fireEvent.click(screen.getByRole("button", { name: QUICK_DECLINE_REASONS[0] }));
-    expect(screen.getByPlaceholderText("请输入直接拒绝原因（选填，发起人将收到通知）")).toHaveValue(
+    expect(screen.getByPlaceholderText("拒绝原因（选填）")).toHaveValue(
       QUICK_DECLINE_REASONS[0]
     );
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "确认直接拒绝" }));
+      fireEvent.click(screen.getByRole("button", { name: "确认拒绝" }));
     });
     expect(onTaskAction).toHaveBeenCalledWith(declinableTask, "decline", {
       reason: QUICK_DECLINE_REASONS[0],

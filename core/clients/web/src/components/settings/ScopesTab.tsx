@@ -109,7 +109,7 @@ export function ScopesTab({
           }}
           options={scopes.map((s) => ({
             value: s.scope_id,
-            label: s.effective_tier === "PERSONAL" ? "个人私有空间" : s.name,
+            label: s.effective_tier === "PERSONAL" ? "个人私事" : s.name,
             dotColor: s.accent_color || "#0E7490",
           }))}
           className="min-w-[180px]"
@@ -149,7 +149,7 @@ export function ScopesTab({
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
               <Shield className="h-4 w-4 text-[#0E7490]" />
-              <span>团队权限与上下级治理</span>
+              <span>成员权限设置</span>
             </div>
             {!canManageGovernance && (
               <span className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[10px] text-[#64748B]">
@@ -196,20 +196,20 @@ export function ScopesTab({
               [
                 {
                   key: "allow_subordinate_direct_decline" as const,
-                  label: "允许下级直接拒绝上级指派的任务",
-                  hint: "关闭后，下级不可直接拒单，需通过「协商 / 讨价还价」提交原因或替代方案",
+                  label: "允许成员直接拒绝上级指派的任务",
+                  hint: "关闭后，成员不可直接拒绝，可通过「协商」说明原因或替代方案",
                   checked: governance.allow_subordinate_direct_decline,
                 },
                 {
                   key: "allow_member_assign_others" as const,
-                  label: "允许普通成员将任务委派/转派给他人",
-                  hint: "关闭后，普通成员只能创建或处理自己的任务，跨人派单需由主管/所有者发起",
+                  label: "允许普通成员将任务委派或转派给他人",
+                  hint: "关闭后，普通成员仅可处理自己的任务，跨人指派需由管理员或所有者发起",
                   checked: governance.allow_member_assign_others,
                 },
                 {
                   key: "allow_subordinate_cancel_superior_task" as const,
-                  label: "允许下级直接取消上级发起的任务",
-                  hint: "关闭后，仅任务发起人或平级/上级可取消，下级可通过协商建议取消",
+                  label: "允许成员直接取消上级发起的任务",
+                  hint: "关闭后，仅任务发起人或管理员可取消，负责人可通过协商建议取消",
                   checked: governance.allow_subordinate_cancel_superior_task,
                 },
               ] as const
@@ -256,7 +256,7 @@ export function ScopesTab({
 
       <div>
         <div className="mb-2 font-semibold text-[#0F172A]">
-          成员名录（可搜索账号直接拉入，或先添加待认领席位）
+          成员列表（可拉入已注册账号，或先添加待认领成员）
         </div>
         <div className="flex flex-col gap-1.5">
           {activeMembers.map((m) => {
@@ -340,7 +340,7 @@ export function ScopesTab({
                         : "bg-[#ECFDF5] text-[#047857]"
                     }`}
                   >
-                    {m.status === "SHADOW" ? "待认领席位" : "已激活"}
+                    {m.status === "SHADOW" ? "待认领成员" : "已加入"}
                   </span>
                   {m.status === "SHADOW" && (
                     <button
@@ -351,7 +351,7 @@ export function ScopesTab({
                       }}
                       className="text-[11px] text-[#0E7490] hover:underline"
                     >
-                      生成专属认领链接
+                      生成邀请链接
                     </button>
                   )}
                 </div>
@@ -366,7 +366,7 @@ export function ScopesTab({
               <span className="font-semibold text-[#0F172A]">搜索已注册账号并直接拉入团队</span>
               {activeMembers.some((m) => m.status === "SHADOW") && (
                 <CueSelect
-                  ariaLabel="可选替换待认领席位"
+                  ariaLabel="可选替换待认领成员"
                   size="sm"
                   value={claimShadowId}
                   onValueChange={setClaimShadowId}
@@ -376,7 +376,7 @@ export function ScopesTab({
                       .filter((m) => m.status === "SHADOW")
                       .map((sh) => ({
                         value: sh.user_id,
-                        label: `接管待认领席位「${sh.display_name}」`,
+                        label: `接管待认领成员「${sh.display_name}」`,
                       })),
                   ]}
                   align="end"
@@ -389,7 +389,7 @@ export function ScopesTab({
                 type="text"
                 value={memberSearchQ}
                 onChange={(e) => setMemberSearchQ(e.target.value)}
-                placeholder="输入 @账号ID、昵称或完整绑定邮箱搜索…"
+                placeholder="输入用户名、昵称或绑定邮箱搜索…"
                 className="cue-field w-full rounded-lg py-1.5 pl-8 pr-3 text-xs"
               />
             </div>
@@ -500,22 +500,22 @@ export function ScopesTab({
             }}
             className="rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
           >
-            添加成员席位
+            添加待认领成员
           </button>
         </div>
       </div>
 
       {scopes.length > 1 && (
         <div className="border-t border-[#E2E8F0] pt-4">
-          <div className="mb-2 font-semibold text-[#0F172A]">跨空间可见度分级（ScopeLink）</div>
+          <div className="mb-2 font-semibold text-[#0F172A]">跨工作区可见范围</div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[#64748B]">对目标空间</span>
+            <span className="text-[#64748B]">对目标工作区</span>
             <CueSelect
-              ariaLabel="目标关联空间"
+              ariaLabel="目标工作区"
               size="sm"
               value={linkTargetScope}
               onValueChange={setLinkTargetScope}
-              placeholder="选择空间…"
+              placeholder="选择工作区…"
               options={scopes
                 .filter((s) => s.scope_id !== activeScope.scope_id)
                 .map((s) => ({
@@ -525,14 +525,14 @@ export function ScopesTab({
                 }))}
             />
             <CueSelect
-              ariaLabel="隐私分级"
+              ariaLabel="可见范围"
               size="sm"
               value={linkTier}
               onValueChange={setLinkTier}
               options={[
-                { value: "SHARED", label: "共享详情（同级团队）" },
-                { value: "SCOPED", label: "仅交换空闲窗口（隔离层）" },
-                { value: "FEDERATED", label: "外部桥接（脱敏里程碑）" },
+                { value: "SHARED", label: "共享日程详情" },
+                { value: "SCOPED", label: "仅忙闲（隐藏详情）" },
+                { value: "FEDERATED", label: "仅同步关键节点" },
               ]}
             />
             <button
@@ -540,12 +540,12 @@ export function ScopesTab({
               disabled={!linkTargetScope}
               onClick={async () => {
                 await api.setScopeLink(activeScope.scope_id, linkTargetScope, linkTier);
-                pushToast({ message: "跨空间隐私规则已更新", tone: "success" });
+                pushToast({ message: "跨工作区共享规则已更新", tone: "success" });
                 onChanged();
               }}
               className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-medium hover:border-[#0E7490]"
             >
-              应用规则
+              保存规则
             </button>
           </div>
         </div>
@@ -553,14 +553,14 @@ export function ScopesTab({
 
       <div className="border-t border-[#E2E8F0] pt-4">
         <div className="mb-2 font-semibold text-[#0F172A]">
-          外部协作者契约桥接（Federation Bridge）
+          外部协作链接
         </div>
         <div className="flex gap-2">
           <input
             type="text"
             value={bridgeTitle}
             onChange={(e) => setBridgeTitle(e.target.value)}
-            placeholder="例如：外包设计团队 - 视觉终稿交付桥接"
+            placeholder="例如：设计外包协作 - 视觉终稿交付"
             className="cue-field flex-1 rounded-lg px-2.5 py-1.5"
           />
           <button
@@ -571,13 +571,13 @@ export function ScopesTab({
                 contract_title: bridgeTitle.trim(),
               });
               setCreatedBridgeSecret(
-                `Bridge ID: ${res.bridge.bridge_id} | Token: ${res.bridge_token}`
+                `凭证编号: ${res.bridge.bridge_id} | 密钥: ${res.bridge_token}`
               );
               setBridgeTitle("");
             }}
             className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 font-medium hover:border-[#0E7490]"
           >
-            签发外部桥接令牌
+            生成协作凭证
           </button>
         </div>
         {createdBridgeSecret && (

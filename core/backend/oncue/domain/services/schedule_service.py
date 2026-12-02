@@ -113,7 +113,7 @@ class ScheduleService:
         ensure_permission(principal, "schedule:read")
         with self._uow() as uow:
             if uow.scopes.get_scope(scope_id) is None:
-                raise NotFoundError("空间不存在。")
+                raise NotFoundError("工作区不存在。")
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             links = uow.scopes.list_links(scope_id)
             member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
@@ -191,7 +191,7 @@ class ScheduleService:
         with self._uow() as uow:
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
-                raise NotFoundError("空间不存在。")
+                raise NotFoundError("工作区不存在。")
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             links = uow.scopes.list_links(scope_id)
             member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
@@ -199,12 +199,12 @@ class ScheduleService:
                 principal, scope_id, is_member=is_member, links=links, member_scope_ids=member_scope_ids, write=False
             )
             if not is_member and any(lk.tier == ScopeTier.FEDERATED for lk in links):
-                raise ForbiddenScopeError("FEDERATED 外部空间严禁查询成员排期雷达。")
+                raise ForbiddenScopeError("当前关联模式不支持查看对方成员日程。")
 
             target_member = uow.scopes.get_member(scope_id, member_uid)
             if target_member is None:
                 if any(lk.tier == ScopeTier.FEDERATED for lk in links):
-                    raise ForbiddenScopeError("FEDERATED 外部空间严禁查询外部组织成员排期雷达。")
+                    raise ForbiddenScopeError("当前关联模式不支持查看外部成员日程。")
                 # Allow querying liaison of SCOPED peer
                 scoped_liaison_ok = any(
                     (
@@ -220,7 +220,7 @@ class ScheduleService:
                     for lk in links
                 )
                 if not scoped_liaison_ok:
-                    raise NotFoundError("目标成员不属于当前空间。")
+                    raise NotFoundError("目标成员不在当前工作区内。")
 
             raw_blocks = uow.availability.list_blocks_for_user(member_uid, from_at=start, to_at=end)
             sanitized = sanitize_time_blocks(raw_blocks)
@@ -316,7 +316,7 @@ class ScheduleService:
     ) -> dict[str, Any]:
         scope: Scope | None = uow.scopes.get_scope(scope_id)
         if scope is None:
-            raise NotFoundError("空间不存在。")
+            raise NotFoundError("工作区不存在。")
         members = uow.scopes.list_members(scope_id)
         is_member = principal.user_id is not None and any(m.user_id == principal.user_id for m in members)
         links = uow.scopes.list_links(scope_id)
@@ -481,7 +481,7 @@ class ScheduleService:
         with self._uow() as uow:
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
-                raise NotFoundError("空间不存在。")
+                raise NotFoundError("工作区不存在。")
             members = uow.scopes.list_members(scope_id)
             valid_ids = {m.user_id for m in members}
             member_names = {m.user_id: m.display_name for m in members}

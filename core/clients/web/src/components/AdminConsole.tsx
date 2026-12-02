@@ -475,7 +475,7 @@ export function AdminConsole({
       await loadConsoleData({ preserveDirty: true });
       onSettingsUpdated?.();
       pushToast({
-        message: quotaEnabled ? "官方 AI 模型与额度设置已保存" : "AI 模型配置已保存",
+        message: quotaEnabled ? "站点 AI 模型与额度设置已保存" : "AI 模型配置已保存",
         tone: "success",
       });
     } catch (err) {

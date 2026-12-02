@@ -14,10 +14,10 @@ from oncue.domain.models import BlobBackendKind
 def normalize_blob_key(object_key: str) -> PurePosixPath:
     raw = (object_key or "").strip()
     if not raw or "\\" in raw or raw.startswith("/"):
-        raise ValidationError("非法的对象存储键路径。")
+        raise ValidationError("无效的文件路径。")
     segments = raw.split("/")
     if any(seg in {"", ".", ".."} for seg in segments):
-        raise ValidationError("非法的对象存储键路径（禁止空段或相对目录跳转）。")
+        raise ValidationError("无效的文件路径。")
     return PurePosixPath(*segments)
 
 
@@ -37,7 +37,7 @@ class LocalBlobStorage:
         rel = normalize_blob_key(object_key)
         target = (self._resolved_root / Path(*rel.parts)).resolve()
         if not target.is_relative_to(self._resolved_root):
-            raise ValidationError("非法的本地存储目标路径。")
+            raise ValidationError("无效的存储路径。")
         return target
 
     def put(
@@ -63,7 +63,7 @@ class LocalBlobStorage:
     def get(self, object_key: str) -> bytes:
         target = self._resolve_target(object_key)
         if not target.is_file():
-            raise NotFoundError("附件二进制文件不存在或已被清理。")
+            raise NotFoundError("附件文件不存在或已被清理。")
         return target.read_bytes()
 
     def delete(self, object_key: str) -> None:

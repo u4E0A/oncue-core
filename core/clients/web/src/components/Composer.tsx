@@ -41,18 +41,18 @@ interface ComposerProps {
 
 const SLASH_COMMANDS = [
   { id: "assign", en: "/assign", zh: "/安排", label: "安排任务", desc: "指派给成员并检查排期冲突" },
-  { id: "private", en: "/private", zh: "/私事", label: "记录私事", desc: "仅本人可见，对外脱敏" },
-  { id: "notes", en: "/notes", zh: "/纪要", label: "导入纪要", desc: "从聊天或会议记录提取卡片" },
-  { id: "plan", en: "/plan", zh: "/规划", label: "目标规划", desc: "自检零硬冲突分工方案" },
-  { id: "batch", en: "/batch", zh: "/批量", label: "批量导入", desc: "超长文分片与去重暂存" },
+  { id: "private", en: "/private", zh: "/私事", label: "记录私事", desc: "仅自己可见，他人仅见忙碌时段" },
+  { id: "notes", en: "/notes", zh: "/纪要", label: "导入纪要", desc: "从聊天或会议纪要提取任务" },
+  { id: "plan", en: "/plan", zh: "/规划", label: "目标规划", desc: "按目标拆解分工并避开冲突" },
+  { id: "batch", en: "/batch", zh: "/批量", label: "批量导入", desc: "导入长文并批量确认待办" },
 ];
 
 const STAGE_LABEL: Record<string, string> = {
   starting: "已收到，准备整理…",
   reading_context: "正在对照已有安排与资料…",
   extracting: "正在逐条整理待办事项…",
-  planning: "正在为您安排先后顺序…",
-  verifying: "正在检查时间是否撞车…",
+  planning: "正在安排任务顺序…",
+  verifying: "正在检查排期冲突…",
   checking_conflicts: "正在核对日程冲突…",
 };
 
@@ -206,7 +206,7 @@ export function Composer({
     () =>
       scopes.map((s) => ({
         id: s.scope_id,
-        label: s.effective_tier === "PERSONAL" ? "私事（仅自己）" : s.name,
+        label: s.effective_tier === "PERSONAL" ? "个人私事" : s.name,
         dotColor: s.accent_color || "#0E7490",
       })),
     [scopes]
@@ -259,7 +259,7 @@ export function Composer({
           user_id: m.user_id,
           name: m.display_name,
           handle: m.username || null,
-          meta: m.status === "SHADOW" ? "未入驻" : "成员",
+          meta: m.status === "SHADOW" ? "未加入" : "成员",
         }));
     }
     return [];
@@ -389,7 +389,7 @@ export function Composer({
       if (run.status === "COMPLETED") {
         setText("");
         onCreatedTask();
-        pushToast({ message: "已导入并更新排期", tone: "success" });
+        pushToast({ message: "已添加并更新排期", tone: "success" });
       }
     } catch (err) {
       if (err instanceof ApiProblemError && err.code === "LLM_NOT_CONFIGURED") {
@@ -520,7 +520,7 @@ export function Composer({
                         : "border border-[#A5F3FC] bg-white text-[#0E7490]"
                     }`}
                   >
-                    别人发给我（“你”= 我）
+                    别人发给我（「你」指我）
                   </button>
                   <button
                     type="button"
@@ -556,7 +556,7 @@ export function Composer({
                         : "border border-[#A5F3FC] bg-white text-[#0E7490]"
                     }`}
                   >
-                    多人混聊
+                    群聊
                   </button>
                 </div>
               </div>
@@ -667,7 +667,7 @@ export function Composer({
                     <span>进行中 {radarData.snapshot.active_task_count} 项</span>
                     {radarData.snapshot.blocks.slice(0, 2).map((b, i) => (
                       <span key={i} className="font-mono-num text-[11px] opacity-85">
-                        · {formatShortDateTime(b.start_at)}（{b.rigidity === "HARD_LOCK" ? "不可调" : "可协商"}）
+                        · {formatShortDateTime(b.start_at)}（{b.rigidity === "HARD_LOCK" ? "已锁定" : "可协商"}）
                       </span>
                     ))}
                     {radarData.snapshot.blocks.length === 0 && (
@@ -707,7 +707,7 @@ export function Composer({
                   <span className="flex flex-wrap items-center gap-2">
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0E7490]" />
                     <span className="font-medium">
-                      {STAGE_LABEL[activeStage] || "正在为您整理中…"}
+                      {STAGE_LABEL[activeStage] || "正在整理…"}
                     </span>
                     {elapsedSec >= 3 && (
                       <span className="font-mono-num rounded bg-white/80 px-1.5 py-0.5 text-[11px] text-[#0E7490]">
@@ -716,7 +716,7 @@ export function Composer({
                     )}
                     {elapsedSec >= 6 && (
                       <span className="text-[11px] text-[#155E75]">
-                        内容较丰富，正在耐心梳理中，请稍候，无需重复点击
+                        内容较长，正在处理请稍候
                       </span>
                     )}
                   </span>
@@ -754,10 +754,10 @@ export function Composer({
                   <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
                   <span>
                     {isInstanceAdmin
-                      ? "当前站点尚未启用官方 AI 模型，请前往系统后台配置，或直接使用快速直建。"
+                      ? "当前站点尚未启用 AI 模型，请前往管理后台配置，或使用「快速新建」。"
                       : capabilities?.allow_user_byok
-                        ? "尚未配置大模型，可在设置中配置个人模型，或直接使用快速直建。"
-                        : "当前站点尚未启用官方 AI 服务，可直接点击右侧「快速直建」录入日程。"}
+                        ? "尚未配置 AI 模型，可在设置中配置或使用「快速新建」。"
+                        : "当前站点尚未启用 AI 服务，可使用「快速新建」创建任务。"}
                   </span>
                 </span>
                 <div className="flex items-center gap-2">
@@ -769,7 +769,7 @@ export function Composer({
                     }}
                     className="rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] shadow-xs hover:bg-[#F4F7FA]"
                   >
-                    直接结构化创建
+                    快速新建
                   </button>
                   {isInstanceAdmin && onOpenAdmin ? (
                     <button
@@ -777,7 +777,7 @@ export function Composer({
                       onClick={onOpenAdmin}
                       className="rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155E75]"
                     >
-                      前往系统后台配置
+                      前往管理后台
                     </button>
                   ) : capabilities?.allow_user_byok ? (
                     <button
@@ -785,7 +785,7 @@ export function Composer({
                       onClick={() => openSettings("llm")}
                       className="rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155E75]"
                     >
-                      配置开发者 Key
+                      去设置配置
                     </button>
                   ) : null}
                 </div>
@@ -797,7 +797,7 @@ export function Composer({
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#E2E8F0] pt-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <CueSelect
-                ariaLabel="目标空间"
+                ariaLabel="目标工作区"
                 size="sm"
                 variant="subtle"
                 value={targetScope}
@@ -860,7 +860,7 @@ export function Composer({
                 <Popover.Trigger asChild>
                   <button
                     type="button"
-                    title="无需大模型直接填写四要素创建"
+                    title="手动新建任务"
                     onClick={() => {
                       if (!qTitle && text.trim()) setQTitle(text.trim().slice(0, 15));
                       setQAssignee(currentUserId);
@@ -868,7 +868,7 @@ export function Composer({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
                   >
                     <PlusCircle className="h-3.5 w-3.5" />
-                    <span>快速直建</span>
+                    <span>快速新建</span>
                   </button>
                 </Popover.Trigger>
                 <Popover.Portal>
@@ -878,7 +878,7 @@ export function Composer({
                     className="z-50 w-80 rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_14px_34px_rgba(15,23,42,0.14)]"
                   >
                     <div className="mb-3 flex items-center justify-between">
-                      <span className="text-xs font-semibold text-[#0F172A]">结构化新建任务</span>
+                      <span className="text-xs font-semibold text-[#0F172A]">新建任务</span>
                       <button
                         type="button"
                         onClick={() => setQuickOpen(false)}
@@ -894,7 +894,7 @@ export function Composer({
                         <div className="flex flex-col gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[11px] font-medium text-[#475569]">
-                              推荐任务（点击自动填充）
+                              推荐任务
                             </span>
                             {capabilities?.llm_configured && (
                               <button
@@ -903,7 +903,7 @@ export function Composer({
                                 onClick={() => void handleGenerateAiTasks()}
                                 className="rounded-md border border-[#CBD5E1] bg-white px-2 py-0.5 text-[11px] font-medium text-[#3B5BDB] transition-colors hover:border-[#3B5BDB] hover:bg-[#EEF2FF] disabled:opacity-50"
                               >
-                                {loadingAiTasks ? "推理中..." : "AI 猜你想派"}
+                                {loadingAiTasks ? "生成中…" : "AI 推荐"}
                               </button>
                             )}
                           </div>
@@ -940,7 +940,7 @@ export function Composer({
                       )}
                       <div>
                         <div className="mb-1 flex justify-between text-[11px] text-[#64748B]">
-                          <span>做什么（动词开头）</span>
+                          <span>任务标题</span>
                           <span
                             className={`font-mono-num ${
                               visualWidth(qTitle) > MAX_TITLE_VISUAL_UNITS ? "font-semibold text-[#E11D48]" : ""
@@ -966,7 +966,7 @@ export function Composer({
                               void handleQuickCreate();
                             }
                           }}
-                          placeholder="例如：测场地投影仪 / Check API logs"
+                          placeholder="例如：调试会议室投影仪"
                           className="cue-field w-full rounded-lg px-2.5 py-1.5 text-xs"
                         />
                       </div>
@@ -974,7 +974,7 @@ export function Composer({
                         rows={2}
                         value={qChecklist}
                         onChange={(e) => setQChecklist(e.target.value)}
-                        placeholder="执行清单（最多 3 行，可留空）"
+                        placeholder="执行步骤（最多 3 行，选填）"
                         className="cue-field w-full resize-none rounded-lg px-2.5 py-1.5 text-xs"
                       />
                       <div className="flex flex-col gap-2">
@@ -984,8 +984,8 @@ export function Composer({
                           value={qTimeMode}
                           onValueChange={setQTimeMode}
                           options={[
-                            { value: "EXACT", label: "精确时间" },
-                            { value: "FLEXIBLE", label: "弹性待办" },
+                            { value: "EXACT", label: "指定时间" },
+                            { value: "FLEXIBLE", label: "本周弹性" },
                             { value: "TBD", label: "待定" },
                           ]}
                         />
@@ -993,7 +993,7 @@ export function Composer({
                           <div className="flex flex-col gap-1.5">
                             <input
                               type="datetime-local"
-                              aria-label="截止时间"
+                              aria-label="开始时间"
                               value={qDueLocal}
                               onChange={(e) => setQDueLocal(e.target.value)}
                               className="cue-field font-mono-num w-full rounded-lg px-2.5 py-1.5 text-xs"
@@ -1044,7 +1044,7 @@ export function Composer({
                       </div>
                       {scopeMembers.length > 0 ? (
                         <CueSelect
-                          ariaLabel="执行成员"
+                          ariaLabel="负责人"
                           size="sm"
                           value={qAssignee}
                           onValueChange={setQAssignee}
@@ -1061,7 +1061,7 @@ export function Composer({
                         type="text"
                         value={qDeliverable}
                         onChange={(e) => setQDeliverable(e.target.value)}
-                        placeholder="交付物（可选）"
+                        placeholder="交付物（选填）"
                         className="cue-field w-full rounded-lg px-2.5 py-1.5 text-xs"
                       />
                       <button
@@ -1070,7 +1070,7 @@ export function Composer({
                         onClick={() => void handleQuickCreate()}
                         className="mt-1 rounded-lg bg-[#0F172A] py-2 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
                       >
-                        创建微卡片
+                        创建任务
                       </button>
                     </div>
                   </Popover.Content>
@@ -1083,8 +1083,8 @@ export function Composer({
                 onClick={() => void handleSubmit()}
                 title={
                   capabilities?.llm_configured
-                    ? "提交 AI 智能拆解与排期检查 (⌘↵)"
-                    : "提交（未配模型时将引导直建或配置）"
+                    ? "AI 解析并排期 (⌘↵)"
+                    : "提交 (⌘↵)"
                 }
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E7490] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#155E75] disabled:opacity-60"
               >

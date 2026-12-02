@@ -27,9 +27,9 @@ interface TaskNegotiateDialogProps {
 type BargainStance = Exclude<TaskNegotiationStance, "DIRECT_DECLINE">;
 
 const STANCE_OPTIONS: Array<{ value: BargainStance; label: string }> = [
-  { value: "COUNTER_TERMS", label: "协商时间 / 工时" },
+  { value: "COUNTER_TERMS", label: "调整时间 / 时长" },
   { value: "PROPOSE_CHANGES", label: "调整范围 / 交付物" },
-  { value: "REQUEST_REASSIGN", label: "建议改派 / 释放" },
+  { value: "REQUEST_REASSIGN", label: "建议转派" },
   { value: "SUGGEST_CANCEL", label: "建议取消" },
 ];
 
@@ -71,7 +71,7 @@ export function TaskNegotiateDialog({
     setParseNotice(
       llmConfigured
         ? null
-        : "当前未配置 LLM 模型：你可以直接填写下方的结构化提案表单并发送给发起人。"
+        : "未启用 AI 解析，请直接填写下方调整方案。"
     );
     setStance("COUNTER_TERMS");
     setSummaryForRecipient("");
@@ -118,7 +118,7 @@ export function TaskNegotiateDialog({
     setSuggestedAssigneeId(ch.suggested_assignee_id ?? "");
     setImpact(sug.impact_summary ?? null);
     setPreviewReady(true);
-    setParseNotice(`已套用「${sug.label}」，可在下方结构化提案中微调后发送。`);
+    setParseNotice(`已填入「${sug.label}」，可微调后发送`);
   };
 
   const handleGenerateAiSuggestions = async () => {
@@ -130,7 +130,7 @@ export function TaskNegotiateDialog({
         setAiPresets(res.items);
       }
     } catch {
-      setParseNotice("AI 生成定制方案失败，可继续使用推荐方案或手动填写。");
+      setParseNotice("AI 生成失败，请使用推荐方案或手动填写");
     } finally {
       setLoadingAiPresets(false);
     }
@@ -186,7 +186,7 @@ export function TaskNegotiateDialog({
       setPreviewReady(true);
     } catch (err) {
       if (err instanceof ApiProblemError && err.status === 503) {
-        setParseNotice(`${err.detail} 已为你展开手动结构化提案表单。`);
+        setParseNotice(`${err.detail} 已切换为手动填写`);
         setParseSource("manual");
         setSummaryForRecipient(rawMessage.trim().slice(0, 160));
         setPreviewReady(true);
@@ -245,7 +245,7 @@ export function TaskNegotiateDialog({
         proposed_changes: changes,
         parse_source: parseSource,
       });
-      pushToast({ message: "结构化协商提案已发送给任务发起人", tone: "success" });
+      pushToast({ message: "协商方案已发送给发起人", tone: "success" });
       onSubmitted();
       onOpenChange(false);
     } catch (err) {
@@ -265,7 +265,7 @@ export function TaskNegotiateDialog({
             <div className="flex items-center gap-2">
               <MessageSquare className="h-4 w-4 text-[#0E7490]" />
               <Dialog.Title className="text-sm font-semibold text-[#0F172A]">
-                发起协商 / 讨价还价 · {task.title}
+                协商调整 · {task.title}
               </Dialog.Title>
             </div>
             <Dialog.Close asChild>
@@ -284,7 +284,7 @@ export function TaskNegotiateDialog({
               <div className="flex flex-col gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-[#334155]">
-                    推荐方案（点击一键填充）
+                    推荐方案
                   </span>
                   {llmConfigured && (
                     <button
@@ -293,7 +293,7 @@ export function TaskNegotiateDialog({
                       onClick={() => void handleGenerateAiSuggestions()}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 py-0.5 text-[11px] font-medium text-[#3B5BDB] transition-colors hover:border-[#3B5BDB] hover:bg-[#EEF2FF] disabled:opacity-50"
                     >
-                      {loadingAiPresets ? "生成中..." : "AI 生成定制方案"}
+                      {loadingAiPresets ? "生成中…" : "AI 生成推荐"}
                     </button>
                   )}
                 </div>
@@ -328,13 +328,13 @@ export function TaskNegotiateDialog({
             )}
             <div className="flex flex-col gap-1.5">
               <label className="font-medium text-[#0F172A]">
-                用一段话说明你的原因或替代方案（将附带给任务发起人，可先用 AI 结构化预览）：
+                说明原因或替代方案
               </label>
               <textarea
                 rows={3}
                 value={rawMessage}
                 onChange={(e) => setRawMessage(e.target.value)}
-                placeholder="例如：本周四下午有两个评审会赶不完，想推迟到周五上午 10:00（90 分钟），交付物先交核心接口草案，压测延后或建议转给小陈。"
+                placeholder="例如：周四下午冲突，建议顺延至周五 10:00"
                 className="cue-field w-full rounded-xl px-3 py-2 text-xs"
               />
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -348,7 +348,7 @@ export function TaskNegotiateDialog({
                     }}
                     className="text-[11px] font-medium text-[#64748B] underline hover:text-[#0F172A]"
                   >
-                    跳过 AI 解析，直接手动编辑结构化提案
+                    直接手动填写
                   </button>
                 )}
                 <div className="ml-auto flex items-center gap-2">
@@ -360,7 +360,7 @@ export function TaskNegotiateDialog({
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E7490] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      {parsing ? "AI 解析中…" : previewReady ? "重新 AI 解析" : "AI 解析为结构化提案"}
+                      {parsing ? "解析中…" : previewReady ? "重新解析" : "AI 解析方案"}
                     </button>
                   )}
                 </div>
@@ -377,7 +377,7 @@ export function TaskNegotiateDialog({
               <div className="flex flex-col gap-3 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[#0F172A]">
-                    发送前预览与校对（支持逐项微调后发给发起人）
+                    方案预览
                   </span>
                   <CueSelect
                     ariaLabel="协商诉求类型"
@@ -393,11 +393,11 @@ export function TaskNegotiateDialog({
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <div>
                       <div className="font-medium">排期影响提示</div>
-                      {impact.has_hard_conflict && <div>目标时段与现有刚性锁定日程存在碰撞。</div>}
+                      {impact.has_hard_conflict && <div>目标时段与已锁定日程冲突</div>}
                       {impact.causes_cascade && (
                         <div>
                           可能影响 {impact.downstream_shift_count || impact.downstream_titles?.length || 1}{" "}
-                          项下游依赖任务
+                          项后续关联任务
                           {impact.downstream_titles && impact.downstream_titles.length > 0
                             ? `（${impact.downstream_titles.join("、")}）`
                             : ""}
@@ -409,7 +409,7 @@ export function TaskNegotiateDialog({
                 )}
 
                 <div className="flex flex-col gap-1">
-                  <span className="text-[11px] text-[#64748B]">给发起人的结构化摘要</span>
+                  <span className="text-[11px] text-[#64748B]">给发起人的调整摘要</span>
                   <input
                     type="text"
                     maxLength={240}
@@ -422,7 +422,7 @@ export function TaskNegotiateDialog({
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] text-[#64748B]">建议截止 / 开始时间</span>
+                    <span className="text-[11px] text-[#64748B]">建议时间</span>
                     <input
                       type="datetime-local"
                       value={dueLocal}
@@ -431,7 +431,7 @@ export function TaskNegotiateDialog({
                     />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] text-[#64748B]">预估工时（分钟）</span>
+                    <span className="text-[11px] text-[#64748B]">预计时长（分钟）</span>
                     <input
                       type="number"
                       min={15}
@@ -463,8 +463,8 @@ export function TaskNegotiateDialog({
                       value={suggestedAssigneeId}
                       onValueChange={setSuggestedAssigneeId}
                       options={[
-                        { value: "", label: "不建议改派（维持现执行人）" },
-                        { value: "UNASSIGNED", label: "释放至待认领池" },
+                        { value: "", label: "维持原负责人" },
+                        { value: "UNASSIGNED", label: "转为待指派" },
                         ...members.map((m) => ({
                           value: m.user_id,
                           label: m.display_name,
@@ -476,12 +476,12 @@ export function TaskNegotiateDialog({
                 </div>
 
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-[#64748B]">建议执行清单（每行一条，最多 3 条）</span>
+                  <span className="text-[11px] text-[#64748B]">建议执行步骤（每行一条，最多 3 条）</span>
                   <textarea
                     rows={2}
                     value={checklistText}
                     onChange={(e) => setChecklistText(e.target.value)}
-                    placeholder="每行填写一条执行项…"
+                    placeholder="每行填写一条执行步骤…"
                     className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
                   />
                 </label>
@@ -503,7 +503,7 @@ export function TaskNegotiateDialog({
               onClick={() => void handleSubmit()}
               className="rounded-lg bg-[#0F172A] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
             >
-              {submitting ? "发送中…" : "确认发送给发起人"}
+              {submitting ? "发送中…" : "发送方案"}
             </button>
           </div>
         </Dialog.Content>

@@ -26,16 +26,16 @@ jobs:
         run: |
           python -m venv .venv
           ./.venv/bin/python -m pip install --upgrade pip
-          ./.venv/bin/python -m pip install -e "core/backend[dev]"
+          ./.venv/bin/python -m pip install -e "core/backend[dev,all]"
 
       - name: Lint with ruff
         run: ./.venv/bin/python -m ruff check core/backend
 
       - name: Strict type check with mypy
-        run: ./.venv/bin/python -m mypy core/backend/oncue
+        run: ./.venv/bin/python -m mypy --config-file core/backend/pyproject.toml core/backend/oncue
 
       - name: Run L0–L3 offline suite
-        run: ./.venv/bin/python -m pytest core/backend/tests -m "not live_llm" -v
+        run: ./.venv/bin/python -m pytest core/backend/tests -m "not live_llm and not live_db and not live_s3" -v
 
   frontend:
     name: Frontend (tsc, vitest, vite build)

@@ -1,6 +1,6 @@
 # Architecture, State Machine & Deterministic Core
 
-OnCue is designed around a strict boundary between **semantic inference** and **deterministic state transitions**. Understanding how the four layers interact makes it straightforward to extend adapters, add domain rules, or inspect graph checkpoints.
+OnCue separates semantic inference from deterministic state transitions across a strict four-layer dependency hierarchy.
 
 ---
 
@@ -9,28 +9,28 @@ OnCue is designed around a strict boundary between **semantic inference** and **
 ```mermaid
 flowchart TB
     L4W["core/clients/web (React 19 + Motion)"]
-    L4A["adapters/ & extensions/ (SPI / Commercial / Webhooks / MCP)"]
-    L3["core/backend/oncue/api/ (FastAPI Gateway · Principal Auth · RFC 7807 · SSE)"]
+    L4A["External Clients & Adapters (Webhooks · MCP · 8 Python SPIs)"]
+    L3["core/backend/oncue/api/ (FastAPI Gateway · Principal Auth · RFC 7807 · SSE · MCP)"]
     L2["core/backend/oncue/orchestrator/ (LangGraph: Ingest, Planner, Negotiation)"]
     L1["core/backend/oncue/domain/ (Pure Python Kernel · Ports & Commercial SPI)"]
-    Infra["core/backend/oncue/infra/ (SQLite WAL/FTS5 · SqliteSaver · Fernet · LLM)"]
+    Infra["core/backend/oncue/infra/ (SQLite/PG/MySQL · SQLCheckpointer · Local/S3 Blobs · Fernet · LLM)"]
 
     L4W --> L3
     L4A --> L3
-    L3 -->|"~80% direct deterministic calls"| L1
-    L3 -->|"~20% bounded AI runs"| L2
+    L3 -->|"Deterministic operations"| L1
+    L3 -->|"AI workflows"| L2
     L2 --> L1
     Infra -.->|"implements ports"| L1
     Infra -.->|"injected into"| L3
     Infra -.->|"injected into"| L2
 ```
 
-Enforced by AST analysis in [`core/backend/tests/test_architecture_boundaries.py`](../../core/backend/tests/test_architecture_boundaries.py):
+AST import boundaries are verified on every test run by [`core/backend/tests/test_architecture_boundaries.py`](../../core/backend/tests/test_architecture_boundaries.py):
 
-- **`domain/`** has **zero** third-party imports (`fastapi`, `pydantic`, `langgraph`, `langchain*`, `openai`, `httpx`, `sqlite3`). Every service depends exclusively on pure `Protocol` interfaces in [`domain/ports.py`](../../core/backend/oncue/domain/ports.py) and [`domain/commercial.py`](../../core/backend/oncue/domain/commercial.py).
-- **`orchestrator/`** imports only `domain/` and `langgraph`—never SQLite drivers or FastAPI router objects.
+- **`domain/`** has zero third-party runtime imports (`fastapi`, `pydantic`, `langgraph`, `langchain*`, `openai`, `httpx`, `sqlite3`, `psycopg`, `pymysql`, `boto3`). Services depend strictly on pure Python `Protocol` ports in [`domain/ports.py`](../../core/backend/oncue/domain/ports.py) and [`domain/commercial.py`](../../core/backend/oncue/domain/commercial.py).
+- **`orchestrator/`** imports only `domain/` and `langgraph`—never database drivers or FastAPI router objects.
 - **`api/`** translates HTTP/SSE/JSON-RPC inputs into `Principal` requests and maps `DomainError` subclasses into RFC 7807 `application/problem+json`.
-- **`infra/`** supplies concrete implementations (`SQLiteStorageBackendFactory`, `ManagedSQLiteCheckpointer`, `OpenAICompatibleLLMProvider`, `FernetSecretCipher`, `ScryptPasswordHasher`).
+- **`infra/`** provides concrete implementations for storage backends (`SQLiteStorageBackendFactory`, `PostgreSQLStorageBackendFactory`, `MySQLStorageBackendFactory`), shared SQL repositories & dialects (`infra/sql/`), durable checkpoints (`SQLCheckpointer`), attachment storage (`LocalBlobStorage`, `S3BlobStorage`), LLM calls (`OpenAICompatibleLLMProvider`), encryption (`FernetSecretCipher`), and password hashing (`ScryptPasswordHasher`).
 
 ---
 
@@ -44,7 +44,7 @@ stateDiagram-v2
 
     PENDING_CONFIRM --> READY: accept (deps clear)
     PENDING_CONFIRM --> WAITING: accept (unmet deps)
-    PENDING_CONFIRM --> CONFLICT: request_reschedule
+    PENDING_CONFIRM --> CONFLICT: request_reschedule / decline
     PENDING_CONFIRM --> [*]: cancel (archived)
 
     WAITING --> READY: all depends_on DONE (5s undo grace)
@@ -53,7 +53,7 @@ stateDiagram-v2
 
     READY --> DONE: complete / complete_and_relay
     READY --> PENDING_CONFIRM: substantive edit (pending_diff)
-    READY --> CONFLICT: hard overlap / request_reschedule
+    READY --> CONFLICT: hard overlap / request_reschedule / decline
     READY --> CANCELLED_NOTICE: cancel (notifies assignee)
 
     CONFLICT --> READY: accept / rebalance approved
@@ -66,16 +66,16 @@ stateDiagram-v2
 
 ### Key Deterministic Behaviors
 
-- **Hard AND Convergence**: Tasks in `WAITING` never prematurely unlock when only 1 of 2 upstream dependencies completes. When the final upstream dependency finishes, the downstream task flips to `READY` and schedules notification delivery with a **5-second `Undo Grace Window`** (`undo_complete` cancels pending notification dispatch if triggered within 5s).
-- **Substantive Edit Diff**: Editing `{title, checklist, deliverable, due_at, depends_on}` on a `READY` task transitions it back to `PENDING_CONFIRM` with an explicit field diff (`pending_diff`) so the assignee never executes silent requirement changes.
-- **Flat Relay (`complete_and_relay`)**: Marks the current task `DONE`, spawns the handoff card depending on it, and rewires downstream consumers without deep sub-task trees.
-- **Workspace Governance, Direct Decline vs Structured Bargaining (`governance.py` & `TaskNegotiationService`)**: Scopes support `OWNER > ADMIN > MEMBER` roles and `FLAT` vs `HIERARCHICAL` policies governing direct rejection, task assignment to others, and cancelling a superior's task. `TaskAction.DECLINE` rejects an incoming handoff back to its sender or returns an assigned task to `UNASSIGNED` (`CONFLICT`) with an Inbox `direct_decline` notice; natural-language bargaining stays separate, parses through the `"task_negotiation_parse"` prompt + `reconcile_negotiation_proposal()` + `simulate_ripple()`, and lets the assignee inspect & adjust the structured proposal card prior to leader resolution.
+- **Hard AND Convergence**: Tasks in `WAITING` stay blocked until every upstream dependency completes. Completing the last upstream dependency promotes downstream tasks to `READY` and queues notifications after a **5-second undo grace window** (`undo_complete` cancels unsent unlock cues within 5 seconds).
+- **Substantive Edit Diff**: Editing `{title, checklist, deliverable, due_at, depends_on}` on a `READY` task transitions it back to `PENDING_CONFIRM` with an explicit `pending_diff` so assignees confirm changed requirements.
+- **Flat Relay (`complete_and_relay`)**: Marks the current task `DONE`, spawns the next handoff task depending on it, and rewires downstream consumers without nested subtask trees.
+- **Workspace Governance, Direct Decline vs Structured Negotiation**: Workspaces enforce `OWNER > ADMIN > MEMBER` roles and `FLAT` / `HIERARCHICAL` governance rules controlling direct decline, assigning to other members, and cancelling a superior's task. `TaskAction.DECLINE` rejects an incoming handoff back to its sender or unassigns a task (`CONFLICT`) with an Inbox `direct_decline` notice; natural-language task negotiation remains a separate flow parsed via `"task_negotiation_parse"` + `reconcile_negotiation_proposal()` + `simulate_ripple()`.
 
 ---
 
 ## 3. Two-Phase Cross-Team Privacy Rebalance
 
-When Team B schedules urgent work over a member's `NEGOTIABLE` Team A slot, neither team sees private titles or external team details:
+When Team B schedules urgent work overlapping a member's negotiable Team A slot, neither team sees confidential titles or external workspace names:
 
 ```mermaid
 sequenceDiagram
@@ -106,33 +106,31 @@ sequenceDiagram
 
 ---
 
-## 4. Name, Perspective, Visual Budget & Time Reconciliation (`domain.reconcile`)
+## 4. Multilingual Reconciliation, Budgets & Prompts (`domain.reconcile`)
 
-Every LLM extraction passes through `reconcile_draft_proposals()` ([`core/backend/oncue/domain/rules/reconcile.py`](../../core/backend/oncue/domain/rules/reconcile.py)) using a **Neuro-Symbolic Multilingual** contract before `interrupt()` or storage:
+Every LLM extraction passes through `reconcile_draft_proposals()` ([`core/backend/oncue/domain/rules/reconcile.py`](../../core/backend/oncue/domain/rules/reconcile.py)) before `interrupt()` or persistence:
 
-1. **Schema-First Semantic Attribution & Deterministic Hard Guards (`perspective.py`)**:
-   - **Structured Semantic Contract**: The LLM emits explicit `assignee_relation` (`self`, `addressee`, `delegated_member`, `outsider`, `ambiguous`, `unspecified`) alongside candidate `user_id` or `"UNASSIGNED"` across Chinese, English, Japanese, and mixed-language captures.
-   - **Explicit `@mention` & Candidate Mapping (`_resolve_member_candidate`)**: Unique `@mentions`, display names, handles, aliases, and unambiguous whitespace name tokens resolve to opaque `user_id`s.
-   - **Member Grounding & Anti-Hallucination (`_is_member_grounded`)**: In `self_composer`, a `delegated_member` candidate is accepted only if that member's name, handle, alias, or unique surname token actually appears in the raw text; ungrounded hallucinations or unknown outsider strings clamp to `UNASSIGNED`.
-   - **Shared-Surname / Alias Ambiguity Guard (`_has_ambiguous_name_reference`)**: If members share a CJK surname (e.g., `王伟` and `王磊`) or shared Latin name token (e.g., `Alex Chen` and `Alex Kim`), ambiguous references (`"小王"` / `"老王"` / `"Alex"`) deterministically override to `UNASSIGNED`.
-   - **Multi-Speaker Group Logs (`_resolve_speaker_header_owner`)**: Multilingual speaker headers (`老陈:`, `Alex Chen 14:20:`, `佐藤健司:`) attribute first-person tasks across `full_raw_text`, while unknown external speaker prefixes clamp to `UNASSIGNED`.
+1. **Schema-First Semantic Attribution & Deterministic Guards (`perspective.py`)**:
+   - **Structured Semantic Contract**: The LLM emits explicit `assignee_relation` (`self`, `addressee`, `delegated_member`, `outsider`, `ambiguous`, `unspecified`) alongside candidate `user_id` or `"UNASSIGNED"` across Chinese, English, Japanese, and mixed-language inputs.
+   - **Candidate Mapping (`_resolve_member_candidate`)**: Unique `@mentions`, display names, handles, aliases, and unambiguous whitespace name tokens resolve to opaque `user_id`s.
+   - **Member Grounding (`_is_member_grounded`)**: In `self_composer`, a `delegated_member` candidate is accepted only if that member's name, handle, alias, or unique surname token appears in the raw text; ungrounded names or unknown outsiders clamp to `UNASSIGNED`.
+   - **Ambiguity Guard (`_has_ambiguous_name_reference`)**: When multiple members share a surname (e.g., `王伟` and `王磊`) or Latin given name (e.g., `Alex Chen` and `Alex Kim`), ambiguous references (`"小王"` / `"Alex"`) clamp to `UNASSIGNED`.
+   - **Multi-Speaker Group Logs (`_resolve_speaker_header_owner`)**: Speaker prefixes (`老陈:`, `Alex Chen 14:20:`, `佐藤健司:`) attribute first-person tasks line by line, clamping external speakers to `UNASSIGNED`.
 2. **Unicode East-Asian Visual Budget (`text_width.py`)**:
-   - Task titles are bounded to **`MAX_TITLE_VISUAL_UNITS = 30`** (`15` fullwidth CJK characters or `30` ASCII/Latin characters) and checklist items to **`MAX_CHECKLIST_ITEM_VISUAL_UNITS = 50`**, keeping cards scannable in Chinese/Japanese and natural in English.
+   - Titles enforce `MAX_TITLE_VISUAL_UNITS = 30` (`15` fullwidth CJK characters or `30` ASCII/Latin characters), and checklist items enforce `MAX_CHECKLIST_ITEM_VISUAL_UNITS = 50`.
 3. **Schedule Anchors & Flexible Windows (`time_resolver.py`)**:
-   - Whenever `(anchor_date, anchor)` are present—even if the LLM marked `time_mode="FLEXIBLE"`—`resolve_anchor_datetime()` computes exact timezone-aware timestamps from `UserPreferences` (`WORK_START`, `NOON`, `WORK_END`, `EVENING`).
-   - Structured `flex_window_end` (`YYYY-MM-DD`) deterministically promotes `TBD` tasks to `FLEXIBLE` without English/Chinese regex heuristics; naive datetimes or dates stale by `> 365` days downgrade safely to `TBD`.
+   - When `(anchor_date, anchor)` are present, `resolve_anchor_datetime()` computes timezone-aware timestamps from `UserPreferences` (`WORK_START`, `NOON`, `WORK_END`, `EVENING`).
+   - Structured `flex_window_end` (`YYYY-MM-DD`) promotes `TBD` tasks to `FLEXIBLE`; invalid or stale dates (> 365 days) fall back safely to `TBD`.
 4. **DB-Versioned Hot-Reloadable Prompt Templates (`domain/prompts.py`)**:
-   - Built-in multilingual prompts live in [`domain/prompts.py`](../../core/backend/oncue/domain/prompts.py) and are interpolated via safe `{{var_name}}` token substitution (`render_prompt_template`, leaving JSON braces untouched).
-   - Administrators can customize, version, and roll back any prompt key (`ingest_extract`, `ingest_archive_plan`, `planner_generate`, `planner_fix`, `negotiation_options`) in SQLite (`prompt_templates`) with zero server restart.
-5. **Bounded `ContextBuilder` & Tiered Isolation (`context_builder.py`)**:
-   - Enforces `SHARED`, `SCOPED` (only current scope + sibling liaison + inherited parent facts), and `FEDERATED` (zero peer members/facts).
-   - Packs `hot_tasks` deterministically within a strict **2,000-token** budget.
+   - Built-in multilingual prompts live in [`domain/prompts.py`](../../core/backend/oncue/domain/prompts.py) and interpolate declared `{{var_name}}` placeholders safely (`render_prompt_template`).
+   - Admins can inspect, update, test, and roll back all **8 prompt keys** (`ingest_extract`, `ingest_archive_plan`, `planner_generate`, `planner_fix`, `negotiation_options`, `task_negotiation_parse`, `task_negotiation_suggest`, `task_assign_suggest`) in `/admin` with immediate effect.
+5. **Bounded `ContextBuilder` & Scope Isolation (`context_builder.py`)**:
+   - Enforces `SHARED`, `SCOPED` (current workspace + sibling liaison + inherited parent facts), and `FEDERATED` (zero peer members/facts), packing active context within a 2,000-token budget.
 
 ---
 
-## 5. SQLite Storage & Durable LangGraph Checkpoints
+## 5. Multi-Database Persistence, Blobs & Durable Checkpoints
 
-- **SQLite Pragmas**: Every connection enables `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, and `busy_timeout = 5000`.
-- **Full-Text Search**: `tasks_fts` FTS5 virtual table backs both user search (`/api/v1/me/search`) and `IngestGraph`'s on-demand archive tool loop (`tool_requests` -> `execute_tools` -> `extract_tasks`).
-- **Prompt Versioning**: Migration `0004_prompt_templates.sql` persists custom prompt versions, change notes, active flags, and admin audit trails.
-- **Durable Isolated Checkpoints**: `IngestGraph`, `PlannerGraph`, and `NegotiationGraph` persist state snapshots in `.data/langgraph_checkpoints.db` via `SqliteSaver` under graph-scoped thread keys (`{run_id}:{graph_name}`), allowing seamless `mode="auto"` intent handoff from `IngestGraph` to `PlannerGraph` and restart-safe `POST /api/v1/runs/{run_id}/resume`.
+- **Multi-Dialect SQL (`infra/sql/`)**: Shared repositories translate queries via `SQLDialect` (`SQLiteDialect`, `PostgreSQLDialect`, `MySQLDialect`) across SQLite (WAL + FTS5, migrations `0001`–`0009`), PostgreSQL (`pg_advisory_lock`, `0001`–`0002`), and MySQL 8.0+ / MariaDB 10.6+ (`GET_LOCK`, `0001`–`0002`).
+- **Task Attachment Blobs (`infra/blob/`)**: Pluggable `LocalBlobStorage` (default) and `S3BlobStorage` (`boto3`) store binary task attachments decoupled from SQL transaction state.
+- **Durable Graph Checkpoints**: `IngestGraph`, `PlannerGraph`, and `NegotiationGraph` persist checkpoints via `SQLCheckpointer` (using `langgraph-checkpoint-sqlite` when running on SQLite, or `lg_checkpoints` / `lg_checkpoint_writes` tables on PostgreSQL/MySQL) under thread keys `{run_id}:{graph_name}` for restart-safe `POST /api/v1/runs/{run_id}/resume`.

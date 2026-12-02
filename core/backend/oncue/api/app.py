@@ -106,7 +106,7 @@ def create_app(
                         status=409,
                         code="IDEMPOTENCY_CONFLICT",
                         title="Idempotency key reused with a different request payload",
-                        detail="相同 Idempotency-Key 不能携带不同的请求体。",
+                        detail="重复提交的请求内容与此前不一致，请刷新后重试。",
                         instance=request.url.path,
                         request_id=req_id,
                     )

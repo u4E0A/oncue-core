@@ -107,10 +107,10 @@ export function AiConfigTab({
         <div className="mb-3 flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-[#111827]">
-              {quotaEnabled ? "官方服务端大模型路由" : "服务端大模型路由"}
+              {quotaEnabled ? "站点大模型路由" : "服务端大模型路由"}
             </h2>
             <p className="mt-0.5 text-[#6B7280]">
-              由后端统一持有 API Key 并驱动 LangGraph 解析与协商；留空且未清除时回落至环境变量。
+              由后端统一持有 API Key 并处理文本解析与协商，留空且未清除时沿用环境变量。
             </p>
           </div>
           {settings.has_llm_api_key && !clearLlmApiKey && (
@@ -239,7 +239,7 @@ export function AiConfigTab({
                   const res = await adminApi.testLlm();
                   setAiTestResult({
                     ok: true,
-                    msg: `连通正常 (${res.model}, ${res.latency_ms} ms)：${res.preview}`,
+                    msg: `连通正常（${res.model}，${res.latency_ms} ms）：${res.preview}`,
                   });
                 } catch (err) {
                   setAiTestResult({
@@ -252,7 +252,7 @@ export function AiConfigTab({
               }}
               className="rounded-md border border-[#D1D5DB] bg-white px-3 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
             >
-              {testingAi ? "测试中…" : "测试官方模型连通"}
+              {testingAi ? "测试中…" : "测试模型连通"}
             </button>
           </div>
           <span className="text-[11px] text-[#6B7280]">
@@ -280,10 +280,10 @@ export function AiConfigTab({
           <div className="flex items-start justify-between gap-4">
             <div>
               <div className="font-medium text-[#111827]">
-                允许客户端 / 开发者自带个人 API Key (BYOK)
+                允许用户自定义 API Key（BYOK）
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-[#6B7280]">
-                默认关闭：网页端用户仅可使用服务端统一模型；开启后可在个人设置中填写并覆盖自有接口。
+                关闭后网页端仅可使用站点默认模型；开启后可在个人设置中填写自有接口。
               </p>
             </div>
             <button

@@ -96,7 +96,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索地点、预算、人数口径或版本号…"
+            placeholder="搜索资料名称、内容或说明…"
             className="w-full rounded-lg border border-[#E2E8F0] bg-white py-1.5 pl-8 pr-3 text-xs text-[#0F172A] outline-none focus:border-[#0E7490]"
           />
         </div>
@@ -115,7 +115,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
 
       {creating && (
         <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs">
-          <div className="mb-3 text-xs font-semibold text-[#0F172A]">新增单一可信来源条目</div>
+          <div className="mb-3 text-xs font-semibold text-[#0F172A]">新增项目资料</div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="text-xs text-[#475569]">
               所属工作区
@@ -126,7 +126,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                 onValueChange={setNewScopeId}
                 options={scopes.map((s) => ({
                   value: s.scope_id,
-                  label: s.effective_tier === "PERSONAL" ? "私事（仅自己）" : s.name,
+                  label: s.effective_tier === "PERSONAL" ? "个人私事" : s.name,
                   dotColor: s.accent_color || "#0E7490",
                 }))}
               />
@@ -142,7 +142,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
               />
             </label>
             <label className="text-xs text-[#475569]">
-              当前内容值
+              当前内容
               <input
                 type="text"
                 value={newVal}
@@ -152,7 +152,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
               />
             </label>
             <label className="text-xs text-[#475569]">
-              定义口径说明
+              补充说明
               <input
                 type="text"
                 value={newDef}
@@ -176,7 +176,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
               onClick={() => void handleCreate()}
               className="rounded-lg bg-[#0F172A] px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
             >
-              保存条目
+              保存
             </button>
           </div>
         </div>
@@ -186,7 +186,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#E2E8F0] bg-white px-6 py-14 text-center">
           <BookMarked className="mb-2 h-6 w-6 text-[#94A3B8]" />
           <p className="text-xs text-[#64748B]">
-            {facts.length === 0 ? "暂无项目共享事实。把易变的场地、名额或预算记在这里，任务卡片会自动引用。" : "没有匹配该关键词的资料。"}
+            {facts.length === 0 ? "暂无项目资料。记录场地、预算等共享信息，关联任务将自动同步。" : "没有匹配的资料"}
           </p>
         </div>
       ) : (
@@ -235,7 +235,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                       className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-xs text-[#475569] hover:border-[#0E7490] hover:text-[#0E7490]"
                     >
                       <RefreshCw className="h-3 w-3" />
-                      更新内容 / 改口径
+                      编辑资料
                     </button>
                   </div>
                 ) : (
@@ -250,7 +250,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                             : "bg-[#F1F5F9] text-[#475569]"
                         }`}
                       >
-                        仅改数值（静默同步）
+                        仅更新内容
                       </button>
                       <button
                         type="button"
@@ -261,19 +261,19 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                             : "bg-[#F1F5F9] text-[#475569]"
                         }`}
                       >
-                        改口径定义（触发核对提醒）
+                        修改说明（通知核对）
                       </button>
                     </div>
 
                     {editMode === "semantic_definition" && (
                       <div className="flex items-start gap-1.5 rounded-lg bg-[#FFFBEB] px-2.5 py-2 text-[11px] text-[#92400E]">
                         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                        <span>修改语义口径后，所有引用此资料的关联任务上将出现黄色确认提醒。</span>
+                        <span>修改说明后，关联任务将收到核对提醒</span>
                       </div>
                     )}
 
                     <label className="text-[11px] text-[#64748B]">
-                      新内容值
+                      新内容
                       <input
                         type="text"
                         value={editValue}
@@ -284,7 +284,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
 
                     {editMode === "semantic_definition" && (
                       <label className="text-[11px] text-[#64748B]">
-                        新口径定义
+                        新说明
                         <input
                           type="text"
                           value={editDef}
@@ -308,7 +308,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                         onClick={() => void handleSaveEdit()}
                         className="rounded-lg bg-[#0F172A] px-3 py-1 font-medium text-white"
                       >
-                        保存变更
+                        保存
                       </button>
                     </div>
                   </div>

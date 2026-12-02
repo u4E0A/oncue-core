@@ -346,7 +346,7 @@ async def parse_task_negotiation(
     llm = container.llm_provider.for_user(principal.user_id)
     if not llm.is_configured():
         raise LLMNotConfiguredError(
-            "尚未配置 LLM 模型或 API Key，无法使用 AI 解析协商内容；你可以直接填写结构化提案表单提交。"
+            "尚未配置 AI 模型或 API Key，无法自动解析协商内容，请直接填写下方表单。"
         )
     if principal.user_id:
         container.auth_service.consume_ai_quota_or_raise(principal.user_id)
@@ -469,7 +469,7 @@ async def generate_task_negotiation_ai_suggestions(
     ctx = container.negotiation_service.build_ai_suggest_context(principal, task_id)
     llm = container.llm_provider.for_user(principal.user_id)
     if not llm.is_configured():
-        raise LLMNotConfiguredError("尚未配置 LLM 模型，暂不可使用 AI 生成定制候选方案。")
+        raise LLMNotConfiguredError("尚未配置 AI 模型，无法生成协商备选方案。")
     if principal.user_id:
         container.auth_service.consume_ai_quota_or_raise(principal.user_id)
 

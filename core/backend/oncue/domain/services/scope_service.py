@@ -81,7 +81,7 @@ class ScopeService:
         if ent.max_team_members is not None and len(members) >= ent.max_team_members:
             raise PlanLimitExceededError(
                 f"当前工作区成员已达套餐上限（{len(members)}/{ent.max_team_members} 人），"
-                "请升级订阅方案后继续添加成员。",
+                "请升级套餐后继续添加成员。",
                 meta={
                     "limit_kind": "max_team_members",
                     "current": len(members),
@@ -137,18 +137,18 @@ class ScopeService:
     ) -> Scope:
         ensure_permission(principal, "scopes:admin")
         if not principal.user_id:
-            raise ValidationError("需要用户身份创建工作空间。")
+            raise ValidationError("需要登录账号后才能创建工作区。")
         if not name.strip():
-            raise ValidationError("空间名称不能为空。")
+            raise ValidationError("工作区名称不能为空。")
         sid = (scope_id or self._id_gen.new_id("scope")).strip()
         if is_personal_scope(sid):
-            raise ValidationError("不能手动创建 personal/ 前缀私有空间。")
+            raise ValidationError("不能手动创建 personal/ 前缀的个人工作区。")
 
         with self._uow() as uow:
             if uow.scopes.get_scope(sid) is not None:
-                raise ValidationError(f"空间 '{sid}' 已存在。")
+                raise ValidationError(f"工作区 '{sid}' 已存在。")
             if parent_scope_id and uow.scopes.get_scope(parent_scope_id) is None:
-                raise NotFoundError(f"父空间 '{parent_scope_id}' 不存在。")
+                raise NotFoundError(f"父工作区 '{parent_scope_id}' 不存在。")
 
             user = uow.users.get_by_id(principal.user_id)
             start_m, end_m = preset_bounds(default_work_preset, 9 * 60, 18 * 60)
@@ -182,7 +182,7 @@ class ScopeService:
         ensure_permission(principal, "schedule:read")
         with self._uow() as uow:
             if uow.scopes.get_scope(scope_id) is None:
-                raise NotFoundError(f"空间 '{scope_id}' 不存在。")
+                raise NotFoundError(f"工作区 '{scope_id}' 不存在。")
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             links = uow.scopes.list_links(scope_id)
             member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
@@ -209,7 +209,7 @@ class ScopeService:
 
         with self._uow() as uow:
             if uow.scopes.get_scope(scope_id) is None:
-                raise NotFoundError(f"空间 '{scope_id}' 不存在。")
+                raise NotFoundError(f"工作区 '{scope_id}' 不存在。")
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
             self._enforce_member_limit(uow, scope_id)
@@ -220,7 +220,7 @@ class ScopeService:
             for m in existing:
                 taken.update(a.lower() for a in m.unique_aliases)
             if clean_name.lower() in taken or any(a.lower() in taken for a in aliases):
-                raise ValidationError("本空间内成员名或别名必须唯一，避免重名歧义。")
+                raise ValidationError("当前工作区内成员名称或别名不能重复。")
 
             shadow_uid = self._id_gen.new_id("u_shd")
             member = ScopeMember(
@@ -248,7 +248,7 @@ class ScopeService:
         """Pull an existing registered account directly into a workspace (with optional SHADOW takeover)."""
         ensure_permission(principal, "scopes:admin")
         if is_personal_scope(scope_id):
-            raise ValidationError("不能向个人私有空间拉入外部成员。")
+            raise ValidationError("不能向个人私事添加外部成员。")
         clean_username = (target_username or "").strip().lstrip("@").lower()
         clean_uid = (target_user_id or "").strip()
         if not clean_username and not clean_uid:
@@ -256,7 +256,7 @@ class ScopeService:
 
         with self._uow() as uow:
             if uow.scopes.get_scope(scope_id) is None:
-                raise NotFoundError(f"空间 '{scope_id}' 不存在。")
+                raise NotFoundError(f"工作区 '{scope_id}' 不存在。")
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
 
@@ -270,7 +270,7 @@ class ScopeService:
 
             existing_self = uow.scopes.get_member(scope_id, target.user_id)
             if existing_self is not None and existing_self.status == MemberStatus.ACTIVE:
-                raise ValidationError(f"「{target.display_name}」已在该工作空间中。")
+                raise ValidationError(f"「{target.display_name}」已在该工作区中。")
 
             if not claim_shadow_user_id:
                 self._enforce_member_limit(uow, scope_id)
@@ -285,7 +285,7 @@ class ScopeService:
             if claim_shadow_user_id:
                 shadow_m = uow.scopes.get_member(scope_id, claim_shadow_user_id)
                 if shadow_m is None or shadow_m.status != MemberStatus.SHADOW:
-                    raise ValidationError("指定认领目标必须是本空间内的 SHADOW 待认领席位。")
+                    raise ValidationError("所选成员不是当前工作区的待认领成员。")
                 for sa in shadow_m.unique_aliases:
                     if sa.strip() and sa.strip() not in merged_aliases:
                         merged_aliases.append(sa.strip())
@@ -296,7 +296,7 @@ class ScopeService:
             existing_others = [m for m in uow.scopes.list_members(scope_id) if m.user_id != target.user_id]
             taken_aliases = {a.lower() for m in existing_others for a in m.unique_aliases}
             if any(a.lower() in taken_aliases for a in merged_aliases):
-                raise ValidationError("别名与空间内已有成员冲突。")
+                raise ValidationError("别名与工作区内已有成员冲突。")
 
             member = ScopeMember(
                 scope_id=scope_id,
@@ -356,14 +356,14 @@ class ScopeService:
 
         with self._uow() as uow:
             if uow.scopes.get_scope(scope_id) is None:
-                raise NotFoundError(f"空间 '{scope_id}' 不存在。")
+                raise NotFoundError(f"工作区 '{scope_id}' 不存在。")
             is_member = uow.scopes.get_member(scope_id, principal.user_id) is not None
             ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
 
             if shadow_user_id is not None:
                 m = uow.scopes.get_member(scope_id, shadow_user_id)
                 if m is None or m.status != MemberStatus.SHADOW:
-                    raise ValidationError("指定认领目标必须是本空间内的 SHADOW 影子成员。")
+                    raise ValidationError("所选成员不是当前工作区的待认领成员。")
 
             now = self._clock.now()
             raw_code = generate_raw_token("oc_inv_")
@@ -388,7 +388,7 @@ class ScopeService:
                 raise NotFoundError("邀请链接无效或已过期。")
             scope = uow.scopes.get_scope(inv.scope_id)
             if scope is None:
-                raise NotFoundError("邀请指向的空间已不存在。")
+                raise NotFoundError("邀请对应的工作区已不存在。")
             inviter = uow.users.get_by_id(inv.created_by)
             shadow_m = (
                 uow.scopes.get_member(inv.scope_id, inv.shadow_user_id)
@@ -512,10 +512,10 @@ class ScopeService:
     ) -> ScopeLink:
         ensure_permission(principal, "scopes:admin")
         if source_scope_id == target_scope_id:
-            raise ValidationError("不能与自身建立空间隔离链接。")
+            raise ValidationError("不能与自身建立跨工作区关联。")
         with self._uow() as uow:
             if uow.scopes.get_scope(source_scope_id) is None or uow.scopes.get_scope(target_scope_id) is None:
-                raise NotFoundError("源或目标空间不存在。")
+                raise NotFoundError("源工作区或目标工作区不存在。")
             is_member = (
                 principal.user_id is not None and uow.scopes.get_member(source_scope_id, principal.user_id) is not None
             )
@@ -558,7 +558,7 @@ class ScopeService:
         with self._uow() as uow:
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
-                raise NotFoundError("空间不存在。")
+                raise NotFoundError("工作区不存在。")
             actor_member = (
                 uow.scopes.get_member(scope_id, principal.user_id) if principal.user_id is not None else None
             )
@@ -575,9 +575,9 @@ class ScopeService:
             )
             if changing_governance:
                 if is_personal_scope(scope_id):
-                    raise ValidationError("个人私密空间不支持配置团队上下级权限策略。")
+                    raise ValidationError("个人私事不支持设置团队成员权限策略。")
                 if not can_manage_scope_governance(actor_member):
-                    raise ForbiddenScopeError("只有工作区所有者（OWNER）或负责人（ADMIN）可以调整团队权限策略。")
+                    raise ForbiddenScopeError("只有工作区所有者或管理员可以调整团队权限策略。")
                 scope.governance = apply_governance_patch(
                     scope.governance,
                     mode=governance_mode,
@@ -655,11 +655,11 @@ class ScopeService:
     ) -> tuple[ScopeMember, list[DomainEvent]]:
         ensure_permission(principal, "scopes:admin")
         if is_personal_scope(scope_id):
-            raise ValidationError("个人私密空间不支持调整团队成员角色。")
+            raise ValidationError("个人私事不支持调整成员角色。")
         with self._uow() as uow:
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
-                raise NotFoundError("空间不存在。")
+                raise NotFoundError("工作区不存在。")
             actor_member = (
                 uow.scopes.get_member(scope_id, principal.user_id) if principal.user_id is not None else None
             )
@@ -667,7 +667,7 @@ class ScopeService:
             members = uow.scopes.list_members(scope_id)
             target_member = next((m for m in members if m.user_id == target_user_id), None)
             if target_member is None:
-                raise NotFoundError("成员不在当前工作空间中。")
+                raise NotFoundError("成员不在当前工作区中。")
 
             owner_count = sum(1 for m in members if m.role == "OWNER")
             allowed, reason = can_change_member_role(

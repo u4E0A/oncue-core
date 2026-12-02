@@ -74,7 +74,7 @@ def validate_action_allowed(state: TaskState, action: TaskAction) -> None:
     allowed = ALLOWED_ACTIONS_BY_STATE.get(state, frozenset())
     if action not in allowed:
         raise InvalidStateTransitionError(
-            f"Action '{action.value}' is not allowed while task is in state '{state.value}'.",
+            "当前任务状态下不支持此操作。",
             meta={
                 "current_state": state.value,
                 "allowed_actions": sorted(a.value for a in allowed),
@@ -92,7 +92,7 @@ def validate_task_invariants(task: TaskCard) -> None:
         )
 
     if len(task.checklist) > MAX_CHECKLIST_ITEMS:
-        field_errors["checklist"] = f"检查清单最多 {MAX_CHECKLIST_ITEMS} 条。"
+        field_errors["checklist"] = f"执行步骤最多 {MAX_CHECKLIST_ITEMS} 条。"
     else:
         for idx, item in enumerate(task.checklist):
             if visual_width(item.strip()) > MAX_CHECKLIST_ITEM_VISUAL_UNITS:
@@ -101,18 +101,18 @@ def validate_task_invariants(task: TaskCard) -> None:
                 )
 
     if len(task.missing_slots) > MAX_MISSING_SLOTS:
-        field_errors["missing_slots"] = f"虚线空槽位最多 {MAX_MISSING_SLOTS} 个。"
+        field_errors["missing_slots"] = f"待补充项最多 {MAX_MISSING_SLOTS} 个。"
 
     if task.duration_minutes <= 0 or task.duration_minutes > 24 * 60:
-        field_errors["duration_minutes"] = "预计时长须在 1 至 1440 分钟之间。"
+        field_errors["duration_minutes"] = "预计时长需在 1 至 1440 分钟之间。"
 
     ext_bytes = len(json.dumps(task.extensions, ensure_ascii=False).encode("utf-8"))
     if ext_bytes > MAX_EXTENSIONS_BYTES:
-        field_errors["extensions"] = f"扩展字段 JSON 体积不得超过 {MAX_EXTENSIONS_BYTES} 字节。"
+        field_errors["extensions"] = f"附加数据大小不能超过 {MAX_EXTENSIONS_BYTES} 字节。"
 
     if field_errors:
         raise ValidationError(
-            "Task card violates canonical four-element constraints.",
+            "任务信息不符合规范，请检查输入项。",
             meta={"fields": field_errors},
         )
 

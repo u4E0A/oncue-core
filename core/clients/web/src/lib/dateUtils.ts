@@ -302,7 +302,7 @@ export function getTaskTimingStatus(
     return { kind: "in_progress", text: "进行中", cls: "bg-[#ECFDF5] text-[#157347]" };
   }
   if (startMs - nowMs <= 2 * 60 * 60 * 1000) {
-    return { kind: "due_soon", text: "即将到期", cls: "bg-[#FFF1F2] text-[#BE123C]" };
+    return { kind: "due_soon", text: "即将开始", cls: "bg-[#FFF1F2] text-[#BE123C]" };
   }
   return null;
 }

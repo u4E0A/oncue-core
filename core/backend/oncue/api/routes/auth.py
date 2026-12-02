@@ -161,7 +161,7 @@ async def get_me(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     if not principal.user_id:
-        raise UnauthorizedError("Bot 或桥接令牌无个人账号上下文。")
+        raise UnauthorizedError("服务或桥接令牌无个人账号上下文。")
     user, prefs = container.auth_service.get_user_and_prefs(principal.user_id)
     return {
         "principal_type": principal.principal_type,
@@ -384,7 +384,7 @@ async def put_llm_config(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     if not principal.user_id or principal.principal_type != "user":
-        raise ForbiddenScopeError("仅交互式用户会话可配置 BYOK 大模型。")
+        raise ForbiddenScopeError("仅登录用户可配置个人 AI 模型。")
     rec = container.auth_service.save_llm_config(
         principal.user_id,
         base_url=body.base_url,
@@ -421,7 +421,7 @@ async def test_llm_config(
     policy, _ = container.auth_service.get_instance_policy_summary()
     if not policy.allow_user_byok:
         raise ForbiddenScopeError(
-            "当前站点使用服务端统一 AI 服务，未开放个人自定义 API Key 测试。",
+            "当前站点使用统一 AI 服务，不支持个人自定义 API Key 测试。",
             code="USER_BYOK_DISABLED",
         )
     return await container.llm_provider.for_user(principal.user_id).test_connection()
@@ -438,7 +438,7 @@ async def fetch_my_llm_models(
     policy, _ = container.auth_service.get_instance_policy_summary()
     if not policy.allow_user_byok:
         raise ForbiddenScopeError(
-            "当前站点使用服务端统一 AI 服务，未开放个人自定义模型拉取。",
+            "当前站点使用统一 AI 服务，不支持个人自定义模型列表。",
             code="USER_BYOK_DISABLED",
         )
     return await container.llm_provider.for_user(principal.user_id).list_models(
@@ -516,7 +516,7 @@ async def create_token(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     if principal.principal_type != "user":
-        raise ForbiddenScopeError("仅交互式登录用户可创建 PAT 或 Bot 令牌。")
+        raise ForbiddenScopeError("仅登录用户可创建访问令牌。")
     tok, raw = container.auth_service.create_api_token(
         principal,
         token_type=body.token_type,

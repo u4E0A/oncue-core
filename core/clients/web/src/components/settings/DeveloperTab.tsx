@@ -241,7 +241,7 @@ export function DeveloperTab({
         <div className="rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3">
           <div className="font-semibold text-[#0F172A]">MCP 客户端接入</div>
           <p className="mt-1 text-[11px] text-[#64748B]">
-            让桌面 AI 助手直接读写你的 OnCue 日程与待办。
+            通过桌面客户端 MCP 读写你的日程与任务。
           </p>
           <button
             type="button"

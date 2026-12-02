@@ -44,10 +44,10 @@ PROMPT_KEY_ORDER: tuple[PromptKey, ...] = (
 PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
     "ingest_extract": PromptSpec(
         key="ingest_extract",
-        title="多语言捕捉与语义抽取 (Ingest Extract)",
+        title="自然语言任务识别与整理",
         description=(
-            "IngestGraph 主提取节点提示词：负责多语言标题提炼、语义归因 (assignee_relation)、"
-            "时间模式/弹性窗口推断、按需历史工具调用 (tool_requests) 以及自动规划意图识别。"
+            "将输入的文本拆解为具体任务，识别负责人关系、预期时间和所需上下文，"
+            "并在需要时按预设规则进行拆分。"
         ),
         role="extraction",
         variables=(
@@ -123,8 +123,8 @@ PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
     ),
     "ingest_archive_plan": PromptSpec(
         key="ingest_archive_plan",
-        title="长文本/批量导入归档预检 (Archive Plan)",
-        description="用于 batch 模式或超长文本（>2000 字符）Map-Reduce 切块前的历史任务/规范关键词预检索规划。",
+        title="长文本与批量导入关键词规划",
+        description="用于批量导入或长文本拆解前提取历史任务与项目资料检索关键词。",
         role="extraction",
         variables=("scope_id",),
         default_content=(
@@ -135,8 +135,8 @@ PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
     ),
     "planner_generate": PromptSpec(
         key="planner_generate",
-        title="闭环排期与分工 DAG 生成 (Planner Generate)",
-        description="PlannerGraph 初始排期提示词：将目标拆解为无环依赖 DAG，并绕开成员个人 HARD_LOCK 不可用时段。",
+        title="多任务排期与依赖规划",
+        description="将目标拆解为含先后顺序的任务并避开成员已锁定时间。",
         role="planning",
         variables=(
             "calendar_ref",
@@ -171,8 +171,8 @@ PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
     ),
     "planner_fix": PromptSpec(
         key="planner_fix",
-        title="排期冲突自动避让修正 (Planner Fix)",
-        description="当检测到与 HARD_LOCK 冲突时，将任务移至 suggested_slots 并顺延下游依赖任务。",
+        title="排期冲突自动调整",
+        description="当时间与已锁日程冲突时，将任务改排至可用时段并顺延后续任务。",
         role="planning",
         variables=("calendar_ref",),
         default_content=(
@@ -187,8 +187,8 @@ PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
     ),
     "negotiation_options": PromptSpec(
         key="negotiation_options",
-        title="跨团队碰撞协商建议 (Negotiation Options)",
-        description="NegotiationGraph 生成协商改期/转派/婉拒选项，严格禁止泄露 Team B 细节。",
+        title="跨团队协调方案建议",
+        description="在保护原日程隐私的前提下生成改期、转派或暂缓方案。",
         role="negotiation",
         variables=(),
         default_content=(
@@ -199,8 +199,8 @@ PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
     ),
     "task_negotiation_parse": PromptSpec(
         key="task_negotiation_parse",
-        title="任务讨价还价结构化解析 (Task Negotiation Parse)",
-        description="将执行人关于时间、工作量、交付物或改派的自然语言反馈解析为结构化协商提案。",
+        title="任务协商内容结构化解析",
+        description="将负责人关于时间、工作量、交付物或转派的说明解析为可执行的协商方案。",
         role="negotiation",
         variables=("task_snapshot", "calendar_ref", "scope_members", "raw_message"),
         default_content=(
@@ -226,8 +226,8 @@ PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
     ),
     "task_negotiation_suggest": PromptSpec(
         key="task_negotiation_suggest",
-        title="任务协商候选方案生成 (Task Negotiation Suggest)",
-        description="结合任务详情、真实空闲窗与团队成员负载，生成可点击一键填充的协商候选方案。",
+        title="任务协商备选方案推荐",
+        description="结合任务详情、空闲时段与成员当前工作量生成协商备选方案。",
         role="negotiation",
         variables=("task_snapshot", "calendar_ref", "free_slots", "scope_members"),
         default_content=(
@@ -247,8 +247,8 @@ PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
     ),
     "task_assign_suggest": PromptSpec(
         key="task_assign_suggest",
-        title="任务指派与后续动作候选 (Task Assign Suggest)",
-        description="基于工作区现有任务上下文与执行人空闲窗，生成可一键创建的关联任务或下一步候选。",
+        title="任务指派与下一步建议",
+        description="结合工作区任务上下文与成员空闲时段推荐可快速创建的关联或后续任务。",
         role="planning",
         variables=("scope_snapshot", "calendar_ref", "free_slots", "scope_members", "recent_tasks", "hint"),
         default_content=(

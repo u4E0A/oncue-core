@@ -154,9 +154,9 @@ class BridgeService:
     ) -> tuple[FederationBridge, TaskCard, str]:
         ensure_permission(principal, "bridges:manage")
         if not principal.user_id:
-            raise ValidationError("需要用户身份创建联邦契约桥。")
+            raise ValidationError("需要登录账号后才能创建协作链接。")
         if is_personal_scope(scope_id):
-            raise ValidationError("个人私事空间不可创建联邦契约桥。")
+            raise ValidationError("个人私事不支持创建跨组织协作链接。")
         now = self._clock.now()
 
         with self._uow() as uow:
@@ -178,7 +178,7 @@ class BridgeService:
                 due_at=due_at,
                 time_mode=TimeMode.EXACT if due_at else TimeMode.TBD,
                 contract_bridge_id=bridge_id,
-                source_text="FEDERATED 外部契约桥单卡同步。",
+                source_text="外部协作链接同步任务。",
                 version=1,
                 created_at=now,
                 updated_at=now,
@@ -220,17 +220,17 @@ class BridgeService:
         with self._uow() as uow:
             bridge = uow.bridges.get_bridge(bridge_id)
             if bridge is None or bridge.status != "ACTIVE":
-                raise NotFoundError("联邦契约桥不存在或已吊销。")
+                raise NotFoundError("协作链接不存在或已失效。")
             if not bearer_token or not hmac.compare_digest(hash_token_sha256(bearer_token), bridge.bridge_token_hash):
-                raise BridgeSignatureInvalidError("联邦桥接密钥无效。")
+                raise BridgeSignatureInvalidError("协作访问密钥无效。")
 
             if timestamp_hdr and signature_hdr:
                 try:
                     ts = int(timestamp_hdr)
                 except ValueError as exc:
-                    raise BridgeSignatureInvalidError("时间戳格式非法。") from exc
+                    raise BridgeSignatureInvalidError("请求时间戳格式无效。") from exc
                 if abs(int(now.timestamp()) - ts) > 300:
-                    raise BridgeSignatureInvalidError("请求时间戳超出 ±300 秒防重放窗口。")
+                    raise BridgeSignatureInvalidError("请求时间戳已过期（超过 ±300 秒允许范围）。")
                 expected = (
                     "sha256="
                     + hmac.new(
@@ -244,7 +244,7 @@ class BridgeService:
 
             task = uow.tasks.get_task(bridge.contract_task_id)
             if task is None:
-                raise NotFoundError("契约桥关联任务不存在。")
+                raise NotFoundError("关联任务不存在。")
             prev_ver = task.version
             body_data = payload.get("payload", payload)
             if isinstance(body_data, dict):

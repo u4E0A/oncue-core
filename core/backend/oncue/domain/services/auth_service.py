@@ -97,7 +97,7 @@ class AuthService:
         self._billing_provider = provider
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator, no-any-return]
+        return self._uow_factory()  # type: ignore[operator]
 
     def has_any_users(self) -> bool:
         with self._uow() as uow:
@@ -212,13 +212,13 @@ class AuthService:
             if not is_first_user:
                 if settings_snapshot.registration_mode == "closed":
                     raise ForbiddenScopeError(
-                        "当前实例已关闭新用户注册，请联系系统管理员。",
+                        "当前站点已关闭新用户注册，请联系管理员。",
                         code="REGISTRATION_CLOSED",
                     )
                 if settings_snapshot.registration_mode == "invite_only" and not has_valid_invite:
                     raise ForbiddenScopeError("当前实例仅允许通过有效邀请链接注册。", code="INVITE_REQUIRED")
                 if settings_snapshot.email_verification_required and email_clean is None:
-                    raise ValidationError("当前实例开启了邮箱验证，注册时必须填写绑定邮箱。")
+                    raise ValidationError("当前站点开启了邮箱验证，注册时请填写邮箱。")
 
             if not (username or "").strip():
                 candidate = raw_handle
@@ -362,7 +362,7 @@ class AuthService:
             ):
                 smtp_ok = bool(self._mailer is not None and self._mailer.is_configured(settings))
                 raise ForbiddenScopeError(
-                    "当前实例开启了邮箱验证，请先验证绑定邮箱后再登录。",
+                    "当前站点开启了邮箱验证，请先验证邮箱后再登录。",
                     code="EMAIL_NOT_VERIFIED",
                     meta={"email": user.email or "", "smtp_configured": smtp_ok},
                 )
@@ -727,11 +727,11 @@ class AuthService:
         if principal.user_id is None:
             raise UnauthorizedError("需要真实用户身份创建令牌。")
         if token_type == "bot" and not allowed_scope_ids:
-            raise ValidationError("Bot 令牌必须显式绑定 allowed_scope_ids，且不允许访问私事空间。")
+            raise ValidationError("服务令牌必须绑定允许的工作区，且不能包含个人私事。")
         if token_type == "bot" and allowed_scope_ids:
             for sid in allowed_scope_ids:
                 if sid.startswith("personal/"):
-                    raise ValidationError("Bot 令牌禁止绑定个人私有空间。")
+                    raise ValidationError("服务令牌不能绑定个人私事。")
 
         invalid_perms = permissions - ALL_USER_PERMISSIONS
         if invalid_perms:
@@ -783,7 +783,7 @@ class AuthService:
             inst = uow.admin.get_settings()
             if not inst.allow_user_byok:
                 raise ForbiddenScopeError(
-                    "当前站点使用服务端统一 AI 服务，未开放个人自定义 API Key。",
+                    "当前站点使用统一 AI 服务，不支持个人自定义 API Key。",
                     code="USER_BYOK_DISABLED",
                 )
             existing = uow.users.get_llm_config(user_id)
@@ -814,7 +814,7 @@ class AuthService:
             inst = uow.admin.get_settings()
             if not inst.allow_user_byok:
                 raise ForbiddenScopeError(
-                    "当前站点使用服务端统一 AI 服务，未开放个人自定义 API Key。",
+                    "当前站点使用统一 AI 服务，不支持个人自定义 API Key。",
                     code="USER_BYOK_DISABLED",
                 )
             uow.users.delete_llm_config(user_id)
@@ -898,8 +898,8 @@ class AuthService:
             if snap.daily_limit is not None:
                 if snap.used_today >= snap.daily_limit:
                     raise AIQuotaExceededError(
-                        f"今日 AI 智能调度额度已达上限（{snap.used_today}/{snap.daily_limit} 次），"
-                        "可直接使用「快速直建」零消耗录入任务，或等待明日重置额度。",
+                        f"今日 AI 使用次数已达上限（{snap.used_today}/{snap.daily_limit} 次），"
+                        "可通过「直接创建」快速录入任务，或等待明日额度重置。",
                         meta={
                             "plan_tier": snap.plan_tier,
                             "daily_limit": snap.daily_limit,

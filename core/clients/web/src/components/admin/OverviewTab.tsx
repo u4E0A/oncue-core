@@ -165,7 +165,7 @@ export function OverviewTab({
             </div>
           </div>
           <div className="flex items-center justify-between px-4 py-3">
-            <span className="text-[#6B7280]">官方 AI 模型</span>
+            <span className="text-[#6B7280]">站点 AI 模型</span>
             <div className="flex items-center gap-4">
               <span className="font-mono-num text-[#111827]">
                 {settings.llm_configured
@@ -182,10 +182,10 @@ export function OverviewTab({
             </div>
           </div>
           <div className="flex items-center justify-between px-4 py-3">
-            <span className="text-[#6B7280]">客户端自定义 API Key (BYOK)</span>
+            <span className="text-[#6B7280]">自定义 API Key（BYOK）</span>
             <div className="flex items-center gap-4">
               <span className="font-medium text-[#111827]">
-                {settings.allow_user_byok ? "已开放" : "已关闭（仅官方托管）"}
+                {settings.allow_user_byok ? "已开放" : "已关闭（仅站点默认）"}
               </span>
               <button
                 type="button"

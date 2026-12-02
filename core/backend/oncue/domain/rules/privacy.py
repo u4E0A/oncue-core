@@ -26,7 +26,7 @@ def personal_scope_owner(scope_id: str) -> str | None:
 def ensure_permission(principal: Principal, perm: str) -> None:
     if not principal.has_perm(perm):
         raise ForbiddenScopeError(
-            f"Principal lacks required permission '{perm}'.",
+            "当前账号或令牌缺少所需操作权限。",
             meta={"required_permission": perm},
         )
 
@@ -59,20 +59,20 @@ def ensure_scope_access(
 ) -> None:
     """Enforce personal isolation, token scope pinning, and 3-tier scope boundaries."""
     if principal.principal_type == "bridge":
-        raise ForbiddenScopeError("Bridge principals can only access their bound bridge endpoint.")
+        raise ForbiddenScopeError("无权访问非当前协作桥接绑定的接口。")
 
     if principal.allowed_scope_ids is not None and scope_id not in principal.allowed_scope_ids:
         raise ForbiddenScopeError(
-            f"Token is not authorized for scope '{scope_id}'.",
+            "当前访问令牌无权访问该工作区。",
             meta={"scope_id": scope_id},
         )
 
     if is_personal_scope(scope_id):
         owner = personal_scope_owner(scope_id)
         if principal.principal_type == "bot":
-            raise ForbiddenScopeError("Bot tokens are strictly forbidden from accessing personal scopes.")
+            raise ForbiddenScopeError("服务令牌无法访问个人私事。")
         if principal.user_id != owner:
-            raise ForbiddenScopeError("Personal scope is strictly private to its owner.")
+            raise ForbiddenScopeError("个人私事仅本人可访问。")
         return
 
     if is_member:
@@ -87,7 +87,7 @@ def ensure_scope_access(
         return
 
     raise ForbiddenScopeError(
-        f"Principal has no access to scope '{scope_id}'.",
+        "无权访问该工作区。",
         meta={"scope_id": scope_id},
     )
 
@@ -102,7 +102,7 @@ def ensure_task_readable(
 ) -> None:
     if principal.principal_type == "bridge":
         if task.contract_bridge_id != principal.bridge_id:
-            raise ForbiddenScopeError("Bridge token cannot read unrelated tasks.")
+            raise ForbiddenScopeError("当前协作凭据无权查看其他任务。")
         return
     ensure_scope_access(
         principal,
@@ -124,4 +124,4 @@ def sanitize_time_blocks(blocks: list[TimeBlock]) -> tuple[SanitizedRadarBlock, 
 
 def sanitized_team_a_defer_reason(proposed_time_str: str, slack_summary: str) -> str:
     """Generate Team-A approval copy that strictly never reveals Team B identity or task details."""
-    return f"因突发高优排期冲突，申请将原任务顺延至 {proposed_time_str}（{slack_summary}）。"
+    return f"因临时日程冲突，申请将原任务顺延至 {proposed_time_str}（{slack_summary}）。"

@@ -235,7 +235,7 @@ async def admin_test_llm(
         container.admin_service.record_llm_test_audit(
             admin_user,
             ok=False,
-            summary=f"官方 AI 模型连通测试失败：{str(exc)[:180]}",
+            summary=f"系统 AI 模型连通性测试失败：{str(exc)[:180]}",
         )
         await container.event_bus.publish(
             [
@@ -250,7 +250,7 @@ async def admin_test_llm(
     container.admin_service.record_llm_test_audit(
         admin_user,
         ok=True,
-        summary=f"官方 AI 模型连通测试成功（{res.get('model')}，{res.get('latency_ms')} ms）",
+        summary=f"系统 AI 模型连通性测试成功（{res.get('model')}，{res.get('latency_ms')} ms）",
         meta={"model": res.get("model"), "latency_ms": res.get("latency_ms")},
     )
     await container.event_bus.publish(
