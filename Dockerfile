@@ -15,11 +15,13 @@ RUN npm run build
 # ---- Stage 2: Runtime API + Static Web Assets ----
 FROM python:3.12-slim AS runtime
 
+ARG ONCUE_EXTRAS=databases
+
 WORKDIR /app
 
 COPY core/backend /tmp/backend
 RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir /tmp/backend \
+    && pip install --no-cache-dir "/tmp/backend[${ONCUE_EXTRAS}]" \
     && rm -rf /tmp/backend /root/.cache/pip
 
 COPY --from=web-builder /src/web/dist /app/web-dist

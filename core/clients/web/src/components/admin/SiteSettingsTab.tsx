@@ -10,6 +10,7 @@ import { formatBytes } from "./adminShared";
 
 interface SiteSettingsTabProps {
   stats: AdminStats;
+  storageBackend?: "sqlite" | "postgresql" | "mysql";
   publicBaseUrl: string;
   setPublicBaseUrl: (v: string) => void;
   siteName: string;
@@ -38,6 +39,7 @@ interface SiteSettingsTabProps {
 
 export function SiteSettingsTab({
   stats,
+  storageBackend = "sqlite",
   publicBaseUrl,
   setPublicBaseUrl,
   siteName,
@@ -326,22 +328,44 @@ export function SiteSettingsTab({
       <section className="border-t border-[#E5E7EB] pt-6">
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#E5E7EB] p-4">
           <div>
-            <div className="font-medium text-[#111827]">数据库在线热备份</div>
-            <p className="mt-1 text-[11px] leading-relaxed text-[#6B7280]">
-              通过 SQLite Online Backup API 在服务不停机的情况下导出一致的数据库快照（当前体积{" "}
-              <span className="font-mono-num text-[#111827]">{formatBytes(stats.db_size_bytes)}</span>
-              ）。建议定期下载归档。
-            </p>
+            <div className="font-medium text-[#111827]">
+              {storageBackend === "sqlite" ? "数据库在线热备份" : "外部数据库备份指引"}
+            </div>
+            {storageBackend === "sqlite" ? (
+              <p className="mt-1 text-[11px] leading-relaxed text-[#6B7280]">
+                通过 SQLite Online Backup API 在服务不停机的情况下导出一致的数据库快照（当前体积{" "}
+                <span className="font-mono-num text-[#111827]">{formatBytes(stats.db_size_bytes)}</span>
+                ）。建议定期下载归档。
+              </p>
+            ) : (
+              <div className="mt-1 space-y-1.5 text-[11px] leading-relaxed text-[#6B7280]">
+                <p>
+                  当前运行于{" "}
+                  <span className="font-medium text-[#111827]">
+                    {storageBackend === "postgresql" ? "PostgreSQL" : "MySQL"}
+                  </span>
+                  （当前占用 <span className="font-mono-num text-[#111827]">{formatBytes(stats.db_size_bytes)}</span>
+                  ），请使用数据库原生快照工具进行一致备份：
+                </p>
+                <code className="block rounded bg-[#F3F4F6] px-2.5 py-1.5 font-mono-num text-[11px] text-[#111827]">
+                  {storageBackend === "postgresql"
+                    ? 'pg_dump "$ONCUE_DATABASE_URL" > oncue-backup.sql'
+                    : "mysqldump --single-transaction -h <host> -u <user> -p <db> > oncue-backup.sql"}
+                </code>
+              </div>
+            )}
           </div>
-          <button
-            type="button"
-            disabled={downloadingBackup}
-            onClick={() => void onDownloadBackup()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-3.5 py-2 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {downloadingBackup ? "打包备份中…" : "下载数据库热备份 (.db)"}
-          </button>
+          {storageBackend === "sqlite" && (
+            <button
+              type="button"
+              disabled={downloadingBackup}
+              onClick={() => void onDownloadBackup()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-3.5 py-2 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {downloadingBackup ? "打包备份中…" : "下载数据库热备份 (.db)"}
+            </button>
+          )}
         </div>
       </section>
     </div>

@@ -89,12 +89,50 @@ If you prefer a host bind mount (e.g., `-v /srv/oncue/data:/data`) instead of a 
 
 ---
 
-## 2. Persistence, Replicas & WAL-Safe Backups
+## 2. Database Backends (SQLite / PostgreSQL / MySQL) & Backups
 
-- **Single-writer SQLite WAL rule**: OnCue uses SQLite WAL + FTS5 (`oncue.db`) and `SqliteSaver` (`langgraph_checkpoints.db`). Always run **exact 1 replica** (`replicas: 1`) for a given `/data` directory.
-- **Online hot backup**: Never copy `.db` files naively while writes are in flight without their `-wal` journal. Instead:
-  - Download a consistent snapshot directly from **`/admin` -> 站点设置 -> 下载数据库热备份**, or
-  - Call `GET /api/v1/admin/backup` with an authenticated admin step-up session (uses Python `sqlite3.Connection.backup()` safely online).
+OnCue defaults to zero-config local **SQLite WAL** (`ONCUE_DATABASE_URL=""`), and also supports production **PostgreSQL** (`>= 14`) and **MySQL (`>= 8.0`) / MariaDB (`>= 10.6`)** through the same `ONCUE_DATABASE_URL` configuration (including LangGraph graph checkpoints via `lg_checkpoints` and `lg_checkpoint_writes`).
+
+### Docker Compose Stacks for PostgreSQL & MySQL
+
+The default Docker image installs `"core/backend[databases]"` (`psycopg[binary]`, `psycopg_pool`, and `pymysql`), so all three engines work immediately:
+
+```bash
+# PostgreSQL 16 + OnCue
+ONCUE_PG_PASSWORD=strong_password docker compose -f docker-compose.postgres.yml up -d --build
+
+# MySQL 8.4 + OnCue
+ONCUE_MYSQL_PASSWORD=strong_password ONCUE_MYSQL_ROOT_PASSWORD=root_pw docker compose -f docker-compose.mysql.yml up -d --build
+```
+
+For source installs in `.venv/`, install optional drivers strictly inside the project venv:
+
+```bash
+./.venv/bin/python -m pip install -e "core/backend[databases]"
+# Or individually: [postgres] / [mysql]
+```
+
+### Supported `ONCUE_DATABASE_URL` Formats & Pool Options
+
+| Variable | Example / Default | Purpose |
+| -------- | ----------------- | ------- |
+| `ONCUE_DATABASE_URL` | `""` -> local SQLite; `postgresql://user:pass@host:5432/oncue`; `mysql://user:pass@host:3306/oncue?charset=utf8mb4` | Target storage & LangGraph checkpoint backend (`postgres://`, `postgresql+psycopg://`, `mysql+pymysql://`, `mariadb://` aliases supported; append `&ssl=true` or `&ssl_ca=/path/ca.pem` for MySQL TLS) |
+| `ONCUE_DATABASE_POOL_SIZE` | `10` | Connection pool cap per process for PostgreSQL / MySQL |
+| `ONCUE_DATABASE_POOL_TIMEOUT` | `30.0` | Checkout wait timeout (seconds) |
+
+Migrations run automatically at startup under an engine-native advisory lock (`pg_advisory_lock` on PostgreSQL, `GET_LOCK` on MySQL). Note that cross-instance in-memory SSE event fanout assumes a single application worker unless paired with an external event bus, though storage and LangGraph checkpoints themselves are safe for concurrent connections under PostgreSQL/MySQL.
+
+### Backups by Engine
+
+- **SQLite (Single-writer WAL)**: Always run **1 container replica**. Download consistent online snapshots from **`/admin` -> 站点设置 -> 下载数据库热备份** or `GET /api/v1/admin/backup` (uses `sqlite3.Connection.backup()`).
+- **PostgreSQL**: Use `pg_dump` (`GET /api/v1/admin/backup` returns `400 SQLITE_BACKUP_ONLY` when running on PostgreSQL/MySQL):
+  ```bash
+  pg_dump "$ONCUE_DATABASE_URL" > oncue-backup.sql
+  ```
+- **MySQL / MariaDB**:
+  ```bash
+  mysqldump --single-transaction -h <host> -u <user> -p <database> > oncue-backup.sql
+  ```
 
 ---
 

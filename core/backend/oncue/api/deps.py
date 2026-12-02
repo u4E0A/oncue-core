@@ -32,10 +32,15 @@ from oncue.infra.event_bus import HybridEventBus
 from oncue.infra.llm.openai_compatible import OpenAICompatibleLLMProvider
 from oncue.infra.mailer import SmtpEmailSender
 from oncue.infra.security import FernetSecretCipher, ScryptPasswordHasher
-from oncue.infra.sqlite.checkpointer import ManagedSQLiteCheckpointer
-from oncue.infra.sqlite.factory import SQLiteStorageBackendFactory
+from oncue.infra.sql.checkpointer import ManagedCheckpointer
+from oncue.infra.sql.dialect import BackendKind
+from oncue.infra.storage import create_storage_runtime
 from oncue.infra.worker import BackgroundDispatcher
 from oncue.orchestrator.runner import GraphRunner
+
+
+def _noop_close() -> None:
+    return None
 
 
 @dataclass
@@ -62,11 +67,13 @@ class AppContainer:
     bridge_service: BridgeService
     calendar_service: CalendarService
     notification_service: NotificationService
-    checkpointer_mgr: ManagedSQLiteCheckpointer
+    storage_backend: BackendKind
+    checkpointer_mgr: ManagedCheckpointer
     graph_runner: GraphRunner | None
     dispatcher: BackgroundDispatcher
     commercial_extensions: list[CommercialExtension] = field(default_factory=list)
     billing_provider: BillingProvider | None = None
+    _close_storage: Callable[[], None] = field(default=_noop_close, repr=False)
 
     @classmethod
     def build(cls, settings: Settings | None = None) -> AppContainer:
@@ -77,9 +84,9 @@ class AppContainer:
         hasher = ScryptPasswordHasher()
         cipher = FernetSecretCipher(cfg.resolve_secret_key())
 
-        storage = SQLiteStorageBackendFactory()
-        storage.initialize(db_path=cfg.sqlite_path)
-        uow_factory = storage.create_uow_factory(db_path=cfg.sqlite_path)
+        storage_rt = create_storage_runtime(cfg)
+        uow_factory = storage_rt.uow_factory
+        sqlite_db_path = cfg.resolved_sqlite_path if storage_rt.backend_id == "sqlite" else None
 
         plugins = discover_plugins()
         event_bus = HybridEventBus(uow_factory=uow_factory, clock=clock, id_gen=id_gen)
@@ -102,7 +109,7 @@ class AppContainer:
             hasher,
             cipher,
             mailer,
-            db_path=cfg.sqlite_path,
+            db_path=sqlite_db_path,
             session_ttl_minutes=cfg.admin_session_ttl_minutes,
         )
         scope_service = ScopeService(uow_factory, clock, id_gen)
@@ -116,7 +123,7 @@ class AppContainer:
         calendar_service = CalendarService(uow_factory, clock, id_gen)
         notification_service = NotificationService(uow_factory, clock, id_gen)
 
-        checkpointer_mgr = ManagedSQLiteCheckpointer(cfg.checkpoints_path)
+        checkpointer_mgr = storage_rt.checkpointer_mgr
         dispatcher = BackgroundDispatcher(
             uow_factory=uow_factory,
             clock=clock,
@@ -148,15 +155,18 @@ class AppContainer:
             bridge_service=bridge_service,
             calendar_service=calendar_service,
             notification_service=notification_service,
+            storage_backend=storage_rt.backend_id,
             checkpointer_mgr=checkpointer_mgr,
             graph_runner=None,
             dispatcher=dispatcher,
+            _close_storage=storage_rt.close,
         )
         loaded_extensions: list[CommercialExtension] = []
         active_billing: BillingProvider | None = None
         for ext_factory in plugins.commercial_extensions.values():
             ext_inst: Any = ext_factory() if isinstance(ext_factory, type) else ext_factory
-            ext_inst.run_migrations(cfg.sqlite_path)
+            if sqlite_db_path is not None:
+                ext_inst.run_migrations(sqlite_db_path)
             loaded_extensions.append(ext_inst)
             bp = ext_inst.billing_provider(container)
             if bp is not None and active_billing is None:
@@ -187,6 +197,7 @@ class AppContainer:
     async def shutdown(self) -> None:
         await self.dispatcher.stop()
         await self.checkpointer_mgr.close()
+        self._close_storage()
 
 
 def get_container(request: Request) -> AppContainer:

@@ -8,6 +8,8 @@ import secrets
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
+from urllib.parse import unquote, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 from pydantic import Field
@@ -49,6 +51,82 @@ class Settings(BaseSettings):
 
     # Optional explicit SPA static bundle path (useful in container deployments)
     static_dist_dir: str = Field(default="")
+
+    # Database connection settings (default: local SQLite under data_dir)
+    # Supports sqlite:///..., postgresql://... (postgres://...), mysql://... (mariadb://...)
+    database_url: str = Field(default="")
+    database_pool_size: int = Field(default=10, ge=1, le=200)
+    database_pool_timeout: float = Field(default=30.0, ge=1.0, le=300.0)
+
+    @property
+    def storage_backend(self) -> Literal["sqlite", "postgresql", "mysql"]:
+        raw = self.database_url.strip()
+        if not raw:
+            return "sqlite"
+        if "://" not in raw:
+            raise ValueError(
+                f"Invalid ONCUE_DATABASE_URL '{raw}'. Expected URL scheme such as "
+                "'sqlite:///', 'postgresql://', or 'mysql://'."
+            )
+        scheme = raw.split("://", 1)[0].lower()
+        if scheme == "sqlite":
+            return "sqlite"
+        if scheme in {"postgresql", "postgres", "postgresql+psycopg"}:
+            return "postgresql"
+        if scheme in {"mysql", "mysql+pymysql", "mariadb"}:
+            return "mysql"
+        raise ValueError(
+            f"Unsupported ONCUE_DATABASE_URL scheme '{scheme}'. "
+            "Supported backends: sqlite://, postgresql:// (postgres://), mysql:// (mariadb://)."
+        )
+
+    @property
+    def normalized_database_url(self) -> str:
+        raw = self.database_url.strip()
+        if not raw:
+            return ""
+        backend = self.storage_backend
+        if backend == "postgresql":
+            scheme, rest = raw.split("://", 1)
+            if scheme.lower() in {"postgres", "postgresql+psycopg"}:
+                return f"postgresql://{rest}"
+        elif backend == "mysql":
+            scheme, rest = raw.split("://", 1)
+            if scheme.lower() in {"mysql+pymysql", "mariadb"}:
+                return f"mysql://{rest}"
+        return raw
+
+    @property
+    def sanitized_database_url(self) -> str:
+        raw = self.database_url.strip()
+        if not raw:
+            return f"sqlite:///{self.resolved_sqlite_path}"
+        parsed = urlsplit(raw)
+        if parsed.password is None:
+            return raw
+        user = parsed.username or ""
+        host = parsed.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        port = f":{parsed.port}" if parsed.port is not None else ""
+        netloc = f"{user}:***@{host}{port}"
+        return urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
+
+    @property
+    def resolved_sqlite_path(self) -> Path:
+        raw = self.database_url.strip()
+        if not raw or self.storage_backend != "sqlite":
+            return self.sqlite_path
+        after_scheme = raw[len("sqlite:") :]
+        if after_scheme.startswith("///"):
+            fs_path = unquote(after_scheme[3:])
+            if os.name == "nt" and fs_path.startswith("/") and len(fs_path) >= 3 and fs_path[2] == ":":
+                fs_path = fs_path[1:]
+            return Path(fs_path) if fs_path else self.sqlite_path
+        if after_scheme.startswith("//"):
+            fs_path = unquote(after_scheme[2:])
+            return Path(fs_path) if fs_path else self.sqlite_path
+        return Path(unquote(after_scheme)) if after_scheme else self.sqlite_path
 
     @property
     def sqlite_path(self) -> Path:

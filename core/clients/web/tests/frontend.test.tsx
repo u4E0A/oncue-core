@@ -8,6 +8,8 @@ import { Composer } from "../src/components/Composer";
 import { InboxView } from "../src/components/InboxView";
 import { InspectorDrawer } from "../src/components/InspectorDrawer";
 import { MemberFilterBar } from "../src/components/MemberFilterBar";
+import { OverviewTab } from "../src/components/admin/OverviewTab";
+import { SiteSettingsTab } from "../src/components/admin/SiteSettingsTab";
 import { NotificationBell } from "../src/components/NotificationBell";
 import { SettingsDialog } from "../src/components/SettingsDialog";
 import { ScopesTab } from "../src/components/settings/ScopesTab";
@@ -2881,5 +2883,125 @@ describe("Smart suggestions & formal default subtitle", () => {
     expect(onTaskAction).toHaveBeenCalledWith(declinableTask, "decline", {
       reason: QUICK_DECLINE_REASONS[0],
     });
+  });
+
+  it("displays PostgreSQL and MySQL storage labels and native backup commands in Admin tabs", () => {
+    const sampleStats = {
+      total_users: 4,
+      active_users: 4,
+      disabled_users: 0,
+      admin_users: 1,
+      verified_email_users: 4,
+      active_sessions: 2,
+      active_admin_sessions: 1,
+      total_scopes: 2,
+      total_tasks: 12,
+      pending_notifications: 0,
+      db_size_bytes: 2 * 1024 * 1024,
+    };
+    const sampleSettings = {
+      registration_mode: "open" as const,
+      email_verification_required: false,
+      smtp_configured: false,
+      smtp_host: "",
+      smtp_port: 587,
+      smtp_username: "",
+      has_smtp_password: false,
+      smtp_from: "",
+      smtp_use_tls: true,
+      public_base_url: "",
+      site_name: "OnCue",
+      site_subtitle: "团队协作与日程协调系统",
+      updated_at: null,
+    };
+
+    const { rerender } = render(
+      <>
+        <OverviewTab
+          stats={sampleStats}
+          settings={sampleSettings}
+          storageBackend="postgresql"
+          commercial={null}
+          auditLogs={[]}
+          onNavigate={vi.fn()}
+        />
+        <SiteSettingsTab
+          stats={sampleStats}
+          storageBackend="postgresql"
+          publicBaseUrl=""
+          setPublicBaseUrl={vi.fn()}
+          siteName="OnCue"
+          setSiteName={vi.fn()}
+          siteSubtitle="团队协作与日程协调系统"
+          setSiteSubtitle={vi.fn()}
+          announcementBanner=""
+          setAnnouncementBanner={vi.fn()}
+          notifyOnBanner={false}
+          setNotifyOnBanner={vi.fn()}
+          footerText=""
+          setFooterText={vi.fn()}
+          icpNumber=""
+          setIcpNumber={vi.fn()}
+          icpUrl=""
+          setIcpUrl={vi.fn()}
+          defaultTimezone="Asia/Shanghai"
+          setDefaultTimezone={vi.fn()}
+          siteDirty={false}
+          savingSite={false}
+          onSaveSite={vi.fn(async () => {})}
+          downloadingBackup={false}
+          onDownloadBackup={vi.fn(async () => {})}
+          onBroadcastDone={vi.fn(async () => {})}
+        />
+      </>
+    );
+
+    expect(screen.getAllByText("PostgreSQL").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/pg_dump/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /下载数据库热备份/ })).not.toBeInTheDocument();
+
+    rerender(
+      <>
+        <OverviewTab
+          stats={sampleStats}
+          settings={sampleSettings}
+          storageBackend="mysql"
+          commercial={null}
+          auditLogs={[]}
+          onNavigate={vi.fn()}
+        />
+        <SiteSettingsTab
+          stats={sampleStats}
+          storageBackend="mysql"
+          publicBaseUrl=""
+          setPublicBaseUrl={vi.fn()}
+          siteName="OnCue"
+          setSiteName={vi.fn()}
+          siteSubtitle="团队协作与日程协调系统"
+          setSiteSubtitle={vi.fn()}
+          announcementBanner=""
+          setAnnouncementBanner={vi.fn()}
+          notifyOnBanner={false}
+          setNotifyOnBanner={vi.fn()}
+          footerText=""
+          setFooterText={vi.fn()}
+          icpNumber=""
+          setIcpNumber={vi.fn()}
+          icpUrl=""
+          setIcpUrl={vi.fn()}
+          defaultTimezone="Asia/Shanghai"
+          setDefaultTimezone={vi.fn()}
+          siteDirty={false}
+          savingSite={false}
+          onSaveSite={vi.fn(async () => {})}
+          downloadingBackup={false}
+          onDownloadBackup={vi.fn(async () => {})}
+          onBroadcastDone={vi.fn(async () => {})}
+        />
+      </>
+    );
+
+    expect(screen.getAllByText("MySQL").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/mysqldump --single-transaction/)).toBeInTheDocument();
   });
 });

@@ -37,7 +37,7 @@ from oncue.api.schemas import (
     admin_user_to_dto,
     commercial_to_dto,
 )
-from oncue.domain.errors import ForbiddenScopeError, NotFoundError
+from oncue.domain.errors import DomainError, ForbiddenScopeError, NotFoundError
 from oncue.domain.models import Principal, User
 from oncue.infra.sqlite.backup import create_sqlite_backup
 
@@ -128,6 +128,7 @@ async def admin_overview(
         "admin": admin_user_to_dto(admin_user),
         "stats": admin_stats_to_dto(stats),
         "settings": _settings_dto(container, settings, smtp_configured),
+        "storage_backend": container.storage_backend,
         "commercial": commercial_to_dto(
             container.commercial_extensions, container.billing_provider
         ),
@@ -448,10 +449,18 @@ async def admin_download_backup(
     container: AppContainer = Depends(get_container),
 ) -> FileResponse:
     _ensure_admin_enabled(container)
+    if container.storage_backend != "sqlite":
+        raise DomainError(
+            "当前运行于外部数据库（"
+            f"{container.storage_backend}），请直接使用对应数据库的原生备份工具（pg_dump / mysqldump）。",
+            code="SQLITE_BACKUP_ONLY",
+            http_status=400,
+            title="Online snapshot download is only supported for local SQLite storage",
+        )
     fd, tmp_path = tempfile.mkstemp(prefix="oncue-backup-", suffix=".db")
     os.close(fd)
     try:
-        size_bytes = create_sqlite_backup(container.settings.sqlite_path, Path(tmp_path))
+        size_bytes = create_sqlite_backup(container.settings.resolved_sqlite_path, Path(tmp_path))
     except Exception:
         _safe_unlink(tmp_path)
         raise

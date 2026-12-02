@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: oncue-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: oncue
+      POSTGRES_USER: oncue
+      POSTGRES_PASSWORD: ${ONCUE_PG_PASSWORD:-oncue_change_me}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oncue -d oncue"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  oncue:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: oncue:latest
+    container_name: oncue
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      ONCUE_HOST: "0.0.0.0"
+      ONCUE_PORT: "8000"
+      ONCUE_DATA_DIR: "/data"
+      ONCUE_STATIC_DIST_DIR: "/app/web-dist"
+      ONCUE_DATABASE_URL: "postgresql://oncue:${ONCUE_PG_PASSWORD:-oncue_change_me}@postgres:5432/oncue"
+      ONCUE_DATABASE_POOL_SIZE: "10"
+      ONCUE_DATABASE_POOL_TIMEOUT: "30"
+      ONCUE_ADMIN_ENABLED: "true"
+      ONCUE_QUOTA_ENFORCEMENT_ENABLED: "false"
+      ONCUE_DEFAULT_TIMEZONE: "Asia/Shanghai"
+    volumes:
+      # Still stores auto-generated .secret_key unless ONCUE_SECRET_KEY is supplied in env.
+      - oncue_data:/data
+
+volumes:
+  pg_data:
+  oncue_data:

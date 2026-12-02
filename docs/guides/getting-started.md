@@ -13,7 +13,7 @@ This guide walks through setting up OnCue locally inside an isolated environment
 
 ### Environment Setup (Project-Isolated)
 
-OnCue stores its Python virtual environment in `.venv/` and runtime SQLite databases in `.data/`. Nothing is installed globally.
+OnCue stores its Python virtual environment in `.venv/` and, by default, runtime SQLite databases in `.data/` (optional PostgreSQL/MySQL backends install via `[databases]` / `[postgres]` / `[mysql]` extras cleanly inside `.venv/`). Nothing is installed globally.
 
 <details open>
 <summary><b>macOS / Linux</b></summary>

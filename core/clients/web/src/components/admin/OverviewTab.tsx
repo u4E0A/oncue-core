@@ -4,14 +4,22 @@ import { ACTION_LABELS, REG_LABELS, formatBytes, formatDateTime, type AdminNav }
 interface OverviewTabProps {
   stats: AdminStats;
   settings: AdminSettings;
+  storageBackend?: "sqlite" | "postgresql" | "mysql";
   commercial: CommercialInfo | null;
   auditLogs: AdminAuditLogItem[];
   onNavigate: (nav: AdminNav) => void;
 }
 
+const STORAGE_BACKEND_LABELS: Record<"sqlite" | "postgresql" | "mysql", string> = {
+  sqlite: "SQLite WAL",
+  postgresql: "PostgreSQL",
+  mysql: "MySQL",
+};
+
 export function OverviewTab({
   stats,
   settings,
+  storageBackend = "sqlite",
   commercial,
   auditLogs,
   onNavigate,
@@ -55,7 +63,9 @@ export function OverviewTab({
           <div className="font-mono-num mt-1 text-2xl font-semibold text-[#111827]">
             {formatBytes(stats.db_size_bytes)}
           </div>
-          <div className="mt-1 text-[11px] text-[#6B7280]">SQLite WAL</div>
+          <div className="mt-1 text-[11px] text-[#6B7280]">
+            {STORAGE_BACKEND_LABELS[storageBackend] ?? "SQLite WAL"}
+          </div>
         </div>
       </div>
 

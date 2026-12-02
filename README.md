@@ -87,6 +87,7 @@ Every extracted or created task card enforces a scannable 4-element visual budge
 - Outbound Webhooks with HMAC-SHA256 signatures (`X-OnCue-Signature-256`) and delivery replay
 - Built-in MCP Server (stdio via `oncue mcp` and HTTP JSON-RPC via `POST /api/v1/mcp`)
 - Read-only iCalendar feed (`/api/v1/me/calendar.ics`) & 7 Python `importlib.metadata` SPI groups (including out-of-core `oncue.extensions.commercial` billing SPI under [`extensions/README.md`](extensions/README.md))
+- Pluggable database runtime via `ONCUE_DATABASE_URL` (`sqlite`, `postgresql`, `mysql` registered under `oncue.storage.backend`) with pooled PostgreSQL & MySQL drivers and native SQL LangGraph checkpointing (`pip install -e "core/backend[databases]"`)
 
 ---
 
@@ -218,6 +219,9 @@ Copy [`.env.example`](.env.example) to `.env` when overriding defaults. All sett
 | Variable | Default | Description |
 | ----- | ----- | ----- |
 | `ONCUE_DATA_DIR` | `.data` | Local directory storing `oncue.db`, `langgraph_checkpoints.db`, and `.secret_key` |
+| `ONCUE_DATABASE_URL` | `""` | Optional database DSN (`sqlite:///...`, `postgresql://...`, `mysql://...`; empty = local SQLite WAL) |
+| `ONCUE_DATABASE_POOL_SIZE` | `10` | Connection pool size for PostgreSQL / MySQL backends |
+| `ONCUE_DATABASE_POOL_TIMEOUT` | `30.0` | Pool checkout timeout in seconds for PostgreSQL / MySQL |
 | `ONCUE_SQLITE_FILENAME` | `oncue.db` | Primary domain SQLite database filename (WAL + FTS5) |
 | `ONCUE_CHECKPOINTS_FILENAME` | `langgraph_checkpoints.db` | LangGraph `SqliteSaver` checkpoint database filename |
 | `ONCUE_HOST` | `127.0.0.1` | Server bind host (`oncue serve --host` overrides) |

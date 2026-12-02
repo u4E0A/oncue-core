@@ -16,6 +16,8 @@ def test_entry_point_plugin_discovery_and_parsers() -> None:
     assert "markdown_minutes" in snap["parsers"]
     assert "web_sim" in snap["channels"]
     assert "sqlite" in snap["storage_backends"]
+    assert "postgresql" in snap["storage_backends"]
+    assert "mysql" in snap["storage_backends"]
     assert "openai_compatible" in snap["llm_providers"]
     assert "commercial_extensions" in snap
     assert snap["commercial_extensions"] == []

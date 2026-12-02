@@ -7,6 +7,7 @@ import asyncio
 import getpass
 import os
 import sys
+from collections.abc import Callable
 
 import uvicorn
 
@@ -17,29 +18,29 @@ from oncue.domain.services.admin_service import AdminService
 from oncue.infra.config import Settings, SortableIdGenerator, SystemClock
 from oncue.infra.mailer import SmtpEmailSender
 from oncue.infra.security import FernetSecretCipher, ScryptPasswordHasher
-from oncue.infra.sqlite.factory import SQLiteStorageBackendFactory
+from oncue.infra.storage import create_storage_runtime
 
 
-def _build_cli_admin_service(settings: Settings) -> AdminService:
+def _build_cli_admin_service(settings: Settings) -> tuple[AdminService, Callable[[], None]]:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    storage = SQLiteStorageBackendFactory()
-    storage.initialize(db_path=settings.sqlite_path)
-    uow_factory = storage.create_uow_factory(db_path=settings.sqlite_path)
+    storage_rt = create_storage_runtime(settings)
     cipher = FernetSecretCipher(settings.resolve_secret_key())
-    return AdminService(
-        uow_factory,
+    db_path = settings.resolved_sqlite_path if storage_rt.backend_id == "sqlite" else None
+    svc = AdminService(
+        storage_rt.uow_factory,
         SystemClock(settings.default_timezone),
         SortableIdGenerator(),
         ScryptPasswordHasher(),
         cipher,
         SmtpEmailSender(cipher),
-        db_path=settings.sqlite_path,
+        db_path=db_path,
         session_ttl_minutes=settings.admin_session_ttl_minutes,
     )
+    return svc, storage_rt.close
 
 
 def _handle_admin_command(args: argparse.Namespace, settings: Settings) -> int:
-    svc = _build_cli_admin_service(settings)
+    svc, close_storage = _build_cli_admin_service(settings)
     cmd = args.admin_command
     try:
         if cmd == "grant":
@@ -81,6 +82,8 @@ def _handle_admin_command(args: argparse.Namespace, settings: Settings) -> int:
     except DomainError as exc:
         print(f"Error [{exc.code}]: {exc.detail}", file=sys.stderr)
         return 1
+    finally:
+        close_storage()
 
 
 def main() -> None:

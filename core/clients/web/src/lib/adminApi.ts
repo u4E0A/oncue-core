@@ -79,6 +79,7 @@ export const adminApi = {
       admin: AdminUser;
       stats: AdminStats;
       settings: AdminSettings;
+      storage_backend?: "sqlite" | "postgresql" | "mysql";
       commercial?: CommercialInfo;
     }>("/overview"),
   listUsers: (q: string, status: "all" | "active" | "disabled" | "unverified" | "admin") => {

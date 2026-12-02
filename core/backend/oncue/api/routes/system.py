@@ -31,7 +31,7 @@ async def readyz(container: AppContainer = Depends(get_container)) -> dict[str, 
         uow.scopes.list_all_scopes()
     return {
         "status": "ready",
-        "storage_backend": "sqlite",
+        "storage_backend": container.storage_backend,
         "initialized": container.auth_service.has_any_users(),
     }
 
@@ -69,7 +69,7 @@ async def capabilities(
         "allow_user_byok": policy.allow_user_byok,
         "quota_enforcement_enabled": container.settings.quota_enforcement_enabled,
         "site": site_config_to_dto(policy),
-        "storage_backend": "sqlite",
+        "storage_backend": container.storage_backend,
         "llm_configured": llm.is_configured("extraction"),
         "llm_source": llm.resolve_source("extraction"),
         "ai_quota": quota_dto,

@@ -87,6 +87,7 @@ OnCue 采用 **神经符号（Neuro-Symbolic）多语种分层架构**，将 **�
 - HMAC-SHA256 签名 Outbound Webhooks（`X-OnCue-Signature-256`）与投递日志重放
 - 内置标准 MCP Server（`oncue mcp` stdio 与 `POST /api/v1/mcp` HTTP JSON-RPC）
 - 个人 iCalendar 只读订阅（`/api/v1/me/calendar.ics`）与 7 大 Python SPI 扩展组（含位于 [`extensions/README.md`](extensions/README.md) 的 `oncue.extensions.commercial` 商业化扩展点）
+- 多数据库后端支持（通过 `ONCUE_DATABASE_URL` 无缝切换 SQLite WAL、PostgreSQL 与 MySQL 8.0+ / MariaDB，内含原生 SQL LangGraph 检查点持久化，可通过 `pip install -e "core/backend[databases]"` 安装驱动）
 
 ---
 
@@ -218,6 +219,9 @@ OnCue 生产环境不包含任何模拟 AI 回退逻辑。你可在 `.env` 中�
 | 变量名 | 默认值 | 说明 |
 | ----- | ----- | ----- |
 | `ONCUE_DATA_DIR` | `.data` | 运行时目录（存放 `oncue.db`、`langgraph_checkpoints.db` 与 `.secret_key`） |
+| `ONCUE_DATABASE_URL` | `""` | 可选数据库连接串（支持 `sqlite:///...`、`postgresql://...`、`mysql://...`；留空默认使用本地 SQLite WAL） |
+| `ONCUE_DATABASE_POOL_SIZE` | `10` | PostgreSQL / MySQL 连接池大小 |
+| `ONCUE_DATABASE_POOL_TIMEOUT` | `30.0` | PostgreSQL / MySQL 连接池获取超时（秒） |
 | `ONCUE_SQLITE_FILENAME` | `oncue.db` | 主领域数据库文件名（启用 WAL 与 FTS5） |
 | `ONCUE_CHECKPOINTS_FILENAME` | `langgraph_checkpoints.db` | LangGraph `SqliteSaver` 检查点数据库文件名 |
 | `ONCUE_HOST` | `127.0.0.1` | HTTP 服务监听地址（可用 `oncue serve --host` 覆盖） |
