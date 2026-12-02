@@ -18,7 +18,7 @@ export function clearInMemoryAdminToken(): void {
   inMemoryAdminToken = null;
 }
 
-async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (!headers.has("Content-Type") && init.body) {
     headers.set("Content-Type", "application/json");

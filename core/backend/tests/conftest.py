@@ -25,6 +25,12 @@ class FixedClock:
         return self._current
 
 
+@pytest.fixture(autouse=True)
+def _isolate_core_from_installed_commercial_extensions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep core OSS tests deterministic even when commercial extensions share the .venv."""
+    monkeypatch.setenv("ONCUE_COMMERCIAL_EXTENSIONS_ENABLED", "false")
+
+
 @pytest.fixture
 def fixed_clock() -> FixedClock:
     return FixedClock()

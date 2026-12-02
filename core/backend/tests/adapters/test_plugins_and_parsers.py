@@ -22,7 +22,7 @@ def test_entry_point_plugin_discovery_and_parsers() -> None:
     assert "s3" in snap["blob_storages"]
     assert "openai_compatible" in snap["llm_providers"]
     assert "commercial_extensions" in snap
-    assert snap["commercial_extensions"] == []
+    assert discover_plugins(include_commercial=False).snapshot_names()["commercial_extensions"] == []
 
     md_parser = MarkdownMinutesParser()
     doc = md_parser.parse(

@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from oncue.domain.errors import ForbiddenScopeError, NotFoundError, ValidationError
+from oncue.domain.commercial import BillingProvider
+from oncue.domain.errors import (
+    ForbiddenScopeError,
+    NotFoundError,
+    PlanLimitExceededError,
+    ValidationError,
+)
 from oncue.domain.models import (
     DomainEvent,
     MemberStatus,
@@ -35,13 +41,55 @@ from oncue.domain.services.common import (
 
 
 class ScopeService:
-    def __init__(self, uow_factory: object, clock: Clock, id_gen: IdGenerator) -> None:
+    def __init__(
+        self,
+        uow_factory: object,
+        clock: Clock,
+        id_gen: IdGenerator,
+        *,
+        billing_provider: BillingProvider | None = None,
+    ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
+        self._billing_provider = billing_provider
+
+    def set_billing_provider(self, provider: BillingProvider | None) -> None:
+        self._billing_provider = provider
 
     def _uow(self) -> UnitOfWork:
         return self._uow_factory()  # type: ignore[operator, no-any-return]
+
+    def _enforce_member_limit(self, uow: UnitOfWork, scope_id: str) -> None:
+        if self._billing_provider is None or is_personal_scope(scope_id):
+            return
+        scope = uow.scopes.get_scope(scope_id)
+        members = uow.scopes.list_members(scope_id)
+        owner_members = [m for m in members if m.role == "OWNER"]
+        owner_id: str | None = None
+        if scope is not None and any(m.user_id == scope.liaison_user_id for m in owner_members):
+            owner_id = scope.liaison_user_id
+        elif owner_members:
+            owner_id = owner_members[0].user_id
+        elif scope is not None:
+            owner_id = scope.liaison_user_id
+        owner = uow.users.get_by_id(owner_id) if owner_id else None
+        if owner is None or owner.is_instance_admin:
+            return
+        inst = uow.admin.get_settings()
+        ent = self._billing_provider.resolve_entitlement(owner, inst)
+        if ent.max_team_members is not None and len(members) >= ent.max_team_members:
+            raise PlanLimitExceededError(
+                f"当前工作区成员已达套餐上限（{len(members)}/{ent.max_team_members} 人），"
+                "请升级订阅方案后继续添加成员。",
+                meta={
+                    "limit_kind": "max_team_members",
+                    "current": len(members),
+                    "limit": ent.max_team_members,
+                    "plan_tier": ent.plan_tier,
+                    "plan_name": ent.plan_name,
+                },
+            )
 
     def list_visible_scopes(self, principal: Principal) -> list[dict[str, object]]:
         ensure_permission(principal, "schedule:read")
@@ -164,6 +212,7 @@ class ScopeService:
                 raise NotFoundError(f"空间 '{scope_id}' 不存在。")
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
+            self._enforce_member_limit(uow, scope_id)
 
             existing = uow.scopes.list_members(scope_id)
             aliases = [a.strip() for a in (unique_aliases or []) if a.strip()]
@@ -222,6 +271,9 @@ class ScopeService:
             existing_self = uow.scopes.get_member(scope_id, target.user_id)
             if existing_self is not None and existing_self.status == MemberStatus.ACTIVE:
                 raise ValidationError(f"「{target.display_name}」已在该工作空间中。")
+
+            if not claim_shadow_user_id:
+                self._enforce_member_limit(uow, scope_id)
 
             reclaimed_count = 0
             merged_aliases: list[str] = []
@@ -386,24 +438,32 @@ class ScopeService:
             if user is None:
                 raise NotFoundError("用户不存在。")
 
+            shadow_m = (
+                uow.scopes.get_member(inv.scope_id, inv.shadow_user_id)
+                if inv.shadow_user_id
+                else None
+            )
+            claiming_active_shadow = shadow_m is not None and shadow_m.status == MemberStatus.SHADOW
+            already_member = uow.scopes.get_member(inv.scope_id, user.user_id) is not None
+            if not claiming_active_shadow and not already_member:
+                self._enforce_member_limit(uow, inv.scope_id)
+
             reclaimed_count = 0
-            if inv.shadow_user_id:
-                shadow_m = uow.scopes.get_member(inv.scope_id, inv.shadow_user_id)
-                if shadow_m is not None and shadow_m.status == MemberStatus.SHADOW:
-                    reclaimed_count = self._reclaim_shadow_references(
-                        uow, inv.scope_id, inv.shadow_user_id, user.user_id
+            if claiming_active_shadow and shadow_m is not None:
+                reclaimed_count = self._reclaim_shadow_references(
+                    uow, inv.scope_id, shadow_m.user_id, user.user_id
+                )
+                uow.scopes.save_member(
+                    ScopeMember(
+                        scope_id=inv.scope_id,
+                        user_id=user.user_id,
+                        display_name=shadow_m.display_name,
+                        unique_aliases=shadow_m.unique_aliases,
+                        status=MemberStatus.ACTIVE,
+                        role=shadow_m.role,
+                        username=user.username,
                     )
-                    uow.scopes.save_member(
-                        ScopeMember(
-                            scope_id=inv.scope_id,
-                            user_id=user.user_id,
-                            display_name=shadow_m.display_name,
-                            unique_aliases=shadow_m.unique_aliases,
-                            status=MemberStatus.ACTIVE,
-                            role=shadow_m.role,
-                            username=user.username,
-                        )
-                    )
+                )
             if uow.scopes.get_member(inv.scope_id, user.user_id) is None:
                 uow.scopes.save_member(
                     ScopeMember(

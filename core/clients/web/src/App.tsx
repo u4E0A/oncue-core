@@ -179,6 +179,35 @@ function Workspace() {
       });
   }, [authenticated, qc, pushToast]);
 
+  // Verify billing return callback when redirected back from hosted checkout
+  useEffect(() => {
+    if (!authenticated || !capabilities?.commercial?.billing_enabled) return;
+    const params = new URLSearchParams(window.location.search);
+    const orderId = params.get("billing_order");
+    const resultFlag = params.get("billing_result");
+    if (!orderId && !resultFlag) return;
+    window.history.replaceState({}, "", window.location.pathname);
+    if (orderId) {
+      void import("./lib/billingApi").then(({ billingApi }) =>
+        billingApi
+          .getOrder(orderId)
+          .then((res) => {
+            if (res.order.status === "paid") {
+              pushToast({ message: "订阅支付成功，权益已生效", tone: "success" });
+            } else if (resultFlag === "cancel") {
+              pushToast({ message: "已取消支付", tone: "info" });
+            } else {
+              pushToast({ message: "正在确认支付结果，请稍后在「订阅与账单」查看", tone: "info" });
+            }
+            void qc.invalidateQueries();
+          })
+          .catch(() => {})
+      );
+    } else if (resultFlag === "cancel") {
+      pushToast({ message: "已取消支付", tone: "info" });
+    }
+  }, [authenticated, capabilities?.commercial?.billing_enabled, qc, pushToast]);
+
   const { reconnecting, liveStage } = useRealtimeEvents(authenticated);
 
   const scopesQuery = useQuery({
@@ -333,6 +362,18 @@ function Workspace() {
       if (err.status === 409) {
         pushToast({ message: "日程刚刚被更新，已为您自动同步最新状态", tone: "warn" });
         invalidateAll();
+        return;
+      }
+      if (
+        Boolean(capabilities?.commercial?.billing_enabled) &&
+        (err.code === "PLAN_LIMIT_EXCEEDED" || err.code === "AI_QUOTA_EXCEEDED")
+      ) {
+        pushToast({
+          message: err.detail,
+          tone: "warn",
+          undoLabel: "查看套餐",
+          onUndo: () => openSettings("billing"),
+        });
         return;
       }
       pushToast({ message: err.detail, tone: "warn" });
@@ -720,6 +761,7 @@ function Workspace() {
         siteName={capabilities?.site?.site_name}
         announcementBanner={capabilities?.site?.announcement_banner}
         headerSummary={headerSummary}
+        billingEnabled={Boolean(capabilities?.commercial?.billing_enabled)}
         onLogout={async () => {
           await api.logout().catch(() => {});
           clearInMemoryAdminToken();

@@ -59,6 +59,15 @@ export function useRealtimeEvents(enabled: boolean) {
             setLiveStage(null);
           } else if (parsed.event_type === "instance.settings_updated") {
             void qc.invalidateQueries({ queryKey: ["capabilities"] });
+            void qc.invalidateQueries({ queryKey: ["billing-plans"] });
+            void qc.invalidateQueries({ queryKey: ["billing-me"] });
+            useUIStore.getState().bumpAdminSync();
+          } else if (parsed.event_type === "billing.updated") {
+            void qc.invalidateQueries({ queryKey: ["capabilities"] });
+            void qc.invalidateQueries({ queryKey: ["me"] });
+            void qc.invalidateQueries({ queryKey: ["billing-me"] });
+            void qc.invalidateQueries({ queryKey: ["billing-plans"] });
+            void qc.invalidateQueries({ queryKey: ["billing-orders"] });
             useUIStore.getState().bumpAdminSync();
           } else if (parsed.event_type === "scope.updated") {
             void qc.invalidateQueries({ queryKey: ["scopes"] });
@@ -154,6 +163,7 @@ export function useRealtimeEvents(enabled: boolean) {
         "notification.dispatched",
         "notification.created",
         "instance.settings_updated",
+        "billing.updated",
       ];
       for (const et of eventTypes) {
         source.addEventListener(et, handleEvent as EventListener);

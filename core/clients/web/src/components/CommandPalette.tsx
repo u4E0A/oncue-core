@@ -13,7 +13,7 @@ interface CommandPaletteProps {
   onSelectCalMode: (mode: CalMode) => void;
   onFocusComposer: () => void;
   onOpenInspector: (taskId: string) => void;
-  onOpenSettings: (tab?: "account" | "prefs" | "llm" | "scopes" | "dev") => void;
+  onOpenSettings: (tab?: "account" | "prefs" | "llm" | "scopes" | "dev" | "billing") => void;
 }
 
 interface PaletteItem {

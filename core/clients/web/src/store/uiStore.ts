@@ -26,7 +26,7 @@ interface UIState {
   commandOpen: boolean;
   shortcutsOpen: boolean;
   settingsOpen: boolean;
-  settingsTab: "account" | "prefs" | "llm" | "scopes" | "dev";
+  settingsTab: "account" | "prefs" | "llm" | "scopes" | "dev" | "billing";
   mobileSidebarOpen: boolean;
   composerPrefill: string;
   quickCreateSlot: { dueLocal: string; label: string } | null;
@@ -49,7 +49,7 @@ interface UIState {
   setActiveRun: (run: RunRecord | null) => void;
   setCommandOpen: (open: boolean) => void;
   setShortcutsOpen: (open: boolean) => void;
-  openSettings: (tab?: "account" | "prefs" | "llm" | "scopes" | "dev") => void;
+  openSettings: (tab?: "account" | "prefs" | "llm" | "scopes" | "dev" | "billing") => void;
   closeSettings: () => void;
   setMobileSidebarOpen: (open: boolean) => void;
   setComposerPrefill: (text: string) => void;

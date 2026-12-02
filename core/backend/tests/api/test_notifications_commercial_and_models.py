@@ -386,14 +386,19 @@ async def test_commercial_spi_extension_wiring_and_capabilities(
 
     sample_ext = _SampleCommercialExtension()
 
-    def _patched_discover() -> PluginRegistry:
-        reg = discover_plugins()
-        reg.commercial_extensions["sample_billing"] = sample_ext
+    def _patched_discover(*, include_commercial: bool = True) -> PluginRegistry:
+        reg = discover_plugins(include_commercial=False)
+        if include_commercial:
+            reg.commercial_extensions = {"sample_billing": sample_ext}
         return reg
 
     monkeypatch.setattr(deps_mod, "discover_plugins", _patched_discover)
 
-    settings = Settings(data_dir=tmp_path / "commercial_spi_data", quota_enforcement_enabled=False)
+    settings = Settings(
+        data_dir=tmp_path / "commercial_spi_data",
+        quota_enforcement_enabled=False,
+        commercial_extensions_enabled=True,
+    )
     app = create_app(settings)
 
     async with app.router.lifespan_context(app):
@@ -455,3 +460,193 @@ async def test_commercial_spi_extension_wiring_and_capabilities(
             )
             assert ov.status_code == 200
             assert ov.json()["commercial"]["edition"] == "commercial"
+
+
+@pytest.mark.asyncio
+async def test_commercial_spi_storage_migrations_and_member_attachment_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import oncue.api.deps as deps_mod
+
+    class _QuotaBillingProvider:
+        provider_id = "quota_billing"
+
+        def list_plans(self) -> list[PlanDefinition]:
+            return []
+
+        def resolve_entitlement(
+            self, user: User, settings: InstanceSettings
+        ) -> EntitlementSnapshot:
+            _ = user, settings
+            return EntitlementSnapshot(
+                plan_tier="free",
+                daily_limit=10,
+                subscription_status="free",
+                plan_id="free",
+                plan_name="免费版",
+                max_team_members=2,
+                max_attachment_bytes=12,
+                max_storage_bytes=16,
+            )
+
+        def create_checkout(self, req: CheckoutSessionRequest) -> CheckoutSessionResult:
+            return CheckoutSessionResult(
+                session_id="chk_q",
+                checkout_url=f"https://pay.example.com/{req.plan_id}",
+                channel="stripe",
+            )
+
+        def handle_webhook(self, *, headers: dict[str, str], raw_body: bytes) -> PaymentWebhookResult:
+            _ = headers, raw_body
+            return PaymentWebhookResult(accepted=True, event_type="noop")
+
+        def health_summary(self) -> dict[str, Any]:
+            return {"ok": True}
+
+    class _StorageAwareCommercialExtension:
+        extension_id = "storage-aware-ext"
+        display_name = "Storage Aware Ext"
+        version = "1.0.0"
+
+        def __init__(self) -> None:
+            self.storage_migrated_backend: str | None = None
+
+        def run_migrations(self, db_path: Path) -> None:
+            _ = db_path
+
+        def run_storage_migrations(self, container: Any) -> None:
+            self.storage_migrated_backend = container.storage_backend
+            assert container.sql_conn_factory is not None
+            assert container.sql_dialect is not None
+
+        def billing_provider(self, container: Any) -> _QuotaBillingProvider:
+            _ = container
+            return _QuotaBillingProvider()
+
+        def get_api_router(self, container: Any) -> Any:
+            _ = container
+            return None
+
+        def admin_nav_panels(self) -> list[dict[str, str]]:
+            return []
+
+    ext = _StorageAwareCommercialExtension()
+
+    def _patched_discover(*, include_commercial: bool = True) -> PluginRegistry:
+        reg = discover_plugins(include_commercial=False)
+        if include_commercial:
+            reg.commercial_extensions = {"quota_ext": ext}
+        return reg
+
+    monkeypatch.setattr(deps_mod, "discover_plugins", _patched_discover)
+
+    settings = Settings(
+        data_dir=tmp_path / "commercial_limits_data",
+        commercial_extensions_enabled=True,
+    )
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        assert ext.storage_migrated_backend == "sqlite"
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # First user is instance admin; second user is non-admin workspace OWNER
+            await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "instadm",
+                    "display_name": "超管",
+                    "password": "password123",
+                },
+            )
+            r_owner = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "username": "teamowner",
+                    "display_name": "团队主",
+                    "password": "password123",
+                },
+            )
+            owner_tok = r_owner.json()["session_token"]
+            owner_id = r_owner.json()["user"]["user_id"]
+            owner_hdr = {"Authorization": f"Bearer {owner_tok}"}
+
+            r_m1 = await client.post(
+                "/api/v1/auth/register",
+                json={"username": "member1", "display_name": "成员1", "password": "password123"},
+            )
+            assert r_m1.status_code == 200
+            r_m2 = await client.post(
+                "/api/v1/auth/register",
+                json={"username": "member2", "display_name": "成员2", "password": "password123"},
+            )
+            assert r_m2.status_code == 200
+
+            sc_resp = await client.post(
+                "/api/v1/scopes",
+                json={"name": "商业限额团队"},
+                headers=owner_hdr,
+            )
+            assert sc_resp.status_code == 201
+            scope_id = sc_resp.json()["scope"]["scope_id"]
+
+            # 2nd member allowed (max_team_members=2: owner + member1)
+            add1 = await client.post(
+                f"/api/v1/scopes/{scope_id}/members/add-user",
+                json={"target_username": "member1"},
+                headers=owner_hdr,
+            )
+            assert add1.status_code == 201
+
+            # 3rd member blocked with PLAN_LIMIT_EXCEEDED
+            add2 = await client.post(
+                f"/api/v1/scopes/{scope_id}/members/add-user",
+                json={"target_username": "member2"},
+                headers=owner_hdr,
+            )
+            assert add2.status_code == 403
+            assert add2.json()["code"] == "PLAN_LIMIT_EXCEEDED"
+            assert add2.json()["meta"]["limit_kind"] == "max_team_members"
+
+            # Shadow takeover does not increment member count; first verify invite/shadow blocked when full
+            sh_blocked = await client.post(
+                f"/api/v1/scopes/{scope_id}/members",
+                json={"display_name": "影子成员"},
+                headers=owner_hdr,
+            )
+            assert sh_blocked.status_code == 403
+            assert sh_blocked.json()["code"] == "PLAN_LIMIT_EXCEEDED"
+
+            # Attachment size & total storage limits
+            task_resp = await client.post(
+                f"/api/v1/scopes/{scope_id}/tasks",
+                json={"title": "附件限额任务", "assignee_id": owner_id, "time_mode": "FLEXIBLE"},
+                headers=owner_hdr,
+            )
+            assert task_resp.status_code == 201
+            task_id = task_resp.json()["task"]["task_id"]
+
+            too_big = await client.post(
+                f"/api/v1/tasks/{task_id}/attachments",
+                files={"file": ("big.txt", b"0123456789abcdef", "text/plain")},
+                headers=owner_hdr,
+            )
+            assert too_big.status_code == 413
+            assert too_big.json()["code"] == "PLAN_LIMIT_EXCEEDED"
+            assert too_big.json()["meta"]["limit_kind"] == "max_attachment_bytes"
+
+            ok_up = await client.post(
+                f"/api/v1/tasks/{task_id}/attachments",
+                files={"file": ("a.txt", b"0123456789", "text/plain")},
+                headers=owner_hdr,
+            )
+            assert ok_up.status_code == 200
+
+            over_total = await client.post(
+                f"/api/v1/tasks/{task_id}/attachments",
+                files={"file": ("b.txt", b"01234567", "text/plain")},
+                headers=owner_hdr,
+            )
+            assert over_total.status_code == 403
+            assert over_total.json()["code"] == "PLAN_LIMIT_EXCEEDED"
+            assert over_total.json()["meta"]["limit_kind"] == "max_storage_bytes"

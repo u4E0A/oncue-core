@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   Activity,
   ArrowLeft,
   Cpu,
+  CreditCard,
   FileCode2,
   Globe,
   LogOut,
@@ -33,6 +34,10 @@ import { SiteSettingsTab } from "./admin/SiteSettingsTab";
 import { UserDrawer } from "./admin/UserDrawer";
 import { UsersTab } from "./admin/UsersTab";
 import { formatBytes, type AdminNav } from "./admin/adminShared";
+
+const LazyBillingTab = lazy(() =>
+  import("./admin/BillingTab").then((m) => ({ default: m.BillingTab }))
+);
 
 interface AdminConsoleProps {
   user: User | null;
@@ -181,7 +186,8 @@ export function AdminConsole({
       smtpPassword.trim().length > 0 ||
       clearSmtpPassword);
 
-  const quotaEnabled = Boolean(settings?.quota_enforcement_enabled);
+  const billingEnabled = Boolean(commercial?.billing_enabled);
+  const quotaEnabled = Boolean(settings?.quota_enforcement_enabled) || billingEnabled;
 
   const aiDirty =
     settings !== null &&
@@ -651,11 +657,12 @@ export function AdminConsole({
     { id: "ai", label: quotaEnabled ? "AI 模型与额度" : "AI 模型配置", icon: Cpu },
     { id: "prompts", label: "Prompt 策略", icon: FileCode2 },
     { id: "mail", label: "邮件服务", icon: Mail },
+    ...(billingEnabled ? [{ id: "billing" as const, label: "计费与支付", icon: CreditCard }] : []),
     { id: "audit", label: "审计日志", icon: ScrollText },
   ];
 
   const siteBrandName = settings.site_name?.trim() || "OnCue";
-  const activeNavMeta = NAV_ITEMS.find((i) => i.id === nav)!;
+  const activeNavMeta = NAV_ITEMS.find((i) => i.id === nav) ?? NAV_ITEMS[0];
   const selectedUser = selectedUserId
     ? users.find((u) => u.user_id === selectedUserId) ?? null
     : null;
@@ -892,6 +899,22 @@ export function AdminConsole({
               onSaveMail={handleSaveMail}
               onNavigate={setNav}
             />
+          )}
+
+          {nav === "billing" && billingEnabled && (
+            <Suspense
+              fallback={
+                <div className="py-10 text-center text-xs text-[#6B7280]">加载商业计费面板…</div>
+              }
+            >
+              <LazyBillingTab
+                syncTick={adminSyncTick}
+                onMutated={() => {
+                  void loadConsoleData({ preserveDirty: true });
+                  onSettingsUpdated?.();
+                }}
+              />
+            </Suspense>
           )}
 
           {nav === "audit" && (

@@ -8,10 +8,22 @@ import mimetypes
 import re
 from typing import Any
 
-from oncue.domain.errors import DomainError, ForbiddenScopeError, NotFoundError, ValidationError
+from oncue.domain.commercial import BillingProvider
+from oncue.domain.errors import (
+    DomainError,
+    ForbiddenScopeError,
+    NotFoundError,
+    PlanLimitExceededError,
+    ValidationError,
+)
 from oncue.domain.models import DomainEvent, Principal, TaskAttachment, TaskAuditEntry
 from oncue.domain.ports import BlobStorage, Clock, IdGenerator, UnitOfWork
-from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access, ensure_task_readable
+from oncue.domain.rules.privacy import (
+    ensure_permission,
+    ensure_scope_access,
+    ensure_task_readable,
+    is_personal_scope,
+)
 from oncue.domain.services.common import emit_domain_event, member_scope_ids_for_shared_links
 
 _SAFE_INLINE_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
@@ -56,6 +68,7 @@ class AttachmentService:
         *,
         max_file_bytes: int = 20 * 1024 * 1024,
         max_per_task: int = 20,
+        billing_provider: BillingProvider | None = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
@@ -63,9 +76,73 @@ class AttachmentService:
         self._blob_storage = blob_storage
         self._max_file_bytes = max_file_bytes
         self._max_per_task = max_per_task
+        self._billing_provider = billing_provider
+
+    def set_billing_provider(self, provider: BillingProvider | None) -> None:
+        self._billing_provider = provider
 
     def _uow(self) -> UnitOfWork:
         return self._uow_factory()  # type: ignore[operator, no-any-return]
+
+    def _enforce_attachment_limits(
+        self,
+        uow: UnitOfWork,
+        *,
+        scope_id: str,
+        uploader_id: str,
+        incoming_bytes: int,
+    ) -> None:
+        if self._billing_provider is None:
+            return
+        is_personal = is_personal_scope(scope_id)
+        target_uid: str | None = uploader_id
+        if not is_personal:
+            scope = uow.scopes.get_scope(scope_id)
+            members = uow.scopes.list_members(scope_id)
+            owner_members = [m for m in members if m.role == "OWNER"]
+            if scope is not None and any(m.user_id == scope.liaison_user_id for m in owner_members):
+                target_uid = scope.liaison_user_id
+            elif owner_members:
+                target_uid = owner_members[0].user_id
+            elif scope is not None:
+                target_uid = scope.liaison_user_id
+        target_user = uow.users.get_by_id(target_uid) if target_uid else None
+        if target_user is None or target_user.is_instance_admin:
+            return
+        inst = uow.admin.get_settings()
+        ent = self._billing_provider.resolve_entitlement(target_user, inst)
+        if ent.max_attachment_bytes is not None and incoming_bytes > ent.max_attachment_bytes:
+            limit_mb = max(1, round(ent.max_attachment_bytes / (1024 * 1024)))
+            raise PlanLimitExceededError(
+                f"单个附件大小超出当前套餐上限（最大 {limit_mb} MB），请升级方案或压缩文件。",
+                http_status=413,
+                meta={
+                    "limit_kind": "max_attachment_bytes",
+                    "limit": ent.max_attachment_bytes,
+                    "actual_bytes": incoming_bytes,
+                    "plan_tier": ent.plan_tier,
+                    "plan_name": ent.plan_name,
+                },
+            )
+        if ent.max_storage_bytes is not None:
+            used_bytes = (
+                uow.attachments.total_bytes_for_uploader(uploader_id)
+                if is_personal
+                else uow.attachments.total_bytes_for_scope(scope_id)
+            )
+            if used_bytes + incoming_bytes > ent.max_storage_bytes:
+                limit_mb = max(1, round(ent.max_storage_bytes / (1024 * 1024)))
+                raise PlanLimitExceededError(
+                    f"附件存储空间已达当前套餐上限（总容量 {limit_mb} MB），请清理旧附件或升级方案。",
+                    meta={
+                        "limit_kind": "max_storage_bytes",
+                        "used_bytes": used_bytes,
+                        "incoming_bytes": incoming_bytes,
+                        "limit": ent.max_storage_bytes,
+                        "plan_tier": ent.plan_tier,
+                        "plan_name": ent.plan_name,
+                    },
+                )
 
     def list_task_attachments(self, principal: Principal, task_id: str) -> list[TaskAttachment]:
         ensure_permission(principal, "tasks:read")
@@ -129,6 +206,14 @@ class AttachmentService:
             existing_count = uow.attachments.count_for_task(task_id)
             if existing_count >= self._max_per_task:
                 raise ValidationError(f"单个任务最多支持挂载 {self._max_per_task} 个附件。")
+
+            if principal.user_id is not None:
+                self._enforce_attachment_limits(
+                    uow,
+                    scope_id=task.scope_id,
+                    uploader_id=principal.user_id,
+                    incoming_bytes=len(data),
+                )
 
             att_id = self._id_gen.new_id("att")
             scope_hash = hashlib.sha256(task.scope_id.encode("utf-8")).hexdigest()[:16]

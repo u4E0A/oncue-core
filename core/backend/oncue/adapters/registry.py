@@ -42,7 +42,7 @@ class PluginRegistry:
         }
 
 
-def discover_plugins() -> PluginRegistry:
+def discover_plugins(*, include_commercial: bool = True) -> PluginRegistry:
     reg = PluginRegistry()
     group_map = {
         "oncue.adapters.channel": reg.channels,
@@ -56,6 +56,8 @@ def discover_plugins() -> PluginRegistry:
     }
     eps = entry_points()
     for group_name, bucket in group_map.items():
+        if group_name == "oncue.extensions.commercial" and not include_commercial:
+            continue
         for ep in eps.select(group=group_name):
             try:
                 loaded = ep.load()

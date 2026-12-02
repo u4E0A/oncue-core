@@ -681,6 +681,32 @@ class AdminService:
         with self._uow() as uow:
             return uow.admin.list_audit_logs(action=action, limit=limit)
 
+    def record_audit_log(
+        self,
+        actor: User,
+        *,
+        action: str,
+        target_type: str,
+        target_id: str | None,
+        summary: str,
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        """Append a standalone administrator audit log entry for extension actions."""
+        now = self._clock.now()
+        with self._uow() as uow:
+            self._log(
+                uow,
+                actor_user_id=actor.user_id,
+                actor_label=f"@{actor.username}",
+                action=action,
+                target_type=target_type,
+                target_id=target_id,
+                summary=summary,
+                meta=meta or {},
+                now=now,
+            )
+            uow.commit()
+
     # ------------------------------------------------------------------
     # Prompt Strategy Registry & DB Versioning (`prompt_templates`)
     # ------------------------------------------------------------------

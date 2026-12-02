@@ -14,6 +14,7 @@ const PLAN_LABELS: Record<PlanTier, string> = {
 interface AiServiceTabProps {
   user: User;
   quotaEnabled: boolean;
+  billingEnabled?: boolean;
   llmConfigured: boolean;
   setLlmConfigured: (v: boolean) => void;
   llmSource: string;
@@ -35,11 +36,13 @@ interface AiServiceTabProps {
   onChanged: () => void;
   onCloseDialog: () => void;
   onOpenAdmin?: () => void;
+  onOpenBilling?: () => void;
 }
 
 export function AiServiceTab({
   user,
   quotaEnabled,
+  billingEnabled = false,
   llmConfigured,
   setLlmConfigured,
   llmSource,
@@ -61,6 +64,7 @@ export function AiServiceTab({
   onChanged,
   onCloseDialog,
   onOpenAdmin,
+  onOpenBilling,
 }: AiServiceTabProps) {
   const pushToast = useUIStore((s) => s.pushToast);
 
@@ -211,19 +215,30 @@ export function AiServiceTab({
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
           <span>确定性日程可直接使用「快速直建」，无需调用大模型。</span>
-          {user.is_instance_admin && onOpenAdmin && (
-            <button
-              type="button"
-              onClick={() => {
-                onCloseDialog();
-                onOpenAdmin();
-              }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#A5F3FC] bg-white px-2.5 py-1 font-medium text-[#0E7490] hover:bg-[#ECFEFF]"
-            >
-              <span>{quotaEnabled ? "去系统后台配置官方模型与额度" : "前往后台配置模型"}</span>
-              <ExternalLink className="h-3 w-3" />
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {billingEnabled && onOpenBilling && (
+              <button
+                type="button"
+                onClick={onOpenBilling}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#0E7490] px-2.5 py-1 font-medium text-white hover:bg-[#155E75]"
+              >
+                升级或管理订阅
+              </button>
+            )}
+            {user.is_instance_admin && onOpenAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCloseDialog();
+                  onOpenAdmin();
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#A5F3FC] bg-white px-2.5 py-1 font-medium text-[#0E7490] hover:bg-[#ECFEFF]"
+              >
+                <span>{quotaEnabled ? "去系统后台配置官方模型与额度" : "前往后台配置模型"}</span>
+                <ExternalLink className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

@@ -5,6 +5,7 @@ import {
   BookMarked,
   CalendarDays,
   ChevronsUpDown,
+  CreditCard,
   HelpCircle,
   Inbox,
   LogOut,
@@ -33,6 +34,7 @@ interface AppShellProps {
   siteName?: string;
   announcementBanner?: string;
   headerSummary?: string;
+  billingEnabled?: boolean;
   onLogout?: () => Promise<void> | void;
   onOpenAdmin?: () => void;
   onCreateScope: (name: string) => Promise<void>;
@@ -57,6 +59,7 @@ export function AppShell({
   siteName,
   announcementBanner,
   headerSummary,
+  billingEnabled = false,
   onLogout,
   onOpenAdmin,
   onCreateScope,
@@ -311,6 +314,21 @@ export function AppShell({
                 <Users className="h-3.5 w-3.5 text-[#64748B]" />
                 <span>工作区与成员管理</span>
               </button>
+
+              {billingEnabled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountMenuSide(null);
+                    setMobileSidebarOpen(false);
+                    openSettings("billing");
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#334155] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+                >
+                  <CreditCard className="h-3.5 w-3.5 text-[#64748B]" />
+                  <span>订阅与账单</span>
+                </button>
+              )}
 
               {user.is_instance_admin && onOpenAdmin && (
                 <button

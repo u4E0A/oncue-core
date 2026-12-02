@@ -110,6 +110,12 @@ class AIQuotaExceededError(DomainError):
     title = "Daily AI orchestration quota exceeded"
 
 
+class PlanLimitExceededError(DomainError):
+    code = "PLAN_LIMIT_EXCEEDED"
+    http_status = 403
+    title = "Subscription plan limit exceeded"
+
+
 class BridgeSignatureInvalidError(DomainError):
     code = "BRIDGE_SIGNATURE_INVALID"
     http_status = 401

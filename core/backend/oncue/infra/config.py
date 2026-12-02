@@ -48,6 +48,7 @@ class Settings(BaseSettings):
 
     # Commercial AI daily quota limits (disabled by default in open-source edition)
     quota_enforcement_enabled: bool = Field(default=False)
+    commercial_extensions_enabled: bool = Field(default=True)
 
     # Optional explicit SPA static bundle path (useful in container deployments)
     static_dist_dir: str = Field(default="")

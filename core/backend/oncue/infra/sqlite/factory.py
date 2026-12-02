@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from oncue.domain.ports import UnitOfWork
-from oncue.infra.sqlite.migrator import apply_sqlite_migrations
+from oncue.infra.sql.dialect import DBAPIConnectionAdapter, DBConnection
+from oncue.infra.sqlite.migrator import apply_sqlite_migrations, open_sqlite_connection
 from oncue.infra.sqlite.uow import SQLiteUnitOfWork
 
 
@@ -26,3 +27,14 @@ class SQLiteStorageBackendFactory:
             return uow
 
         return _factory
+
+    def create_connection_factory(self, *, db_path: Path) -> Callable[[], DBConnection]:
+        resolved = Path(db_path)
+
+        def _conn_factory() -> DBConnection:
+            return DBAPIConnectionAdapter(
+                open_sqlite_connection(resolved),
+                paramstyle="qmark",
+            )
+
+        return _conn_factory

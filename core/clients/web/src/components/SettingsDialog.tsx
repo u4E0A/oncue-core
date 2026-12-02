@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { api, resolvePublicBaseUrl } from "../lib/api";
@@ -20,6 +20,10 @@ import {
 } from "./settings/DeveloperTab";
 import { PrefsTab } from "./settings/PrefsTab";
 import { ScopesTab } from "./settings/ScopesTab";
+
+const LazyBillingSettingsTab = lazy(() =>
+  import("./settings/BillingTab").then((m) => ({ default: m.BillingTab }))
+);
 
 interface SettingsDialogProps {
   open: boolean;
@@ -100,7 +104,8 @@ export function SettingsDialog({
     }
   };
 
-  const quotaEnabled = Boolean(capabilities?.quota_enforcement_enabled);
+  const billingEnabled = Boolean(capabilities?.commercial?.billing_enabled);
+  const quotaEnabled = Boolean(capabilities?.quota_enforcement_enabled) || billingEnabled;
   const publicBaseUrl = resolvePublicBaseUrl(capabilities?.site?.public_base_url);
 
   return (
@@ -123,6 +128,7 @@ export function SettingsDialog({
                 { id: "account", label: "账号与安全" },
                 { id: "prefs", label: "工作节奏与偏好" },
                 { id: "llm", label: quotaEnabled ? "AI 服务与额度" : "AI 模型服务" },
+                ...(billingEnabled ? [{ id: "billing" as const, label: "订阅与账单" }] : []),
                 { id: "scopes", label: "空间成员与隐私边界" },
                 { id: "dev", label: "开发者（Token / Webhook / MCP）" },
               ] as const
@@ -162,6 +168,7 @@ export function SettingsDialog({
               <AiServiceTab
                 user={user}
                 quotaEnabled={quotaEnabled}
+                billingEnabled={billingEnabled}
                 llmConfigured={llmConfigured}
                 setLlmConfigured={setLlmConfigured}
                 llmSource={llmSource}
@@ -183,7 +190,18 @@ export function SettingsDialog({
                 onChanged={onChanged}
                 onCloseDialog={() => onOpenChange(false)}
                 onOpenAdmin={onOpenAdmin}
+                onOpenBilling={() => openSettings("billing")}
               />
+            )}
+
+            {settingsTab === "billing" && billingEnabled && (
+              <Suspense
+                fallback={
+                  <div className="py-10 text-center text-xs text-[#64748B]">加载订阅与账单…</div>
+                }
+              >
+                <LazyBillingSettingsTab open={open} onChanged={onChanged} />
+              </Suspense>
             )}
 
             {settingsTab === "scopes" && (

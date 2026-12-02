@@ -2816,6 +2816,24 @@ class SQLAttachmentRepository(_BaseRepo):
             int(row["total_bytes"]) if row["total_bytes"] is not None else 0,
         )
 
+    def total_bytes_for_uploader(self, uploader_id: str) -> int:
+        row = self._conn.execute(
+            "SELECT COALESCE(SUM(size_bytes), 0) AS total_bytes FROM task_attachments WHERE uploader_id = ?",
+            (uploader_id,),
+        ).fetchone()
+        if not row or row["total_bytes"] is None:
+            return 0
+        return int(row["total_bytes"])
+
+    def total_bytes_for_scope(self, scope_id: str) -> int:
+        row = self._conn.execute(
+            "SELECT COALESCE(SUM(size_bytes), 0) AS total_bytes FROM task_attachments WHERE scope_id = ?",
+            (scope_id,),
+        ).fetchone()
+        if not row or row["total_bytes"] is None:
+            return 0
+        return int(row["total_bytes"])
+
     @staticmethod
     def _to_attachment(row: RowMapping) -> TaskAttachment:
         return TaskAttachment(

@@ -9,7 +9,7 @@ from oncue.domain.ports import UnitOfWork
 from oncue.infra.mysql.connection import MySQLConnectionPool
 from oncue.infra.mysql.migrator import apply_mysql_migrations
 from oncue.infra.sql.checkpointer import ManagedDatabaseCheckpointer
-from oncue.infra.sql.dialect import MySQLDialect
+from oncue.infra.sql.dialect import DBConnection, MySQLDialect, SQLDialect
 from oncue.infra.sql.uow import SQLUnitOfWork
 
 
@@ -41,6 +41,24 @@ class MySQLStorageBackendFactory:
         pool_size: int = 10,
         timeout: float = 30.0,
     ) -> tuple[Callable[[], UnitOfWork], ManagedDatabaseCheckpointer, Callable[[], None]]:
+        uow_factory, checkpointer_mgr, close_fn, _, _ = self.create_runtime_bundle(
+            dsn=dsn, pool_size=pool_size, timeout=timeout
+        )
+        return uow_factory, checkpointer_mgr, close_fn
+
+    def create_runtime_bundle(
+        self,
+        *,
+        dsn: str,
+        pool_size: int = 10,
+        timeout: float = 30.0,
+    ) -> tuple[
+        Callable[[], UnitOfWork],
+        ManagedDatabaseCheckpointer,
+        Callable[[], None],
+        Callable[[], DBConnection],
+        SQLDialect,
+    ]:
         pool = MySQLConnectionPool(dsn, pool_size=pool_size, timeout=timeout)
         dialect = MySQLDialect()
 
@@ -49,4 +67,4 @@ class MySQLStorageBackendFactory:
             return uow
 
         checkpointer_mgr = ManagedDatabaseCheckpointer(pool.acquire, dialect)
-        return _factory, checkpointer_mgr, pool.close
+        return _factory, checkpointer_mgr, pool.close, pool.acquire, dialect

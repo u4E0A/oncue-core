@@ -9,6 +9,7 @@ export type AdminNav =
   | "ai"
   | "prompts"
   | "mail"
+  | "billing"
   | "audit";
 
 export const REG_LABELS: Record<AdminSettings["registration_mode"], string> = {
@@ -43,6 +44,12 @@ export const ACTION_LABELS: Record<string, string> = {
   "cli.registration_mode": "CLI 注册策略",
   "cli.email_verification": "CLI 邮箱验证",
   "cli.verify_email": "CLI 人工验证",
+  "billing.settings_updated": "计费规则变更",
+  "billing.channel_updated": "支付渠道配置",
+  "billing.channel_tested": "支付渠道校验",
+  "billing.plan_saved": "套餐配置变更",
+  "billing.plan_deleted": "删除套餐",
+  "billing.subscription_granted": "人工授权订阅",
 };
 
 export function formatDateTime(iso: string | null): string {

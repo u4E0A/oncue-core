@@ -35,7 +35,7 @@ from oncue.infra.llm.openai_compatible import OpenAICompatibleLLMProvider
 from oncue.infra.mailer import SmtpEmailSender
 from oncue.infra.security import FernetSecretCipher, ScryptPasswordHasher
 from oncue.infra.sql.checkpointer import ManagedCheckpointer
-from oncue.infra.sql.dialect import BackendKind
+from oncue.infra.sql.dialect import BackendKind, DBConnection, SQLDialect
 from oncue.infra.storage import create_storage_runtime
 from oncue.infra.worker import BackgroundDispatcher
 from oncue.orchestrator.runner import GraphRunner
@@ -76,6 +76,8 @@ class AppContainer:
     checkpointer_mgr: ManagedCheckpointer
     graph_runner: GraphRunner | None
     dispatcher: BackgroundDispatcher
+    sql_conn_factory: Callable[[], DBConnection] | None = None
+    sql_dialect: SQLDialect | None = None
     commercial_extensions: list[CommercialExtension] = field(default_factory=list)
     billing_provider: BillingProvider | None = None
     _close_storage: Callable[[], None] = field(default=_noop_close, repr=False)
@@ -93,7 +95,7 @@ class AppContainer:
         uow_factory = storage_rt.uow_factory
         sqlite_db_path = cfg.resolved_sqlite_path if storage_rt.backend_id == "sqlite" else None
 
-        plugins = discover_plugins()
+        plugins = discover_plugins(include_commercial=cfg.commercial_extensions_enabled)
         event_bus = HybridEventBus(uow_factory=uow_factory, clock=clock, id_gen=id_gen)
         llm_provider = OpenAICompatibleLLMProvider(settings=cfg, uow_factory=uow_factory, cipher=cipher)
         mailer = SmtpEmailSender(cipher)
@@ -176,13 +178,17 @@ class AppContainer:
             checkpointer_mgr=checkpointer_mgr,
             graph_runner=None,
             dispatcher=dispatcher,
+            sql_conn_factory=storage_rt.conn_factory,
+            sql_dialect=storage_rt.dialect,
             _close_storage=storage_rt.close,
         )
         loaded_extensions: list[CommercialExtension] = []
         active_billing: BillingProvider | None = None
         for ext_factory in plugins.commercial_extensions.values():
             ext_inst: Any = ext_factory() if isinstance(ext_factory, type) else ext_factory
-            if sqlite_db_path is not None:
+            if hasattr(ext_inst, "run_storage_migrations"):
+                ext_inst.run_storage_migrations(container)
+            elif sqlite_db_path is not None:
                 ext_inst.run_migrations(sqlite_db_path)
             loaded_extensions.append(ext_inst)
             bp = ext_inst.billing_provider(container)
@@ -192,6 +198,8 @@ class AppContainer:
         container.billing_provider = active_billing
         if active_billing is not None:
             container.auth_service.set_billing_provider(active_billing)
+            container.scope_service.set_billing_provider(active_billing)
+            container.attachment_service.set_billing_provider(active_billing)
         return container
 
     async def startup(self) -> None:

@@ -97,7 +97,18 @@ export function OverviewTab({
           </div>
           <div className="flex items-center justify-between px-4 py-3">
             <span className="text-[#6B7280]">已加载扩展</span>
-            <span className="text-[#111827]">{extensionSummary}</span>
+            <div className="flex items-center gap-4">
+              <span className="text-[#111827]">{extensionSummary}</span>
+              {commercial?.billing_enabled && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate("billing")}
+                  className="text-[#0E7490] hover:underline"
+                >
+                  配置
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex items-center justify-between px-4 py-3">
             <span className="text-[#6B7280]">附件对象存储</span>

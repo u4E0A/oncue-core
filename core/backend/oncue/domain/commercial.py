@@ -22,6 +22,8 @@ class PlanDefinition:
     daily_ai_limit: int | None = None
     max_team_members: int | None = None
     features: tuple[str, ...] = ()
+    max_attachment_bytes: int | None = None
+    max_storage_bytes: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +36,11 @@ class EntitlementSnapshot:
     subscription_status: Literal["active", "trialing", "past_due", "canceled", "free"] = "free"
     current_period_end: str | None = None
     external_customer_id: str | None = None
+    plan_id: str | None = None
+    plan_name: str | None = None
+    max_team_members: int | None = None
+    max_attachment_bytes: int | None = None
+    max_storage_bytes: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +53,7 @@ class CheckoutSessionRequest:
     success_url: str
     cancel_url: str
     payment_channel: str = ""
+    currency: str = ""
     metadata: dict[str, str] = field(default_factory=dict)
 
 
@@ -57,6 +65,9 @@ class CheckoutSessionResult:
     checkout_url: str
     channel: str
     expires_at: str | None = None
+    checkout_mode: Literal["redirect", "qrcode"] = "redirect"
+    qr_code_url: str | None = None
+    order_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
