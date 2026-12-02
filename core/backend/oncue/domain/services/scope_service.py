@@ -4,18 +4,26 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from oncue.domain.errors import NotFoundError, ValidationError
+from oncue.domain.errors import ForbiddenScopeError, NotFoundError, ValidationError
 from oncue.domain.models import (
+    DomainEvent,
     MemberStatus,
     Principal,
     Scope,
+    ScopeGovernanceMode,
     ScopeInvite,
     ScopeLink,
     ScopeMember,
+    ScopeRole,
     ScopeTier,
     WorkPreset,
 )
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
+from oncue.domain.rules.governance import (
+    apply_governance_patch,
+    can_change_member_role,
+    can_manage_scope_governance,
+)
 from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access, is_personal_scope
 from oncue.domain.rules.time_resolver import preset_bounds
 from oncue.domain.services.common import (
@@ -472,7 +480,7 @@ class ScopeService:
         with self._uow() as uow:
             return uow.scopes.get_scope(scope_id)
 
-    def update_scope(
+    def update_scope_with_events(
         self,
         principal: Principal,
         scope_id: str,
@@ -481,14 +489,43 @@ class ScopeService:
         liaison_user_id: str | None = None,
         accent_color: str | None = None,
         default_work_preset: WorkPreset | None = None,
-    ) -> Scope:
+        governance_mode: ScopeGovernanceMode | None = None,
+        allow_subordinate_direct_decline: bool | None = None,
+        allow_member_assign_others: bool | None = None,
+        allow_subordinate_cancel_superior_task: bool | None = None,
+    ) -> tuple[Scope, list[DomainEvent]]:
         ensure_permission(principal, "scopes:admin")
         with self._uow() as uow:
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
                 raise NotFoundError("空间不存在。")
-            is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
-            ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
+            actor_member = (
+                uow.scopes.get_member(scope_id, principal.user_id) if principal.user_id is not None else None
+            )
+            ensure_scope_access(principal, scope_id, is_member=actor_member is not None, write=True)
+
+            changing_governance = any(
+                v is not None
+                for v in (
+                    governance_mode,
+                    allow_subordinate_direct_decline,
+                    allow_member_assign_others,
+                    allow_subordinate_cancel_superior_task,
+                )
+            )
+            if changing_governance:
+                if is_personal_scope(scope_id):
+                    raise ValidationError("个人私密空间不支持配置团队上下级权限策略。")
+                if not can_manage_scope_governance(actor_member):
+                    raise ForbiddenScopeError("只有工作区所有者（OWNER）或负责人（ADMIN）可以调整团队权限策略。")
+                scope.governance = apply_governance_patch(
+                    scope.governance,
+                    mode=governance_mode,
+                    allow_subordinate_direct_decline=allow_subordinate_direct_decline,
+                    allow_member_assign_others=allow_member_assign_others,
+                    allow_subordinate_cancel_superior_task=allow_subordinate_cancel_superior_task,
+                )
+
             if name is not None and name.strip():
                 scope.name = name.strip()[:40]
             if liaison_user_id is not None:
@@ -502,5 +539,107 @@ class ScopeService:
                 scope.default_work_end_min = e
             scope.version += 1
             uow.scopes.save_scope(scope)
+            members = uow.scopes.list_members(scope_id)
+            targets = tuple(sorted({m.user_id for m in members if m.status == MemberStatus.ACTIVE}))
+            ev = emit_domain_event(
+                uow,
+                self._id_gen,
+                self._clock,
+                event_type="scope.updated",
+                scope_id=scope.scope_id,
+                actor_id=principal.user_id,
+                target_user_ids=targets,
+                payload={
+                    "scope_id": scope.scope_id,
+                    "governance_mode": scope.governance.mode,
+                    "version": scope.version,
+                },
+            )
             uow.commit()
-            return scope
+            return scope, [ev]
+
+    def update_scope(
+        self,
+        principal: Principal,
+        scope_id: str,
+        *,
+        name: str | None = None,
+        liaison_user_id: str | None = None,
+        accent_color: str | None = None,
+        default_work_preset: WorkPreset | None = None,
+        governance_mode: ScopeGovernanceMode | None = None,
+        allow_subordinate_direct_decline: bool | None = None,
+        allow_member_assign_others: bool | None = None,
+        allow_subordinate_cancel_superior_task: bool | None = None,
+    ) -> Scope:
+        scope, _ = self.update_scope_with_events(
+            principal,
+            scope_id,
+            name=name,
+            liaison_user_id=liaison_user_id,
+            accent_color=accent_color,
+            default_work_preset=default_work_preset,
+            governance_mode=governance_mode,
+            allow_subordinate_direct_decline=allow_subordinate_direct_decline,
+            allow_member_assign_others=allow_member_assign_others,
+            allow_subordinate_cancel_superior_task=allow_subordinate_cancel_superior_task,
+        )
+        return scope
+
+    def update_member_role(
+        self,
+        principal: Principal,
+        scope_id: str,
+        target_user_id: str,
+        new_role: ScopeRole,
+    ) -> tuple[ScopeMember, list[DomainEvent]]:
+        ensure_permission(principal, "scopes:admin")
+        if is_personal_scope(scope_id):
+            raise ValidationError("个人私密空间不支持调整团队成员角色。")
+        with self._uow() as uow:
+            scope = uow.scopes.get_scope(scope_id)
+            if scope is None:
+                raise NotFoundError("空间不存在。")
+            actor_member = (
+                uow.scopes.get_member(scope_id, principal.user_id) if principal.user_id is not None else None
+            )
+            ensure_scope_access(principal, scope_id, is_member=actor_member is not None, write=True)
+            members = uow.scopes.list_members(scope_id)
+            target_member = next((m for m in members if m.user_id == target_user_id), None)
+            if target_member is None:
+                raise NotFoundError("成员不在当前工作空间中。")
+
+            owner_count = sum(1 for m in members if m.role == "OWNER")
+            allowed, reason = can_change_member_role(
+                actor_member=actor_member,
+                target_member=target_member,
+                new_role=new_role,
+                owner_count=owner_count,
+            )
+            if not allowed:
+                if "至少保留一位所有者" in (reason or ""):
+                    raise ValidationError(reason or "无法修改角色。")
+                raise ForbiddenScopeError(reason or "无权修改该成员角色。")
+
+            if target_member.role == new_role:
+                return target_member, []
+
+            target_member.role = new_role
+            uow.scopes.save_member(target_member)
+            targets = tuple(sorted({m.user_id for m in members if m.status == MemberStatus.ACTIVE}))
+            ev = emit_domain_event(
+                uow,
+                self._id_gen,
+                self._clock,
+                event_type="scope.updated",
+                scope_id=scope_id,
+                actor_id=principal.user_id,
+                target_user_ids=targets,
+                payload={
+                    "scope_id": scope_id,
+                    "member_user_id": target_user_id,
+                    "new_role": new_role,
+                },
+            )
+            uow.commit()
+            return target_member, [ev]

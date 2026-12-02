@@ -21,11 +21,17 @@ from oncue.domain.models import (
     RegistrationMode,
     Rigidity,
     Scope,
+    ScopeGovernanceMode,
     ScopeLink,
     ScopeMember,
+    ScopeRole,
     ScopeTier,
     TaskAction,
     TaskCard,
+    TaskNegotiation,
+    TaskNegotiationLeaderDecision,
+    TaskNegotiationParseSource,
+    TaskNegotiationStance,
     TimeMode,
     User,
     UserNotification,
@@ -34,6 +40,8 @@ from oncue.domain.models import (
     WebhookSubscription,
     WorkPreset,
 )
+from oncue.domain.ports import UnitOfWork
+from oncue.domain.rules.governance import compute_task_permissions
 from oncue.orchestrator.runner import RunRecord
 
 
@@ -117,6 +125,14 @@ class UpdateScopeRequest(BaseModel):
     liaison_user_id: str | None = None
     accent_color: str | None = None
     default_work_preset: WorkPreset | None = None
+    governance_mode: ScopeGovernanceMode | None = None
+    allow_subordinate_direct_decline: bool | None = None
+    allow_member_assign_others: bool | None = None
+    allow_subordinate_cancel_superior_task: bool | None = None
+
+
+class UpdateMemberRoleRequest(BaseModel):
+    role: ScopeRole
 
 
 class CreateShadowMemberRequest(BaseModel):
@@ -252,6 +268,30 @@ class UpdateTaskRequest(BaseModel):
     unlock_fields: list[str] | None = None
     extensions: dict[str, dict[str, Any]] | None = None
     external_refs: dict[str, str] | None = None
+    assignee_id: str | None = None
+
+
+class ParseTaskNegotiationRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=800)
+
+
+class SubmitTaskNegotiationRequest(BaseModel):
+    raw_message: str = Field(default="", max_length=800)
+    stance: TaskNegotiationStance | None = None
+    summary_for_recipient: str | None = Field(default=None, max_length=240)
+    proposed_changes: dict[str, Any] = Field(default_factory=dict)
+    parse_source: TaskNegotiationParseSource = "manual"
+
+
+class ResolveTaskNegotiationRequest(BaseModel):
+    decision: TaskNegotiationLeaderDecision
+    reply: str = Field(default="", max_length=400)
+    assignee_id: str | None = None
+    due_at: datetime | None = None
+    duration_minutes: int | None = Field(default=None, ge=15, le=480)
+    time_mode: TimeMode | None = None
+    deliverable: str | None = None
+    checklist: list[str] | None = Field(default=None, max_length=3)
 
 
 class TaskActionRequest(BaseModel):
@@ -519,6 +559,12 @@ def scope_to_dto(scope: Scope, effective_tier: str | None = None) -> dict[str, A
         "default_work_start_min": scope.default_work_start_min,
         "default_work_end_min": scope.default_work_end_min,
         "effective_tier": effective_tier,
+        "governance": {
+            "mode": scope.governance.mode,
+            "allow_subordinate_direct_decline": scope.governance.allow_subordinate_direct_decline,
+            "allow_member_assign_others": scope.governance.allow_member_assign_others,
+            "allow_subordinate_cancel_superior_task": scope.governance.allow_subordinate_cancel_superior_task,
+        },
         "version": scope.version,
         "extensions": scope.extensions,
     }
@@ -565,6 +611,7 @@ def task_to_dto(
     t: TaskCard,
     *,
     facts_by_id: dict[str, CanonicalFact] | None = None,
+    permissions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     linked_facts: list[dict[str, Any]] = []
     if facts_by_id is not None:
@@ -632,7 +679,108 @@ def task_to_dto(
         "version": t.version,
         "created_at": t.created_at.isoformat() if t.created_at else None,
         "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+        **({"permissions": permissions} if permissions is not None else {}),
     }
+
+
+def build_task_dtos(
+    uow: UnitOfWork,
+    *,
+    actor_user_id: str | None,
+    tasks: list[TaskCard],
+    facts_by_id: dict[str, CanonicalFact] | None = None,
+) -> list[dict[str, Any]]:
+    """Serialize TaskCards with cached per-scope governance permission flags."""
+    if not tasks:
+        return []
+    if not actor_user_id:
+        return [task_to_dto(t, facts_by_id=facts_by_id) for t in tasks]
+
+    scope_cache: dict[str, Scope | None] = {}
+    members_cache: dict[str, dict[str, ScopeMember]] = {}
+    out: list[dict[str, Any]] = []
+    for t in tasks:
+        if t.scope_id not in scope_cache:
+            scope_cache[t.scope_id] = uow.scopes.get_scope(t.scope_id)
+            members_cache[t.scope_id] = {m.user_id: m for m in uow.scopes.list_members(t.scope_id)}
+        perms = compute_task_permissions(
+            scope=scope_cache[t.scope_id],
+            actor_user_id=actor_user_id,
+            task=t,
+            members_by_user=members_cache[t.scope_id],
+        )
+        out.append(task_to_dto(t, facts_by_id=facts_by_id, permissions=perms))
+    return out
+
+
+def task_negotiation_to_dto(
+    n: TaskNegotiation,
+    *,
+    task_title: str | None = None,
+    task_state: str | None = None,
+    task_due_at: datetime | None = None,
+    initiator_name: str | None = None,
+    recipient_name: str | None = None,
+    suggested_assignee_name: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "negotiation_id": n.negotiation_id,
+        "task_id": n.task_id,
+        "scope_id": n.scope_id,
+        "initiator_id": n.initiator_id,
+        "initiator_name": initiator_name or n.initiator_id,
+        "recipient_id": n.recipient_id,
+        "recipient_name": recipient_name or n.recipient_id,
+        "kind": n.kind,
+        "status": n.status,
+        "stance": n.stance,
+        "raw_message": n.raw_message,
+        "summary_for_recipient": n.summary_for_recipient,
+        "proposed_changes": n.proposed_changes,
+        "impact_summary": n.impact_summary,
+        "parse_source": n.parse_source,
+        "leader_decision": n.leader_decision,
+        "leader_reply": n.leader_reply,
+        "decided_by": n.decided_by,
+        "decided_at": n.decided_at.isoformat() if n.decided_at else None,
+        "task_title": task_title,
+        "task_state": task_state,
+        "task_due_at": task_due_at.isoformat() if task_due_at else None,
+        "suggested_assignee_name": suggested_assignee_name,
+        "created_at": n.created_at.isoformat() if n.created_at else None,
+        "updated_at": n.updated_at.isoformat() if n.updated_at else None,
+    }
+
+
+def enrich_negotiations_dtos(uow: UnitOfWork, items: list[TaskNegotiation]) -> list[dict[str, Any]]:
+    if not items:
+        return []
+    task_cache: dict[str, TaskCard | None] = {}
+    members_cache: dict[str, dict[str, str]] = {}
+    out: list[dict[str, Any]] = []
+    for n in items:
+        if n.task_id not in task_cache:
+            task_cache[n.task_id] = uow.tasks.get_task(n.task_id)
+        if n.scope_id not in members_cache:
+            members_cache[n.scope_id] = {m.user_id: m.display_name for m in uow.scopes.list_members(n.scope_id)}
+        names = members_cache[n.scope_id]
+        t = task_cache[n.task_id]
+        suggested_id = n.proposed_changes.get("suggested_assignee_id")
+        suggested_name: str | None = None
+        if isinstance(suggested_id, str) and suggested_id:
+            suggested_name = "未指定" if suggested_id == "UNASSIGNED" else names.get(suggested_id, suggested_id)
+        out.append(
+            task_negotiation_to_dto(
+                n,
+                task_title=t.title if t else None,
+                task_state=t.state.value if t else None,
+                task_due_at=t.due_at if t else None,
+                initiator_name=names.get(n.initiator_id),
+                recipient_name=names.get(n.recipient_id),
+                suggested_assignee_name=suggested_name,
+            )
+        )
+    return out
 
 
 def rebalance_to_dto(

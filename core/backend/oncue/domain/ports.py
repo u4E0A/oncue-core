@@ -31,6 +31,9 @@ from oncue.domain.models import (
     ScopeMember,
     TaskAuditEntry,
     TaskCard,
+    TaskNegotiation,
+    TaskNegotiationLeaderDecision,
+    TaskNegotiationStatus,
     TimeBlock,
     User,
     UserNotification,
@@ -194,6 +197,25 @@ class RebalanceRepository(Protocol):
     def save(self, tx: RebalanceTransaction, expected_version: int | None = None) -> None: ...
 
 
+class TaskNegotiationRepository(Protocol):
+    def get(self, negotiation_id: str) -> TaskNegotiation | None: ...
+    def create(self, item: TaskNegotiation) -> None: ...
+    def update(self, item: TaskNegotiation) -> None: ...
+    def list_for_task(self, task_id: str) -> list[TaskNegotiation]: ...
+    def list_open_inbox_for_user(self, user_id: str) -> list[TaskNegotiation]: ...
+    def close_open_for_task(
+        self,
+        task_id: str,
+        *,
+        status: TaskNegotiationStatus,
+        decision: TaskNegotiationLeaderDecision,
+        actor_id: str | None,
+        decided_at: datetime,
+        kinds: tuple[str, ...] | None = None,
+        initiator_id: str | None = None,
+    ) -> int: ...
+
+
 class EventRepository(Protocol):
     def append_event(
         self,
@@ -345,6 +367,8 @@ class UnitOfWork(Protocol):
     def availability(self) -> AvailabilityRepository: ...
     @property
     def rebalances(self) -> RebalanceRepository: ...
+    @property
+    def negotiations(self) -> TaskNegotiationRepository: ...
     @property
     def events(self) -> EventRepository: ...
     @property

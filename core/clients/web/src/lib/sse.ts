@@ -60,6 +60,9 @@ export function useRealtimeEvents(enabled: boolean) {
           } else if (parsed.event_type === "instance.settings_updated") {
             void qc.invalidateQueries({ queryKey: ["capabilities"] });
             useUIStore.getState().bumpAdminSync();
+          } else if (parsed.event_type === "scope.updated") {
+            void qc.invalidateQueries({ queryKey: ["scopes"] });
+            void qc.invalidateQueries({ queryKey: ["members"] });
           } else if (parsed.event_type === "notification.created") {
             void qc.invalidateQueries({ queryKey: ["notifications"] });
             useUIStore.getState().bumpAdminSync();
@@ -127,6 +130,10 @@ export function useRealtimeEvents(enabled: boolean) {
         "task.rigidity_changed",
         "task.slot_requested",
         "task.slot_filled",
+        "task.declined",
+        "task.negotiation_submitted",
+        "task.negotiation_resolved",
+        "scope.updated",
         "fact.created",
         "fact.value_updated",
         "fact.definition_changed",

@@ -24,6 +24,7 @@ ALLOWED_ACTIONS_BY_STATE: dict[TaskState, frozenset[TaskAction]] = {
     TaskState.PENDING_CONFIRM: frozenset(
         {
             TaskAction.ACCEPT,
+            TaskAction.DECLINE,
             TaskAction.REQUEST_RESCHEDULE,
             TaskAction.HANDOFF,
             TaskAction.TOGGLE_RIGIDITY,
@@ -57,6 +58,7 @@ ALLOWED_ACTIONS_BY_STATE: dict[TaskState, frozenset[TaskAction]] = {
     TaskState.CONFLICT: frozenset(
         {
             TaskAction.ACCEPT,
+            TaskAction.DECLINE,
             TaskAction.HANDOFF,
             TaskAction.CANCEL,
             TaskAction.FILL_SLOT,

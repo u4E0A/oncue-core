@@ -19,6 +19,7 @@ class TaskState(StrEnum):
 
 class TaskAction(StrEnum):
     ACCEPT = "accept"
+    DECLINE = "decline"
     REQUEST_RESCHEDULE = "request_reschedule"
     COMPLETE = "complete"
     UNDO_COMPLETE = "undo_complete"
@@ -102,6 +103,7 @@ PromptKey = Literal[
     "planner_generate",
     "planner_fix",
     "negotiation_options",
+    "task_negotiation_parse",
 ]
 
 
@@ -189,6 +191,18 @@ class ApiToken:
     last_used_at: datetime | None = None
 
 
+ScopeGovernanceMode = Literal["FLAT", "HIERARCHICAL"]
+ScopeRole = Literal["OWNER", "ADMIN", "MEMBER"]
+
+
+@dataclass(frozen=True, slots=True)
+class ScopeGovernancePolicy:
+    mode: ScopeGovernanceMode = "FLAT"
+    allow_subordinate_direct_decline: bool = True
+    allow_member_assign_others: bool = True
+    allow_subordinate_cancel_superior_task: bool = True
+
+
 @dataclass(slots=True)
 class Scope:
     scope_id: str
@@ -202,6 +216,7 @@ class Scope:
     version: int = 1
     extensions: dict[str, dict[str, Any]] = field(default_factory=dict)
     created_at: datetime | None = None
+    governance: ScopeGovernancePolicy = field(default_factory=ScopeGovernancePolicy)
 
 
 @dataclass(slots=True)
@@ -211,7 +226,7 @@ class ScopeMember:
     display_name: str
     unique_aliases: list[str] = field(default_factory=list)
     status: MemberStatus = MemberStatus.ACTIVE
-    role: Literal["OWNER", "ADMIN", "MEMBER"] = "MEMBER"
+    role: ScopeRole = "MEMBER"
     username: str | None = None
 
 
@@ -611,3 +626,46 @@ class InstanceStats:
     total_tasks: int
     pending_notifications: int
     db_size_bytes: int
+
+
+TaskNegotiationKind = Literal["counter_proposal", "direct_decline"]
+TaskNegotiationStatus = Literal["OPEN", "ACCEPTED", "COUNTERED", "REJECTED", "WITHDRAWN"]
+TaskNegotiationStance = Literal[
+    "COUNTER_TERMS",
+    "PROPOSE_CHANGES",
+    "REQUEST_REASSIGN",
+    "SUGGEST_CANCEL",
+    "DIRECT_DECLINE",
+]
+TaskNegotiationParseSource = Literal["llm", "manual", "direct_action"]
+TaskNegotiationLeaderDecision = Literal[
+    "accept",
+    "counter",
+    "reject",
+    "reassign",
+    "release_unassigned",
+    "cancel_task",
+]
+
+
+@dataclass(slots=True)
+class TaskNegotiation:
+    negotiation_id: str
+    task_id: str
+    scope_id: str
+    initiator_id: str
+    recipient_id: str
+    kind: TaskNegotiationKind = "counter_proposal"
+    status: TaskNegotiationStatus = "OPEN"
+    stance: TaskNegotiationStance = "PROPOSE_CHANGES"
+    raw_message: str = ""
+    summary_for_recipient: str = ""
+    proposed_changes: dict[str, Any] = field(default_factory=dict)
+    impact_summary: dict[str, Any] = field(default_factory=dict)
+    parse_source: TaskNegotiationParseSource = "manual"
+    leader_decision: TaskNegotiationLeaderDecision | None = None
+    leader_reply: str = ""
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None

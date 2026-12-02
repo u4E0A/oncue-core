@@ -191,6 +191,7 @@ export function SettingsDialog({
                 open={open}
                 scopes={scopes}
                 membersByScope={membersByScope}
+                currentUserId={user.user_id}
                 publicBaseUrl={publicBaseUrl}
                 onCopyText={copyText}
                 onChanged={onChanged}

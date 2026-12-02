@@ -34,7 +34,7 @@ Enforced by AST analysis in [`core/backend/tests/test_architecture_boundaries.py
 
 ---
 
-## 2. Task Finite State Machine (6 States · 11 Actions)
+## 2. Task Finite State Machine (6 States · 12 Actions)
 
 ```mermaid
 stateDiagram-v2
@@ -69,6 +69,7 @@ stateDiagram-v2
 - **Hard AND Convergence**: Tasks in `WAITING` never prematurely unlock when only 1 of 2 upstream dependencies completes. When the final upstream dependency finishes, the downstream task flips to `READY` and schedules notification delivery with a **5-second `Undo Grace Window`** (`undo_complete` cancels pending notification dispatch if triggered within 5s).
 - **Substantive Edit Diff**: Editing `{title, checklist, deliverable, due_at, depends_on}` on a `READY` task transitions it back to `PENDING_CONFIRM` with an explicit field diff (`pending_diff`) so the assignee never executes silent requirement changes.
 - **Flat Relay (`complete_and_relay`)**: Marks the current task `DONE`, spawns the handoff card depending on it, and rewires downstream consumers without deep sub-task trees.
+- **Workspace Governance, Direct Decline vs Structured Bargaining (`governance.py` & `TaskNegotiationService`)**: Scopes support `OWNER > ADMIN > MEMBER` roles and `FLAT` vs `HIERARCHICAL` policies governing direct rejection, task assignment to others, and cancelling a superior's task. `TaskAction.DECLINE` rejects an incoming handoff back to its sender or returns an assigned task to `UNASSIGNED` (`CONFLICT`) with an Inbox `direct_decline` notice; natural-language bargaining stays separate, parses through the `"task_negotiation_parse"` prompt + `reconcile_negotiation_proposal()` + `simulate_ripple()`, and lets the assignee inspect & adjust the structured proposal card prior to leader resolution.
 
 ---
 

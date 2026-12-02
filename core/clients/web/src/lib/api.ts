@@ -12,9 +12,16 @@ import type {
   RippleImpact,
   RunRecord,
   Scope,
+  ScopeGovernanceMode,
   ScopeMember,
+  ScopeRole,
   TaskAction,
   TaskCard,
+  TaskNegotiationItem,
+  TaskNegotiationLeaderDecision,
+  TaskNegotiationParsePreview,
+  TaskNegotiationProposedChanges,
+  TaskNegotiationStance,
   User,
   UserNotificationItem,
 } from "./types";
@@ -251,6 +258,30 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  updateScope: (
+    scopeId: string,
+    payload: {
+      name?: string;
+      accent_color?: string;
+      default_work_preset?: string;
+      governance_mode?: ScopeGovernanceMode;
+      allow_subordinate_direct_decline?: boolean;
+      allow_member_assign_others?: boolean;
+      allow_subordinate_cancel_superior_task?: boolean;
+    }
+  ) =>
+    request<{ scope: Scope }>(`/api/v1/scopes/${encodeURI(scopeId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  updateScopeMemberRole: (scopeId: string, memberUserId: string, role: ScopeRole) =>
+    request<{ member: ScopeMember }>(
+      `/api/v1/scopes/${encodeURI(scopeId)}/members/${encodeURIComponent(memberUserId)}/role`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ role }),
+      }
+    ),
   listMembers: (scopeId: string) =>
     request<{ items: ScopeMember[] }>(`/api/v1/scopes/${encodeURI(scopeId)}/members`),
   addShadowMember: (scopeId: string, payload: { display_name: string; unique_aliases?: string[] }) =>
@@ -312,6 +343,7 @@ export const api = {
       slot_requests: TaskCard[];
       my_rebalances: RebalanceItem[];
       team_a_approvals: RebalanceItem[];
+      task_negotiations?: TaskNegotiationItem[];
     }>("/api/v1/me/inbox"),
   search: (q: string) =>
     request<{
@@ -368,6 +400,56 @@ export const api = {
         created_at: string;
       }>;
     }>(`/api/v1/tasks/${encodeURIComponent(taskId)}/history`),
+  parseTaskNegotiation: (taskId: string, message: string) =>
+    request<TaskNegotiationParsePreview>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/negotiations/parse`,
+      {
+        method: "POST",
+        body: JSON.stringify({ message }),
+      }
+    ),
+  submitTaskNegotiation: (
+    taskId: string,
+    payload: {
+      raw_message: string;
+      stance?: Exclude<TaskNegotiationStance, "DIRECT_DECLINE">;
+      summary_for_recipient?: string;
+      proposed_changes?: TaskNegotiationProposedChanges;
+      parse_source?: "llm" | "manual";
+    }
+  ) =>
+    request<{ negotiation: TaskNegotiationItem }>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/negotiations`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  listTaskNegotiations: (taskId: string) =>
+    request<{ items: TaskNegotiationItem[] }>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/negotiations`
+    ),
+  resolveTaskNegotiation: (
+    taskId: string,
+    negotiationId: string,
+    payload: {
+      decision: TaskNegotiationLeaderDecision;
+      reply?: string;
+      assignee_id?: string;
+      due_at?: string;
+      duration_minutes?: number;
+      time_mode?: string;
+      deliverable?: string;
+      checklist?: string[];
+    }
+  ) =>
+    request<{ negotiation: TaskNegotiationItem; task: TaskCard }>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/negotiations/${encodeURIComponent(negotiationId)}/resolve`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
 
   myFacts: () => request<{ items: CanonicalFact[] }>("/api/v1/me/facts"),
   createFact: (scopeId: string, payload: { label: string; definition: string; value: string }) =>

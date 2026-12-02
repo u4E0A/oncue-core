@@ -32,6 +32,15 @@ def _build_schedule_notification_copy(
         return (f"待补充信息：{title}", "协作者请求补充该任务的待定槽位信息。", "task", task_id)
     if event_type == "task.cancelled":
         return (f"任务已取消：{title}", "该协作任务已取消，请在待处理中确认知晓。", "inbox", task_id)
+    if event_type == "task.declined":
+        reason = str(payload.get("summary") or payload.get("reason") or "执行人已直接拒绝该任务，请重新指派或调整。")
+        return (f"任务被拒绝：{title}", reason[:160], "inbox", task_id)
+    if event_type == "task.negotiation_submitted":
+        summary = str(payload.get("summary") or "执行人提出了新的时间或范围协商建议，请查看决策。")
+        return (f"收到任务协商：{title}", summary[:160], "inbox", task_id)
+    if event_type == "task.negotiation_resolved":
+        summary = str(payload.get("summary") or "发起人已回复并处理了你的任务协商。")
+        return (f"协商已处理：{title}", summary[:160], "task", task_id)
     if event_type == "fact.definition_changed":
         label = str(payload.get("label") or "项目资料")
         fact_id = str(payload.get("fact_id") or "") or None

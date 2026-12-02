@@ -1,0 +1,227 @@
+"""Pure workspace governance & role permission evaluation rules (zero external deps)."""
+
+from __future__ import annotations
+
+from oncue.domain.models import (
+    Scope,
+    ScopeGovernanceMode,
+    ScopeGovernancePolicy,
+    ScopeMember,
+    ScopeRole,
+    TaskCard,
+    TaskState,
+)
+
+ROLE_RANK: dict[str, int] = {
+    "OWNER": 3,
+    "ADMIN": 2,
+    "MEMBER": 1,
+}
+
+
+def is_personal_scope(scope: Scope | None) -> bool:
+    return scope is not None and scope.scope_id.startswith("scope_personal_")
+
+
+def governance_preset_policy(mode: ScopeGovernanceMode) -> ScopeGovernancePolicy:
+    """Return canonical default switches for FLAT vs HIERARCHICAL governance."""
+    if mode == "HIERARCHICAL":
+        return ScopeGovernancePolicy(
+            mode="HIERARCHICAL",
+            allow_subordinate_direct_decline=False,
+            allow_member_assign_others=False,
+            allow_subordinate_cancel_superior_task=False,
+        )
+    return ScopeGovernancePolicy(
+        mode="FLAT",
+        allow_subordinate_direct_decline=True,
+        allow_member_assign_others=True,
+        allow_subordinate_cancel_superior_task=True,
+    )
+
+
+def apply_governance_patch(
+    current: ScopeGovernancePolicy,
+    *,
+    mode: ScopeGovernanceMode | None = None,
+    allow_subordinate_direct_decline: bool | None = None,
+    allow_member_assign_others: bool | None = None,
+    allow_subordinate_cancel_superior_task: bool | None = None,
+) -> ScopeGovernancePolicy:
+    """Apply governance mode preset (when switching modes) plus optional flag overrides."""
+    base = governance_preset_policy(mode) if (mode is not None and mode != current.mode) else current
+    return ScopeGovernancePolicy(
+        mode=mode if mode is not None else base.mode,
+        allow_subordinate_direct_decline=(
+            allow_subordinate_direct_decline
+            if allow_subordinate_direct_decline is not None
+            else base.allow_subordinate_direct_decline
+        ),
+        allow_member_assign_others=(
+            allow_member_assign_others
+            if allow_member_assign_others is not None
+            else base.allow_member_assign_others
+        ),
+        allow_subordinate_cancel_superior_task=(
+            allow_subordinate_cancel_superior_task
+            if allow_subordinate_cancel_superior_task is not None
+            else base.allow_subordinate_cancel_superior_task
+        ),
+    )
+
+
+def member_role_rank(member: ScopeMember | None) -> int:
+    if member is None:
+        return 0
+    return ROLE_RANK.get(member.role, 1)
+
+
+def can_manage_scope_governance(actor_member: ScopeMember | None) -> bool:
+    return actor_member is not None and actor_member.role in ("OWNER", "ADMIN")
+
+
+def can_change_member_role(
+    *,
+    actor_member: ScopeMember | None,
+    target_member: ScopeMember,
+    new_role: ScopeRole,
+    owner_count: int,
+) -> tuple[bool, str | None]:
+    """Enforce OWNER > ADMIN > MEMBER role modification boundaries and sole-owner safety."""
+    if actor_member is None or actor_member.role not in ("OWNER", "ADMIN"):
+        return False, "只有工作区所有者（OWNER）或负责人（ADMIN）可以调整成员角色。"
+
+    if actor_member.role == "ADMIN":
+        if target_member.role == "OWNER" or new_role == "OWNER":
+            return False, "只有所有者（OWNER）可以授予或变更所有者权限。"
+        if target_member.role == "ADMIN" and target_member.user_id != actor_member.user_id:
+            return False, "负责人（ADMIN）不能调整其他平级负责人的角色，请由所有者操作。"
+
+    if target_member.role == "OWNER" and new_role != "OWNER" and owner_count <= 1:
+        return False, "团队必须至少保留一位所有者（OWNER），请先将其他成员设为所有者后再降级。"
+
+    return True, None
+
+
+def can_assign_to_member(
+    *,
+    scope: Scope | None,
+    actor_user_id: str,
+    target_user_id: str,
+    members_by_user: dict[str, ScopeMember],
+) -> tuple[bool, str | None]:
+    """Validate whether actor may assign or hand off a task to target_user_id in scope."""
+    if scope is None or is_personal_scope(scope):
+        return True, None
+    if target_user_id in (actor_user_id, "UNASSIGNED"):
+        return True, None
+
+    actor_member = members_by_user.get(actor_user_id)
+    if actor_member is None:
+        return False, "只有该工作区的成员才能指派或转派任务。"
+
+    target_member = members_by_user.get(target_user_id)
+    actor_rank = member_role_rank(actor_member)
+    target_rank = member_role_rank(target_member)
+
+    if not scope.governance.allow_member_assign_others and actor_member.role == "MEMBER":
+        return False, "当前团队权限设置禁止普通成员将任务指派或转派给他人。"
+
+    if scope.governance.mode == "HIERARCHICAL" and target_member is not None and target_rank > actor_rank:
+        return False, "上下级权责模式下不可直接向更高层级成员派发任务，请由上级指派或发起协商。"
+
+    return True, None
+
+
+def can_direct_decline(
+    *,
+    scope: Scope | None,
+    actor_user_id: str,
+    task: TaskCard,
+    members_by_user: dict[str, ScopeMember],
+) -> tuple[bool, str | None]:
+    """Evaluate direct rejection permission (separate from natural-language bargaining)."""
+    if task.pending_handoff_to == actor_user_id:
+        return True, None
+    if task.assignee_id != actor_user_id:
+        return False, "只有当前执行人或待接收转交人可以直接拒绝该任务。"
+    if scope is None or is_personal_scope(scope) or task.creator_id == actor_user_id:
+        return True, None
+    if scope.governance.allow_subordinate_direct_decline:
+        return True, None
+
+    actor_rank = member_role_rank(members_by_user.get(actor_user_id))
+    creator_rank = member_role_rank(members_by_user.get(task.creator_id))
+    if creator_rank > actor_rank:
+        return False, "上下级权责模式下不可直接拒绝上级指派的任务，请改用「协商 / 讨价还价」提交原因与替代方案。"
+    return True, None
+
+
+def can_cancel_task(
+    *,
+    scope: Scope | None,
+    actor_user_id: str,
+    task: TaskCard,
+    members_by_user: dict[str, ScopeMember],
+) -> tuple[bool, str | None]:
+    """Evaluate whether actor may directly cancel the task under current governance policy."""
+    if scope is None or is_personal_scope(scope) or task.creator_id == actor_user_id:
+        return True, None
+    if scope.governance.allow_subordinate_cancel_superior_task:
+        return True, None
+
+    actor_rank = member_role_rank(members_by_user.get(actor_user_id))
+    creator_rank = member_role_rank(members_by_user.get(task.creator_id))
+    if creator_rank > actor_rank:
+        return False, "上下级权责模式下不可直接取消上级发起的任务，请通过「协商 / 讨价还价」建议取消或调整。"
+    return True, None
+
+
+def can_negotiate_task(*, actor_user_id: str, task: TaskCard) -> tuple[bool, str | None]:
+    """Allow active assignees or pending handoff targets to initiate bargaining on live tasks."""
+    if task.state in (TaskState.DONE, TaskState.CANCELLED_NOTICE):
+        return False, "已完成或已取消的任务无法发起协商。"
+    if actor_user_id not in (task.assignee_id, task.pending_handoff_to):
+        return False, "仅当前执行人（或待接收人）可针对该任务发起协商。"
+    if task.creator_id == actor_user_id and task.pending_handoff_to != actor_user_id:
+        return False, "自己创建的个人/自派任务可直接编辑修改，无需发起下级协商。"
+    return True, None
+
+
+def compute_task_permissions(
+    *,
+    scope: Scope | None,
+    actor_user_id: str,
+    task: TaskCard,
+    members_by_user: dict[str, ScopeMember],
+) -> dict[str, object]:
+    """Return UI-ready permission flags and localized block reasons for a TaskCard."""
+    decline_ok, decline_reason = can_direct_decline(
+        scope=scope,
+        actor_user_id=actor_user_id,
+        task=task,
+        members_by_user=members_by_user,
+    )
+    cancel_ok, cancel_reason = can_cancel_task(
+        scope=scope,
+        actor_user_id=actor_user_id,
+        task=task,
+        members_by_user=members_by_user,
+    )
+    bargain_ok, bargain_reason = can_negotiate_task(actor_user_id=actor_user_id, task=task)
+    assign_probe_ok, assign_reason = can_assign_to_member(
+        scope=scope,
+        actor_user_id=actor_user_id,
+        target_user_id="__OTHER_MEMBER__",
+        members_by_user=members_by_user,
+    )
+    return {
+        "can_direct_decline": decline_ok and task.state in (TaskState.PENDING_CONFIRM, TaskState.CONFLICT),
+        "decline_block_reason": decline_reason,
+        "can_negotiate": bargain_ok,
+        "negotiate_block_reason": bargain_reason,
+        "can_cancel": cancel_ok and task.state != TaskState.DONE,
+        "cancel_block_reason": cancel_reason,
+        "can_assign_others": assign_probe_ok,
+        "assign_block_reason": assign_reason,
+    }

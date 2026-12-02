@@ -4,6 +4,7 @@ from oncue.domain.services.admin_service import AdminService
 from oncue.domain.services.auth_service import ALL_USER_PERMISSIONS, AuthService, RegisterOutcome
 from oncue.domain.services.fact_service import FactService
 from oncue.domain.services.integration_service import BridgeService, CalendarService, WebhookService
+from oncue.domain.services.negotiation_service import TaskNegotiationService
 from oncue.domain.services.notification_service import NotificationService
 from oncue.domain.services.rebalance_service import RebalanceService
 from oncue.domain.services.schedule_service import ScheduleService
@@ -22,6 +23,7 @@ __all__ = [
     "RegisterOutcome",
     "ScheduleService",
     "ScopeService",
+    "TaskNegotiationService",
     "TaskService",
     "WebhookService",
 ]

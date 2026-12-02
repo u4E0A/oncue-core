@@ -1,9 +1,27 @@
 import { useState } from "react";
 import { motion } from "motion/react";
-import { AlertTriangle, Check, Clock, ShieldCheck, Undo2, UserCheck, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  Ban,
+  Check,
+  Clock,
+  MessageSquare,
+  ShieldCheck,
+  Undo2,
+  UserCheck,
+  XCircle,
+} from "lucide-react";
 import { formatShortDateTime } from "../lib/dateUtils";
 import { SPRING_SNAPPY } from "../lib/motion";
-import type { RebalanceItem, Scope, ScopeMember, TaskAction, TaskCard } from "../lib/types";
+import type {
+  RebalanceItem,
+  Scope,
+  ScopeMember,
+  TaskAction,
+  TaskCard,
+  TaskNegotiationItem,
+  TaskNegotiationLeaderDecision,
+} from "../lib/types";
 import { CueSelect } from "./ui/CueSelect";
 import { useUIStore } from "../store/uiStore";
 
@@ -14,11 +32,22 @@ interface InboxViewProps {
   slotRequests: TaskCard[];
   myRebalances: RebalanceItem[];
   teamAApprovals: RebalanceItem[];
+  taskNegotiations?: TaskNegotiationItem[];
   scopesById: Record<string, Scope>;
   membersMap: Record<string, ScopeMember>;
   membersByScope: Record<string, ScopeMember[]>;
   currentUserId: string;
   onTaskAction: (task: TaskCard, action: TaskAction, payload?: Record<string, unknown>) => Promise<void>;
+  onOpenNegotiate?: (task: TaskCard) => void;
+  onResolveNegotiation?: (
+    taskId: string,
+    negotiationId: string,
+    payload: {
+      decision: TaskNegotiationLeaderDecision;
+      reply?: string;
+      assignee_id?: string;
+    }
+  ) => Promise<void>;
   onRebalanceDecide: (
     rebalanceId: string,
     payload: { decision: "defer" | "handoff" | "decline"; handoff_to_user_id?: string; reason?: string }
@@ -43,11 +72,14 @@ export function InboxView({
   slotRequests,
   myRebalances,
   teamAApprovals,
+  taskNegotiations = [],
   scopesById,
   membersMap,
   membersByScope,
   currentUserId,
   onTaskAction,
+  onOpenNegotiate,
+  onResolveNegotiation,
   onRebalanceDecide,
   onRebalanceTeamARespond,
   onRebalanceWithdraw,
@@ -56,6 +88,11 @@ export function InboxView({
   const [slotDrafts, setSlotDrafts] = useState<Record<string, Record<string, string>>>({});
   const [handoffTargets, setHandoffTargets] = useState<Record<string, string>>({});
   const [declineReasons, setDeclineReasons] = useState<Record<string, string>>({});
+  const [taskDeclineOpenId, setTaskDeclineOpenId] = useState<string | null>(null);
+  const [taskDeclineReasons, setTaskDeclineReasons] = useState<Record<string, string>>({});
+  const [negReplies, setNegReplies] = useState<Record<string, string>>({});
+  const [negReassignTargets, setNegReassignTargets] = useState<Record<string, string>>({});
+  const [expandedNegRaw, setExpandedNegRaw] = useState<Record<string, boolean>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const totalCount =
@@ -64,7 +101,8 @@ export function InboxView({
     pendingConfirm.length +
     slotRequests.length +
     myRebalances.length +
-    teamAApprovals.length;
+    teamAApprovals.length +
+    taskNegotiations.length;
 
   const getMemberName = (uid: string) =>
     uid === currentUserId ? "我" : membersMap[uid]?.display_name || uid;
@@ -83,6 +121,266 @@ export function InboxView({
 
   return (
     <div className="flex flex-col gap-6">
+      {/* 0. 下级拒绝与自然语言协商待决策卡片 */}
+      {taskNegotiations.length > 0 && (
+        <section className="flex flex-col gap-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#0E7490]">
+            <MessageSquare className="h-4 w-4" />
+            <span>任务协商与拒绝反馈 ({taskNegotiations.length})</span>
+          </div>
+          {taskNegotiations.map((neg) => {
+            const scope = scopesById[neg.scope_id];
+            const scopeMembers = (membersByScope[neg.scope_id] || []).filter(
+              (m) => m.user_id !== neg.initiator_id
+            );
+            const selectedReassign =
+              negReassignTargets[neg.negotiation_id] ||
+              (neg.proposed_changes.suggested_assignee_id &&
+              neg.proposed_changes.suggested_assignee_id !== "UNASSIGNED"
+                ? neg.proposed_changes.suggested_assignee_id
+                : scopeMembers[0]?.user_id || "");
+            const isDecline = neg.kind === "direct_decline";
+            const ch = neg.proposed_changes;
+            const hasImpactWarning =
+              neg.impact_summary?.has_hard_conflict || neg.impact_summary?.causes_cascade;
+
+            return (
+              <div
+                key={neg.negotiation_id}
+                className={`rounded-xl border bg-white p-4 ${
+                  isDecline ? "border-[#FECACA]" : "border-[#A5F3FC]"
+                }`}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                          isDecline
+                            ? "bg-[#FFF1F2] text-[#BE123C]"
+                            : "bg-[#ECFEFF] text-[#0E7490]"
+                        }`}
+                      >
+                        {isDecline ? "直接拒绝 · 待重新指派" : "协商提案"}
+                      </span>
+                      <span className="text-[11px] text-[#64748B]">
+                        {scope?.name || "工作区"} · 来自 {neg.initiator_name || neg.initiator_id}
+                      </span>
+                    </div>
+                    <h4
+                      onClick={() => openInspector(neg.task_id)}
+                      className="mt-1.5 cursor-pointer text-sm font-semibold text-[#0F172A] hover:text-[#0E7490]"
+                    >
+                      {neg.task_title || neg.task_id}
+                    </h4>
+                    <p className="mt-1 text-xs text-[#334155]">{neg.summary_for_recipient}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openInspector(neg.task_id)}
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs text-[#475569] hover:border-[#0E7490]"
+                  >
+                    查看任务
+                  </button>
+                </div>
+
+                {(ch.due_at ||
+                  ch.duration_minutes ||
+                  ch.deliverable ||
+                  ch.suggested_assignee_id ||
+                  (ch.checklist && ch.checklist.length > 0)) && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
+                    {ch.due_at && (
+                      <span className="font-mono-num rounded bg-[#F1F5F9] px-2 py-0.5 text-[#0F172A]">
+                        建议时间：{formatShortDateTime(ch.due_at)}
+                      </span>
+                    )}
+                    {ch.duration_minutes && (
+                      <span className="font-mono-num rounded bg-[#F1F5F9] px-2 py-0.5 text-[#0F172A]">
+                        工时：{ch.duration_minutes} 分钟
+                      </span>
+                    )}
+                    {ch.deliverable && (
+                      <span className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[#0F172A]">
+                        交付物：{ch.deliverable}
+                      </span>
+                    )}
+                    {ch.suggested_assignee_id && (
+                      <span className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[#0F172A]">
+                        建议改派：{neg.suggested_assignee_name || ch.suggested_assignee_id}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {hasImpactWarning && (
+                  <div className="mt-2 rounded-lg bg-[#FEF2F2] px-3 py-1.5 text-[11px] text-[#991B1B]">
+                    {neg.impact_summary.has_hard_conflict && "存在目标时段冲突。"}
+                    {neg.impact_summary.causes_cascade &&
+                      `可能波及下游任务（${(neg.impact_summary.downstream_titles || []).join("、") || "存在级联顺延"}）。`}
+                  </div>
+                )}
+
+                {neg.raw_message && (
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedNegRaw((p) => ({
+                          ...p,
+                          [neg.negotiation_id]: !p[neg.negotiation_id],
+                        }))
+                      }
+                      className="text-[11px] text-[#64748B] underline hover:text-[#0F172A]"
+                    >
+                      {expandedNegRaw[neg.negotiation_id] ? "收起对方原话" : "展开对方原话"}
+                    </button>
+                    {expandedNegRaw[neg.negotiation_id] && (
+                      <blockquote className="mt-1 rounded-lg border-l-2 border-[#0E7490] bg-[#F8FAFC] px-3 py-1.5 text-[11px] text-[#475569]">
+                        {neg.raw_message}
+                      </blockquote>
+                    )}
+                  </div>
+                )}
+
+                {onResolveNegotiation && (
+                  <div className="mt-3 flex flex-col gap-2 border-t border-[#E2E8F0] pt-3 text-xs">
+                    <input
+                      type="text"
+                      value={negReplies[neg.negotiation_id] || ""}
+                      onChange={(e) =>
+                        setNegReplies((p) => ({ ...p, [neg.negotiation_id]: e.target.value }))
+                      }
+                      placeholder="回复一句说明或批注（选填）"
+                      className="cue-field w-full rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!isDecline && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busyId === neg.negotiation_id}
+                            onClick={async () => {
+                              setBusyId(neg.negotiation_id);
+                              try {
+                                await onResolveNegotiation(neg.task_id, neg.negotiation_id, {
+                                  decision: "accept",
+                                  reply: negReplies[neg.negotiation_id] || undefined,
+                                });
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            className="rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
+                          >
+                            同意并应用建议
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === neg.negotiation_id}
+                            onClick={async () => {
+                              setBusyId(neg.negotiation_id);
+                              try {
+                                await onResolveNegotiation(neg.task_id, neg.negotiation_id, {
+                                  decision: "reject",
+                                  reply: negReplies[neg.negotiation_id] || undefined,
+                                });
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[#475569] hover:border-[#BE123C] hover:text-[#BE123C]"
+                          >
+                            维持原安排
+                          </button>
+                        </>
+                      )}
+
+                      {scopeMembers.length > 0 && (
+                        <div className="flex items-center gap-1.5">
+                          <CueSelect
+                            ariaLabel="选择改派成员"
+                            size="sm"
+                            value={selectedReassign}
+                            onValueChange={(v) =>
+                              setNegReassignTargets((p) => ({ ...p, [neg.negotiation_id]: v }))
+                            }
+                            options={scopeMembers.map((m) => ({
+                              value: m.user_id,
+                              label: m.display_name,
+                              avatarText: m.display_name.slice(0, 1),
+                            }))}
+                          />
+                          <button
+                            type="button"
+                            disabled={!selectedReassign || busyId === neg.negotiation_id}
+                            onClick={async () => {
+                              setBusyId(neg.negotiation_id);
+                              try {
+                                await onResolveNegotiation(neg.task_id, neg.negotiation_id, {
+                                  decision: "reassign",
+                                  assignee_id: selectedReassign,
+                                  reply: negReplies[neg.negotiation_id] || undefined,
+                                });
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            className="rounded-lg bg-[#0E7490] px-2.5 py-1.5 font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
+                          >
+                            改派给 Ta
+                          </button>
+                        </div>
+                      )}
+
+                      {isDecline && (
+                        <button
+                          type="button"
+                          disabled={busyId === neg.negotiation_id}
+                          onClick={async () => {
+                            setBusyId(neg.negotiation_id);
+                            try {
+                              await onResolveNegotiation(neg.task_id, neg.negotiation_id, {
+                                decision: "release_unassigned",
+                                reply: negReplies[neg.negotiation_id] || undefined,
+                              });
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[#475569] hover:border-[#0F172A]"
+                        >
+                          留待认领
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={busyId === neg.negotiation_id}
+                        onClick={async () => {
+                          setBusyId(neg.negotiation_id);
+                          try {
+                            await onResolveNegotiation(neg.task_id, neg.negotiation_id, {
+                              decision: "cancel_task",
+                              reply: negReplies[neg.negotiation_id] || undefined,
+                            });
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="ml-auto rounded-lg border border-[#FECACA] bg-white px-2.5 py-1.5 text-[#DC2626] hover:bg-[#FEF2F2]"
+                      >
+                        取消任务
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      )}
+
       {/* 1. 重要取消通知 */}
       {cancelledNotices.length > 0 && (
         <section className="flex flex-col gap-2.5">
@@ -292,32 +590,96 @@ export function InboxView({
 
           {conflicts.map((task) => {
             const scope = scopesById[task.scope_id];
+            const canDecline = task.permissions?.can_direct_decline ?? true;
+            const declineBlockedReason = task.permissions?.decline_block_reason;
+            const canNegotiate = task.permissions?.can_negotiate ?? task.creator_id !== currentUserId;
             return (
               <div
                 key={task.task_id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#FDE68A] bg-white px-4 py-3"
+                className="flex flex-col gap-2.5 rounded-xl border border-[#FDE68A] bg-white px-4 py-3"
               >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded bg-[#FFFBEB] px-1.5 py-0.5 text-[11px] font-medium text-[#B45309]">
-                      时间重叠
-                    </span>
-                    <span className="text-[11px] text-[#64748B]">{scope?.name}</span>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded bg-[#FFFBEB] px-1.5 py-0.5 text-[11px] font-medium text-[#B45309]">
+                        时间重叠
+                      </span>
+                      <span className="text-[11px] text-[#64748B]">{scope?.name}</span>
+                    </div>
+                    <div className="mt-1 text-sm font-medium text-[#0F172A]">{task.title}</div>
+                    <div className="mt-0.5 font-mono-num text-xs text-[#64748B]">
+                      {formatShortDateTime(task.due_at)} · {task.duration_minutes} 分钟
+                    </div>
                   </div>
-                  <div className="mt-1 text-sm font-medium text-[#0F172A]">{task.title}</div>
-                  <div className="mt-0.5 font-mono-num text-xs text-[#64748B]">
-                    {formatShortDateTime(task.due_at)} · {task.duration_minutes} 分钟
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canNegotiate && onOpenNegotiate && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenNegotiate(task)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#A5F3FC] bg-[#ECFEFF] px-2.5 py-1.5 text-xs font-medium text-[#0E7490] hover:bg-[#CFFAFE]"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        协商
+                      </button>
+                    )}
+                    {canDecline ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTaskDeclineOpenId((cur) => (cur === task.task_id ? null : task.task_id))
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#FECACA] bg-white px-2.5 py-1.5 text-xs font-medium text-[#BE123C] hover:bg-[#FFF1F2]"
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        拒绝
+                      </button>
+                    ) : (
+                      declineBlockedReason && (
+                        <button
+                          type="button"
+                          disabled
+                          title={declineBlockedReason}
+                          className="inline-flex cursor-not-allowed items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-xs text-[#94A3B8]"
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                          不可直接拒
+                        </button>
+                      )
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openInspector(task.task_id)}
+                      className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
+                    >
+                      打开改期 / 雷达
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openInspector(task.task_id)}
-                    className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
-                  >
-                    打开改期 / 雷达
-                  </button>
-                </div>
+                {taskDeclineOpenId === task.task_id && canDecline && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[#FFF1F2]/70 px-3 py-2 text-xs">
+                    <input
+                      type="text"
+                      value={taskDeclineReasons[task.task_id] || ""}
+                      onChange={(e) =>
+                        setTaskDeclineReasons((p) => ({ ...p, [task.task_id]: e.target.value }))
+                      }
+                      placeholder="拒绝原因（选填）"
+                      className="cue-field min-w-[160px] flex-1 rounded-lg px-2.5 py-1 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onTaskAction(task, "decline", {
+                          reason: taskDeclineReasons[task.task_id] || "",
+                        });
+                        setTaskDeclineOpenId(null);
+                      }}
+                      className="rounded-lg bg-[#BE123C] px-3 py-1 font-medium text-white hover:bg-[#9F1239]"
+                    >
+                      确认拒绝
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -405,7 +767,7 @@ export function InboxView({
                       {formatShortDateTime(task.due_at)} · {task.duration_minutes} 分钟
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => openInspector(task.task_id)}
@@ -413,6 +775,43 @@ export function InboxView({
                     >
                       调整 / 详查
                     </button>
+                    {(task.permissions?.can_negotiate ?? task.creator_id !== currentUserId) &&
+                      onOpenNegotiate && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenNegotiate(task)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#A5F3FC] bg-[#ECFEFF] px-2.5 py-1 text-xs font-medium text-[#0E7490] hover:bg-[#CFFAFE]"
+                        >
+                          <MessageSquare className="h-3 w-3" />
+                          协商
+                        </button>
+                      )}
+                    {(task.permissions?.can_direct_decline ?? true) ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTaskDeclineOpenId((cur) =>
+                            cur === task.task_id ? null : task.task_id
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#FECACA] bg-white px-2.5 py-1 text-xs font-medium text-[#BE123C] hover:bg-[#FFF1F2]"
+                      >
+                        <Ban className="h-3 w-3" />
+                        拒绝
+                      </button>
+                    ) : (
+                      task.permissions?.decline_block_reason && (
+                        <button
+                          type="button"
+                          disabled
+                          title={task.permissions.decline_block_reason}
+                          className="inline-flex cursor-not-allowed items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-xs text-[#94A3B8]"
+                        >
+                          <Ban className="h-3 w-3" />
+                          不可直接拒
+                        </button>
+                      )
+                    )}
                     <button
                       type="button"
                       onClick={() => void onTaskAction(task, "accept")}
@@ -422,6 +821,43 @@ export function InboxView({
                     </button>
                   </div>
                 </div>
+
+                {task.permissions?.can_direct_decline === false &&
+                  task.permissions.decline_block_reason && (
+                    <div className="rounded-lg bg-[#F8FAFC] px-3 py-1.5 text-[11px] text-[#64748B]">
+                      {task.permissions.decline_block_reason}
+                    </div>
+                  )}
+
+                {taskDeclineOpenId === task.task_id &&
+                  (task.permissions?.can_direct_decline ?? true) && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[#FFF1F2]/75 px-3 py-2 text-xs">
+                      <input
+                        type="text"
+                        value={taskDeclineReasons[task.task_id] || ""}
+                        onChange={(e) =>
+                          setTaskDeclineReasons((p) => ({
+                            ...p,
+                            [task.task_id]: e.target.value,
+                          }))
+                        }
+                        placeholder="请输入直接拒绝原因（选填，发起人将收到通知）"
+                        className="cue-field min-w-[180px] flex-1 rounded-lg px-2.5 py-1 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onTaskAction(task, "decline", {
+                            reason: taskDeclineReasons[task.task_id] || "",
+                          });
+                          setTaskDeclineOpenId(null);
+                        }}
+                        className="rounded-lg bg-[#BE123C] px-3 py-1 font-medium text-white hover:bg-[#9F1239]"
+                      >
+                        确认直接拒绝
+                      </button>
+                    </div>
+                  )}
 
                 {task.pending_diff.length > 0 && (
                   <div className="flex flex-wrap gap-2 rounded-lg bg-[#F4F7FA] px-3 py-2 text-[11px]">

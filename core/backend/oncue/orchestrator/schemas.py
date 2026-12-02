@@ -86,3 +86,28 @@ class NegotiationProposalItem(BaseModel):
 
 class NegotiationOptionsOutput(BaseModel):
     options: list[NegotiationProposalItem] = Field(default_factory=list, max_length=3)
+
+
+class TaskNegotiationParseOutput(BaseModel):
+    stance: Literal["COUNTER_TERMS", "PROPOSE_CHANGES", "REQUEST_REASSIGN", "SUGGEST_CANCEL"] = "PROPOSE_CHANGES"
+    proposed_due_at: str | None = Field(
+        default=None,
+        description="ISO8601 datetime WITH timezone offset when proposing a specific date & clock time, else null",
+    )
+    proposed_anchor_date: str | None = Field(
+        default=None,
+        description="YYYY-MM-DD when using an explicit work schedule anchor instead of exact hour, else null",
+    )
+    proposed_anchor: Literal["WORK_START", "NOON", "WORK_END", "EVENING"] | None = None
+    proposed_duration_minutes: int | None = Field(default=None, ge=15, le=480)
+    proposed_time_mode: Literal["EXACT", "FLEXIBLE", "TBD"] | None = None
+    proposed_deliverable: str | None = None
+    proposed_checklist: list[str] | None = Field(default=None, max_length=3)
+    suggested_assignee_id: str | None = Field(
+        default=None,
+        description="Exact user_id copied from Allowed workspace members or 'UNASSIGNED', else null",
+    )
+    summary_for_recipient: str = Field(
+        default="",
+        description="Concise structured summary (<= 160 chars) for the task creator in the assignee's language",
+    )

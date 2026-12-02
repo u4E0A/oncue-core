@@ -36,6 +36,7 @@ PROMPT_KEY_ORDER: tuple[PromptKey, ...] = (
     "planner_generate",
     "planner_fix",
     "negotiation_options",
+    "task_negotiation_parse",
 )
 
 PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
@@ -192,6 +193,33 @@ PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
             "Generate 2-3 clear schedule negotiation options for the mediator user based strictly on "
             "sanitized suggested slots and ripple impacts. Summarize in concise natural language matching "
             "the context. Never leak Team B identity, scope, or details."
+        ),
+    ),
+    "task_negotiation_parse": PromptSpec(
+        key="task_negotiation_parse",
+        title="任务讨价还价结构化解析 (Task Negotiation Parse)",
+        description="将执行人关于时间、工作量、交付物或改派的自然语言反馈解析为结构化协商提案。",
+        role="negotiation",
+        variables=("task_snapshot", "calendar_ref", "scope_members", "raw_message"),
+        default_content=(
+            "You parse an assignee's free-form negotiation / counter-proposal message into a structured "
+            "task counter-proposal JSON object for the task creator / leader.\n\n"
+            "Current task:\n{{task_snapshot}}\n\n"
+            "Calendar reference:\n{{calendar_ref}}\n\n"
+            "Allowed workspace members:\n{{scope_members}}\n\n"
+            "Assignee feedback message:\n{{raw_message}}\n\n"
+            "Rules:\n"
+            "1. Pick `stance`: COUNTER_TERMS (time/duration counter),\n"
+            "   PROPOSE_CHANGES (deliverable/checklist adjustments),\n"
+            "   REQUEST_REASSIGN (suggest reassigning or releasing), or SUGGEST_CANCEL (suggest cancelling).\n"
+            "2. Only populate fields the assignee explicitly proposes changing; leave unchanged fields as null.\n"
+            "3. For proposed schedule changes, output timezone-aware ISO8601 `proposed_due_at` OR\n"
+            "   (`proposed_anchor_date` + `proposed_anchor` in WORK_START/NOON/WORK_END/EVENING)\n"
+            "   and `proposed_time_mode` (EXACT/FLEXIBLE/TBD).\n"
+            "4. For `suggested_assignee_id`, copy an exact `user_id` from Allowed workspace members\n"
+            "   or 'UNASSIGNED', else null.\n"
+            "5. Write a concise, objective `summary_for_recipient` (<= 160 chars)\n"
+            "   in the same language as the assignee message."
         ),
     ),
 }

@@ -14,6 +14,7 @@ import type {
   ScopeMember,
   TaskAction,
   TaskCard,
+  TaskNegotiationLeaderDecision,
 } from "./lib/types";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useUIStore } from "./store/uiStore";
@@ -50,6 +51,11 @@ const LazyShortcutsModal = lazy(() =>
 const LazyStagingModal = lazy(() =>
   import("./components/StagingModal").then((m) => ({ default: m.StagingModal }))
 );
+const LazyTaskNegotiateDialog = lazy(() =>
+  import("./components/TaskNegotiateDialog").then((m) => ({
+    default: m.TaskNegotiateDialog,
+  }))
+);
 const LazyStatusBoardView = lazy(() =>
   import("./components/StatusBoardView").then((m) => ({ default: m.StatusBoardView }))
 );
@@ -77,6 +83,7 @@ function Workspace() {
   const [pathname, setPathname] = useState<string>(() =>
     typeof window !== "undefined" ? window.location.pathname : "/"
   );
+  const [negotiateTask, setNegotiateTask] = useState<TaskCard | null>(null);
   const [initialVerifyToken, setInitialVerifyToken] = useState<string>(() => {
     if (typeof window === "undefined") return "";
     const params = new URLSearchParams(window.location.search);
@@ -250,7 +257,8 @@ function Workspace() {
       inboxData.pending_confirm.length +
       inboxData.slot_requests.length +
       inboxData.my_rebalances.filter((r) => r.status === "PENDING_USER").length +
-      inboxData.team_a_approvals.length
+      inboxData.team_a_approvals.length +
+      (inboxData.task_negotiations?.length ?? 0)
     : 0;
   const facts = myFactsQuery.data?.items || [];
 
@@ -363,7 +371,37 @@ function Workspace() {
         });
       } else if (action === "accept") {
         pushToast({ message: `已确认「${task.title}」`, tone: "success" });
+      } else if (action === "decline") {
+        pushToast({ message: `已直接拒绝「${task.title}」并通知发起人`, tone: "info" });
       }
+    } catch (err) {
+      handleApiError(err);
+    }
+  };
+
+  const handleResolveNegotiation = async (
+    taskId: string,
+    negotiationId: string,
+    payload: {
+      decision: TaskNegotiationLeaderDecision;
+      reply?: string;
+      assignee_id?: string;
+    }
+  ) => {
+    try {
+      await api.resolveTaskNegotiation(taskId, negotiationId, payload);
+      invalidateAll();
+      const label =
+        payload.decision === "accept"
+          ? "已采纳协商方案并更新任务"
+          : payload.decision === "reassign"
+          ? "已改派任务负责人"
+          : payload.decision === "cancel_task"
+          ? "已取消该任务"
+          : payload.decision === "release_unassigned"
+          ? "已保留为待认领任务"
+          : "协商反馈已处理";
+      pushToast({ message: label, tone: "success" });
     } catch (err) {
       handleApiError(err);
     }
@@ -950,11 +988,14 @@ function Workspace() {
                     slotRequests={inboxData.slot_requests}
                     myRebalances={inboxData.my_rebalances}
                     teamAApprovals={inboxData.team_a_approvals}
+                    taskNegotiations={inboxData.task_negotiations || []}
                     scopesById={scopesById}
                     membersMap={membersMap}
                     membersByScope={membersByScope}
                     currentUserId={user.user_id}
                     onTaskAction={handleTaskAction}
+                    onOpenNegotiate={(t) => setNegotiateTask(t)}
+                    onResolveNegotiation={handleResolveNegotiation}
                     onRebalanceDecide={async (id, payload) => {
                       try {
                         await api.rebalanceDecide(id, payload);
@@ -1124,6 +1165,8 @@ function Workspace() {
             publicBaseUrl={capabilities?.site?.public_base_url}
             onPatchTask={handlePatchTask}
             onAction={handleTaskAction}
+            onOpenNegotiate={(t) => setNegotiateTask(t)}
+            onResolveNegotiation={handleResolveNegotiation}
             onAckFact={async (taskId, factId) => {
               try {
                 await api.ackFactSemantic(taskId, factId);
@@ -1132,6 +1175,23 @@ function Workspace() {
               } catch (err) {
                 handleApiError(err);
               }
+            }}
+          />
+        </Suspense>
+      )}
+
+      {negotiateTask && (
+        <Suspense fallback={null}>
+          <LazyTaskNegotiateDialog
+            open={!!negotiateTask}
+            onOpenChange={(v) => {
+              if (!v) setNegotiateTask(null);
+            }}
+            task={negotiateTask}
+            members={membersByScope[negotiateTask.scope_id] || []}
+            llmConfigured={!!capabilities?.llm_configured}
+            onSubmitted={() => {
+              invalidateAll();
             }}
           />
         </Suspense>

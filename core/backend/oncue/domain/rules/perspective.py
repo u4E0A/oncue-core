@@ -434,3 +434,6 @@ def needs_perspective_prompt(text: str) -> bool:
     if _EXPLICIT_HEADER_PATTERN.search(text):
         return False
     return bool(_SECOND_PERSON_PATTERN.search(text))
+
+
+resolve_member_candidate = _resolve_member_candidate

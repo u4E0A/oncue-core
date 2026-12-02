@@ -1,0 +1,409 @@
+import { useEffect, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { AlertTriangle, MessageSquare, Sparkles, X } from "lucide-react";
+import { api, ApiProblemError } from "../lib/api";
+import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../lib/dateUtils";
+import type {
+  RippleImpact,
+  ScopeMember,
+  TaskCard,
+  TaskNegotiationImpactSummary,
+  TaskNegotiationProposedChanges,
+  TaskNegotiationStance,
+} from "../lib/types";
+import { useUIStore } from "../store/uiStore";
+import { CueSelect } from "./ui/CueSelect";
+
+interface TaskNegotiateDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  task: TaskCard | null;
+  members: ScopeMember[];
+  llmConfigured: boolean;
+  onSubmitted: () => void;
+}
+
+type BargainStance = Exclude<TaskNegotiationStance, "DIRECT_DECLINE">;
+
+const STANCE_OPTIONS: Array<{ value: BargainStance; label: string }> = [
+  { value: "COUNTER_TERMS", label: "协商时间 / 工时" },
+  { value: "PROPOSE_CHANGES", label: "调整范围 / 交付物" },
+  { value: "REQUEST_REASSIGN", label: "建议改派 / 释放" },
+  { value: "SUGGEST_CANCEL", label: "建议取消" },
+];
+
+export function TaskNegotiateDialog({
+  open,
+  onOpenChange,
+  task,
+  members,
+  llmConfigured,
+  onSubmitted,
+}: TaskNegotiateDialogProps) {
+  const pushToast = useUIStore((s) => s.pushToast);
+
+  const [rawMessage, setRawMessage] = useState("");
+  const [parseSource, setParseSource] = useState<"llm" | "manual">("manual");
+  const [previewReady, setPreviewReady] = useState(false);
+  const [parsing, setParsing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [parseNotice, setParseNotice] = useState<string | null>(null);
+
+  const [stance, setStance] = useState<BargainStance>("COUNTER_TERMS");
+  const [summaryForRecipient, setSummaryForRecipient] = useState("");
+  const [dueLocal, setDueLocal] = useState("");
+  const [durationMin, setDurationMin] = useState<string>("");
+  const [deliverable, setDeliverable] = useState("");
+  const [checklistText, setChecklistText] = useState("");
+  const [suggestedAssigneeId, setSuggestedAssigneeId] = useState("");
+  const [impact, setImpact] = useState<TaskNegotiationImpactSummary | null>(null);
+
+  useEffect(() => {
+    if (!open || !task) return;
+    setRawMessage("");
+    setParseSource("manual");
+    setPreviewReady(!llmConfigured);
+    setParseNotice(
+      llmConfigured
+        ? null
+        : "当前未配置 LLM 模型：你可以直接填写下方的结构化提案表单并发送给发起人。"
+    );
+    setStance("COUNTER_TERMS");
+    setSummaryForRecipient("");
+    setDueLocal(toDatetimeLocalValue(task.due_at));
+    setDurationMin(String(task.duration_minutes));
+    setDeliverable(task.deliverable || "");
+    setChecklistText(task.checklist.join("\n"));
+    setSuggestedAssigneeId("");
+    setImpact(null);
+  }, [open, task, llmConfigured]);
+
+  // Live deterministic ripple re-check whenever user tweets due time / duration inside preview
+  useEffect(() => {
+    if (!open || !task || !previewReady || !dueLocal) return;
+    const iso = fromDatetimeLocalValue(dueLocal);
+    if (!iso) return;
+    const parsedDur = Number(durationMin) || task.duration_minutes;
+    const timer = window.setTimeout(() => {
+      void api
+        .ripplePreview(task.task_id, iso, parsedDur)
+        .then((r: RippleImpact) => {
+          setImpact({
+            has_hard_conflict: r.has_hard_conflict,
+            has_negotiable_conflict: r.has_negotiable_conflict,
+            causes_cascade: r.causes_cascade,
+            downstream_shift_count: r.downstream_impacts.filter((d) => d.requires_shift).length,
+            downstream_titles: r.downstream_impacts
+              .filter((d) => d.requires_shift)
+              .map((d) => d.title)
+              .slice(0, 5),
+          });
+        })
+        .catch(() => {});
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [open, task, previewReady, dueLocal, durationMin]);
+
+  if (!task) return null;
+
+  const handleParseWithAI = async () => {
+    if (!rawMessage.trim()) {
+      pushToast({ message: "请先输入一段协商说明", tone: "warn" });
+      return;
+    }
+    setParsing(true);
+    setParseNotice(null);
+    try {
+      const res = await api.parseTaskNegotiation(task.task_id, rawMessage.trim());
+      setParseSource(res.parse_source);
+      setStance(res.stance);
+      setSummaryForRecipient(res.summary_for_recipient);
+      const ch = res.proposed_changes;
+      if (ch.due_at) setDueLocal(toDatetimeLocalValue(ch.due_at));
+      if (ch.duration_minutes !== undefined) setDurationMin(String(ch.duration_minutes));
+      if (ch.deliverable !== undefined) setDeliverable(ch.deliverable);
+      if (ch.checklist !== undefined) setChecklistText(ch.checklist.join("\n"));
+      if (ch.suggested_assignee_id !== undefined) setSuggestedAssigneeId(ch.suggested_assignee_id);
+      setImpact(res.impact_summary);
+      setPreviewReady(true);
+    } catch (err) {
+      if (err instanceof ApiProblemError && err.status === 503) {
+        setParseNotice(`${err.detail} 已为你展开手动结构化提案表单。`);
+        setParseSource("manual");
+        setSummaryForRecipient(rawMessage.trim().slice(0, 160));
+        setPreviewReady(true);
+      } else {
+        const msg = err instanceof ApiProblemError ? err.detail : "AI 解析失败，请改用手动表单";
+        pushToast({ message: msg, tone: "warn" });
+      }
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const handleSubmit = async () => {
+    const cleanRaw = rawMessage.trim();
+    const cleanSummary = summaryForRecipient.trim() || cleanRaw.slice(0, 160);
+    if (!cleanRaw && !cleanSummary) {
+      pushToast({ message: "请填写协商说明或摘要", tone: "warn" });
+      return;
+    }
+
+    const changes: TaskNegotiationProposedChanges = {};
+    const dueIso = dueLocal ? fromDatetimeLocalValue(dueLocal) : null;
+    if (dueIso && dueLocal !== toDatetimeLocalValue(task.due_at)) {
+      changes.due_at = dueIso;
+      changes.time_mode = "EXACT";
+    }
+    const parsedDur = Number(durationMin);
+    if (durationMin && !Number.isNaN(parsedDur) && parsedDur !== task.duration_minutes) {
+      changes.duration_minutes = Math.max(15, Math.min(480, Math.round(parsedDur)));
+    }
+    const cleanDeliv = deliverable.trim();
+    if (cleanDeliv && cleanDeliv !== (task.deliverable || "")) {
+      changes.deliverable = cleanDeliv;
+    }
+    const cleanChecklist = checklistText
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 3);
+    if (
+      cleanChecklist.length > 0 &&
+      JSON.stringify(cleanChecklist) !== JSON.stringify(task.checklist)
+    ) {
+      changes.checklist = cleanChecklist;
+    }
+    if (suggestedAssigneeId) {
+      changes.suggested_assignee_id = suggestedAssigneeId;
+    }
+
+    setSubmitting(true);
+    try {
+      await api.submitTaskNegotiation(task.task_id, {
+        raw_message: cleanRaw,
+        stance,
+        summary_for_recipient: cleanSummary,
+        proposed_changes: changes,
+        parse_source: parseSource,
+      });
+      pushToast({ message: "结构化协商提案已发送给任务发起人", tone: "success" });
+      onSubmitted();
+      onOpenChange(false);
+    } catch (err) {
+      const msg = err instanceof ApiProblemError ? err.detail : "发送协商提案失败";
+      pushToast({ message: msg, tone: "warn" });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#0F172A]/35 backdrop-blur-[1.5px]" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] w-[94vw] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl outline-none">
+          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <MessageSquare className="h-4 w-4 text-[#0E7490]" />
+              <Dialog.Title className="text-sm font-semibold text-[#0F172A]">
+                发起协商 / 讨价还价 · {task.title}
+              </Dialog.Title>
+            </div>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                aria-label="关闭协商弹窗"
+                className="rounded-lg p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </Dialog.Close>
+          </div>
+
+          <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4 text-xs">
+            <div className="flex flex-col gap-1.5">
+              <label className="font-medium text-[#0F172A]">
+                用一段话说明你的原因或替代方案（将附带给任务发起人，可先用 AI 结构化预览）：
+              </label>
+              <textarea
+                rows={3}
+                value={rawMessage}
+                onChange={(e) => setRawMessage(e.target.value)}
+                placeholder="例如：本周四下午有两个评审会赶不完，想推迟到周五上午 10:00（90 分钟），交付物先交核心接口草案，压测延后或建议转给小陈。"
+                className="cue-field w-full rounded-xl px-3 py-2 text-xs"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                {!previewReady && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setParseSource("manual");
+                      setSummaryForRecipient(rawMessage.trim().slice(0, 160));
+                      setPreviewReady(true);
+                    }}
+                    className="text-[11px] font-medium text-[#64748B] underline hover:text-[#0F172A]"
+                  >
+                    跳过 AI 解析，直接手动编辑结构化提案
+                  </button>
+                )}
+                <div className="ml-auto flex items-center gap-2">
+                  {llmConfigured && (
+                    <button
+                      type="button"
+                      disabled={parsing || !rawMessage.trim()}
+                      onClick={() => void handleParseWithAI()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E7490] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {parsing ? "AI 解析中…" : previewReady ? "重新 AI 解析" : "AI 解析为结构化提案"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {parseNotice && (
+              <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[11px] text-[#92400E]">
+                {parseNotice}
+              </div>
+            )}
+
+            {previewReady && (
+              <div className="flex flex-col gap-3 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#0F172A]">
+                    发送前预览与校对（支持逐项微调后发给发起人）
+                  </span>
+                  <CueSelect
+                    ariaLabel="协商诉求类型"
+                    size="sm"
+                    value={stance}
+                    onValueChange={(v) => setStance(v as BargainStance)}
+                    options={STANCE_OPTIONS}
+                  />
+                </div>
+
+                {(impact?.has_hard_conflict || impact?.causes_cascade) && (
+                  <div className="flex items-start gap-2 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 text-[11px] text-[#991B1B]">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <div>
+                      <div className="font-medium">排期影响提示</div>
+                      {impact.has_hard_conflict && <div>目标时段与现有刚性锁定日程存在碰撞。</div>}
+                      {impact.causes_cascade && (
+                        <div>
+                          可能影响 {impact.downstream_shift_count || impact.downstream_titles?.length || 1}{" "}
+                          项下游依赖任务
+                          {impact.downstream_titles && impact.downstream_titles.length > 0
+                            ? `（${impact.downstream_titles.join("、")}）`
+                            : ""}
+                          。
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-1">
+                  <span className="text-[11px] text-[#64748B]">给发起人的结构化摘要</span>
+                  <input
+                    type="text"
+                    maxLength={240}
+                    value={summaryForRecipient}
+                    onChange={(e) => setSummaryForRecipient(e.target.value)}
+                    placeholder="简明概括本次调整建议"
+                    className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-[#64748B]">建议截止 / 开始时间</span>
+                    <input
+                      type="datetime-local"
+                      value={dueLocal}
+                      onChange={(e) => setDueLocal(e.target.value)}
+                      className="cue-field font-mono-num rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-[#64748B]">预估工时（分钟）</span>
+                    <input
+                      type="number"
+                      min={15}
+                      max={480}
+                      step={15}
+                      value={durationMin}
+                      onChange={(e) => setDurationMin(e.target.value)}
+                      className="cue-field font-mono-num rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-[#64748B]">建议交付物范围</span>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={deliverable}
+                      onChange={(e) => setDeliverable(e.target.value)}
+                      placeholder="选填：如先交核心模块"
+                      className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </label>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[11px] text-[#64748B]">建议改派对象（选填）</span>
+                    <CueSelect
+                      ariaLabel="建议改派对象"
+                      value={suggestedAssigneeId}
+                      onValueChange={setSuggestedAssigneeId}
+                      options={[
+                        { value: "", label: "不建议改派（维持现执行人）" },
+                        { value: "UNASSIGNED", label: "释放至待认领池" },
+                        ...members.map((m) => ({
+                          value: m.user_id,
+                          label: m.display_name,
+                          avatarText: m.display_name.slice(0, 1),
+                        })),
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-[#64748B]">建议执行清单（每行一条，最多 3 条）</span>
+                  <textarea
+                    rows={2}
+                    value={checklistText}
+                    onChange={(e) => setChecklistText(e.target.value)}
+                    placeholder="每行填写一条执行项…"
+                    className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-[#E2E8F0] px-5 py-3">
+            <button
+              type="button"
+              onClick={() => onOpenChange(false)}
+              className="rounded-lg px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9]"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={!previewReady || submitting || (!rawMessage.trim() && !summaryForRecipient.trim())}
+              onClick={() => void handleSubmit()}
+              className="rounded-lg bg-[#0F172A] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
+            >
+              {submitting ? "发送中…" : "确认发送给发起人"}
+            </button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

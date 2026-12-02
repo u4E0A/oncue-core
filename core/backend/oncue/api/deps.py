@@ -23,6 +23,7 @@ from oncue.domain.services import (
     RebalanceService,
     ScheduleService,
     ScopeService,
+    TaskNegotiationService,
     TaskService,
     WebhookService,
 )
@@ -54,6 +55,7 @@ class AppContainer:
     scope_service: ScopeService
     fact_service: FactService
     task_service: TaskService
+    negotiation_service: TaskNegotiationService
     schedule_service: ScheduleService
     rebalance_service: RebalanceService
     webhook_service: WebhookService
@@ -106,6 +108,7 @@ class AppContainer:
         scope_service = ScopeService(uow_factory, clock, id_gen)
         fact_service = FactService(uow_factory, clock, id_gen)
         task_service = TaskService(uow_factory, clock, id_gen)
+        negotiation_service = TaskNegotiationService(uow_factory, clock, id_gen)
         schedule_service = ScheduleService(uow_factory, clock)
         rebalance_service = RebalanceService(uow_factory, clock, id_gen)
         webhook_service = WebhookService(uow_factory, clock, id_gen, cipher)
@@ -138,6 +141,7 @@ class AppContainer:
             scope_service=scope_service,
             fact_service=fact_service,
             task_service=task_service,
+            negotiation_service=negotiation_service,
             schedule_service=schedule_service,
             rebalance_service=rebalance_service,
             webhook_service=webhook_service,

@@ -71,7 +71,16 @@ curl -s -X POST http://127.0.0.1:8000/api/v1/tokens \
 ### Deterministic Task Creation & FSM Actions
 
 Supported `action` values on `POST /api/v1/tasks/{task_id}/actions`:
-`accept`, `request_reschedule`, `complete`, `undo_complete`, `handoff`, `complete_and_relay`, `toggle_rigidity`, `cancel`, `ack_cancel`, `fill_slot`, `request_slot_fill`.
+`accept`, `decline`, `request_reschedule`, `complete`, `undo_complete`, `handoff`, `complete_and_relay`, `toggle_rigidity`, `cancel`, `ack_cancel`, `fill_slot`, `request_slot_fill`.
+
+### Workspace Governance, Member Roles & Task Bargaining
+
+- `PATCH /api/v1/scopes/{scope_id}`: Update workspace settings including `governance_mode` (`FLAT` | `HIERARCHICAL`), `allow_subordinate_direct_decline`, `allow_member_assign_others`, and `allow_subordinate_cancel_superior_task` (`OWNER` / `ADMIN` only).
+- `PATCH /api/v1/scopes/{scope_id}/members/{member_user_id}/role`: Change member role between `OWNER`, `ADMIN`, and `MEMBER` (guards sole remaining `OWNER` and blocks `ADMIN` from modifying `OWNER` accounts).
+- `POST /api/v1/tasks/{task_id}/negotiations/parse`: Parse natural-language assignee counter-proposal text via the configured LLM (`task_negotiation_parse` prompt) + run deterministic ripple impact calculation without persisting yet (`503 LLM_NOT_CONFIGURED` if unconfigured).
+- `POST /api/v1/tasks/{task_id}/negotiations`: Submit reviewed counter-proposal to the task creator / leader (works with either `"llm"` parsed output or `"manual"` structured payload).
+- `GET /api/v1/tasks/{task_id}/negotiations`: Retrieve the task's structured negotiation & decline history.
+- `POST /api/v1/tasks/{task_id}/negotiations/{negotiation_id}/resolve`: Resolve an `OPEN` negotiation or `direct_decline` record (`decision`: `accept` | `counter` | `reject` | `reassign` | `release_unassigned` | `cancel_task`).
 
 ```bash
 # Mark READY task complete (starts 5s Undo Grace Window on downstream unlock)

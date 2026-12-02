@@ -8,6 +8,7 @@ export type TaskState =
 
 export type TaskAction =
   | "accept"
+  | "decline"
   | "request_reschedule"
   | "complete"
   | "undo_complete"
@@ -58,6 +59,16 @@ export interface User {
   preferences: UserPreferences;
 }
 
+export type ScopeGovernanceMode = "FLAT" | "HIERARCHICAL";
+export type ScopeRole = "OWNER" | "ADMIN" | "MEMBER";
+
+export interface ScopeGovernancePolicy {
+  mode: ScopeGovernanceMode;
+  allow_subordinate_direct_decline: boolean;
+  allow_member_assign_others: boolean;
+  allow_subordinate_cancel_superior_task: boolean;
+}
+
 export interface Scope {
   scope_id: string;
   name: string;
@@ -68,6 +79,7 @@ export interface Scope {
   default_work_start_min: number;
   default_work_end_min: number;
   effective_tier: "PERSONAL" | ScopeTier | null;
+  governance?: ScopeGovernancePolicy;
   version: number;
 }
 
@@ -132,6 +144,87 @@ export interface SourceSpan {
   speaker: string | null;
 }
 
+export interface TaskPermissions {
+  can_direct_decline: boolean;
+  decline_block_reason?: string | null;
+  can_negotiate: boolean;
+  negotiate_block_reason?: string | null;
+  can_cancel: boolean;
+  cancel_block_reason?: string | null;
+  can_assign_others: boolean;
+  assign_block_reason?: string | null;
+}
+
+export type TaskNegotiationKind = "counter_proposal" | "direct_decline";
+export type TaskNegotiationStatus = "OPEN" | "ACCEPTED" | "COUNTERED" | "REJECTED" | "WITHDRAWN";
+export type TaskNegotiationStance =
+  | "COUNTER_TERMS"
+  | "PROPOSE_CHANGES"
+  | "REQUEST_REASSIGN"
+  | "SUGGEST_CANCEL"
+  | "DIRECT_DECLINE";
+export type TaskNegotiationLeaderDecision =
+  | "accept"
+  | "counter"
+  | "reject"
+  | "reassign"
+  | "release_unassigned"
+  | "cancel_task";
+
+export interface TaskNegotiationImpactSummary {
+  has_hard_conflict?: boolean;
+  has_negotiable_conflict?: boolean;
+  causes_cascade?: boolean;
+  downstream_shift_count?: number;
+  downstream_titles?: string[];
+}
+
+export interface TaskNegotiationProposedChanges {
+  due_at?: string;
+  duration_minutes?: number;
+  time_mode?: TimeMode;
+  deliverable?: string;
+  checklist?: string[];
+  suggested_assignee_id?: string;
+}
+
+export interface TaskNegotiationParsePreview {
+  raw_message: string;
+  parse_source: "llm" | "manual";
+  stance: Exclude<TaskNegotiationStance, "DIRECT_DECLINE">;
+  summary_for_recipient: string;
+  proposed_changes: TaskNegotiationProposedChanges;
+  impact_summary: TaskNegotiationImpactSummary;
+}
+
+export interface TaskNegotiationItem {
+  negotiation_id: string;
+  task_id: string;
+  scope_id: string;
+  initiator_id: string;
+  initiator_name?: string;
+  recipient_id: string;
+  recipient_name?: string;
+  kind: TaskNegotiationKind;
+  status: TaskNegotiationStatus;
+  stance: TaskNegotiationStance;
+  raw_message: string;
+  summary_for_recipient: string;
+  proposed_changes: TaskNegotiationProposedChanges;
+  impact_summary: TaskNegotiationImpactSummary;
+  parse_source: "llm" | "manual" | "direct_action";
+  leader_decision?: TaskNegotiationLeaderDecision | null;
+  leader_reply?: string;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  task_title?: string | null;
+  task_state?: TaskState | null;
+  task_due_at?: string | null;
+  suggested_assignee_name?: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
 export interface TaskCard {
   task_id: string;
   scope_id: string;
@@ -159,6 +252,7 @@ export interface TaskCard {
   contract_bridge_id: string | null;
   upstream_cancelled: boolean;
   external_refs: Record<string, string>;
+  permissions?: TaskPermissions;
   version: number;
   created_at: string | null;
   updated_at: string | null;

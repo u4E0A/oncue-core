@@ -10,7 +10,9 @@ import { InspectorDrawer } from "../src/components/InspectorDrawer";
 import { MemberFilterBar } from "../src/components/MemberFilterBar";
 import { NotificationBell } from "../src/components/NotificationBell";
 import { SettingsDialog } from "../src/components/SettingsDialog";
+import { ScopesTab } from "../src/components/settings/ScopesTab";
 import { TaskCardRow } from "../src/components/TaskCardRow";
+import { TaskNegotiateDialog } from "../src/components/TaskNegotiateDialog";
 import { TimelineView } from "../src/components/TimelineView";
 import { ToastStack } from "../src/components/ToastStack";
 import { CueSelect } from "../src/components/ui/CueSelect";
@@ -2250,5 +2252,258 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       body: "新增通知中心与模型列表自动获取能力。",
       category: "platform",
     });
+  });
+
+  it("supports team governance preset, switches, and member role updates in ScopesTab", async () => {
+    const updateScopeSpy = vi.spyOn(api, "updateScope").mockResolvedValue({
+      scope: {
+        ...SCOPES[0],
+        governance: {
+          mode: "HIERARCHICAL",
+          allow_subordinate_direct_decline: false,
+          allow_member_assign_others: false,
+          allow_subordinate_cancel_superior_task: false,
+        },
+      },
+    });
+    const updateRoleSpy = vi.spyOn(api, "updateScopeMemberRole").mockResolvedValue({
+      member: { ...MEMBERS.default[1], role: "ADMIN" },
+    });
+
+    render(
+      <ScopesTab
+        open={true}
+        scopes={[
+          {
+            ...SCOPES[0],
+            governance: {
+              mode: "FLAT",
+              allow_subordinate_direct_decline: true,
+              allow_member_assign_others: true,
+              allow_subordinate_cancel_superior_task: true,
+            },
+          },
+        ]}
+        membersByScope={MEMBERS}
+        currentUserId="u_me"
+        publicBaseUrl="https://oncue.example.com"
+        onCopyText={vi.fn(async () => {})}
+        onChanged={vi.fn()}
+      />
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: "上下级权责" }));
+    });
+    expect(updateScopeSpy).toHaveBeenCalledWith("default", { governance_mode: "HIERARCHICAL" });
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("switch", { name: "允许下级直接拒绝上级指派的任务" })
+      );
+    });
+    expect(updateScopeSpy).toHaveBeenCalledWith("default", {
+      allow_subordinate_direct_decline: false,
+    });
+
+    fireEvent.click(screen.getByRole("combobox", { name: "设置周越团队角色" }));
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("option", { name: "负责人" }));
+    });
+    expect(updateRoleSpy).toHaveBeenCalledWith("default", "u_zhou", "ADMIN");
+  });
+
+  const BARGAIN_SAMPLE_TASK: TaskCard = {
+    task_id: "t_sample_1",
+    scope_id: "default",
+    creator_id: "u_me",
+    assignee_id: "u_zhou",
+    pending_handoff_to: null,
+    state: "PENDING_CONFIRM",
+    title: "设计评审文档",
+    checklist: ["核心结构", "接口列表"],
+    deliverable: "评审纪要与接口草案",
+    due_at: "2026-12-05T14:00:00+08:00",
+    duration_minutes: 60,
+    time_mode: "EXACT",
+    flex_window_end: null,
+    rigidity: "NEGOTIABLE",
+    depends_on: [],
+    fact_refs: [],
+    fact_ack_versions: {},
+    linked_facts: [],
+    missing_slots: [],
+    locked_fields: [],
+    pending_diff: [],
+    source_spans: [],
+    source_text: null,
+    contract_bridge_id: null,
+    upstream_cancelled: false,
+    external_refs: {},
+    version: 1,
+    created_at: "2026-12-03T10:00:00+08:00",
+    updated_at: "2026-12-03T10:00:00+08:00",
+  };
+
+  it("renders separate Direct Decline vs Bargain controls and Leader decision card in InboxView", async () => {
+    const blockedTask: TaskCard = {
+      ...BARGAIN_SAMPLE_TASK,
+      task_id: "t_hier",
+      title: "上游指派核心需求",
+      creator_id: "u_me",
+      assignee_id: "u_zhou",
+      state: "PENDING_CONFIRM",
+      permissions: {
+        can_direct_decline: false,
+        decline_block_reason: "上下级权责模式下不可直接拒绝上级指派的任务，请改用「协商」。",
+        can_negotiate: true,
+        can_cancel: false,
+        can_assign_others: false,
+      },
+    };
+    const onOpenNegotiate = vi.fn();
+    const onResolveNegotiation = vi.fn(async () => {});
+
+    render(
+      <InboxView
+        cancelledNotices={[]}
+        conflicts={[]}
+        pendingConfirm={[blockedTask]}
+        slotRequests={[]}
+        myRebalances={[]}
+        teamAApprovals={[]}
+        taskNegotiations={[
+          {
+            negotiation_id: "neg_1",
+            task_id: "t_other",
+            scope_id: "default",
+            initiator_id: "u_zhou",
+            initiator_name: "周越",
+            recipient_id: "u_me",
+            kind: "counter_proposal",
+            status: "OPEN",
+            stance: "COUNTER_TERMS",
+            raw_message: "周四排不下，周五上午 10:00 可以吗？",
+            summary_for_recipient: "申请顺延至周五 10:00 并先交核心接口",
+            proposed_changes: {
+              due_at: "2026-12-06T10:00:00+08:00",
+              duration_minutes: 90,
+              deliverable: "核心接口草案",
+            },
+            impact_summary: { causes_cascade: true, downstream_titles: ["全流程联调"] },
+            parse_source: "llm",
+            task_title: "订单接口联调",
+            created_at: "2026-12-03T10:00:00+08:00",
+            updated_at: "2026-12-03T10:00:00+08:00",
+          },
+        ]}
+        scopesById={{ default: SCOPES[0] }}
+        membersMap={Object.fromEntries(MEMBERS.default.map((m) => [m.user_id, m]))}
+        membersByScope={MEMBERS}
+        currentUserId="u_zhou"
+        onTaskAction={vi.fn(async () => {})}
+        onOpenNegotiate={onOpenNegotiate}
+        onResolveNegotiation={onResolveNegotiation}
+        onRebalanceDecide={vi.fn(async () => {})}
+        onRebalanceTeamARespond={vi.fn(async () => {})}
+        onRebalanceWithdraw={vi.fn(async () => {})}
+      />
+    );
+
+    const blockedBtn = screen.getByRole("button", { name: "不可直接拒" });
+    expect(blockedBtn).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "协商" }));
+    expect(onOpenNegotiate).toHaveBeenCalledWith(blockedTask);
+
+    fireEvent.change(screen.getByPlaceholderText("回复一句说明或批注（选填）"), {
+      target: { value: "同意分阶段交付" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "同意并应用建议" }));
+    });
+    expect(onResolveNegotiation).toHaveBeenCalledWith("t_other", "neg_1", {
+      decision: "accept",
+      reply: "同意分阶段交付",
+    });
+  });
+
+  it("parses natural-language bargain, shows editable preview with ripple alert, and submits via TaskNegotiateDialog", async () => {
+    const parseSpy = vi.spyOn(api, "parseTaskNegotiation").mockResolvedValue({
+      raw_message: "本周四赶不完，申请延后到周五上午，并先交核心接口。",
+      parse_source: "llm",
+      stance: "COUNTER_TERMS",
+      summary_for_recipient: "建议延后到周五上午并收敛交付物为核心接口",
+      proposed_changes: {
+        due_at: "2026-12-06T10:00:00+08:00",
+        duration_minutes: 90,
+        deliverable: "核心接口草案",
+      },
+      impact_summary: {
+        has_hard_conflict: false,
+        causes_cascade: true,
+        downstream_shift_count: 1,
+        downstream_titles: ["集成回归测试"],
+      },
+    });
+    const submitSpy = vi.spyOn(api, "submitTaskNegotiation").mockResolvedValue({
+      negotiation: {
+        negotiation_id: "neg_preview",
+        task_id: BARGAIN_SAMPLE_TASK.task_id,
+        scope_id: "default",
+        initiator_id: "u_zhou",
+        recipient_id: "u_me",
+        kind: "counter_proposal",
+        status: "OPEN",
+        stance: "COUNTER_TERMS",
+        raw_message: "本周四赶不完，申请延后到周五上午，并先交核心接口。",
+        summary_for_recipient: "更新后的摘要：延后到周五并交核心接口",
+        proposed_changes: { deliverable: "核心接口草案" },
+        impact_summary: {},
+        parse_source: "llm",
+        created_at: null,
+        updated_at: null,
+      },
+    });
+    const onSubmitted = vi.fn();
+
+    render(
+      <TaskNegotiateDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        task={{ ...BARGAIN_SAMPLE_TASK, creator_id: "u_me", assignee_id: "u_zhou" }}
+        members={MEMBERS.default}
+        llmConfigured={true}
+        onSubmitted={onSubmitted}
+      />
+    );
+
+    const textarea = screen.getByPlaceholderText(/本周四下午有两个评审会赶不完/);
+    fireEvent.change(textarea, {
+      target: { value: "本周四赶不完，申请延后到周五上午，并先交核心接口。" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "AI 解析为结构化提案" }));
+    });
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/集成回归测试/)).toBeInTheDocument();
+
+    const summaryInput = screen.getByPlaceholderText("简明概括本次调整建议");
+    fireEvent.change(summaryInput, {
+      target: { value: "更新后的摘要：延后到周五并交核心接口" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "确认发送给发起人" }));
+    });
+
+    expect(submitSpy).toHaveBeenCalledWith(
+      BARGAIN_SAMPLE_TASK.task_id,
+      expect.objectContaining({
+        parse_source: "llm",
+        stance: "COUNTER_TERMS",
+        summary_for_recipient: "更新后的摘要：延后到周五并交核心接口",
+      })
+    );
+    expect(onSubmitted).toHaveBeenCalledTimes(1);
   });
 });

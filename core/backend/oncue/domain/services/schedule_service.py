@@ -148,6 +148,7 @@ class ScheduleService:
 
             my_rebalances = uow.rebalances.list_for_user(uid)
             team_a_approvals = uow.rebalances.list_awaiting_team_a_for_creator(uid)
+            task_negotiations = uow.negotiations.list_open_inbox_for_user(uid)
             return {
                 "cancelled_notices": cancelled_notices,
                 "conflicts": conflicts,
@@ -155,6 +156,7 @@ class ScheduleService:
                 "slot_requests": slot_requests,
                 "my_rebalances": my_rebalances,
                 "team_a_approvals": team_a_approvals,
+                "task_negotiations": task_negotiations,
             }
 
     def get_member_radar(

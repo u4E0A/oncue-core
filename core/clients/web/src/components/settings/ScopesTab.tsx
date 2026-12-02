@@ -1,23 +1,39 @@
 import { useEffect, useState } from "react";
-import { Copy, Link2, Search, UserPlus } from "lucide-react";
+import { Copy, Link2, Search, Shield, UserPlus } from "lucide-react";
 import { api, ApiProblemError } from "../../lib/api";
-import type { DirectoryUser, Scope, ScopeMember, ScopeTier } from "../../lib/types";
+import type {
+  DirectoryUser,
+  Scope,
+  ScopeGovernanceMode,
+  ScopeMember,
+  ScopeRole,
+  ScopeTier,
+} from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
+import { CueSegmented } from "../ui/CueSegmented";
 import { CueSelect } from "../ui/CueSelect";
 
 interface ScopesTabProps {
   open: boolean;
   scopes: Scope[];
   membersByScope: Record<string, ScopeMember[]>;
+  currentUserId?: string;
   publicBaseUrl: string;
   onCopyText: (txt: string, label: string) => Promise<void>;
   onChanged: () => void;
 }
 
+const ROLE_LABELS: Record<ScopeRole, string> = {
+  OWNER: "所有者 (OWNER)",
+  ADMIN: "负责人 (ADMIN)",
+  MEMBER: "成员 (MEMBER)",
+};
+
 export function ScopesTab({
   open,
   scopes,
   membersByScope,
+  currentUserId,
   publicBaseUrl,
   onCopyText,
   onChanged,
@@ -39,9 +55,22 @@ export function ScopesTab({
   const [linkTier, setLinkTier] = useState<ScopeTier>("SCOPED");
   const [bridgeTitle, setBridgeTitle] = useState("");
   const [createdBridgeSecret, setCreatedBridgeSecret] = useState<string | null>(null);
+  const [savingGov, setSavingGov] = useState(false);
+  const [updatingRoleUid, setUpdatingRoleUid] = useState<string | null>(null);
 
   const activeScope = scopes.find((s) => s.scope_id === selectedScopeId) || scopes[0];
   const activeMembers = (activeScope && membersByScope[activeScope.scope_id]) || [];
+  const actorMember = currentUserId
+    ? activeMembers.find((m) => m.user_id === currentUserId)
+    : undefined;
+  const canManageGovernance =
+    !currentUserId || actorMember?.role === "OWNER" || actorMember?.role === "ADMIN";
+  const governance = activeScope?.governance || {
+    mode: "FLAT" as ScopeGovernanceMode,
+    allow_subordinate_direct_decline: true,
+    allow_member_assign_others: true,
+    allow_subordinate_cancel_superior_task: true,
+  };
 
   useEffect(() => {
     if (!open || !activeScope) return;
@@ -115,54 +144,220 @@ export function ScopesTab({
         </div>
       )}
 
+      {activeScope.effective_tier !== "PERSONAL" && (
+        <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
+              <Shield className="h-4 w-4 text-[#0E7490]" />
+              <span>团队权限与上下级治理</span>
+            </div>
+            {!canManageGovernance && (
+              <span className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[10px] text-[#64748B]">
+                仅所有者 / 负责人可调整
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[#475569]">协作结构模式</span>
+            <CueSegmented<ScopeGovernanceMode>
+              ariaLabel="团队协作结构模式"
+              size="sm"
+              disabled={!canManageGovernance || savingGov}
+              value={governance.mode}
+              onValueChange={async (mode) => {
+                setSavingGov(true);
+                try {
+                  await api.updateScope(activeScope.scope_id, { governance_mode: mode });
+                  pushToast({
+                    message:
+                      mode === "HIERARCHICAL"
+                        ? "已切换为「上下级权责」默认策略"
+                        : "已切换为「平级协作」默认策略",
+                    tone: "success",
+                  });
+                  onChanged();
+                } catch (err) {
+                  const msg = err instanceof ApiProblemError ? err.detail : "更新权限模式失败";
+                  pushToast({ message: msg, tone: "warn" });
+                } finally {
+                  setSavingGov(false);
+                }
+              }}
+              options={[
+                { value: "FLAT", label: "平级协作" },
+                { value: "HIERARCHICAL", label: "上下级权责" },
+              ]}
+            />
+          </div>
+
+          <div className="mt-3 flex flex-col gap-2 border-t border-[#E2E8F0] pt-2.5">
+            {(
+              [
+                {
+                  key: "allow_subordinate_direct_decline" as const,
+                  label: "允许下级直接拒绝上级指派的任务",
+                  hint: "关闭后，下级不可直接拒单，需通过「协商 / 讨价还价」提交原因或替代方案",
+                  checked: governance.allow_subordinate_direct_decline,
+                },
+                {
+                  key: "allow_member_assign_others" as const,
+                  label: "允许普通成员将任务委派/转派给他人",
+                  hint: "关闭后，普通成员只能创建或处理自己的任务，跨人派单需由主管/所有者发起",
+                  checked: governance.allow_member_assign_others,
+                },
+                {
+                  key: "allow_subordinate_cancel_superior_task" as const,
+                  label: "允许下级直接取消上级发起的任务",
+                  hint: "关闭后，仅任务发起人或平级/上级可取消，下级可通过协商建议取消",
+                  checked: governance.allow_subordinate_cancel_superior_task,
+                },
+              ] as const
+            ).map((sw) => (
+              <div key={sw.key} className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[#0F172A]">{sw.label}</div>
+                  <div className="text-[11px] text-[#64748B]">{sw.hint}</div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={sw.checked}
+                  aria-label={sw.label}
+                  disabled={!canManageGovernance || savingGov}
+                  onClick={async () => {
+                    setSavingGov(true);
+                    try {
+                      await api.updateScope(activeScope.scope_id, { [sw.key]: !sw.checked });
+                      pushToast({ message: "权限细项开关已更新", tone: "success" });
+                      onChanged();
+                    } catch (err) {
+                      const msg = err instanceof ApiProblemError ? err.detail : "更新权限失败";
+                      pushToast({ message: msg, tone: "warn" });
+                    } finally {
+                      setSavingGov(false);
+                    }
+                  }}
+                  className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-45 ${
+                    sw.checked ? "bg-[#0E7490]" : "bg-[#CBD5E1]"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-2xs transition-transform ${
+                      sw.checked ? "translate-x-4.5" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div>
         <div className="mb-2 font-semibold text-[#0F172A]">
           成员名录（可搜索账号直接拉入，或先添加待认领席位）
         </div>
         <div className="flex flex-col gap-1.5">
-          {activeMembers.map((m) => (
-            <div
-              key={m.user_id}
-              className="flex items-center justify-between rounded-lg border border-[#E2E8F0] px-3 py-2"
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-[#0F172A]">{m.display_name}</span>
-                {m.username && (
-                  <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono-num text-[10px] text-[#475569]">
-                    @{m.username}
-                  </span>
-                )}
-                {m.unique_aliases.length > 0 && (
-                  <span className="text-[11px] text-[#64748B]">
-                    别名：{m.unique_aliases.join("、")}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] ${
-                    m.status === "SHADOW"
-                      ? "bg-[#FEF3C7] text-[#92400E]"
-                      : "bg-[#ECFDF5] text-[#047857]"
-                  }`}
-                >
-                  {m.status === "SHADOW" ? "待认领席位" : "已激活"}
-                </span>
-                {m.status === "SHADOW" && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const inv = await api.createInvite(activeScope.scope_id, m.user_id);
-                      setGeneratedInvite(`${publicBaseUrl}/?invite=${inv.invite_code}`);
-                    }}
-                    className="text-[11px] text-[#0E7490] hover:underline"
+          {activeMembers.map((m) => {
+            const ownerCount = activeMembers.filter((x) => x.role === "OWNER").length;
+            const actorIsOwner = actorMember?.role === "OWNER" || !currentUserId;
+            const actorIsAdmin = actorMember?.role === "ADMIN";
+            const canEditRole =
+              activeScope.effective_tier !== "PERSONAL" &&
+              (actorIsOwner
+                ? !(m.role === "OWNER" && ownerCount <= 1)
+                : actorIsAdmin && m.role === "MEMBER");
+            const roleOptions: Array<{ value: ScopeRole; label: string }> = actorIsOwner
+              ? [
+                  { value: "OWNER", label: "所有者" },
+                  { value: "ADMIN", label: "负责人" },
+                  { value: "MEMBER", label: "成员" },
+                ]
+              : [
+                  { value: "ADMIN", label: "负责人" },
+                  { value: "MEMBER", label: "成员" },
+                ];
+
+            return (
+              <div
+                key={m.user_id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] px-3 py-2"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-[#0F172A]">{m.display_name}</span>
+                  {m.username && (
+                    <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono-num text-[10px] text-[#475569]">
+                      @{m.username}
+                    </span>
+                  )}
+                  {m.unique_aliases.length > 0 && (
+                    <span className="text-[11px] text-[#64748B]">
+                      别名：{m.unique_aliases.join("、")}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {activeScope.effective_tier !== "PERSONAL" &&
+                    (canEditRole ? (
+                      <CueSelect
+                        ariaLabel={`设置${m.display_name}团队角色`}
+                        size="sm"
+                        disabled={updatingRoleUid === m.user_id}
+                        value={m.role}
+                        onValueChange={async (nextRole) => {
+                          setUpdatingRoleUid(m.user_id);
+                          try {
+                            await api.updateScopeMemberRole(
+                              activeScope.scope_id,
+                              m.user_id,
+                              nextRole as ScopeRole
+                            );
+                            pushToast({
+                              message: `已将「${m.display_name}」设为 ${ROLE_LABELS[nextRole as ScopeRole]}`,
+                              tone: "success",
+                            });
+                            onChanged();
+                          } catch (err) {
+                            const msg =
+                              err instanceof ApiProblemError ? err.detail : "更新成员角色失败";
+                            pushToast({ message: msg, tone: "warn" });
+                          } finally {
+                            setUpdatingRoleUid(null);
+                          }
+                        }}
+                        options={roleOptions}
+                      />
+                    ) : (
+                      <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
+                        {ROLE_LABELS[m.role] || m.role}
+                      </span>
+                    ))}
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] ${
+                      m.status === "SHADOW"
+                        ? "bg-[#FEF3C7] text-[#92400E]"
+                        : "bg-[#ECFDF5] text-[#047857]"
+                    }`}
                   >
-                    生成专属认领链接
-                  </button>
-                )}
+                    {m.status === "SHADOW" ? "待认领席位" : "已激活"}
+                  </span>
+                  {m.status === "SHADOW" && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const inv = await api.createInvite(activeScope.scope_id, m.user_id);
+                        setGeneratedInvite(`${publicBaseUrl}/?invite=${inv.invite_code}`);
+                      }}
+                      className="text-[11px] text-[#0E7490] hover:underline"
+                    >
+                      生成专属认领链接
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {activeScope.effective_tier !== "PERSONAL" && (

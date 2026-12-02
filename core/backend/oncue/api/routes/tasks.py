@@ -9,14 +9,21 @@ from fastapi import APIRouter, Depends, Query, Response
 from oncue.api.deps import AppContainer, get_container, get_principal, parse_if_match
 from oncue.api.schemas import (
     CreateTaskRequest,
+    ParseTaskNegotiationRequest,
+    ResolveTaskNegotiationRequest,
     RipplePreviewRequest,
+    SubmitTaskNegotiationRequest,
     TaskActionRequest,
     UpdateTaskRequest,
+    build_task_dtos,
+    enrich_negotiations_dtos,
     fact_to_dto,
     rebalance_to_dto,
-    task_to_dto,
 )
+from oncue.domain.errors import LLMNotConfiguredError
 from oncue.domain.models import Principal
+from oncue.domain.prompts import PROMPT_SPECS
+from oncue.orchestrator.task_negotiation import parse_task_negotiation_message
 
 router = APIRouter(prefix="/api/v1")
 
@@ -32,6 +39,20 @@ def _load_facts_map(container: AppContainer, task_or_tasks: list[Any]) -> dict[s
             if f is not None:
                 out[fid] = f
     return out
+
+
+def _serialize_tasks(
+    container: AppContainer,
+    principal: Principal,
+    tasks: list[Any],
+    *,
+    facts_map: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    if not tasks:
+        return []
+    fmap = facts_map if facts_map is not None else _load_facts_map(container, tasks)
+    with container.uow_factory() as uow:
+        return build_task_dtos(uow, actor_user_id=principal.user_id, tasks=tasks, facts_by_id=fmap)
 
 
 @router.get("/me/schedule")
@@ -56,9 +77,15 @@ async def get_my_schedule(
             )
             for r in res["rebalance_requests"]
         ]
+        scheduled_dtos = build_task_dtos(
+            uow, actor_user_id=principal.user_id, tasks=res["scheduled_tasks"], facts_by_id=facts_map
+        )
+        flex_dtos = build_task_dtos(
+            uow, actor_user_id=principal.user_id, tasks=res["flex_tasks"], facts_by_id=facts_map
+        )
     return {
-        "scheduled_tasks": [task_to_dto(t, facts_by_id=facts_map) for t in res["scheduled_tasks"]],
-        "flex_tasks": [task_to_dto(t, facts_by_id=facts_map) for t in res["flex_tasks"]],
+        "scheduled_tasks": scheduled_dtos,
+        "flex_tasks": flex_dtos,
         "rebalance_requests": reb_dtos,
     }
 
@@ -85,13 +112,27 @@ async def get_my_inbox(
             rebalance_to_dto(r, viewer_role="team_a_creator", team_a_task=uow.tasks.get_task(r.team_a_task_id))
             for r in inbox["team_a_approvals"]
         ]
+        cancelled_dtos = build_task_dtos(
+            uow, actor_user_id=principal.user_id, tasks=inbox["cancelled_notices"], facts_by_id=facts_map
+        )
+        conflict_dtos = build_task_dtos(
+            uow, actor_user_id=principal.user_id, tasks=inbox["conflicts"], facts_by_id=facts_map
+        )
+        pending_dtos = build_task_dtos(
+            uow, actor_user_id=principal.user_id, tasks=inbox["pending_confirm"], facts_by_id=facts_map
+        )
+        slot_dtos = build_task_dtos(
+            uow, actor_user_id=principal.user_id, tasks=inbox["slot_requests"], facts_by_id=facts_map
+        )
+        neg_dtos = enrich_negotiations_dtos(uow, inbox.get("task_negotiations", []))
     return {
-        "cancelled_notices": [task_to_dto(t, facts_by_id=facts_map) for t in inbox["cancelled_notices"]],
-        "conflicts": [task_to_dto(t, facts_by_id=facts_map) for t in inbox["conflicts"]],
-        "pending_confirm": [task_to_dto(t, facts_by_id=facts_map) for t in inbox["pending_confirm"]],
-        "slot_requests": [task_to_dto(t, facts_by_id=facts_map) for t in inbox["slot_requests"]],
+        "cancelled_notices": cancelled_dtos,
+        "conflicts": conflict_dtos,
+        "pending_confirm": pending_dtos,
+        "slot_requests": slot_dtos,
         "my_rebalances": my_rebs,
         "team_a_approvals": team_a_rebs,
+        "task_negotiations": neg_dtos,
     }
 
 
@@ -106,7 +147,7 @@ async def global_search(
     res = container.schedule_service.search(principal, q, include_archive=include_archive, limit=limit)
     facts_map = _load_facts_map(container, res["tasks"])
     return {
-        "tasks": [task_to_dto(t, facts_by_id=facts_map) for t in res["tasks"]],
+        "tasks": _serialize_tasks(container, principal, res["tasks"], facts_map=facts_map),
         "facts": [fact_to_dto(f) for f in res["facts"]],
         "members": res["members"],
     }
@@ -120,8 +161,7 @@ async def get_by_external_ref(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     task = container.task_service.get_by_external_ref(principal, system, external_id)
-    facts_map = _load_facts_map(container, [task])
-    return {"task": task_to_dto(task, facts_by_id=facts_map)}
+    return {"task": _serialize_tasks(container, principal, [task])[0]}
 
 
 @router.post("/scopes/{scope_id:path}/tasks", status_code=201)
@@ -154,8 +194,7 @@ async def create_task_deterministic(
     )
     await container.event_bus.publish(events)
     response.headers["ETag"] = f'"v{task.version}"'
-    facts_map = _load_facts_map(container, [task])
-    return {"task": task_to_dto(task, facts_by_id=facts_map)}
+    return {"task": _serialize_tasks(container, principal, [task])[0]}
 
 
 @router.get("/tasks/{task_id}")
@@ -167,8 +206,7 @@ async def get_task(
 ) -> dict[str, Any]:
     task = container.task_service.get_task(principal, task_id)
     response.headers["ETag"] = f'"v{task.version}"'
-    facts_map = _load_facts_map(container, [task])
-    return {"task": task_to_dto(task, facts_by_id=facts_map)}
+    return {"task": _serialize_tasks(container, principal, [task])[0]}
 
 
 @router.patch("/tasks/{task_id}")
@@ -199,11 +237,11 @@ async def update_task(
         unlock_fields=body.unlock_fields,
         extensions=body.extensions,
         external_refs=body.external_refs,
+        assignee_id=body.assignee_id,
     )
     await container.event_bus.publish(events)
     response.headers["ETag"] = f'"v{task.version}"'
-    facts_map = _load_facts_map(container, [task])
-    return {"task": task_to_dto(task, facts_by_id=facts_map)}
+    return {"task": _serialize_tasks(container, principal, [task])[0]}
 
 
 @router.post("/tasks/{task_id}/actions")
@@ -225,8 +263,7 @@ async def perform_task_action(
     )
     await container.event_bus.publish(events)
     response.headers["ETag"] = f'"v{task.version}"'
-    facts_map = _load_facts_map(container, [task])
-    return {"task": task_to_dto(task, facts_by_id=facts_map), "meta": extra}
+    return {"task": _serialize_tasks(container, principal, [task])[0], "meta": extra}
 
 
 @router.post("/tasks/{task_id}/ripple-preview")
@@ -291,4 +328,120 @@ async def get_task_history(
             }
             for a in audits
         ]
+    }
+
+
+@router.post("/tasks/{task_id}/negotiations/parse")
+async def parse_task_negotiation(
+    task_id: str,
+    body: ParseTaskNegotiationRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    ctx = container.negotiation_service.build_parse_context(principal, task_id)
+    llm = container.llm_provider.for_user(principal.user_id)
+    if not llm.is_configured():
+        raise LLMNotConfiguredError(
+            "尚未配置 LLM 模型或 API Key，无法使用 AI 解析协商内容；你可以直接填写结构化提案表单提交。"
+        )
+    if principal.user_id:
+        container.auth_service.consume_ai_quota_or_raise(principal.user_id)
+
+    with container.uow_factory() as uow:
+        override = uow.admin.get_active_prompt("task_negotiation_parse")
+        prompt_tpl = (
+            override.content if override is not None else PROMPT_SPECS["task_negotiation_parse"].default_content
+        )
+
+    parsed = await parse_task_negotiation_message(
+        llm=llm,
+        prompt_template=prompt_tpl,
+        task=ctx["task"],
+        scope_members=ctx["scope_members"],
+        calendar_ref=ctx["calendar_ref"],
+        raw_message=body.message,
+    )
+    preview = container.negotiation_service.preview_proposal(
+        principal,
+        task_id,
+        raw_message=body.message,
+        stance=parsed.stance,
+        proposed_due_at=parsed.proposed_due_at,
+        proposed_anchor_date=parsed.proposed_anchor_date,
+        proposed_anchor=parsed.proposed_anchor,
+        proposed_duration_minutes=parsed.proposed_duration_minutes,
+        proposed_time_mode=parsed.proposed_time_mode,
+        proposed_deliverable=parsed.proposed_deliverable,
+        proposed_checklist=parsed.proposed_checklist,
+        suggested_assignee_id=parsed.suggested_assignee_id,
+        summary_for_recipient=parsed.summary_for_recipient,
+    )
+    return {
+        "raw_message": body.message.strip(),
+        "parse_source": "llm",
+        **preview,
+    }
+
+
+@router.post("/tasks/{task_id}/negotiations", status_code=201)
+async def submit_task_negotiation(
+    task_id: str,
+    body: SubmitTaskNegotiationRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    item, events = container.negotiation_service.submit_negotiation(
+        principal,
+        task_id,
+        raw_message=body.raw_message,
+        stance=body.stance,
+        summary_for_recipient=body.summary_for_recipient,
+        proposed_changes=body.proposed_changes,
+        parse_source=body.parse_source,
+    )
+    await container.event_bus.publish(events)
+    with container.uow_factory() as uow:
+        return {"negotiation": enrich_negotiations_dtos(uow, [item])[0]}
+
+
+@router.get("/tasks/{task_id}/negotiations")
+async def list_task_negotiations(
+    task_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    items = container.negotiation_service.list_negotiations(principal, task_id)
+    with container.uow_factory() as uow:
+        return {"items": enrich_negotiations_dtos(uow, items)}
+
+
+@router.post("/tasks/{task_id}/negotiations/{negotiation_id}/resolve")
+async def resolve_task_negotiation(
+    task_id: str,
+    negotiation_id: str,
+    body: ResolveTaskNegotiationRequest,
+    response: Response,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    neg, task, events = container.negotiation_service.resolve_negotiation(
+        principal,
+        task_id,
+        negotiation_id,
+        decision=body.decision,
+        reply=body.reply,
+        assignee_id=body.assignee_id,
+        due_at=body.due_at,
+        duration_minutes=body.duration_minutes,
+        time_mode=body.time_mode,
+        deliverable=body.deliverable,
+        checklist=body.checklist,
+    )
+    await container.event_bus.publish(events)
+    response.headers["ETag"] = f'"v{task.version}"'
+    with container.uow_factory() as uow:
+        neg_dto = enrich_negotiations_dtos(uow, [neg])[0]
+    return {
+        "negotiation": neg_dto,
+        "task": _serialize_tasks(container, principal, [task])[0],
     }

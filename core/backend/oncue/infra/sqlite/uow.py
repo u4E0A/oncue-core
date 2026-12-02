@@ -34,6 +34,8 @@ from oncue.domain.models import (
     RegistrationMode,
     Rigidity,
     Scope,
+    ScopeGovernanceMode,
+    ScopeGovernancePolicy,
     ScopeInvite,
     ScopeLink,
     ScopeMember,
@@ -42,6 +44,12 @@ from oncue.domain.models import (
     SubstantiveFieldDiff,
     TaskAuditEntry,
     TaskCard,
+    TaskNegotiation,
+    TaskNegotiationKind,
+    TaskNegotiationLeaderDecision,
+    TaskNegotiationParseSource,
+    TaskNegotiationStance,
+    TaskNegotiationStatus,
     TaskState,
     TimeBlock,
     TimeMode,
@@ -504,8 +512,10 @@ class SQLiteScopeRepository(_BaseRepo):
             INSERT INTO scopes (
               scope_id, parent_scope_id, name, accent_color, liaison_user_id,
               default_work_preset, default_work_start_min, default_work_end_min,
+              governance_mode, allow_subordinate_direct_decline,
+              allow_member_assign_others, allow_subordinate_cancel_superior_task,
               version, extensions_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(scope_id) DO UPDATE SET
               parent_scope_id = excluded.parent_scope_id,
               name = excluded.name,
@@ -514,6 +524,10 @@ class SQLiteScopeRepository(_BaseRepo):
               default_work_preset = excluded.default_work_preset,
               default_work_start_min = excluded.default_work_start_min,
               default_work_end_min = excluded.default_work_end_min,
+              governance_mode = excluded.governance_mode,
+              allow_subordinate_direct_decline = excluded.allow_subordinate_direct_decline,
+              allow_member_assign_others = excluded.allow_member_assign_others,
+              allow_subordinate_cancel_superior_task = excluded.allow_subordinate_cancel_superior_task,
               version = excluded.version,
               extensions_json = excluded.extensions_json
             """,
@@ -526,6 +540,10 @@ class SQLiteScopeRepository(_BaseRepo):
                 scope.default_work_preset.value,
                 scope.default_work_start_min,
                 scope.default_work_end_min,
+                scope.governance.mode,
+                1 if scope.governance.allow_subordinate_direct_decline else 0,
+                1 if scope.governance.allow_member_assign_others else 0,
+                1 if scope.governance.allow_subordinate_cancel_superior_task else 0,
                 scope.version,
                 json.dumps(scope.extensions, ensure_ascii=False),
                 _dt_to_str(scope.created_at) or "",
@@ -698,6 +716,21 @@ class SQLiteScopeRepository(_BaseRepo):
 
     @staticmethod
     def _to_scope(row: sqlite3.Row) -> Scope:
+        keys = set(row.keys())
+        gov_mode_raw = str(row["governance_mode"]) if "governance_mode" in keys else "FLAT"
+        gov_mode: ScopeGovernanceMode = "HIERARCHICAL" if gov_mode_raw == "HIERARCHICAL" else "FLAT"
+        governance = ScopeGovernancePolicy(
+            mode=gov_mode,
+            allow_subordinate_direct_decline=bool(row["allow_subordinate_direct_decline"])
+            if "allow_subordinate_direct_decline" in keys
+            else True,
+            allow_member_assign_others=bool(row["allow_member_assign_others"])
+            if "allow_member_assign_others" in keys
+            else True,
+            allow_subordinate_cancel_superior_task=bool(row["allow_subordinate_cancel_superior_task"])
+            if "allow_subordinate_cancel_superior_task" in keys
+            else True,
+        )
         return Scope(
             scope_id=row["scope_id"],
             name=row["name"],
@@ -710,6 +743,7 @@ class SQLiteScopeRepository(_BaseRepo):
             version=row["version"],
             extensions=json.loads(row["extensions_json"]),
             created_at=_str_to_dt(row["created_at"]),
+            governance=governance,
         )
 
     @staticmethod
@@ -1392,6 +1426,160 @@ class SQLiteRebalanceRepository(_BaseRepo):
             attempt_count=row["attempt_count"],
             last_rejection_reason=row["last_rejection_reason"],
             version=row["version"],
+            created_at=_str_to_dt(row["created_at"]),
+            updated_at=_str_to_dt(row["updated_at"]),
+        )
+
+
+class SQLiteTaskNegotiationRepository(_BaseRepo):
+    def get(self, negotiation_id: str) -> TaskNegotiation | None:
+        row = self._conn.execute(
+            "SELECT * FROM task_negotiations WHERE negotiation_id = ?",
+            (negotiation_id,),
+        ).fetchone()
+        return self._to_neg(row) if row else None
+
+    def create(self, item: TaskNegotiation) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO task_negotiations (
+              negotiation_id, task_id, scope_id, initiator_id, recipient_id,
+              kind, status, stance, raw_message, summary_for_recipient,
+              proposed_changes_json, impact_summary_json, parse_source,
+              leader_decision, leader_reply, decided_by, decided_at,
+              created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                item.negotiation_id,
+                item.task_id,
+                item.scope_id,
+                item.initiator_id,
+                item.recipient_id,
+                item.kind,
+                item.status,
+                item.stance,
+                item.raw_message,
+                item.summary_for_recipient,
+                json.dumps(item.proposed_changes, ensure_ascii=False),
+                json.dumps(item.impact_summary, ensure_ascii=False),
+                item.parse_source,
+                item.leader_decision,
+                item.leader_reply,
+                item.decided_by,
+                _dt_to_str(item.decided_at),
+                _dt_to_str(item.created_at) or "",
+                _dt_to_str(item.updated_at) or "",
+            ),
+        )
+
+    def update(self, item: TaskNegotiation) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            UPDATE task_negotiations SET
+              status = ?,
+              leader_decision = ?,
+              leader_reply = ?,
+              decided_by = ?,
+              decided_at = ?,
+              updated_at = ?
+            WHERE negotiation_id = ?
+            """,
+            (
+                item.status,
+                item.leader_decision,
+                item.leader_reply,
+                item.decided_by,
+                _dt_to_str(item.decided_at),
+                _dt_to_str(item.updated_at) or "",
+                item.negotiation_id,
+            ),
+        )
+
+    def list_for_task(self, task_id: str) -> list[TaskNegotiation]:
+        rows = self._conn.execute(
+            """
+            SELECT * FROM task_negotiations
+            WHERE task_id = ?
+            ORDER BY created_at DESC
+            """,
+            (task_id,),
+        ).fetchall()
+        return [self._to_neg(r) for r in rows]
+
+    def list_open_inbox_for_user(self, user_id: str) -> list[TaskNegotiation]:
+        rows = self._conn.execute(
+            """
+            SELECT * FROM task_negotiations
+            WHERE recipient_id = ? AND status = 'OPEN'
+            ORDER BY updated_at DESC
+            """,
+            (user_id,),
+        ).fetchall()
+        return [self._to_neg(r) for r in rows]
+
+    def close_open_for_task(
+        self,
+        task_id: str,
+        *,
+        status: TaskNegotiationStatus,
+        decision: TaskNegotiationLeaderDecision,
+        actor_id: str | None,
+        decided_at: datetime,
+        kinds: tuple[str, ...] | None = None,
+        initiator_id: str | None = None,
+    ) -> int:
+        self._begin_write()
+        clauses = ["task_id = ?", "status = 'OPEN'"]
+        params: list[Any] = [status, decision, actor_id, decided_at.isoformat(), decided_at.isoformat(), task_id]
+        if kinds:
+            placeholders = ",".join("?" for _ in kinds)
+            clauses.append(f"kind IN ({placeholders})")
+            params.extend(kinds)
+        if initiator_id is not None:
+            clauses.append("initiator_id = ?")
+            params.append(initiator_id)
+        where_sql = " AND ".join(clauses)
+        cur = self._conn.execute(
+            f"""
+            UPDATE task_negotiations SET
+              status = ?,
+              leader_decision = ?,
+              decided_by = ?,
+              decided_at = ?,
+              updated_at = ?
+            WHERE {where_sql}
+            """,
+            tuple(params),
+        )
+        return int(cur.rowcount)
+
+    @staticmethod
+    def _to_neg(row: sqlite3.Row) -> TaskNegotiation:
+        return TaskNegotiation(
+            negotiation_id=row["negotiation_id"],
+            task_id=row["task_id"],
+            scope_id=row["scope_id"],
+            initiator_id=row["initiator_id"],
+            recipient_id=row["recipient_id"],
+            kind=cast(TaskNegotiationKind, row["kind"]),
+            status=cast(TaskNegotiationStatus, row["status"]),
+            stance=cast(TaskNegotiationStance, row["stance"]),
+            raw_message=row["raw_message"],
+            summary_for_recipient=row["summary_for_recipient"],
+            proposed_changes=json.loads(row["proposed_changes_json"]),
+            impact_summary=json.loads(row["impact_summary_json"]),
+            parse_source=cast(TaskNegotiationParseSource, row["parse_source"]),
+            leader_decision=(
+                cast(TaskNegotiationLeaderDecision, row["leader_decision"])
+                if row["leader_decision"] is not None
+                else None
+            ),
+            leader_reply=row["leader_reply"],
+            decided_by=row["decided_by"],
+            decided_at=_str_to_dt(row["decided_at"]),
             created_at=_str_to_dt(row["created_at"]),
             updated_at=_str_to_dt(row["updated_at"]),
         )
@@ -2499,6 +2687,7 @@ class SQLiteUnitOfWork:
         self.tasks = SQLiteTaskRepository(self._conn, self._ensure_write_tx)
         self.availability = SQLiteAvailabilityRepository(self._conn, self._ensure_write_tx)
         self.rebalances = SQLiteRebalanceRepository(self._conn, self._ensure_write_tx)
+        self.negotiations = SQLiteTaskNegotiationRepository(self._conn, self._ensure_write_tx)
         self.events = SQLiteEventRepository(self._conn, self._ensure_write_tx)
         self.notifications = SQLiteNotificationRepository(self._conn, self._ensure_write_tx)
         self.webhooks = SQLiteWebhookRepository(self._conn, self._ensure_write_tx)

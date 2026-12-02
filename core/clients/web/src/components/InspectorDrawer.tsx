@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
   ArrowRightLeft,
+  Ban,
   Calendar,
   CalendarClock,
   CheckCircle2,
@@ -12,6 +13,7 @@ import {
   Clock,
   FileText,
   Lock,
+  MessageSquare,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -38,6 +40,8 @@ import type {
   ScopeMember,
   TaskAction,
   TaskCard,
+  TaskNegotiationItem,
+  TaskNegotiationLeaderDecision,
 } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueSegmented } from "./ui/CueSegmented";
@@ -52,6 +56,16 @@ interface InspectorDrawerProps {
   onPatchTask: (taskId: string, payload: Record<string, unknown>, version: number) => Promise<void>;
   onAction: (task: TaskCard, action: TaskAction, payload?: Record<string, unknown>) => Promise<void>;
   onAckFact: (taskId: string, factId: string) => Promise<void>;
+  onOpenNegotiate?: (task: TaskCard) => void;
+  onResolveNegotiation?: (
+    taskId: string,
+    negotiationId: string,
+    payload: {
+      decision: TaskNegotiationLeaderDecision;
+      reply?: string;
+      assignee_id?: string;
+    }
+  ) => Promise<void>;
 }
 
 const DIFF_FIELD_LABELS: Record<string, string> = {
@@ -69,6 +83,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   create: "创建任务",
   patch: "编辑详情",
   accept: "接受安排",
+  decline: "直接拒绝",
   request_reschedule: "申请改期",
   complete: "标记完成",
   undo_complete: "撤销完成",
@@ -79,6 +94,13 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   ack_cancel: "确认取消通知",
   fill_slot: "补全待定槽位",
   request_slot_fill: "请求发起人补充",
+  negotiation_submitted: "发起协商提案",
+  negotiation_accept: "采纳协商建议",
+  negotiation_counter: "提出反提案",
+  negotiation_reject: "维持原安排",
+  negotiation_reassign: "协商改派他人",
+  negotiation_release_unassigned: "释放待认领",
+  negotiation_cancel_task: "同意取消任务",
 };
 
 const DURATION_OPTIONS = [
@@ -98,6 +120,8 @@ export function InspectorDrawer({
   onPatchTask,
   onAction,
   onAckFact,
+  onOpenNegotiate,
+  onResolveNegotiation,
 }: InspectorDrawerProps) {
   const { inspectedTaskId, closeInspector, pushToast } = useUIStore();
 
@@ -120,6 +144,11 @@ export function InspectorDrawer({
   const [rescheduleReason, setRescheduleReason] = useState("");
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [declineOpen, setDeclineOpen] = useState(false);
+  const [declineReason, setDeclineReason] = useState("");
+  const [negotiations, setNegotiations] = useState<TaskNegotiationItem[]>([]);
+  const [drawerNegReply, setDrawerNegReply] = useState<Record<string, string>>({});
+  const [drawerNegBusyId, setDrawerNegBusyId] = useState<string | null>(null);
   const [showSource, setShowSource] = useState(false);
   const [audits, setAudits] = useState<
     Array<{ audit_id: string; action: string; created_at: string }>
@@ -145,11 +174,17 @@ export function InspectorDrawer({
     setRelayOpen(false);
     setRescheduleOpen(false);
     setCancelConfirmOpen(false);
+    setDeclineOpen(false);
+    setDeclineReason("");
     setRipple(null);
     void api
       .taskHistory(task.task_id)
       .then((res) => setAudits(res.items))
       .catch(() => setAudits([]));
+    void api
+      .listTaskNegotiations(task.task_id)
+      .then((res) => setNegotiations(res.items))
+      .catch(() => setNegotiations([]));
   }, [task]);
 
   // Live ripple preview when user adjusts dueLocal or duration
@@ -351,16 +386,22 @@ export function InspectorDrawer({
                             {task.state !== "DONE" && task.state !== "CANCELLED_NOTICE" && (
                               <button
                                 type="button"
+                                disabled={task.permissions?.can_cancel === false}
+                                title={task.permissions?.cancel_block_reason || undefined}
                                 onClick={() => {
                                   setMoreMenuOpen(false);
                                   setCancelConfirmOpen(true);
                                   setRelayOpen(false);
                                   setRescheduleOpen(false);
                                 }}
-                                className="flex items-center gap-2 rounded-lg border-t border-[#F1F5F9] px-2.5 pt-2 pb-1.5 text-left text-[#DC2626] hover:bg-[#FEF2F2]"
+                                className="flex items-center gap-2 rounded-lg border-t border-[#F1F5F9] px-2.5 pt-2 pb-1.5 text-left text-[#DC2626] hover:bg-[#FEF2F2] disabled:cursor-not-allowed disabled:opacity-45"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
-                                <span>取消此任务</span>
+                                <span>
+                                  {task.permissions?.can_cancel === false
+                                    ? "取消受限（权限策略）"
+                                    : "取消此任务"}
+                                </span>
                               </button>
                             )}
                           </Popover.Content>
@@ -415,6 +456,32 @@ export function InspectorDrawer({
 
                     {members.length > 0 && !isPersonal && (
                       (() => {
+                        if (task.assignee_id === "UNASSIGNED") {
+                          return (
+                            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-[#FFF1F2]/75 px-2.5 py-1.5 text-xs">
+                              <span className="font-medium text-[#BE123C]">未指派负责人</span>
+                              {task.permissions?.can_assign_others !== false &&
+                                task.state !== "DONE" &&
+                                task.state !== "CANCELLED_NOTICE" && (
+                                  <CueSelect
+                                    ariaLabel="重新指派负责人"
+                                    size="sm"
+                                    value=""
+                                    placeholder="选择团队成员重新指派…"
+                                    onValueChange={(nextUid) => {
+                                      if (!nextUid) return;
+                                      void onPatchTask(
+                                        task.task_id,
+                                        { assignee_id: nextUid },
+                                        task.version
+                                      );
+                                    }}
+                                    options={memberOptions}
+                                  />
+                                )}
+                            </div>
+                          );
+                        }
                         const m = members.find((x) => x.user_id === task.assignee_id);
                         if (!m) return null;
                         return (
@@ -478,8 +545,8 @@ export function InspectorDrawer({
                   </div>
 
                   {/* Calm 2-Element Primary CTA + Lock Switch */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {task.state === "READY" && (
                         <button
                           type="button"
@@ -507,6 +574,52 @@ export function InspectorDrawer({
                             等待对方确认
                           </span>
                         ))}
+
+                      {(task.state === "PENDING_CONFIRM" || task.state === "CONFLICT") &&
+                        ((task.permissions?.can_direct_decline ??
+                          (isAssignee || task.pending_handoff_to === currentUserId)) ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeclineOpen((v) => !v);
+                              setRelayOpen(false);
+                              setRescheduleOpen(false);
+                              setCancelConfirmOpen(false);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#FECACA] bg-white px-3 py-1.5 text-xs font-medium text-[#BE123C] hover:bg-[#FFF1F2]"
+                          >
+                            <Ban className="h-3.5 w-3.5" />
+                            拒绝
+                          </button>
+                        ) : (
+                          task.permissions?.decline_block_reason && (
+                            <button
+                              type="button"
+                              disabled
+                              title={task.permissions.decline_block_reason}
+                              className="inline-flex cursor-not-allowed items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs text-[#94A3B8]"
+                            >
+                              <Ban className="h-3.5 w-3.5" />
+                              不可直接拒
+                            </button>
+                          )
+                        ))}
+
+                      {onOpenNegotiate &&
+                        (task.permissions?.can_negotiate ??
+                          ((isAssignee || task.pending_handoff_to === currentUserId) &&
+                            task.creator_id !== currentUserId &&
+                            task.state !== "DONE" &&
+                            task.state !== "CANCELLED_NOTICE")) && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenNegotiate(task)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#A5F3FC] bg-[#ECFEFF] px-3 py-1.5 text-xs font-medium text-[#0E7490] hover:bg-[#CFFAFE]"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            协商 / 讨价还价
+                          </button>
+                        )}
 
                       {task.state === "CANCELLED_NOTICE" && (
                         <button
@@ -553,6 +666,38 @@ export function InspectorDrawer({
                   </div>
 
                   {/* Secondary Contextual Sub-Forms triggered from Header `···` */}
+                  {declineOpen && (
+                    <div className="flex flex-col gap-2.5 rounded-xl border border-[#FECACA] bg-[#FFF1F2]/75 p-3.5 text-xs">
+                      <div className="font-semibold text-[#9F1239]">确认直接拒绝此任务</div>
+                      <input
+                        type="text"
+                        value={declineReason}
+                        onChange={(e) => setDeclineReason(e.target.value)}
+                        placeholder="请输入拒绝原因（选填，任务将退回未分配池并通知发起人）"
+                        className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setDeclineOpen(false)}
+                          className="rounded-md px-2.5 py-1 text-[#64748B] hover:bg-white"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onAction(task, "decline", { reason: declineReason });
+                            setDeclineOpen(false);
+                          }}
+                          className="rounded-lg bg-[#BE123C] px-3 py-1 font-medium text-white hover:bg-[#9F1239]"
+                        >
+                          确认拒绝
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {relayOpen && (
                     <div className="flex flex-col gap-2.5 rounded-xl border border-[#CBD5E1] bg-white p-3.5 text-xs shadow-2xs">
                       <div className="font-semibold text-[#0F172A]">完结当前任务并接力下一棒</div>
@@ -981,6 +1126,154 @@ export function InspectorDrawer({
                           </div>
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {negotiations.length > 0 && (
+                    <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
+                      <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
+                        <MessageSquare className="h-3.5 w-3.5 text-[#0E7490]" />
+                        <span>协商与拒绝记录 ({negotiations.length})</span>
+                      </div>
+                      {negotiations.map((neg) => {
+                        const myMember = members.find((m) => m.user_id === currentUserId);
+                        const canDecide =
+                          neg.status === "OPEN" &&
+                          !!onResolveNegotiation &&
+                          (neg.recipient_id === currentUserId ||
+                            myMember?.role === "OWNER" ||
+                            myMember?.role === "ADMIN");
+                        return (
+                          <div
+                            key={neg.negotiation_id}
+                            className="flex flex-col gap-1.5 rounded-xl border border-[#E2E8F0] bg-white p-3"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-[#0F172A]">
+                                {neg.initiator_name || neg.initiator_id} ·{" "}
+                                {neg.kind === "direct_decline" ? "直接拒绝" : "协商提案"}
+                              </span>
+                              <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] text-[#475569]">
+                                {neg.status === "OPEN"
+                                  ? "待处理"
+                                  : neg.status === "ACCEPTED"
+                                  ? "已采纳"
+                                  : neg.status === "COUNTERED"
+                                  ? "已回提方案"
+                                  : neg.status === "REJECTED"
+                                  ? "已驳回"
+                                  : "已撤回"}
+                              </span>
+                            </div>
+                            <div className="text-[#334155]">{neg.summary_for_recipient}</div>
+                            {neg.leader_reply && (
+                              <div className="rounded bg-[#F8FAFC] px-2 py-1 text-[11px] text-[#475569]">
+                                发起人回复：{neg.leader_reply}
+                              </div>
+                            )}
+                            {canDecide && onResolveNegotiation && (
+                              <div className="mt-1 flex flex-col gap-1.5 border-t border-[#F1F5F9] pt-2">
+                                <input
+                                  type="text"
+                                  value={drawerNegReply[neg.negotiation_id] || ""}
+                                  onChange={(e) =>
+                                    setDrawerNegReply((p) => ({
+                                      ...p,
+                                      [neg.negotiation_id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="批注回复（选填）"
+                                  className="cue-field rounded-lg px-2 py-1 text-[11px]"
+                                />
+                                <div className="flex flex-wrap gap-1.5">
+                                  {neg.kind !== "direct_decline" && (
+                                    <button
+                                      type="button"
+                                      disabled={drawerNegBusyId === neg.negotiation_id}
+                                      onClick={async () => {
+                                        setDrawerNegBusyId(neg.negotiation_id);
+                                        try {
+                                          await onResolveNegotiation(
+                                            neg.task_id,
+                                            neg.negotiation_id,
+                                            {
+                                              decision: "accept",
+                                              reply: drawerNegReply[neg.negotiation_id] || undefined,
+                                            }
+                                          );
+                                          const refreshed = await api.listTaskNegotiations(
+                                            task.task_id
+                                          );
+                                          setNegotiations(refreshed.items);
+                                        } finally {
+                                          setDrawerNegBusyId(null);
+                                        }
+                                      }}
+                                      className="rounded-md bg-[#0F172A] px-2.5 py-1 text-[11px] font-medium text-white"
+                                    >
+                                      同意建议
+                                    </button>
+                                  )}
+                                  {neg.kind !== "direct_decline" && (
+                                    <button
+                                      type="button"
+                                      disabled={drawerNegBusyId === neg.negotiation_id}
+                                      onClick={async () => {
+                                        setDrawerNegBusyId(neg.negotiation_id);
+                                        try {
+                                          await onResolveNegotiation(
+                                            neg.task_id,
+                                            neg.negotiation_id,
+                                            {
+                                              decision: "reject",
+                                              reply: drawerNegReply[neg.negotiation_id] || undefined,
+                                            }
+                                          );
+                                          const refreshed = await api.listTaskNegotiations(
+                                            task.task_id
+                                          );
+                                          setNegotiations(refreshed.items);
+                                        } finally {
+                                          setDrawerNegBusyId(null);
+                                        }
+                                      }}
+                                      className="rounded-md border border-[#E2E8F0] px-2 py-1 text-[11px] text-[#475569]"
+                                    >
+                                      维持原安排
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={drawerNegBusyId === neg.negotiation_id}
+                                    onClick={async () => {
+                                      setDrawerNegBusyId(neg.negotiation_id);
+                                      try {
+                                        await onResolveNegotiation(
+                                          neg.task_id,
+                                          neg.negotiation_id,
+                                          {
+                                            decision: "cancel_task",
+                                            reply: drawerNegReply[neg.negotiation_id] || undefined,
+                                          }
+                                        );
+                                        const refreshed = await api.listTaskNegotiations(
+                                          task.task_id
+                                        );
+                                        setNegotiations(refreshed.items);
+                                      } finally {
+                                        setDrawerNegBusyId(null);
+                                      }
+                                    }}
+                                    className="rounded-md border border-[#FECACA] px-2 py-1 text-[11px] text-[#DC2626]"
+                                  >
+                                    取消任务
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 

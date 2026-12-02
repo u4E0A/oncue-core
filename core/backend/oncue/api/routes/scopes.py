@@ -15,8 +15,10 @@ from oncue.api.schemas import (
     CreateScopeLinkRequest,
     CreateScopeRequest,
     CreateShadowMemberRequest,
+    UpdateMemberRoleRequest,
     UpdateScopeRequest,
     bridge_to_dto,
+    build_task_dtos,
     link_to_dto,
     member_to_dto,
     scope_to_dto,
@@ -72,7 +74,7 @@ async def get_scope_schedule(
     with container.uow_factory() as uow:
         for f in uow.facts.list_facts_in_scope(scope_id):
             facts_by_id[f.fact_id] = f
-    return {"items": [task_to_dto(t, facts_by_id=facts_by_id) for t in tasks]}
+        return {"items": build_task_dtos(uow, actor_user_id=principal.user_id, tasks=tasks, facts_by_id=facts_by_id)}
 
 
 @router.get("/scopes/{scope_id:path}/members/{uid}/radar")
@@ -175,6 +177,24 @@ async def create_invite(
     }
 
 
+@router.patch("/scopes/{scope_id:path}/members/{member_user_id}/role")
+async def update_member_role(
+    scope_id: str,
+    member_user_id: str,
+    body: UpdateMemberRoleRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    member, events = container.scope_service.update_member_role(
+        principal,
+        scope_id,
+        member_user_id,
+        body.role,
+    )
+    await container.event_bus.publish(events)
+    return {"member": member_to_dto(member)}
+
+
 @router.get("/invites/{code}")
 async def preview_invite(
     code: str,
@@ -257,14 +277,19 @@ async def update_scope(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    scope = container.scope_service.update_scope(
+    scope, events = container.scope_service.update_scope_with_events(
         principal,
         scope_id,
         name=body.name,
         liaison_user_id=body.liaison_user_id,
         accent_color=body.accent_color,
         default_work_preset=body.default_work_preset,
+        governance_mode=body.governance_mode,
+        allow_subordinate_direct_decline=body.allow_subordinate_direct_decline,
+        allow_member_assign_others=body.allow_member_assign_others,
+        allow_subordinate_cancel_superior_task=body.allow_subordinate_cancel_superior_task,
     )
+    await container.event_bus.publish(events)
     return {"scope": scope_to_dto(scope)}
 
 
