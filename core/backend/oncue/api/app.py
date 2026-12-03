@@ -10,10 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request, Response
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from oncue import __version__
 from oncue.api import mcp_server
@@ -175,6 +177,20 @@ def create_app(
             request_id=req_id,
             meta={"fields": exc.errors()},
         )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def starlette_http_exception_handler(request: Request, exc: StarletteHTTPException) -> Response:
+        if exc.status_code == 404 and (request.url.path == "/api" or request.url.path.startswith("/api/")):
+            req_id = getattr(request.state, "request_id", container.id_gen.new_id("req"))
+            return _problem_response(
+                status=404,
+                code="NOT_FOUND",
+                title="Endpoint not found",
+                detail=f"接口 {request.url.path} 不存在。",
+                instance=request.url.path,
+                request_id=req_id,
+            )
+        return await http_exception_handler(request, exc)
 
     app.include_router(system.router)
     app.include_router(auth.router)
