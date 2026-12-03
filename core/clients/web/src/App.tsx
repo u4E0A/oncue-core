@@ -4,7 +4,7 @@ import { motion, MotionConfig } from "motion/react";
 import * as Popover from "@radix-ui/react-popover";
 import { ChevronDown } from "lucide-react";
 import { clearInMemoryAdminToken } from "./lib/adminApi";
-import { api, ApiProblemError, setStoredToken } from "./lib/api";
+import { api, ApiProblemError, formatFriendlyError, setStoredToken } from "./lib/api";
 import { planSlotsAfterNow, toLocalDateKey } from "./lib/dateUtils";
 import { FADE_QUICK, SPRING_SNAPPY } from "./lib/motion";
 import { useRealtimeEvents } from "./lib/sse";
@@ -208,7 +208,7 @@ function Workspace() {
     }
   }, [authenticated, capabilities?.commercial?.billing_enabled, qc, pushToast]);
 
-  const { reconnecting, liveStage } = useRealtimeEvents(authenticated);
+  const { reconnecting, sseStatus, sseNotice, liveStage } = useRealtimeEvents(authenticated);
 
   const scopesQuery = useQuery({
     queryKey: ["scopes"],
@@ -360,26 +360,43 @@ function Workspace() {
   const handleApiError = (err: unknown) => {
     if (err instanceof ApiProblemError) {
       if (err.status === 409) {
-        pushToast({ message: "日程已更新，已自动同步", tone: "warn" });
+        pushToast({ message: err.code === "HARD_LOCK_CONFLICT" ? err.userMessage : "日程已更新，已自动同步", tone: "warn" });
         invalidateAll();
         return;
       }
+      let message = err.userMessage;
+      if (err.isAiQuotaExceeded) {
+        const used = err.meta?.used_today;
+        const limit = err.meta?.daily_limit;
+        const reqUnits = err.meta?.required_units;
+        if (
+          typeof used === "number" &&
+          typeof limit === "number" &&
+          !/\d+\s*\/\s*\d+/.test(message)
+        ) {
+          const base = `${message.replace(/[。．.]+$/, "")}（今日已用 ${used} / ${limit} 次`;
+          message =
+            typeof reqUnits === "number" && reqUnits > 1
+              ? `${base} · 本次预计消耗 ${reqUnits} 次）`
+              : `${base}）`;
+        }
+      }
       if (
         Boolean(capabilities?.commercial?.billing_enabled) &&
-        (err.code === "PLAN_LIMIT_EXCEEDED" || err.code === "AI_QUOTA_EXCEEDED")
+        err.isQuotaOrPlanError
       ) {
         pushToast({
-          message: err.detail,
+          message,
           tone: "warn",
           undoLabel: "查看套餐",
           onUndo: () => openSettings("billing"),
         });
         return;
       }
-      pushToast({ message: err.detail, tone: "warn" });
+      pushToast({ message, tone: "warn" });
       return;
     }
-    pushToast({ message: "操作未完成，请重试", tone: "warn" });
+    pushToast({ message: formatFriendlyError(err, "操作未完成，请重试"), tone: "warn" });
   };
 
   const handleTaskAction = async (
@@ -758,6 +775,8 @@ function Workspace() {
         inboxCount={inboxCount}
         factsCount={facts.length}
         reconnecting={reconnecting}
+        sseStatus={sseStatus}
+        sseNotice={sseNotice}
         siteName={capabilities?.site?.site_name}
         announcementBanner={capabilities?.site?.announcement_banner}
         headerSummary={headerSummary}
@@ -1086,8 +1105,10 @@ function Workspace() {
                         await api.createFact(scopeId, payload);
                         invalidateAll();
                         pushToast({ message: "项目资料已创建", tone: "success" });
+                        return true;
                       } catch (err) {
                         handleApiError(err);
+                        return false;
                       }
                     }}
                     onUpdateFact={async (factId, payload, expectedVersion) => {
@@ -1101,8 +1122,10 @@ function Workspace() {
                               : "内容已同步到关联任务",
                           tone: "success",
                         });
+                        return true;
                       } catch (err) {
                         handleApiError(err);
+                        return false;
                       }
                     }}
                   />
@@ -1207,6 +1230,7 @@ function Workspace() {
             scope={inspectedScope}
             members={inspectedMembers}
             currentUserId={user.user_id}
+            capabilities={capabilities}
             publicBaseUrl={capabilities?.site?.public_base_url}
             onPatchTask={handlePatchTask}
             onAction={handleTaskAction}

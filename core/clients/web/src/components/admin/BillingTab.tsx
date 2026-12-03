@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, CreditCard, Plus, ShieldAlert, Trash2 } from "lucide-react";
-import { ApiProblemError } from "../../lib/api";
+import { formatFriendlyError } from "../../lib/api";
 import {
   adminBillingApi,
   formatBillingPrice,
@@ -222,7 +222,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
       }
     } catch (err) {
       pushToast({
-        message: err instanceof ApiProblemError ? err.detail : "加载商业计费数据失败",
+        message: formatFriendlyError(err, "加载商业计费数据失败"),
         tone: "warn",
       });
     } finally {
@@ -261,7 +261,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
       pushToast({ message: `已保存「${res.channel.display_name}」渠道配置`, tone: "success" });
     } catch (err) {
       pushToast({
-        message: err instanceof ApiProblemError ? err.detail : "保存支付渠道失败",
+        message: formatFriendlyError(err, "保存支付渠道失败"),
         tone: "warn",
       });
     } finally {
@@ -282,7 +282,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         ...prev,
         [channelId]: {
           ok: false,
-          msg: err instanceof ApiProblemError ? err.detail : "校验失败",
+          msg: formatFriendlyError(err, "校验失败"),
         },
       }));
     } finally {
@@ -359,7 +359,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
       pushToast({ message: "付费套餐已保存", tone: "success" });
     } catch (err) {
       pushToast({
-        message: err instanceof ApiProblemError ? err.detail : "保存套餐失败",
+        message: formatFriendlyError(err, "保存套餐失败"),
         tone: "warn",
       });
     } finally {
@@ -386,7 +386,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
       pushToast({ message: "币种与计费规则已保存", tone: "success" });
     } catch (err) {
       pushToast({
-        message: err instanceof ApiProblemError ? err.detail : "保存计费规则失败",
+        message: formatFriendlyError(err, "保存计费规则失败"),
         tone: "warn",
       });
     } finally {
@@ -840,7 +840,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                                 pushToast({ message: "套餐已删除", tone: "info" });
                               } catch (err) {
                                 pushToast({
-                                  message: err instanceof ApiProblemError ? err.detail : "删除失败",
+                                  message: formatFriendlyError(err, "删除失败"),
                                   tone: "warn",
                                 });
                               }
@@ -1444,7 +1444,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                     pushToast({ message: "已开通/延期订阅", tone: "success" });
                   } catch (err) {
                     pushToast({
-                      message: err instanceof ApiProblemError ? err.detail : "授权失败",
+                      message: formatFriendlyError(err, "授权失败"),
                       tone: "warn",
                     });
                   } finally {
@@ -1471,7 +1471,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                     pushToast({ message: "已回收至免费版", tone: "info" });
                   } catch (err) {
                     pushToast({
-                      message: err instanceof ApiProblemError ? err.detail : "操作失败",
+                      message: formatFriendlyError(err, "操作失败"),
                       tone: "warn",
                     });
                   } finally {

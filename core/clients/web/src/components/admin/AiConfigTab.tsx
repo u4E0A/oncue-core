@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, ListFilter } from "lucide-react";
 import { adminApi } from "../../lib/adminApi";
-import { ApiProblemError } from "../../lib/api";
+import { ApiProblemError, formatFriendlyError } from "../../lib/api";
 import type { AdminSettings } from "../../lib/types";
 import { ModelCombobox } from "../ui/ModelCombobox";
 
@@ -89,12 +89,13 @@ export function AiConfigTab({
         });
       }
     } catch (err) {
+      const msg = formatFriendlyError(err, "获取模型列表失败");
       setModelsHint({
         ok: false,
         text:
           err instanceof ApiProblemError
-            ? `${err.detail}，可继续手动填写模型名称。`
-            : "获取模型列表失败，可直接在输入框中手动填写模型名称。",
+            ? `${msg}，可继续手动填写模型名称。`
+            : `${msg}，可直接在输入框中手动填写模型名称。`,
       });
     } finally {
       setFetchingModels(false);
@@ -244,7 +245,7 @@ export function AiConfigTab({
                 } catch (err) {
                   setAiTestResult({
                     ok: false,
-                    msg: err instanceof ApiProblemError ? err.detail : "模型测试失败",
+                    msg: formatFriendlyError(err, "模型测试失败"),
                   });
                 } finally {
                   setTestingAi(false);

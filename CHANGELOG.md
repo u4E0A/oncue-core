@@ -7,9 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Security
+- Hardened quota and resource enforcement against concurrency races and multi-workspace storage bypass:
+  - Replaced read-then-increment daily AI usage tracking with atomic SQL conditional updates (`consume_daily_ai_usage_if_within_limit`) across SQLite, PostgreSQL, and MySQL.
+  - Added row/scope write locks and re-verification around workspace member limits (`ScopeService`), task attachment storage uploads (`AttachmentService`, decoupling external blob I/O from database write locks), and cross-workspace aggregate owner byte accounting (`total_bytes_for_owner_scopes`).
 - Added configurable input size, AI amplification, concurrency, and DoS protections across REST, MCP, and parser uploads:
   - Added `ONCUE_INGEST_MAX_CHARS` (`30000`), `ONCUE_PLAN_MAX_CHARS` (`4000`), `ONCUE_INGEST_MAX_CHUNKS` (`10`, enforcing chunk limits upfront and billing one AI quota unit per chunk across SQLite, PostgreSQL, and MySQL), `ONCUE_PARSER_UPLOAD_MAX_BYTES` (`2 MiB`), `ONCUE_MAX_JSON_BODY_BYTES` (`1 MiB`), `ONCUE_MAX_IDEMPOTENCY_BODY_BYTES` (`256 KiB`), `ONCUE_LLM_MAX_OUTPUT_TOKENS` (`4096`), `ONCUE_AI_MAX_CONCURRENCY_PER_USER` (`2`), and bounded `GraphRunner` run-cache eviction (`ONCUE_MAX_CACHED_RUNS`).
-  - Updated Web `Composer` to pre-check `capabilities.limits` and never fall back to `file.text()` when `/api/v1/parsers/upload` returns an API error (`413` / `429`).
+  - Updated Web `Composer`, settings forms, and Flutter client error handling to align client-side pre-validation (`capabilities.limits`, HTTP(S) URL checks, attachment bounds, and form field limits) and unified `413` / `429 Retry-After` / SSE connection-limit / SSRF prompts across both clients.
 - Added built-in sliding-window rate limiting (`429 RATE_LIMITED` + `Retry-After`) across auth, email verification resends, admin step-up, AI endpoints, and SSE connection caps (`ONCUE_SSE_MAX_CONNECTIONS_PER_USER`), with `ONCUE_TRUST_PROXY_HEADERS` support for reverse proxies.
 - Added outbound SSRF validation (`core/backend/oncue/infra/net_guard.py`) across webhooks (including pre-dispatch re-checks and `follow_redirects=False`), federation bridges, and BYOK LLM endpoints (`ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=false` default, while permitting operator/admin loopback endpoints).
 - Tightened Pydantic string and collection length bounds across task, fact, webhook, bridge, rebalance, and calendar sync request schemas.

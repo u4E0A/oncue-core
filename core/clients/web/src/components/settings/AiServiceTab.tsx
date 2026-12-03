@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Cpu, ExternalLink, ListFilter } from "lucide-react";
-import { api, ApiProblemError } from "../../lib/api";
+import { api, ApiProblemError, formatFriendlyError, validateHttpUrlInput } from "../../lib/api";
 import type { AIQuotaInfo, PlanTier, User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { ModelCombobox } from "../ui/ModelCombobox";
@@ -93,11 +93,20 @@ export function AiServiceTab({
       : "未配置";
 
   const handleFetchModels = async () => {
+    const cleanedUrl = baseUrl.trim();
+    if (cleanedUrl) {
+      const urlErr = validateHttpUrlInput(cleanedUrl, "AI 模型接口地址");
+      if (urlErr) {
+        setModelsHint({ ok: false, text: urlErr });
+        pushToast({ message: urlErr, tone: "warn" });
+        return;
+      }
+    }
     setFetchingModels(true);
     setModelsHint(null);
     try {
       const res = await api.fetchLLMModels({
-        base_url: baseUrl.trim() || undefined,
+        base_url: cleanedUrl || undefined,
         api_key: apiKey.trim() || undefined,
       });
       if (res.ok && res.models.length > 0) {
@@ -113,12 +122,10 @@ export function AiServiceTab({
         });
       }
     } catch (err) {
+      const msg = formatFriendlyError(err, "获取模型列表失败");
       setModelsHint({
         ok: false,
-        text:
-          err instanceof ApiProblemError
-            ? `${err.detail}，可继续手动填写模型名称。`
-            : "获取模型列表失败，可直接在输入框中手动填写模型名称。",
+        text: err instanceof ApiProblemError ? `${msg}，可继续手动填写模型名称。` : `${msg}，可直接在输入框中手动填写模型名称。`,
       });
     } finally {
       setFetchingModels(false);
@@ -257,16 +264,24 @@ export function AiServiceTab({
               <button
                 type="button"
                 onClick={async () => {
-                  await api.deleteLLMConfig();
-                  setBaseUrl("");
-                  setModelName("");
-                  setPlanningModel("");
-                  setNegModel("");
-                  setHasKey(false);
-                  setApiKey("");
-                  setLlmSource("managed_official");
-                  pushToast({ message: "已清除个人配置，恢复使用站点默认模型", tone: "info" });
-                  onChanged();
+                  try {
+                    await api.deleteLLMConfig();
+                    setBaseUrl("");
+                    setModelName("");
+                    setPlanningModel("");
+                    setNegModel("");
+                    setHasKey(false);
+                    setApiKey("");
+                    setLlmTestResult(null);
+                    setLlmSource("managed_official");
+                    pushToast({ message: "已清除个人配置，恢复使用站点默认模型", tone: "info" });
+                    onChanged();
+                  } catch (err) {
+                    pushToast({
+                      message: formatFriendlyError(err, "恢复默认配置失败"),
+                      tone: "warn",
+                    });
+                  }
                 }}
                 className="rounded border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1 text-[11px] font-medium text-[#DC2626]"
               >
@@ -379,7 +394,7 @@ export function AiServiceTab({
                     msg: `连接成功（${res.model}，${res.latency_ms} ms）：${res.preview}`,
                   });
                 } catch (err) {
-                  const msg = err instanceof ApiProblemError ? err.detail : "连通性验证失败";
+                  const msg = formatFriendlyError(err, "连通性验证失败");
                   setLlmTestResult({ ok: false, msg });
                 } finally {
                   setTestingLlm(false);
@@ -393,19 +408,33 @@ export function AiServiceTab({
               type="button"
               disabled={!baseUrl.trim() || !modelName.trim() || (!apiKey.trim() && !hasKey)}
               onClick={async () => {
-                await api.putLLMConfig({
-                  base_url: baseUrl.trim(),
-                  model: modelName.trim(),
-                  api_key: apiKey.trim(),
-                  planning_model: planningModel.trim() || undefined,
-                  negotiation_model: negModel.trim() || undefined,
-                });
-                setHasKey(true);
-                setApiKey("");
-                setLlmSource("user_byok");
-                setLlmConfigured(true);
-                pushToast({ message: "自定义模型配置已保存", tone: "success" });
-                onChanged();
+                const cleanedUrl = baseUrl.trim();
+                const urlErr = validateHttpUrlInput(cleanedUrl, "AI 模型接口地址");
+                if (urlErr) {
+                  setLlmTestResult({ ok: false, msg: urlErr });
+                  pushToast({ message: urlErr, tone: "warn" });
+                  return;
+                }
+                setLlmTestResult(null);
+                try {
+                  await api.putLLMConfig({
+                    base_url: cleanedUrl,
+                    model: modelName.trim(),
+                    api_key: apiKey.trim(),
+                    planning_model: planningModel.trim() || undefined,
+                    negotiation_model: negModel.trim() || undefined,
+                  });
+                  setHasKey(true);
+                  setApiKey("");
+                  setLlmSource("user_byok");
+                  setLlmConfigured(true);
+                  pushToast({ message: "自定义模型配置已保存", tone: "success" });
+                  onChanged();
+                } catch (err) {
+                  const msg = formatFriendlyError(err, "保存自定义模型配置失败");
+                  setLlmTestResult({ ok: false, msg });
+                  pushToast({ message: msg, tone: "warn" });
+                }
               }}
               className="rounded-lg bg-[#0F172A] px-4 py-2 font-medium text-white disabled:opacity-40"
             >

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Bell, BellOff } from "lucide-react";
-import { api } from "../../lib/api";
+import { api, formatFriendlyError } from "../../lib/api";
 import { IANA_TIMEZONE_OPTIONS } from "../../lib/dateUtils";
 import {
   type DesktopPermissionState,
@@ -270,19 +270,26 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
         <button
           type="button"
           onClick={async () => {
-            await api.patchPreferences({
-              work_preset: preset,
-              work_start_min: timeToMins(workStart) ?? 540,
-              work_end_min: timeToMins(workEnd) ?? 1080,
-              timezone,
-              quiet_start_min: timeToMins(quietStart),
-              quiet_end_min: timeToMins(quietEnd),
-              clear_quiet_hours: !quietStart && !quietEnd,
-              cooldown_minutes: cooldown,
-              due_soon_minutes: dueSoonMinutes,
-            });
-            pushToast({ message: "偏好设置已保存", tone: "success" });
-            onChanged();
+            try {
+              await api.patchPreferences({
+                work_preset: preset,
+                work_start_min: timeToMins(workStart) ?? 540,
+                work_end_min: timeToMins(workEnd) ?? 1080,
+                timezone,
+                quiet_start_min: timeToMins(quietStart),
+                quiet_end_min: timeToMins(quietEnd),
+                clear_quiet_hours: !quietStart && !quietEnd,
+                cooldown_minutes: cooldown,
+                due_soon_minutes: dueSoonMinutes,
+              });
+              pushToast({ message: "偏好设置已保存", tone: "success" });
+              onChanged();
+            } catch (err) {
+              pushToast({
+                message: formatFriendlyError(err, "保存偏好设置失败"),
+                tone: "warn",
+              });
+            }
           }}
           className="rounded-lg bg-[#0F172A] px-4 py-2 font-medium text-white hover:bg-[#1E293B]"
         >

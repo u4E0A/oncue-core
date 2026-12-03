@@ -9,7 +9,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { api, ApiProblemError } from "../lib/api";
+import { api, ApiProblemError, formatFriendlyError, formatLimitBytes } from "../lib/api";
 import { formatShortDateTime, toDatetimeLocalValue } from "../lib/dateUtils";
 import { SPRING_GENTLE } from "../lib/motion";
 import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
@@ -168,6 +168,17 @@ export function Composer({
   const composingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const quickTitleRef = useRef<HTMLInputElement | null>(null);
+
+  const trimmedInput = text.trim();
+  const isPlanInput = /^\/(plan|规划)\b/i.test(trimmedInput);
+  const cleanComposerText = trimmedInput.replace(
+    /^\/(assign|private|notes|batch|plan|安排|私事|纪要|批量|规划)\s*/i,
+    ""
+  );
+  const activeMaxChars = isPlanInput
+    ? (capabilities?.limits?.max_plan_chars ?? 4000)
+    : (capabilities?.limits?.max_ingest_chars ?? 30000);
+  const cleanCharCount = cleanComposerText.length;
 
   useEffect(() => {
     if (composerPrefill) {
@@ -406,10 +417,19 @@ export function Composer({
     } catch (err) {
       if (err instanceof ApiProblemError && err.code === "LLM_NOT_CONFIGURED") {
         setLlmPromptVisible(true);
-      } else if (err instanceof ApiProblemError && err.code === "AI_QUOTA_EXCEEDED") {
-        pushToast({ message: err.detail, tone: "warn" });
-      } else if (err instanceof ApiProblemError) {
-        pushToast({ message: err.detail, tone: "warn" });
+      } else if (
+        err instanceof ApiProblemError &&
+        (err.code === "AI_QUOTA_EXCEEDED" || err.code === "PLAN_LIMIT_EXCEEDED") &&
+        Boolean(capabilities?.commercial?.billing_enabled)
+      ) {
+        pushToast({
+          message: err.userMessage,
+          tone: "warn",
+          undoLabel: "查看套餐",
+          onUndo: () => openSettings("billing"),
+        });
+      } else {
+        pushToast({ message: formatFriendlyError(err, "提交失败，请稍后重试"), tone: "warn" });
       }
     } finally {
       setSubmitting(false);
@@ -419,16 +439,39 @@ export function Composer({
 
   const handleQuickCreate = async () => {
     const title = qTitle.trim();
-    if (!title || visualWidth(title) > MAX_TITLE_VISUAL_UNITS) return;
+    const maxTitleUnits = capabilities?.limits?.max_task_title_chars ?? MAX_TITLE_VISUAL_UNITS;
+    const maxChecklistItems = capabilities?.limits?.max_checklist_items ?? 3;
+    const maxChecklistItemChars = capabilities?.limits?.max_checklist_item_chars ?? 25;
+    if (!title) {
+      pushToast({ message: "请输入任务标题", tone: "warn" });
+      return;
+    }
+    if (visualWidth(title) > maxTitleUnits) {
+      pushToast({ message: `标题视觉长度不可超过 ${maxTitleUnits} 单位`, tone: "warn" });
+      return;
+    }
+    const rawLines = qChecklist
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (rawLines.length > maxChecklistItems) {
+      pushToast({ message: `执行步骤最多 ${maxChecklistItems} 项`, tone: "warn" });
+      return;
+    }
+    if (rawLines.some((line) => line.length > maxChecklistItemChars)) {
+      pushToast({ message: `每项执行步骤不能超过 ${maxChecklistItemChars} 个字`, tone: "warn" });
+      return;
+    }
+    const cleanDeliverable = qDeliverable.trim();
+    if (cleanDeliverable.length > 500) {
+      pushToast({ message: "交付物说明不可超过 500 字", tone: "warn" });
+      return;
+    }
     try {
       await api.createTask(targetScope, {
         title,
-        checklist: qChecklist
-          .split("\n")
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .slice(0, 3),
-        deliverable: qDeliverable.trim() || null,
+        checklist: rawLines,
+        deliverable: cleanDeliverable || null,
         assignee_id: targetScope.startsWith("personal/") ? currentUserId : qAssignee || currentUserId,
         due_at: qTimeMode === "EXACT" && qDueLocal ? new Date(qDueLocal).toISOString() : null,
         time_mode: qTimeMode,
@@ -443,21 +486,23 @@ export function Composer({
       onCreatedTask();
       pushToast({ message: `已创建「${title}」`, tone: "success" });
     } catch (err) {
-      if (err instanceof ApiProblemError) {
-        pushToast({ message: err.detail, tone: "warn" });
-      }
+      pushToast({ message: formatFriendlyError(err, "创建任务失败，请稍后重试"), tone: "warn" });
     }
   };
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const maxBytes = capabilities?.limits?.max_parser_upload_bytes ?? 2 * 1024 * 1024;
+    const maxIngestChars = capabilities?.limits?.max_ingest_chars ?? 30000;
     const chunks: string[] = [];
     for (const file of Array.from(files)) {
+      if (file.size === 0) {
+        pushToast({ message: `文件「${file.name}」为空，无法解析。`, tone: "warn" });
+        continue;
+      }
       if (file.size > maxBytes) {
-        const limitMb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
         pushToast({
-          message: `文件「${file.name}」超出解析上限（最大 ${limitMb} MB）。`,
+          message: `文件「${file.name}」超出解析上限（最大 ${formatLimitBytes(maxBytes)}）。`,
           tone: "warn",
         });
         continue;
@@ -467,11 +512,26 @@ export function Composer({
         chunks.push(res.raw_text);
       } catch (err) {
         if (err instanceof ApiProblemError) {
-          pushToast({ message: err.detail, tone: "warn" });
+          pushToast({ message: err.userMessage, tone: "warn" });
           continue;
         }
-        const fallback = await file.text();
-        chunks.push(fallback);
+        try {
+          const fallback = await file.text();
+          if (!fallback.trim()) {
+            pushToast({ message: `文件「${file.name}」内容为空`, tone: "warn" });
+            continue;
+          }
+          if (fallback.length > maxIngestChars) {
+            pushToast({
+              message: `文件「${file.name}」内容过长（${fallback.length}/${maxIngestChars} 字），请拆分后再试。`,
+              tone: "warn",
+            });
+            continue;
+          }
+          chunks.push(fallback);
+        } catch {
+          pushToast({ message: `读取文件「${file.name}」失败`, tone: "warn" });
+        }
       }
     }
     if (chunks.length === 0) return;
@@ -868,6 +928,18 @@ export function Composer({
             </div>
 
             <div className="flex items-center gap-2">
+              {cleanCharCount >= Math.floor(activeMaxChars * 0.8) && (
+                <span
+                  data-testid="composer-char-counter"
+                  className={`font-mono-num text-[11px] ${
+                    cleanCharCount > activeMaxChars
+                      ? "font-semibold text-[#E11D48]"
+                      : "text-[#D97706]"
+                  }`}
+                >
+                  {cleanCharCount}/{activeMaxChars} 字
+                </span>
+              )}
               {text.trim().length > 0 && (
                 <button
                   type="button"

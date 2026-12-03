@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Copy, Link2, Search, Shield, UserPlus } from "lucide-react";
-import { api, ApiProblemError } from "../../lib/api";
+import { api, formatFriendlyError } from "../../lib/api";
 import type {
   DirectoryUser,
   Scope,
@@ -117,9 +117,17 @@ export function ScopesTab({
         <button
           type="button"
           onClick={async () => {
-            const inv = await api.createInvite(activeScope.scope_id);
-            const link = `${publicBaseUrl}/?invite=${inv.invite_code}`;
-            setGeneratedInvite(link);
+            try {
+              const inv = await api.createInvite(activeScope.scope_id);
+              const link = `${publicBaseUrl}/?invite=${inv.invite_code}`;
+              setGeneratedInvite(link);
+              pushToast({ message: "已生成成员邀请链接", tone: "success" });
+            } catch (err) {
+              pushToast({
+                message: formatFriendlyError(err, "生成邀请链接失败"),
+                tone: "warn",
+              });
+            }
           }}
           className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white"
         >
@@ -178,7 +186,7 @@ export function ScopesTab({
                   });
                   onChanged();
                 } catch (err) {
-                  const msg = err instanceof ApiProblemError ? err.detail : "更新权限模式失败";
+                  const msg = formatFriendlyError(err, "更新权限模式失败");
                   pushToast({ message: msg, tone: "warn" });
                 } finally {
                   setSavingGov(false);
@@ -232,8 +240,10 @@ export function ScopesTab({
                       pushToast({ message: "权限细项开关已更新", tone: "success" });
                       onChanged();
                     } catch (err) {
-                      const msg = err instanceof ApiProblemError ? err.detail : "更新权限失败";
-                      pushToast({ message: msg, tone: "warn" });
+                      pushToast({
+                        message: formatFriendlyError(err, "更新权限失败"),
+                        tone: "warn",
+                      });
                     } finally {
                       setSavingGov(false);
                     }
@@ -319,8 +329,7 @@ export function ScopesTab({
                             });
                             onChanged();
                           } catch (err) {
-                            const msg =
-                              err instanceof ApiProblemError ? err.detail : "更新成员角色失败";
+                            const msg = formatFriendlyError(err, "更新成员角色失败");
                             pushToast({ message: msg, tone: "warn" });
                           } finally {
                             setUpdatingRoleUid(null);
@@ -346,8 +355,16 @@ export function ScopesTab({
                     <button
                       type="button"
                       onClick={async () => {
-                        const inv = await api.createInvite(activeScope.scope_id, m.user_id);
-                        setGeneratedInvite(`${publicBaseUrl}/?invite=${inv.invite_code}`);
+                        try {
+                          const inv = await api.createInvite(activeScope.scope_id, m.user_id);
+                          setGeneratedInvite(`${publicBaseUrl}/?invite=${inv.invite_code}`);
+                          pushToast({ message: "已生成待认领邀请链接", tone: "success" });
+                        } catch (err) {
+                          pushToast({
+                            message: formatFriendlyError(err, "生成邀请链接失败"),
+                            tone: "warn",
+                          });
+                        }
                       }}
                       className="text-[11px] text-[#0E7490] hover:underline"
                     >
@@ -447,7 +464,7 @@ export function ScopesTab({
                               setClaimShadowId("");
                               onChanged();
                             } catch (err) {
-                              const msg = err instanceof ApiProblemError ? err.detail : "拉入失败";
+                              const msg = formatFriendlyError(err, "拉入失败");
                               pushToast({ message: msg, tone: "warn" });
                             } finally {
                               setAddingUsername(null);
@@ -486,17 +503,29 @@ export function ScopesTab({
             type="button"
             disabled={!shadowName.trim()}
             onClick={async () => {
-              await api.addShadowMember(activeScope.scope_id, {
-                display_name: shadowName.trim(),
-                unique_aliases: shadowAliases
-                  .split(/[,，]/)
-                  .map((x) => x.trim())
-                  .filter(Boolean),
-              });
-              setShadowName("");
-              setShadowAliases("");
-              pushToast({ message: "已添加待认领成员", tone: "success" });
-              onChanged();
+              const cleanName = shadowName.trim();
+              if (cleanName.length > 40) {
+                pushToast({ message: "成员名称不能超过 40 个字", tone: "warn" });
+                return;
+              }
+              try {
+                await api.addShadowMember(activeScope.scope_id, {
+                  display_name: cleanName,
+                  unique_aliases: shadowAliases
+                    .split(/[,，]/)
+                    .map((x) => x.trim())
+                    .filter(Boolean),
+                });
+                setShadowName("");
+                setShadowAliases("");
+                pushToast({ message: "已添加待认领成员", tone: "success" });
+                onChanged();
+              } catch (err) {
+                pushToast({
+                  message: formatFriendlyError(err, "添加待认领成员失败"),
+                  tone: "warn",
+                });
+              }
             }}
             className="rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
           >
@@ -539,9 +568,16 @@ export function ScopesTab({
               type="button"
               disabled={!linkTargetScope}
               onClick={async () => {
-                await api.setScopeLink(activeScope.scope_id, linkTargetScope, linkTier);
-                pushToast({ message: "跨工作区共享规则已更新", tone: "success" });
-                onChanged();
+                try {
+                  await api.setScopeLink(activeScope.scope_id, linkTargetScope, linkTier);
+                  pushToast({ message: "跨工作区共享规则已更新", tone: "success" });
+                  onChanged();
+                } catch (err) {
+                  pushToast({
+                    message: formatFriendlyError(err, "更新跨工作区共享规则失败"),
+                    tone: "warn",
+                  });
+                }
               }}
               className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-medium hover:border-[#0E7490]"
             >
@@ -567,13 +603,26 @@ export function ScopesTab({
             type="button"
             disabled={!bridgeTitle.trim()}
             onClick={async () => {
-              const res = await api.createBridge(activeScope.scope_id, {
-                contract_title: bridgeTitle.trim(),
-              });
-              setCreatedBridgeSecret(
-                `凭证编号: ${res.bridge.bridge_id} | 密钥: ${res.bridge_token}`
-              );
-              setBridgeTitle("");
+              const title = bridgeTitle.trim();
+              if (title.length > 80) {
+                pushToast({ message: "协作名称不能超过 80 个字", tone: "warn" });
+                return;
+              }
+              try {
+                const res = await api.createBridge(activeScope.scope_id, {
+                  contract_title: title,
+                });
+                setCreatedBridgeSecret(
+                  `凭证编号: ${res.bridge.bridge_id} | 密钥: ${res.bridge_token}`
+                );
+                setBridgeTitle("");
+                pushToast({ message: "外部协作凭证已生成", tone: "success" });
+              } catch (err) {
+                pushToast({
+                  message: formatFriendlyError(err, "生成协作凭证失败"),
+                  tone: "warn",
+                });
+              }
             }}
             className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 font-medium hover:border-[#0E7490]"
           >

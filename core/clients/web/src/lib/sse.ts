@@ -1,19 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useUIStore } from "../store/uiStore";
-import { getStoredToken } from "./api";
+import { getStoredToken, parseApiProblemResponse } from "./api";
 import { showDesktopNotification } from "./desktopNotifications";
+
+export type SseStatus = "connected" | "reconnecting" | "rate_limited";
 
 export function useRealtimeEvents(enabled: boolean) {
   const qc = useQueryClient();
-  const [reconnecting, setReconnecting] = useState(false);
+  const [sseStatus, setSseStatus] = useState<SseStatus>("connected");
+  const [sseNotice, setSseNotice] = useState<string | null>(null);
   const [liveStage, setLiveStage] = useState<{ run_id: string; stage: string } | null>(null);
   const lastEventIdRef = useRef<string | null>(null);
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      setSseStatus("connected");
+      setSseNotice(null);
+      return;
+    }
     let source: EventSource | null = null;
+    let probeController: AbortController | null = null;
     let closed = false;
     let disconnectTimer: number | null = null;
     let reconnectTimer: number | null = null;
@@ -34,7 +42,8 @@ export function useRealtimeEvents(enabled: boolean) {
           window.clearTimeout(disconnectTimer);
           disconnectTimer = null;
         }
-        setReconnecting(false);
+        setSseStatus("connected");
+        setSseNotice(null);
       };
 
       const handleEvent = (ev: MessageEvent<string>) => {
@@ -169,27 +178,86 @@ export function useRealtimeEvents(enabled: boolean) {
         source.addEventListener(et, handleEvent as EventListener);
       }
 
-      source.onerror = () => {
-        source?.close();
+      const scheduleStandardReconnect = () => {
         if (closed) return;
+        setSseNotice(null);
         if (disconnectTimer === null) {
-          disconnectTimer = window.setTimeout(() => setReconnecting(true), 3000);
+          disconnectTimer = window.setTimeout(() => setSseStatus("reconnecting"), 3000);
         }
         reconnectTimer = window.setTimeout(() => {
           backoffMs = Math.min(12000, Math.round(backoffMs * 1.8));
           connect();
         }, backoffMs);
       };
+
+      source.onerror = () => {
+        source?.close();
+        if (closed) return;
+        if (typeof fetch !== "function") {
+          scheduleStandardReconnect();
+          return;
+        }
+        probeController?.abort();
+        probeController = typeof AbortController === "function" ? new AbortController() : null;
+        void (async () => {
+          try {
+            const resp = await fetch(url, {
+              method: "GET",
+              credentials: "include",
+              signal: probeController?.signal,
+            });
+            if (closed) return;
+            if (resp.ok) {
+              probeController?.abort();
+              scheduleStandardReconnect();
+              return;
+            }
+            if (resp.status === 401) {
+              closed = true;
+              return;
+            }
+            if (resp.status === 429) {
+              const problem = await parseApiProblemResponse(
+                resp,
+                "实时同步连接数已达上限，请关闭多余页面后重试"
+              );
+              if (closed) return;
+              const waitSec = Math.min(
+                60,
+                Math.max(problem.effectiveRetryAfterSeconds ?? 5, Math.ceil(backoffMs / 1000))
+              );
+              backoffMs = Math.min(60000, Math.max(backoffMs * 2, waitSec * 1000));
+              if (disconnectTimer !== null) {
+                window.clearTimeout(disconnectTimer);
+                disconnectTimer = null;
+              }
+              setSseStatus("rate_limited");
+              setSseNotice(problem.userMessage);
+              reconnectTimer = window.setTimeout(connect, waitSec * 1000);
+              return;
+            }
+            scheduleStandardReconnect();
+          } catch {
+            scheduleStandardReconnect();
+          }
+        })();
+      };
     };
 
     connect();
     return () => {
       closed = true;
+      probeController?.abort();
       source?.close();
       if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
     };
   }, [enabled, qc]);
 
-  return { reconnecting, liveStage };
+  return {
+    reconnecting: sseStatus !== "connected",
+    sseStatus,
+    sseNotice,
+    liveStage,
+  };
 }

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Copy, Plus, Trash2, Webhook } from "lucide-react";
-import { api } from "../../lib/api";
+import { api, formatFriendlyError, validateHttpUrlInput } from "../../lib/api";
+import { useUIStore } from "../../store/uiStore";
 import { CueSelect } from "../ui/CueSelect";
 
 export interface DeveloperTokenItem {
@@ -35,10 +36,12 @@ export function DeveloperTab({
   publicBaseUrl,
   onCopyText,
 }: DeveloperTabProps) {
+  const pushToast = useUIStore((s) => s.pushToast);
   const [newTokenName, setNewTokenName] = useState("");
   const [newTokenType, setNewTokenType] = useState<"pat" | "bot">("pat");
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookError, setWebhookError] = useState<string | null>(null);
   const [revealedWebhookSecret, setRevealedWebhookSecret] = useState<string | null>(null);
 
   return (
@@ -69,22 +72,35 @@ export function DeveloperTab({
             type="button"
             disabled={!newTokenName.trim()}
             onClick={async () => {
-              const res = await api.createToken({
-                token_type: newTokenType,
-                name: newTokenName.trim(),
-                permissions: [
-                  "tasks:read",
-                  "tasks:write",
-                  "schedule:read",
-                  "facts:read",
-                  "facts:write",
-                  "ingest:run",
-                ],
-              });
-              setRevealedToken(res.token);
-              setNewTokenName("");
-              const list = await api.listTokens();
-              setTokens(list.items);
+              const name = newTokenName.trim();
+              if (name.length > 60) {
+                pushToast({ message: "令牌名称不能超过 60 个字符", tone: "warn" });
+                return;
+              }
+              try {
+                const res = await api.createToken({
+                  token_type: newTokenType,
+                  name,
+                  permissions: [
+                    "tasks:read",
+                    "tasks:write",
+                    "schedule:read",
+                    "facts:read",
+                    "facts:write",
+                    "ingest:run",
+                  ],
+                });
+                setRevealedToken(res.token);
+                setNewTokenName("");
+                const list = await api.listTokens();
+                setTokens(list.items);
+                pushToast({ message: "访问令牌已签发", tone: "success" });
+              } catch (err) {
+                pushToast({
+                  message: formatFriendlyError(err, "签发令牌失败"),
+                  tone: "warn",
+                });
+              }
             }}
             className="inline-flex items-center gap-1 rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
           >
@@ -127,9 +143,17 @@ export function DeveloperTab({
                   <button
                     type="button"
                     onClick={async () => {
-                      await api.revokeToken(t.token_id);
-                      const list = await api.listTokens();
-                      setTokens(list.items);
+                      try {
+                        await api.revokeToken(t.token_id);
+                        const list = await api.listTokens();
+                        setTokens(list.items);
+                        pushToast({ message: "已吊销访问令牌", tone: "info" });
+                      } catch (err) {
+                        pushToast({
+                          message: formatFriendlyError(err, "吊销令牌失败"),
+                          tone: "warn",
+                        });
+                      }
                     }}
                     className="text-[11px] text-[#DC2626] hover:underline"
                   >
@@ -151,7 +175,10 @@ export function DeveloperTab({
           <input
             type="url"
             value={webhookUrl}
-            onChange={(e) => setWebhookUrl(e.target.value)}
+            onChange={(e) => {
+              setWebhookUrl(e.target.value);
+              if (webhookError) setWebhookError(null);
+            }}
             placeholder="https://your-service.example.com/hooks/oncue"
             className="cue-field font-mono-num flex-1 rounded-lg px-2.5 py-1.5"
           />
@@ -159,20 +186,40 @@ export function DeveloperTab({
             type="button"
             disabled={!webhookUrl.trim()}
             onClick={async () => {
-              const res = await api.createWebhook({
-                url: webhookUrl.trim(),
-                events: ["*"],
-              });
-              setRevealedWebhookSecret(res.secret);
-              setWebhookUrl("");
-              const list = await api.listWebhooks();
-              setWebhooks(list.items);
+              const cleanedUrl = webhookUrl.trim();
+              const urlErr = validateHttpUrlInput(cleanedUrl, "Webhook 地址");
+              if (urlErr) {
+                setWebhookError(urlErr);
+                pushToast({ message: urlErr, tone: "warn" });
+                return;
+              }
+              setWebhookError(null);
+              try {
+                const res = await api.createWebhook({
+                  url: cleanedUrl,
+                  events: ["*"],
+                });
+                setRevealedWebhookSecret(res.secret);
+                setWebhookUrl("");
+                const list = await api.listWebhooks();
+                setWebhooks(list.items);
+                pushToast({ message: "Webhook 订阅已添加", tone: "success" });
+              } catch (err) {
+                const msg = formatFriendlyError(err, "添加 Webhook 订阅失败");
+                setWebhookError(msg);
+                pushToast({ message: msg, tone: "warn" });
+              }
             }}
             className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-medium hover:border-[#0E7490]"
           >
             添加订阅
           </button>
         </div>
+        {webhookError && (
+          <div role="alert" className="mt-2 rounded-lg bg-[#FEF2F2] px-3 py-2 text-[11px] text-[#DC2626]">
+            {webhookError}
+          </div>
+        )}
         {revealedWebhookSecret && (
           <div className="mt-2 rounded-lg bg-[#FFFBEB] px-3 py-2 font-mono-num text-[11px] text-[#92400E]">
             签名密钥：{revealedWebhookSecret}
@@ -189,9 +236,17 @@ export function DeveloperTab({
                 <button
                   type="button"
                   onClick={async () => {
-                    await api.deleteWebhook(w.webhook_id);
-                    const list = await api.listWebhooks();
-                    setWebhooks(list.items);
+                    try {
+                      await api.deleteWebhook(w.webhook_id);
+                      const list = await api.listWebhooks();
+                      setWebhooks(list.items);
+                      pushToast({ message: "已移除 Webhook 订阅", tone: "info" });
+                    } catch (err) {
+                      pushToast({
+                        message: formatFriendlyError(err, "删除 Webhook 订阅失败"),
+                        tone: "warn",
+                      });
+                    }
                   }}
                   className="text-[#94A3B8] hover:text-[#DC2626]"
                 >

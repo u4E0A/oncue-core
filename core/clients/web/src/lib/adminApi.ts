@@ -1,4 +1,4 @@
-import { ApiProblemError, getStoredToken } from "./api";
+import { getStoredToken, parseApiProblemResponse } from "./api";
 import type {
   AdminAuditLogItem,
   AdminPromptItem,
@@ -36,21 +36,10 @@ export async function adminRequest<T>(path: string, init: RequestInit = {}): Pro
     credentials: "include",
   });
   if (!resp.ok) {
-    let body: Record<string, unknown> = {};
-    try {
-      body = (await resp.json()) as Record<string, unknown>;
-    } catch {
-      body = {};
-    }
     if (resp.status === 401 || resp.status === 403) {
       inMemoryAdminToken = null;
     }
-    throw new ApiProblemError(
-      resp.status,
-      String(body.code || "HTTP_ERROR"),
-      String(body.detail || resp.statusText || "管理请求失败"),
-      (body.meta as Record<string, unknown>) || {}
-    );
+    throw await parseApiProblemResponse(resp, "管理请求失败");
   }
   return (await resp.json()) as T;
 }
@@ -159,21 +148,10 @@ export const adminApi = {
       credentials: "include",
     });
     if (!resp.ok) {
-      let body: Record<string, unknown> = {};
-      try {
-        body = (await resp.json()) as Record<string, unknown>;
-      } catch {
-        body = {};
-      }
       if (resp.status === 401 || resp.status === 403) {
         inMemoryAdminToken = null;
       }
-      throw new ApiProblemError(
-        resp.status,
-        String(body.code || "HTTP_ERROR"),
-        String(body.detail || resp.statusText || "下载数据库备份失败"),
-        (body.meta as Record<string, unknown>) || {}
-      );
+      throw await parseApiProblemResponse(resp, "下载数据库备份失败");
     }
     const cd = resp.headers.get("Content-Disposition") || "";
     const match = cd.match(/filename="?([^"]+)"?/i);

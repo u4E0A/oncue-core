@@ -1,5 +1,5 @@
 import { adminRequest } from "./adminApi";
-import { ApiProblemError, getStoredToken } from "./api";
+import { getStoredToken, parseApiProblemResponse } from "./api";
 import type {
   AdminBillingOrderItem,
   AdminBillingOverview,
@@ -31,18 +31,7 @@ async function billingRequest<T>(path: string, init: RequestInit = {}): Promise<
     credentials: "include",
   });
   if (!resp.ok) {
-    let body: Record<string, unknown> = {};
-    try {
-      body = (await resp.json()) as Record<string, unknown>;
-    } catch {
-      body = {};
-    }
-    throw new ApiProblemError(
-      resp.status,
-      String(body.code || "HTTP_ERROR"),
-      String(body.detail || resp.statusText || "计费请求失败"),
-      (body.meta as Record<string, unknown>) || {}
-    );
+    throw await parseApiProblemResponse(resp, "计费请求失败");
   }
   return (await resp.json()) as T;
 }

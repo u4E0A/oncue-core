@@ -26,9 +26,9 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { api, ApiProblemError, resolvePublicBaseUrl } from "../lib/api";
+import { api, ApiProblemError, formatFriendlyError, formatLimitBytes, resolvePublicBaseUrl } from "../lib/api";
 import { formatBytes } from "../lib/format";
-import type { TaskAttachmentItem } from "../lib/types";
+import type { Capabilities, TaskAttachmentItem } from "../lib/types";
 import {
   canAcceptTask,
   formatShortDateTime,
@@ -59,6 +59,7 @@ interface InspectorDrawerProps {
   scope: Scope | undefined;
   members: ScopeMember[];
   currentUserId: string;
+  capabilities?: Capabilities;
   publicBaseUrl?: string;
   onPatchTask: (taskId: string, payload: Record<string, unknown>, version: number) => Promise<void>;
   onAction: (task: TaskCard, action: TaskAction, payload?: Record<string, unknown>) => Promise<void>;
@@ -125,6 +126,7 @@ export function InspectorDrawer({
   scope,
   members,
   currentUserId,
+  capabilities,
   publicBaseUrl,
   onPatchTask,
   onAction,
@@ -132,7 +134,7 @@ export function InspectorDrawer({
   onOpenNegotiate,
   onResolveNegotiation,
 }: InspectorDrawerProps) {
-  const { inspectedTaskId, closeInspector, pushToast } = useUIStore();
+  const { inspectedTaskId, closeInspector, openSettings, pushToast } = useUIStore();
 
   const [title, setTitle] = useState("");
   const [checklist, setChecklist] = useState<string[]>([]);
@@ -278,6 +280,28 @@ export function InspectorDrawer({
     if (!files.length || !task || typeof api.uploadTaskAttachment !== "function") {
       return;
     }
+    const maxCount = capabilities?.max_attachments_per_task ?? 20;
+    const maxBytes = capabilities?.max_attachment_bytes ?? 20 * 1024 * 1024;
+    if (attachments.length + files.length > maxCount) {
+      pushToast({
+        message: `单个任务最多上传 ${maxCount} 个附件（当前已有 ${attachments.length} 个）。`,
+        tone: "warn",
+      });
+      return;
+    }
+    for (const f of files) {
+      if (f.size === 0) {
+        pushToast({ message: `文件「${f.name}」为空，无法上传。`, tone: "warn" });
+        return;
+      }
+      if (f.size > maxBytes) {
+        pushToast({
+          message: `附件「${f.name}」超出大小上限（最大 ${formatLimitBytes(maxBytes)}）。`,
+          tone: "warn",
+        });
+        return;
+      }
+    }
     setUploadingAttachment(true);
     try {
       for (const f of files) {
@@ -294,10 +318,23 @@ export function InspectorDrawer({
         tone: "info",
       });
     } catch (err) {
-      pushToast({
-        message: err instanceof ApiProblemError ? err.detail : "上传附件失败",
-        tone: "warn",
-      });
+      if (
+        err instanceof ApiProblemError &&
+        err.isPlanLimitExceeded &&
+        Boolean(capabilities?.commercial?.billing_enabled)
+      ) {
+        pushToast({
+          message: err.userMessage,
+          tone: "warn",
+          undoLabel: "查看套餐",
+          onUndo: () => openSettings("billing"),
+        });
+      } else {
+        pushToast({
+          message: formatFriendlyError(err, "上传附件失败"),
+          tone: "warn",
+        });
+      }
     } finally {
       setUploadingAttachment(false);
     }
@@ -305,14 +342,42 @@ export function InspectorDrawer({
 
   const saveEdits = async () => {
     if (!task) return;
+    const cleanTitle = title.trim();
+    const maxTitleUnits = capabilities?.limits?.max_task_title_chars ?? MAX_TITLE_VISUAL_UNITS;
+    const maxChecklistItems = capabilities?.limits?.max_checklist_items ?? 3;
+    const maxChecklistItemChars = capabilities?.limits?.max_checklist_item_chars ?? 25;
+    if (!cleanTitle) {
+      pushToast({ message: "请输入任务标题", tone: "warn" });
+      return;
+    }
+    if (visualWidth(cleanTitle) > maxTitleUnits) {
+      pushToast({ message: `标题视觉长度不可超过 ${maxTitleUnits} 单位`, tone: "warn" });
+      return;
+    }
+    if (effectiveChecklist.length > maxChecklistItems) {
+      pushToast({ message: `执行步骤最多 ${maxChecklistItems} 项`, tone: "warn" });
+      return;
+    }
+    if (effectiveChecklist.some((step) => step.length > maxChecklistItemChars)) {
+      pushToast({
+        message: `每项执行步骤不能超过 ${maxChecklistItemChars} 个字`,
+        tone: "warn",
+      });
+      return;
+    }
+    const cleanDeliverable = deliverable.trim();
+    if (cleanDeliverable.length > 500) {
+      pushToast({ message: "交付物说明不可超过 500 字", tone: "warn" });
+      return;
+    }
     const cleanDue = timeMode === "EXACT" ? fromDatetimeLocalValue(dueLocal) : null;
     await onPatchTask(
       task.task_id,
       {
-        title: title.trim(),
+        title: cleanTitle,
         checklist: effectiveChecklist,
-        deliverable: deliverable.trim() || null,
-        clear_deliverable: !deliverable.trim(),
+        deliverable: cleanDeliverable || null,
+        clear_deliverable: !cleanDeliverable,
         time_mode: timeMode,
         due_at: cleanDue,
         clear_due_at: timeMode !== "EXACT",
@@ -563,9 +628,10 @@ export function InspectorDrawer({
                                         tone: "success",
                                       });
                                     } catch (err) {
-                                      const msg =
-                                        err instanceof ApiProblemError ? err.detail : "生成邀请失败";
-                                      pushToast({ message: msg, tone: "warn" });
+                                      pushToast({
+                                        message: formatFriendlyError(err, "生成邀请失败"),
+                                        tone: "warn",
+                                      });
                                     }
                                   }}
                                   className="text-[11px] font-medium text-[#0E7490] hover:underline"
@@ -883,9 +949,10 @@ export function InspectorDrawer({
                               await onAction(task, "cancel");
                               closeInspector();
                             } catch (err) {
-                              if (err instanceof ApiProblemError) {
-                                pushToast({ message: err.detail, tone: "warn" });
-                              }
+                              pushToast({
+                                message: formatFriendlyError(err, "取消任务失败"),
+                                tone: "warn",
+                              });
                             }
                           }}
                           className="rounded-lg bg-[#DC2626] px-3 py-1 font-medium text-white hover:bg-[#B91C1C]"
@@ -1127,10 +1194,7 @@ export function InspectorDrawer({
                                         await api.downloadTaskAttachment(att);
                                       } catch (err) {
                                         pushToast({
-                                          message:
-                                            err instanceof ApiProblemError
-                                              ? err.detail
-                                              : "下载附件失败",
+                                          message: formatFriendlyError(err, "下载附件失败"),
                                           tone: "warn",
                                         });
                                       }
@@ -1159,10 +1223,7 @@ export function InspectorDrawer({
                                         pushToast({ message: `已删除「${att.filename}」`, tone: "info" });
                                       } catch (err) {
                                         pushToast({
-                                          message:
-                                            err instanceof ApiProblemError
-                                              ? err.detail
-                                              : "删除附件失败",
+                                          message: formatFriendlyError(err, "删除附件失败"),
                                           tone: "warn",
                                         });
                                       } finally {

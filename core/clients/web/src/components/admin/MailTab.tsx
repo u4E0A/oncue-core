@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { adminApi } from "../../lib/adminApi";
-import { ApiProblemError } from "../../lib/api";
+import { formatFriendlyError } from "../../lib/api";
 import type { AdminSettings } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import type { AdminNav } from "./adminShared";
@@ -190,7 +190,7 @@ export function MailTab({
                 });
               } catch (err) {
                 pushToast({
-                  message: err instanceof ApiProblemError ? err.detail : "发送测试失败",
+                  message: formatFriendlyError(err, "发送测试失败"),
                   tone: "warn",
                 });
               } finally {

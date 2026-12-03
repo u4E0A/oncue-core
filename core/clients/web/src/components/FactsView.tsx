@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, BookMarked, Plus, RefreshCw, Search } from "lucide-react";
 import type { CanonicalFact, Scope } from "../lib/types";
+import { useUIStore } from "../store/uiStore";
 import { CueSelect } from "./ui/CueSelect";
 
 interface FactsViewProps {
@@ -9,15 +10,16 @@ interface FactsViewProps {
   onCreateFact: (
     scopeId: string,
     payload: { label: string; definition: string; value: string }
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   onUpdateFact: (
     factId: string,
     payload: { update_mode: "value_only" | "semantic_definition"; value?: string; definition?: string },
     expectedVersion: number
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
 }
 
 export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsViewProps) {
+  const pushToast = useUIStore((s) => s.pushToast);
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const [newScopeId, setNewScopeId] = useState<string>(scopes[0]?.scope_id || "default");
@@ -49,18 +51,30 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
   }, [facts, query]);
 
   const handleCreate = async () => {
-    if (!newLabel.trim() || !newVal.trim()) return;
+    const label = newLabel.trim();
+    const value = newVal.trim();
+    const definition = newDef.trim() || label;
+    if (!label || label.length > 40) {
+      pushToast({ message: "名称不能为空且不超过 40 字", tone: "warn" });
+      return;
+    }
+    if (!value || value.length > 4000) {
+      pushToast({ message: "内容不能为空且不超过 4000 字", tone: "warn" });
+      return;
+    }
+    if (definition.length > 240) {
+      pushToast({ message: "说明不可超过 240 字", tone: "warn" });
+      return;
+    }
     setSubmitting(true);
     try {
-      await onCreateFact(newScopeId, {
-        label: newLabel.trim(),
-        definition: newDef.trim() || newLabel.trim(),
-        value: newVal.trim(),
-      });
-      setNewLabel("");
-      setNewDef("");
-      setNewVal("");
-      setCreating(false);
+      const ok = await onCreateFact(newScopeId, { label, definition, value });
+      if (ok !== false) {
+        setNewLabel("");
+        setNewDef("");
+        setNewVal("");
+        setCreating(false);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -68,20 +82,32 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
 
   const handleSaveEdit = async () => {
     if (!editingFact) return;
+    const value = editValue.trim();
+    const definition = editDef.trim();
+    if (!value || value.length > 4000) {
+      pushToast({ message: "内容不能为空且不超过 4000 字", tone: "warn" });
+      return;
+    }
+    if (editMode === "semantic_definition" && (!definition || definition.length > 240)) {
+      pushToast({ message: "说明不能为空且不超过 240 字", tone: "warn" });
+      return;
+    }
     setSubmitting(true);
     try {
-      await onUpdateFact(
+      const ok = await onUpdateFact(
         editingFact.fact_id,
         editMode === "value_only"
-          ? { update_mode: "value_only", value: editValue.trim() }
+          ? { update_mode: "value_only", value }
           : {
               update_mode: "semantic_definition",
-              definition: editDef.trim(),
-              value: editValue.trim(),
+              definition,
+              value,
             },
         editingFact.version
       );
-      setEditingFact(null);
+      if (ok !== false) {
+        setEditingFact(null);
+      }
     } finally {
       setSubmitting(false);
     }

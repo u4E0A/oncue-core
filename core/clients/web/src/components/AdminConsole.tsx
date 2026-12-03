@@ -13,7 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { adminApi } from "../lib/adminApi";
-import { ApiProblemError } from "../lib/api";
+import { ApiProblemError, formatFriendlyError } from "../lib/api";
 import type {
   AdminAuditLogItem,
   AdminPromptItem,
@@ -258,8 +258,7 @@ export function AdminConsole({
           setStats(null);
           return false;
         }
-        const msg = err instanceof ApiProblemError ? err.detail : "加载后台数据失败";
-        pushToast({ message: msg, tone: "warn" });
+        pushToast({ message: formatFriendlyError(err, "加载后台数据失败"), tone: "warn" });
         return false;
       }
     },
@@ -337,7 +336,7 @@ export function AdminConsole({
       }
     } catch (err) {
       pushToast({
-        message: err instanceof ApiProblemError ? err.detail : "加载 Prompt 策略失败",
+        message: formatFriendlyError(err, "加载 Prompt 策略失败"),
         tone: "warn",
       });
     } finally {
@@ -360,7 +359,7 @@ export function AdminConsole({
       setStepUpPassword("");
       await loadConsoleData();
     } catch (err) {
-      setStepUpError(err instanceof ApiProblemError ? err.detail : "密码验证未通过");
+      setStepUpError(formatFriendlyError(err, "密码验证未通过"));
     } finally {
       setStepUpSubmitting(false);
     }
@@ -386,7 +385,7 @@ export function AdminConsole({
       onSettingsUpdated?.();
       pushToast({ message: "站点设置已保存", tone: "success" });
     } catch (err) {
-      pushToast({ message: err instanceof ApiProblemError ? err.detail : "保存失败", tone: "warn" });
+      pushToast({ message: formatFriendlyError(err, "保存失败"), tone: "warn" });
     } finally {
       setSavingSite(false);
     }
@@ -403,7 +402,7 @@ export function AdminConsole({
       });
     } catch (err) {
       pushToast({
-        message: err instanceof ApiProblemError ? err.detail : "下载备份失败",
+        message: formatFriendlyError(err, "下载备份失败"),
         tone: "warn",
       });
     } finally {
@@ -423,7 +422,7 @@ export function AdminConsole({
       onSettingsUpdated?.();
       pushToast({ message: "认证策略已更新", tone: "success" });
     } catch (err) {
-      pushToast({ message: err instanceof ApiProblemError ? err.detail : "保存失败", tone: "warn" });
+      pushToast({ message: formatFriendlyError(err, "保存失败"), tone: "warn" });
     } finally {
       setSavingAuth(false);
     }
@@ -446,7 +445,7 @@ export function AdminConsole({
       onSettingsUpdated?.();
       pushToast({ message: "邮件服务配置已保存", tone: "success" });
     } catch (err) {
-      pushToast({ message: err instanceof ApiProblemError ? err.detail : "保存失败", tone: "warn" });
+      pushToast({ message: formatFriendlyError(err, "保存失败"), tone: "warn" });
     } finally {
       setSavingMail(false);
     }
@@ -479,7 +478,7 @@ export function AdminConsole({
         tone: "success",
       });
     } catch (err) {
-      pushToast({ message: err instanceof ApiProblemError ? err.detail : "保存失败", tone: "warn" });
+      pushToast({ message: formatFriendlyError(err, "保存失败"), tone: "warn" });
     } finally {
       setSavingAi(false);
     }
@@ -514,7 +513,7 @@ export function AdminConsole({
       });
     } catch (err) {
       pushToast({
-        message: err instanceof ApiProblemError ? err.detail : "保存 Prompt 失败",
+        message: formatFriendlyError(err, "保存 Prompt 失败"),
         tone: "warn",
       });
     } finally {
@@ -533,7 +532,7 @@ export function AdminConsole({
         tone: "success",
       });
     } catch (err) {
-      pushToast({ message: err instanceof ApiProblemError ? err.detail : "回滚失败", tone: "warn" });
+      pushToast({ message: formatFriendlyError(err, "回滚失败"), tone: "warn" });
     } finally {
       setSavingPrompt(false);
     }

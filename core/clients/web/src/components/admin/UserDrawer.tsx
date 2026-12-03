@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Copy, KeyRound, X } from "lucide-react";
 import { adminApi } from "../../lib/adminApi";
-import { ApiProblemError } from "../../lib/api";
+import { formatFriendlyError } from "../../lib/api";
 import type { AdminUser, PlanTier } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { CueSelect } from "../ui/CueSelect";
@@ -116,7 +116,7 @@ export function UserDrawer({
                       });
                     } catch (err) {
                       pushToast({
-                        message: err instanceof ApiProblemError ? err.detail : "操作失败",
+                        message: formatFriendlyError(err, "操作失败"),
                         tone: "warn",
                       });
                     } finally {
@@ -161,7 +161,7 @@ export function UserDrawer({
                       });
                     } catch (err) {
                       pushToast({
-                        message: err instanceof ApiProblemError ? err.detail : "操作失败",
+                        message: formatFriendlyError(err, "操作失败"),
                         tone: "warn",
                       });
                     } finally {
@@ -204,7 +204,7 @@ export function UserDrawer({
                         });
                       } catch (err) {
                         pushToast({
-                          message: err instanceof ApiProblemError ? err.detail : "操作失败",
+                          message: formatFriendlyError(err, "操作失败"),
                           tone: "warn",
                         });
                       } finally {
@@ -241,7 +241,7 @@ export function UserDrawer({
                     });
                   } catch (err) {
                     pushToast({
-                      message: err instanceof ApiProblemError ? err.detail : "操作失败",
+                      message: formatFriendlyError(err, "操作失败"),
                       tone: "warn",
                     });
                   } finally {
@@ -293,7 +293,7 @@ export function UserDrawer({
                       });
                     } catch (err) {
                       pushToast({
-                        message: err instanceof ApiProblemError ? err.detail : "重置失败",
+                        message: formatFriendlyError(err, "重置失败"),
                         tone: "warn",
                       });
                     } finally {
@@ -326,7 +326,7 @@ export function UserDrawer({
                   });
                 } catch (err) {
                   pushToast({
-                    message: err instanceof ApiProblemError ? err.detail : "操作失败",
+                    message: formatFriendlyError(err, "操作失败"),
                     tone: "warn",
                   });
                 } finally {

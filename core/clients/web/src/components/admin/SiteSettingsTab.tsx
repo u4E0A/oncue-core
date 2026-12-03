@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, Download, Send } from "lucide-react";
 import { adminApi } from "../../lib/adminApi";
-import { ApiProblemError } from "../../lib/api";
+import { formatFriendlyError } from "../../lib/api";
 import { IANA_TIMEZONE_OPTIONS } from "../../lib/dateUtils";
 import type { AdminStats, NotificationCategory } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
@@ -96,7 +96,7 @@ export function SiteSettingsTab({
       pushToast({ message: `已向 ${res.sent_count} 位成员推送站内通知`, tone: "success" });
     } catch (err) {
       pushToast({
-        message: err instanceof ApiProblemError ? err.detail : "发送站内通知失败",
+        message: formatFriendlyError(err, "发送站内通知失败"),
         tone: "warn",
       });
     } finally {

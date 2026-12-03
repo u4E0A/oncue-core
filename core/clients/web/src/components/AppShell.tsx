@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { SPRING_SNAPPY } from "../lib/motion";
+import type { SseStatus } from "../lib/sse";
 import type { NavTarget, Scope, User } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueMark } from "./CueMark";
@@ -31,6 +32,8 @@ interface AppShellProps {
   inboxCount: number;
   factsCount: number;
   reconnecting: boolean;
+  sseStatus?: SseStatus;
+  sseNotice?: string | null;
   siteName?: string;
   announcementBanner?: string;
   headerSummary?: string;
@@ -56,6 +59,8 @@ export function AppShell({
   inboxCount,
   factsCount,
   reconnecting,
+  sseStatus,
+  sseNotice,
   siteName,
   announcementBanner,
   headerSummary,
@@ -431,10 +436,18 @@ export function AppShell({
                 {headerSummary}
               </span>
             )}
-            {reconnecting && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-medium text-[#B45309]">
+            {(sseStatus === "rate_limited" || reconnecting) && (
+              <span
+                title={
+                  sseNotice ||
+                  (sseStatus === "rate_limited"
+                    ? "实时同步连接数已达上限，请关闭多余页面后重试"
+                    : "实时同步连接中断，正在自动重连")
+                }
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-medium text-[#B45309]"
+              >
                 <WifiOff className="h-3 w-3" />
-                连接中断，正在重连…
+                {sseStatus === "rate_limited" ? "连接达上限" : "连接中断，正在重连…"}
               </span>
             )}
           </div>

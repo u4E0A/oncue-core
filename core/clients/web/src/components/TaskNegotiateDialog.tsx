@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, MessageSquare, Sparkles, X } from "lucide-react";
-import { api, ApiProblemError } from "../lib/api";
+import { api, ApiProblemError, formatFriendlyError } from "../lib/api";
 import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../lib/dateUtils";
 import type {
   RippleImpact,
@@ -165,14 +165,19 @@ export function TaskNegotiateDialog({
   if (!task) return null;
 
   const handleParseWithAI = async () => {
-    if (!rawMessage.trim()) {
+    const cleanRaw = rawMessage.trim();
+    if (!cleanRaw) {
       pushToast({ message: "请先输入一段协商说明", tone: "warn" });
+      return;
+    }
+    if (cleanRaw.length > 800) {
+      pushToast({ message: "协商说明不能超过 800 个字", tone: "warn" });
       return;
     }
     setParsing(true);
     setParseNotice(null);
     try {
-      const res = await api.parseTaskNegotiation(task.task_id, rawMessage.trim());
+      const res = await api.parseTaskNegotiation(task.task_id, cleanRaw);
       setParseSource(res.parse_source);
       setStance(res.stance);
       setSummaryForRecipient(res.summary_for_recipient);
@@ -186,13 +191,15 @@ export function TaskNegotiateDialog({
       setPreviewReady(true);
     } catch (err) {
       if (err instanceof ApiProblemError && err.status === 503) {
-        setParseNotice(`${err.detail} 已切换为手动填写`);
+        setParseNotice(`${err.userMessage} 已切换为手动填写`);
         setParseSource("manual");
-        setSummaryForRecipient(rawMessage.trim().slice(0, 160));
+        setSummaryForRecipient(cleanRaw.slice(0, 160));
         setPreviewReady(true);
       } else {
-        const msg = err instanceof ApiProblemError ? err.detail : "AI 解析失败，请改用手动表单";
-        pushToast({ message: msg, tone: "warn" });
+        pushToast({
+          message: formatFriendlyError(err, "AI 解析失败，请改用手动表单"),
+          tone: "warn",
+        });
       }
     } finally {
       setParsing(false);
@@ -204,6 +211,14 @@ export function TaskNegotiateDialog({
     const cleanSummary = summaryForRecipient.trim() || cleanRaw.slice(0, 160);
     if (!cleanRaw && !cleanSummary) {
       pushToast({ message: "请填写协商说明或摘要", tone: "warn" });
+      return;
+    }
+    if (cleanRaw.length > 800) {
+      pushToast({ message: "协商说明不能超过 800 个字", tone: "warn" });
+      return;
+    }
+    if (cleanSummary.length > 240) {
+      pushToast({ message: "协商摘要不能超过 240 个字", tone: "warn" });
       return;
     }
 
@@ -218,14 +233,26 @@ export function TaskNegotiateDialog({
       changes.duration_minutes = Math.max(15, Math.min(480, Math.round(parsedDur)));
     }
     const cleanDeliv = deliverable.trim();
+    if (cleanDeliv.length > 500) {
+      pushToast({ message: "交付物说明不能超过 500 个字", tone: "warn" });
+      return;
+    }
     if (cleanDeliv && cleanDeliv !== (task.deliverable || "")) {
       changes.deliverable = cleanDeliv;
     }
-    const cleanChecklist = checklistText
+    const rawChecklistLines = checklistText
       .split("\n")
       .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 3);
+      .filter(Boolean);
+    if (rawChecklistLines.length > 3) {
+      pushToast({ message: "执行步骤最多 3 项", tone: "warn" });
+      return;
+    }
+    if (rawChecklistLines.some((line) => line.length > 25)) {
+      pushToast({ message: "每项执行步骤不能超过 25 个字", tone: "warn" });
+      return;
+    }
+    const cleanChecklist = rawChecklistLines;
     if (
       cleanChecklist.length > 0 &&
       JSON.stringify(cleanChecklist) !== JSON.stringify(task.checklist)
@@ -249,8 +276,10 @@ export function TaskNegotiateDialog({
       onSubmitted();
       onOpenChange(false);
     } catch (err) {
-      const msg = err instanceof ApiProblemError ? err.detail : "发送协商提案失败";
-      pushToast({ message: msg, tone: "warn" });
+      pushToast({
+        message: formatFriendlyError(err, "发送协商提案失败"),
+        tone: "warn",
+      });
     } finally {
       setSubmitting(false);
     }

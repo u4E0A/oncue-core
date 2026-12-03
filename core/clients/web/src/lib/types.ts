@@ -465,6 +465,11 @@ export interface Capabilities {
     max_parser_upload_bytes?: number;
     max_json_body_bytes?: number;
     batch_threshold_chars?: number;
+    max_task_title_chars?: number;
+    max_checklist_items?: number;
+    max_checklist_item_chars?: number;
+    max_missing_slots?: number;
+    max_extensions_bytes?: number;
   };
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2, Eye, EyeOff, Link2, MailCheck, Sparkles, UserCheck } from "lucide-react";
-import { api, ApiProblemError, setStoredToken } from "../lib/api";
+import { api, ApiProblemError, formatFriendlyError, setStoredToken } from "../lib/api";
 import type { Capabilities, InvitePreview } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueMark } from "./CueMark";
@@ -100,7 +100,7 @@ export function AuthScreen({
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err instanceof ApiProblemError ? err.detail : "邮箱验证链接无效或已过期");
+        setError(formatFriendlyError(err, "邮箱验证链接无效或已过期"));
       })
       .finally(() => {
         if (!cancelled) setVerifyingUrlToken(false);
@@ -127,7 +127,7 @@ export function AuthScreen({
         }
       } catch (err) {
         setInvitePreview(null);
-        setInviteError(err instanceof ApiProblemError ? err.detail : "邀请码无效或已过期");
+        setInviteError(formatFriendlyError(err, "邀请码无效或已过期"));
       }
     }, 200);
     return () => window.clearTimeout(timer);
@@ -213,18 +213,14 @@ export function AuthScreen({
       }
       onAuthenticated();
     } catch (err) {
-      if (err instanceof ApiProblemError) {
-        if (err.code === "EMAIL_NOT_VERIFIED") {
-          setPendingVerify({
-            ident: username.trim(),
-            email: String(err.meta?.email || username.trim()),
-            message: err.detail,
-          });
-        } else {
-          setError(err.detail);
-        }
+      if (err instanceof ApiProblemError && err.code === "EMAIL_NOT_VERIFIED") {
+        setPendingVerify({
+          ident: username.trim(),
+          email: String(err.meta?.email || username.trim()),
+          message: err.userMessage,
+        });
       } else {
-        setError("请求失败，请检查账号信息");
+        setError(formatFriendlyError(err, "请求失败，请检查账号信息"));
       }
     } finally {
       setSubmitting(false);
@@ -297,7 +293,7 @@ export function AuthScreen({
                         const res = await api.resendVerification(pendingVerify.ident);
                         setPendingVerify((cur) => (cur ? { ...cur, message: res.message } : null));
                       } catch (err) {
-                        setError(err instanceof ApiProblemError ? err.detail : "重发失败");
+                        setError(formatFriendlyError(err, "重发失败"));
                       } finally {
                         setResendingVerif(false);
                       }

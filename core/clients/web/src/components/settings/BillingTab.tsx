@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, CreditCard, ExternalLink, QrCode, RefreshCw } from "lucide-react";
-import { ApiProblemError } from "../../lib/api";
+import { formatFriendlyError } from "../../lib/api";
 import { billingApi, formatBillingPrice } from "../../lib/billingApi";
 import { formatBytes } from "../../lib/format";
 import type {
@@ -88,7 +88,7 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
       );
     } catch (err) {
       pushToast({
-        message: err instanceof ApiProblemError ? err.detail : "加载订阅信息失败",
+        message: formatFriendlyError(err, "加载订阅信息失败"),
         tone: "warn",
       });
     } finally {
@@ -191,7 +191,7 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
       await loadData(selectedCurrency);
     } catch (err) {
       pushToast({
-        message: err instanceof ApiProblemError ? err.detail : "创建支付订单失败",
+        message: formatFriendlyError(err, "创建支付订单失败"),
         tone: "warn",
       });
     } finally {

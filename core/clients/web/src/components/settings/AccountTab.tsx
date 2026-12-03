@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { LogOut, ShieldCheck } from "lucide-react";
-import { api, ApiProblemError, setStoredToken } from "../../lib/api";
+import { api, formatFriendlyError, setStoredToken } from "../../lib/api";
 import type { AuthSessionInfo, Capabilities, User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 
@@ -61,8 +61,7 @@ export function AccountTab({
                       const res = await api.resendVerification(user.username);
                       pushToast({ message: res.message, tone: res.sent ? "success" : "info" });
                     } catch (err) {
-                      const msg = err instanceof ApiProblemError ? err.detail : "发送失败";
-                      pushToast({ message: msg, tone: "warn" });
+                      pushToast({ message: formatFriendlyError(err, "发送失败"), tone: "warn" });
                     } finally {
                       setResendingVerif(false);
                     }
@@ -126,8 +125,7 @@ export function AccountTab({
                 pushToast({ message: "个人资料已更新", tone: "success" });
                 onChanged();
               } catch (err) {
-                const msg = err instanceof ApiProblemError ? err.detail : "保存失败";
-                pushToast({ message: msg, tone: "warn" });
+                pushToast({ message: formatFriendlyError(err, "保存失败"), tone: "warn" });
               } finally {
                 setSavingProfile(false);
               }
@@ -207,8 +205,7 @@ export function AccountTab({
                   tone: "success",
                 });
               } catch (err) {
-                const msg = err instanceof ApiProblemError ? err.detail : "密码修改失败";
-                pushToast({ message: msg, tone: "warn" });
+                pushToast({ message: formatFriendlyError(err, "密码修改失败"), tone: "warn" });
               } finally {
                 setChangingPw(false);
               }
@@ -227,13 +224,20 @@ export function AccountTab({
             <button
               type="button"
               onClick={async () => {
-                const res = await api.logoutAll(true);
-                const list = await api.listSessions();
-                setSessions(list.items);
-                pushToast({
-                  message: `已退出其他 ${res.revoked_sessions} 个设备会话`,
-                  tone: "info",
-                });
+                try {
+                  const res = await api.logoutAll(true);
+                  const list = await api.listSessions();
+                  setSessions(list.items);
+                  pushToast({
+                    message: `已退出其他 ${res.revoked_sessions} 个设备会话`,
+                    tone: "info",
+                  });
+                } catch (err) {
+                  pushToast({
+                    message: formatFriendlyError(err, "注销其他会话失败"),
+                    tone: "warn",
+                  });
+                }
               }}
               className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] text-[#475569] hover:border-[#0F172A]"
             >
@@ -278,9 +282,17 @@ export function AccountTab({
                 <button
                   type="button"
                   onClick={async () => {
-                    await api.revokeSession(s.session_id);
-                    const list = await api.listSessions();
-                    setSessions(list.items);
+                    try {
+                      await api.revokeSession(s.session_id);
+                      const list = await api.listSessions();
+                      setSessions(list.items);
+                      pushToast({ message: "已注销指定会话", tone: "info" });
+                    } catch (err) {
+                      pushToast({
+                        message: formatFriendlyError(err, "注销会话失败"),
+                        tone: "warn",
+                      });
+                    }
                   }}
                   className="text-[11px] text-[#DC2626] hover:underline"
                 >
