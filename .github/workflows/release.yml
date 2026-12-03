@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish release notes for (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate structured release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          python3 .github/scripts/build_release_notes.py \
+            --tag "$TAG" \
+            --repo "${{ github.repository }}" \
+            --output /tmp/release-notes.md
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          PRERELEASE_FLAG=""
+          if [[ "$TAG" == v0.* || "$TAG" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file /tmp/release-notes.md $PRERELEASE_FLAG
+          else
+            gh release create "$TAG" \
+              --title "OnCue Core ${TAG}$([ -n "$PRERELEASE_FLAG" ] && echo ' (Pre-release)' || true)" \
+              --notes-file /tmp/release-notes.md \
+              $PRERELEASE_FLAG
+          fi

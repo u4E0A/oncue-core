@@ -11,23 +11,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 Initial open-source release under the **Apache License 2.0**.
 
 ### Added
-- **Pure-Python Deterministic Domain Kernel (`core/backend/oncue/domain/`)**:
-  - 6-state / 12-action Task Finite State Machine (`accept`, `decline`, `request_reschedule`, `complete`, `undo_complete`, `handoff`, `complete_and_relay`, `toggle_rigidity`, `cancel`, `ack_cancel`, `fill_slot`, `request_slot_fill`) with DAG cycle rejection, hard AND dependency convergence, substantive ready-edit diffs, and a 5-second undo grace window.
-  - Multilingual schema-first perspective matrix (`self_composer`, `im_dm`, `pasted_dm_to_me`, `pasted_dm_from_me`, `group_chat`), member grounding, shared surname/first-name ambiguity clamping, and East-Asian Unicode visual-width card budgets (`<= 30` title units, `<= 50` checklist item units).
-  - Work-preset schedule anchoring (`STANDARD_9_18`, `DEV_10_20`, `CUSTOM`), sanitized availability radars (`HARD_LOCK` / `NEGOTIABLE`), ripple slack simulation, two-phase cross-team `RebalanceTransaction` with privacy redaction, and three-tier scope isolation (`SHARED` / `SCOPED` / `FEDERATED`).
-  - Pointer-referenced `CanonicalFact` updates (`value_only` automatic sync vs `semantic_definition` change tracking).
-  - Workspace role governance (`OWNER > ADMIN > MEMBER`, `FLAT` / `HIERARCHICAL` presets), direct decline, structured task negotiation with deterministic two-tier suggestions, and four-dimension quota contracts (`daily_ai_limit`, `max_team_members`, `max_attachment_bytes`, `max_storage_bytes`) via `oncue.extensions.commercial`.
-- **LangGraph Multi-Graph Orchestrator (`core/backend/oncue/orchestrator/`)**:
-  - `IngestGraph` (on-demand archive lookup loop, chunked extraction for long inputs, and `domain.reconcile()` validation), `PlannerGraph` (`Plan -> Verify -> Fix` loop), `NegotiationGraph` (`Command(resume=...)`), natural-language task negotiation parsing, and optional Layer 2 AI assignment/negotiation candidate suggestions.
-  - Database-versioned prompt template registry (`prompt_templates`) covering all 8 system prompt keys with runtime editing and rollback.
-- **Multi-Database Persistence & Attachment Blob Storage (`core/backend/oncue/infra/`)**:
-  - Shared multi-dialect SQL repositories (`SQLiteDialect`, `PostgreSQLDialect`, `MySQLDialect`) and multi-dialect LangGraph `SQLCheckpointer`, with automatic advisory-locked migrations across SQLite (`0001`–`0009`), PostgreSQL (`0001`–`0002`), and MySQL 8.0+ / MariaDB 10.6+ (`0001`–`0002`).
-  - Task card attachment storage via `oncue.storage.blob` (`local` filesystem default and `boto3` S3/MinIO backend with SigV4 presigned redirect support and XSS-safe download headers).
-  - `scrypt` password hashing, Fernet encryption at rest for BYOK LLM keys/SMTP/webhooks, multi-session management, invite previews with `SHADOW -> ACTIVE` claim, and persistent multi-category Notification Center.
-- **Open API Gateway, MCP & Extension SPIs (`core/backend/oncue/api/`, `core/backend/oncue/adapters/`)**:
-  - FastAPI `/api/v1/*` gateway with OpenAPI 3.1, RFC 7807 `application/problem+json`, `ETag` / `If-Match` optimistic locking, `Idempotency-Key`, SSE streams with `Last-Event-ID` replay and `"*"` broadcast events, HMAC-SHA256 outbound webhooks, federation bridges, `.ics` calendar feed, MCP Server (stdio + HTTP JSON-RPC), CLI admin rescue subcommands, and 8 `importlib.metadata` SPI groups.
-- **Web Workspace & Admin Console (`core/clients/web/`)**:
-  - React 19 + TypeScript + Tailwind v4 + Motion workspace featuring Timeline (with live now indicator and quick overdue recovery), 7-Day Week Grid (15-minute snap drag/resize + ripple preview), Status Board, Composer with CJK IME guards and `@` radar strip, Review Panel, Inspector Drawer (including attachments), Inbox, Facts view, Notification Bell, `GestureCoach` interactive demos, Settings Dialog, and step-up `/admin` Console (including dynamic commercial UI tabs when enabled).
-  - Audited and refined user-facing copy across Web UI and backend responses for consistent cross-client terminology and concise tone.
-- **Packaging, Containers & CI**:
-  - Multi-stage `Dockerfile` (`ONCUE_EXTRAS=all`), `docker-compose.yml`, `docker-compose.postgres.yml`, `docker-compose.mysql.yml`, `docker-compose.minio.yml`, production Nginx/Caddy HTTPS + unbuffered SSE guides, and GitHub Actions CI (`ruff`, strict `mypy`, offline `pytest`, `tsc`, `vitest`, `vite build`).
+- **Deterministic Scheduling & Task Coordination (`core/backend/oncue/domain/`)**:
+  - Verb-first task lifecycle across 6 states and 12 workflow actions, with dependency cycle rejection, strict dependency convergence, and a 5-second undo grace window.
+  - Multilingual intake normalization (Chinese, English, Japanese, and mixed text) with sender perspective mapping, member disambiguation, timezone-aware work schedules, conflict impact simulation, privacy-preserving availability radars, and two-phase cross-team rebalancing.
+  - Workspace roles (`OWNER` / `ADMIN` / `MEMBER`), `FLAT` / `HIERARCHICAL` governance presets, direct decline vs. structured task negotiation, shared project facts (automatic value sync vs. semantic-change confirmation), and four-dimension quota contracts via `oncue.extensions.commercial`.
+- **Optional BYOK AI Orchestration (`core/backend/oncue/orchestrator/`)**:
+  - Three interrupt-safe LangGraph workflows for message capture, goal breakdown, and schedule conflict resolution—completely optional, with database-versioned prompts editable and rollback-ready in `/admin` and zero mock fallbacks when no LLM is configured.
+  - Model provider verification and discovery supporting DeepSeek (including reasoning-model handling), OpenAI, local Ollama loopback endpoints, and OpenRouter/vLLM.
+- **Multi-Database Persistence & Attachment Storage (`core/backend/oncue/infra/`)**:
+  - Unified repository layer and LangGraph checkpointer with advisory-locked schema migrations across **SQLite**, **PostgreSQL**, and **MySQL 8.0+ / MariaDB 10.6+**.
+  - Task card attachments supporting local disk and **Amazon S3 / MinIO (`boto3`)**, MIME/filename hardening (`X-Content-Type-Options: nosniff`), and optional SigV4 presigned redirects.
+  - `scrypt` password hashing, Fernet encryption at rest for BYOK LLM keys/SMTP/webhooks, multi-session auth, claimable member invites, and persistent Notification Center.
+- **Web Workspace, Admin Console & Open Protocols (`core/clients/web/`, `core/backend/oncue/api/`)**:
+  - React 19 + TypeScript workspace featuring Timeline, 7-Day Week Grid (15-minute snap drag/resize + conflict preview), Status Board, Composer with CJK IME guards, Pending Inbox, Project Facts, Task Inspector (with attachments), Notification Center, Settings, and interactive gesture tutorials.
+  - Step-up authenticated `/admin` console for site settings, announcement banners, model discovery, prompt versioning, SQLite hot backups, and dynamically revealed commercial tabs when an extension enables billing.
+  - Versioned `/api/v1/*` REST API with OpenAPI 3.1, RFC 7807 errors, `ETag` / `Idempotency-Key`, live SSE sync, HMAC-SHA256 webhooks, `.ics` calendar feed, stdio/HTTP MCP server, `oncue` CLI rescue tools, and 8 Python SPI extension entry points.
+- **Deployment & CI**:
+  - Multi-stage `Dockerfile`, Docker Compose stacks (SQLite, PostgreSQL, MySQL, MinIO), Nginx/Caddy HTTPS + unbuffered SSE guides, and GitHub Actions CI (`ruff`, strict `mypy`, offline `pytest`, `tsc`, `vitest`, `vite build`).
