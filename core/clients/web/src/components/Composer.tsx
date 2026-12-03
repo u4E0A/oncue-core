@@ -355,6 +355,18 @@ export function Composer({
     const cleanText = raw.replace(/^\/(assign|private|notes|batch|plan|安排|私事|纪要|批量|规划)\s*/i, "");
     if (!cleanText) return;
 
+    const maxChars =
+      mode === "plan"
+        ? (capabilities?.limits?.max_plan_chars ?? 4000)
+        : (capabilities?.limits?.max_ingest_chars ?? 30000);
+    if (cleanText.length > maxChars) {
+      pushToast({
+        message: `输入内容过长（${cleanText.length}/${maxChars} 字），请精简或拆分后再提交。`,
+        tone: "warn",
+      });
+      return;
+    }
+
     let effectiveScope = targetScope;
     if (/^\/(private|私事)\b/i.test(raw)) {
       const p = scopes.find((s) => s.effective_tier === "PERSONAL");
@@ -439,19 +451,33 @@ export function Composer({
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
+    const maxBytes = capabilities?.limits?.max_parser_upload_bytes ?? 2 * 1024 * 1024;
     const chunks: string[] = [];
     for (const file of Array.from(files)) {
+      if (file.size > maxBytes) {
+        const limitMb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
+        pushToast({
+          message: `文件「${file.name}」超出解析上限（最大 ${limitMb} MB）。`,
+          tone: "warn",
+        });
+        continue;
+      }
       try {
         const res = await api.uploadFileForParse(file);
         chunks.push(res.raw_text);
-      } catch {
+      } catch (err) {
+        if (err instanceof ApiProblemError) {
+          pushToast({ message: err.detail, tone: "warn" });
+          continue;
+        }
         const fallback = await file.text();
         chunks.push(fallback);
       }
     }
+    if (chunks.length === 0) return;
     const merged = chunks.join("\n\n---\n\n");
     setText((prev) => (prev ? `${prev}\n\n${merged}` : merged));
-    pushToast({ message: `已载入 ${files.length} 份文件`, tone: "info" });
+    pushToast({ message: `已载入 ${chunks.length} 份文件`, tone: "info" });
   };
 
   const onDrop = (e: DragEvent<HTMLDivElement>) => {

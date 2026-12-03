@@ -6,7 +6,16 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
 
-from oncue.api.deps import AppContainer, extract_raw_token, get_container, get_principal, is_https_request
+from oncue.api.deps import (
+    AppContainer,
+    enforce_ai_rate_limit,
+    enforce_rate_limit,
+    extract_client_ip,
+    extract_raw_token,
+    get_container,
+    get_principal,
+    is_https_request,
+)
 from oncue.api.schemas import (
     ChangePasswordRequest,
     CreateTokenRequest,
@@ -39,6 +48,14 @@ async def register(
     response: Response,
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    enforce_rate_limit(
+        container,
+        request,
+        bucket="auth",
+        key=extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers),
+        limit=container.settings.auth_rate_limit_per_min,
+        detail="注册尝试过于频繁，请稍后再试。",
+    )
     invite_code = body.invite_code.strip() if body.invite_code and body.invite_code.strip() else None
     if invite_code:
         # Validate invite before creating any user record so bad/expired invites never orphan an account.
@@ -93,6 +110,14 @@ async def login(
     response: Response,
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    enforce_rate_limit(
+        container,
+        request,
+        bucket="auth",
+        key=extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers),
+        limit=container.settings.auth_rate_limit_per_min,
+        detail="登录尝试过于频繁，请稍后再试。",
+    )
     invite_code = body.invite_code.strip() if body.invite_code and body.invite_code.strip() else None
     if invite_code:
         container.scope_service.preview_invite(invite_code)
@@ -214,8 +239,17 @@ async def search_users_directory(
 @router.post("/auth/verify-email")
 async def verify_email(
     body: VerifyEmailRequest,
+    request: Request,
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    enforce_rate_limit(
+        container,
+        request,
+        bucket="auth",
+        key=extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers),
+        limit=container.settings.auth_rate_limit_per_min,
+        detail="邮箱验证请求过于频繁，请稍后再试。",
+    )
     user = container.auth_service.verify_email_token(body.token)
     return {
         "verified": True,
@@ -231,6 +265,15 @@ async def resend_verification(
     request: Request,
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    ip = extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers)
+    enforce_rate_limit(
+        container,
+        request,
+        bucket="email",
+        key=f"{ip}:{body.username_or_email.strip().lower()}",
+        limit=container.settings.email_rate_limit_per_min,
+        detail="验证邮件发送过于频繁，请稍后再试。",
+    )
     return container.auth_service.request_email_verification(
         body.username_or_email,
         base_url_fallback=str(request.base_url).rstrip("/"),
@@ -413,11 +456,13 @@ async def delete_llm_config(
 
 @router.post("/me/llm-config/test")
 async def test_llm_config(
+    request: Request,
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     if not principal.user_id or principal.principal_type != "user":
         raise ForbiddenScopeError("仅交互式用户会话可执行模型连通测试。")
+    enforce_ai_rate_limit(container, request, principal)
     policy, _ = container.auth_service.get_instance_policy_summary()
     if not policy.allow_user_byok:
         raise ForbiddenScopeError(
@@ -429,12 +474,14 @@ async def test_llm_config(
 
 @router.post("/me/llm-config/models")
 async def fetch_my_llm_models(
+    request: Request,
     body: LLMModelsFetchRequest = Body(default_factory=LLMModelsFetchRequest),
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     if not principal.user_id or principal.principal_type != "user":
         raise ForbiddenScopeError("仅交互式用户会话可拉取模型列表。")
+    enforce_ai_rate_limit(container, request, principal)
     policy, _ = container.auth_service.get_instance_policy_summary()
     if not policy.allow_user_byok:
         raise ForbiddenScopeError(

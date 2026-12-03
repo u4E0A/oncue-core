@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -83,6 +84,7 @@ class AuthService:
         *,
         quota_enforcement_enabled: bool = False,
         billing_provider: BillingProvider | None = None,
+        url_validator: Callable[[str], str] | None = None,
     ) -> None:
         self._uow_factory = uow_factory  # callable returning UnitOfWork
         self._clock = clock
@@ -92,6 +94,7 @@ class AuthService:
         self._mailer = mailer
         self._quota_enforcement_enabled = quota_enforcement_enabled
         self._billing_provider = billing_provider
+        self._url_validator = url_validator
 
     def set_billing_provider(self, provider: BillingProvider | None) -> None:
         self._billing_provider = provider
@@ -786,6 +789,11 @@ class AuthService:
                     "当前站点使用统一 AI 服务，不支持个人自定义 API Key。",
                     code="USER_BYOK_DISABLED",
                 )
+            clean_base_url = (
+                self._url_validator(base_url).rstrip("/")
+                if self._url_validator is not None
+                else base_url.strip().rstrip("/")
+            )
             existing = uow.users.get_llm_config(user_id)
             encrypted_key = (
                 self._cipher.encrypt(api_key.strip())
@@ -794,7 +802,7 @@ class AuthService:
             )
             cfg = LLMConfigRecord(
                 user_id=user_id,
-                base_url=base_url.strip().rstrip("/"),
+                base_url=clean_base_url,
                 model=model.strip(),
                 api_key_encrypted=encrypted_key,
                 planning_model=planning_model.strip() if planning_model else None,
@@ -886,7 +894,8 @@ class AuthService:
             inst = uow.admin.get_settings()
             return self._compute_quota_snapshot(uow, user, inst, usage_date)
 
-    def consume_ai_quota_or_raise(self, user_id: str) -> AIQuotaSnapshot:
+    def consume_ai_quota_or_raise(self, user_id: str, *, units: int = 1) -> AIQuotaSnapshot:
+        required = max(1, int(units))
         now = self._clock.now()
         usage_date = now.strftime("%Y-%m-%d")
         with self._uow() as uow:
@@ -896,24 +905,40 @@ class AuthService:
             inst = uow.admin.get_settings()
             snap = self._compute_quota_snapshot(uow, user, inst, usage_date)
             if snap.daily_limit is not None:
-                if snap.used_today >= snap.daily_limit:
+                consumed, current_used = uow.admin.consume_daily_ai_usage_if_within_limit(
+                    user_id,
+                    usage_date,
+                    now,
+                    limit=snap.daily_limit,
+                    delta=required,
+                )
+                if not consumed:
+                    remaining = max(0, snap.daily_limit - current_used)
+                    detail = (
+                        f"今日 AI 使用次数已达上限（{current_used}/{snap.daily_limit} 次），"
+                        "可通过「直接创建」快速录入任务，或等待明日额度重置。"
+                        if required == 1
+                        else (
+                            f"本次长文本拆解预计消耗 {required} 次 AI 调用，"
+                            f"当前今日剩余额度仅 {remaining} 次（已用 {current_used}/{snap.daily_limit} 次）。"
+                        )
+                    )
                     raise AIQuotaExceededError(
-                        f"今日 AI 使用次数已达上限（{snap.used_today}/{snap.daily_limit} 次），"
-                        "可通过「直接创建」快速录入任务，或等待明日额度重置。",
+                        detail,
                         meta={
                             "plan_tier": snap.plan_tier,
                             "daily_limit": snap.daily_limit,
-                            "used_today": snap.used_today,
-                            "remaining_today": 0,
+                            "used_today": current_used,
+                            "remaining_today": remaining,
+                            "required_units": required,
                         },
                     )
-                new_used = uow.admin.increment_daily_ai_usage(user_id, usage_date, now)
                 uow.commit()
                 return AIQuotaSnapshot(
                     plan_tier=snap.plan_tier,
                     daily_limit=snap.daily_limit,
-                    used_today=new_used,
-                    remaining_today=max(0, snap.daily_limit - new_used),
+                    used_today=current_used,
+                    remaining_today=max(0, snap.daily_limit - current_used),
                     unlimited_reason=None,
                 )
             return snap

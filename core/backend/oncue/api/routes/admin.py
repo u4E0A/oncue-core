@@ -15,6 +15,8 @@ from starlette.background import BackgroundTask
 
 from oncue.api.deps import (
     AppContainer,
+    enforce_rate_limit,
+    extract_client_ip,
     extract_raw_admin_token,
     get_container,
     get_principal,
@@ -63,6 +65,15 @@ async def admin_step_up(
     _ensure_admin_enabled(container)
     if principal.principal_type != "user" or not principal.user_id:
         raise ForbiddenScopeError("仅交互式登录的管理员用户可执行后台二次验证。")
+    ip = extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers)
+    enforce_rate_limit(
+        container,
+        request,
+        bucket="admin_step_up",
+        key=f"{ip}:{principal.user_id}",
+        limit=container.settings.auth_rate_limit_per_min,
+        detail="管理员验证尝试过于频繁，请稍后再试。",
+    )
     admin_user, raw_token, expires_at = container.admin_service.create_admin_session(
         user_id=principal.user_id,
         password=body.password,

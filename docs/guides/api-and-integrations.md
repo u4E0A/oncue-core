@@ -41,7 +41,9 @@ Pass credentials via HttpOnly `oncue_session` cookie or `Authorization: Bearer <
 }
 ```
 
-Common error codes: `VALIDATION_ERROR` (`422`), `UNAUTHORIZED` (`401`), `FORBIDDEN_SCOPE` (`403`), `NOT_FOUND` (`404`), `VERSION_CONFLICT` (`409`), `INVALID_STATE_TRANSITION` (`409`), `HARD_LOCK_CONFLICT` (`409`), `ATTACHMENT_TOO_LARGE` (`413`), `CYCLE_DETECTED` (`422`), `LLM_NOT_CONFIGURED` (`503`), `LLM_UPSTREAM_ERROR` (`502`).
+Common error codes: `VALIDATION_ERROR` (`422`), `UNAUTHORIZED` (`401`), `FORBIDDEN_SCOPE` (`403`), `NOT_FOUND` (`404`), `VERSION_CONFLICT` (`409`), `INVALID_STATE_TRANSITION` (`409`), `HARD_LOCK_CONFLICT` (`409`), `ATTACHMENT_TOO_LARGE` (`413`), `INPUT_TOO_LARGE` (`413`), `PARSER_FILE_TOO_LARGE` (`413`), `REQUEST_TOO_LARGE` (`413`), `CYCLE_DETECTED` (`422`), `RATE_LIMITED` (`429`, includes `Retry-After` header), `AI_QUOTA_EXCEEDED` (`429`), `LLM_NOT_CONFIGURED` (`503`), `LLM_UPSTREAM_ERROR` (`502`).
+
+Inspect active server limits (including `max_ingest_chars`, `max_plan_chars`, `max_ingest_chunks`, `max_parser_upload_bytes`, `max_json_body_bytes`, `max_attachment_bytes`, and `max_attachments_per_task`) at any time via `GET /api/v1/capabilities`.
 
 ---
 

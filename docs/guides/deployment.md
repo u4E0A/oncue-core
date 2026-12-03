@@ -284,3 +284,7 @@ oncue.example.com {
 4. **Optional AI & SMTP Setup**:
    - Configure your OpenAI-compatible endpoint under `/admin` -> `AI 模型配置` and run **测试连接** / **获取模型列表**.
    - Configure and test SMTP before enabling required registration email verification.
+5. **Public / Multi-Tenant Hardening Checklist**:
+   - Set `ONCUE_TRUST_PROXY_HEADERS=true` when deployed behind Nginx or Caddy so rate limiters key on real client IPs rather than `127.0.0.1`.
+   - Keep `ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=false` on public instances to block SSRF on webhooks, federation bridges, and user BYOK endpoints.
+   - Tune `ONCUE_INGEST_MAX_CHARS`, `ONCUE_PLAN_MAX_CHARS`, `ONCUE_INGEST_MAX_CHUNKS`, `ONCUE_PARSER_UPLOAD_MAX_BYTES`, `ONCUE_LLM_MAX_OUTPUT_TOKENS`, `ONCUE_AI_MAX_CONCURRENCY_PER_USER`, and `ONCUE_*_RATE_LIMIT_PER_MIN` in [`.env`](../../.env.example) (documented in [`configuration.md`](configuration.md)) to bound LLM cost amplification and request bursts.

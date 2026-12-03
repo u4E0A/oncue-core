@@ -237,17 +237,17 @@ class CreateScopeLinkRequest(BaseModel):
 class CreateTaskRequest(BaseModel):
     title: str = Field(min_length=1, max_length=30)
     checklist: list[str] = Field(default_factory=list, max_length=3)
-    deliverable: str | None = None
+    deliverable: str | None = Field(default=None, max_length=500)
     assignee_id: str | None = None
     due_at: datetime | None = None
     duration_minutes: int = Field(default=60, ge=1, le=1440)
     time_mode: TimeMode = TimeMode.TBD
     flex_window_end: datetime | None = None
     rigidity: Rigidity = Rigidity.NEGOTIABLE
-    depends_on: list[str] = Field(default_factory=list)
-    fact_refs: list[str] = Field(default_factory=list)
+    depends_on: list[str] = Field(default_factory=list, max_length=50)
+    fact_refs: list[str] = Field(default_factory=list, max_length=50)
     missing_slots: list[str] = Field(default_factory=list, max_length=2)
-    source_text: str | None = None
+    source_text: str | None = Field(default=None, max_length=4000)
     external_refs: dict[str, str] = Field(default_factory=dict)
     extensions: dict[str, dict[str, Any]] = Field(default_factory=dict)
     mark_conflict_on_hard_lock: bool = False
@@ -255,17 +255,17 @@ class CreateTaskRequest(BaseModel):
 
 class UpdateTaskRequest(BaseModel):
     expected_version: int | None = None
-    title: str | None = None
-    checklist: list[str] | None = None
-    deliverable: str | None = None
+    title: str | None = Field(default=None, max_length=60)
+    checklist: list[str] | None = Field(default=None, max_length=3)
+    deliverable: str | None = Field(default=None, max_length=500)
     clear_deliverable: bool = False
     due_at: datetime | None = None
     clear_due_at: bool = False
     duration_minutes: int | None = None
     time_mode: TimeMode | None = None
     flex_window_end: datetime | None = None
-    depends_on: list[str] | None = None
-    fact_refs: list[str] | None = None
+    depends_on: list[str] | None = Field(default=None, max_length=50)
+    fact_refs: list[str] | None = Field(default=None, max_length=50)
     unlock_fields: list[str] | None = None
     extensions: dict[str, dict[str, Any]] | None = None
     external_refs: dict[str, str] | None = None
@@ -314,16 +314,16 @@ class RipplePreviewRequest(BaseModel):
 class CreateFactRequest(BaseModel):
     label: str = Field(min_length=1, max_length=40)
     definition: str = Field(min_length=1, max_length=240)
-    value: str = Field(min_length=1)
-    fact_id: str | None = None
+    value: str = Field(min_length=1, max_length=4000)
+    fact_id: str | None = Field(default=None, max_length=64)
     extensions: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 class UpdateFactRequest(BaseModel):
     update_mode: Literal["value_only", "semantic_definition"]
-    value: str | None = None
-    definition: str | None = None
-    label: str | None = None
+    value: str | None = Field(default=None, max_length=4000)
+    definition: str | None = Field(default=None, max_length=240)
+    label: str | None = Field(default=None, max_length=40)
     expected_version: int | None = None
 
 
@@ -357,37 +357,37 @@ class InitiateRebalanceRequest(BaseModel):
 class RebalanceDecideRequest(BaseModel):
     decision: Literal["defer", "handoff", "decline"]
     handoff_to_user_id: str | None = None
-    reason: str | None = None
+    reason: str | None = Field(default=None, max_length=400)
 
 
 class RebalanceTeamARespondRequest(BaseModel):
     decision: Literal["approve", "reject"]
-    reason: str | None = None
+    reason: str | None = Field(default=None, max_length=400)
 
 
 class CreateWebhookRequest(BaseModel):
-    url: str
-    events: list[str] = Field(default_factory=lambda: ["*"])
+    url: str = Field(min_length=8, max_length=2048)
+    events: list[str] = Field(default_factory=lambda: ["*"], max_length=50)
     scope_id: str | None = None
 
 
 class CreateBridgeRequest(BaseModel):
     contract_title: str = Field(min_length=1, max_length=30)
     due_at: datetime | None = None
-    deliverable: str | None = None
-    peer_endpoint_url: str | None = None
+    deliverable: str | None = Field(default=None, max_length=500)
+    peer_endpoint_url: str | None = Field(default=None, max_length=2048)
 
 
 class ExternalSlotInput(BaseModel):
-    external_event_id: str
+    external_event_id: str = Field(min_length=1, max_length=128)
     start_at: datetime
     end_at: datetime
     default_rigidity: Rigidity = Rigidity.HARD_LOCK
 
 
 class SyncExternalBlocksRequest(BaseModel):
-    source_calendar_id: str
-    slots: list[ExternalSlotInput]
+    source_calendar_id: str = Field(min_length=1, max_length=128)
+    slots: list[ExternalSlotInput] = Field(default_factory=list, max_length=500)
 
 
 def quota_to_dto(q: AIQuotaSnapshot) -> dict[str, Any]:

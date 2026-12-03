@@ -95,7 +95,11 @@ async def capabilities(
             container.commercial_extensions, container.billing_provider
         ),
         "limits": {
-            "max_ingest_chars": 200000,
+            "max_ingest_chars": container.settings.ingest_max_chars,
+            "max_plan_chars": container.settings.plan_max_chars,
+            "max_ingest_chunks": container.settings.ingest_max_chunks,
+            "max_parser_upload_bytes": container.settings.parser_upload_max_bytes,
+            "max_json_body_bytes": container.settings.max_json_body_bytes,
             "batch_threshold_chars": 2000,
             "max_task_title_chars": MAX_TITLE_CHARS,
             "max_checklist_items": MAX_CHECKLIST_ITEMS,

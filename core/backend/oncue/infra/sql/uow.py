@@ -102,6 +102,11 @@ class SQLUserRepository(_BaseRepo):
         row = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
         return self._to_user(row) if row else None
 
+    def lock_user(self, user_id: str) -> None:
+        self._begin_write()
+        suffix = self._dialect.lock_row_suffix()
+        self._conn.execute(f"SELECT user_id FROM users WHERE user_id = ?{suffix}", (user_id,)).fetchone()
+
     def get_by_username(self, username: str) -> User | None:
         row = self._conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
         return self._to_user(row) if row else None
@@ -538,6 +543,11 @@ class SQLScopeRepository(_BaseRepo):
     def get_scope(self, scope_id: str) -> Scope | None:
         row = self._conn.execute("SELECT * FROM scopes WHERE scope_id = ?", (scope_id,)).fetchone()
         return self._to_scope(row) if row else None
+
+    def lock_scope(self, scope_id: str) -> None:
+        self._begin_write()
+        suffix = self._dialect.lock_row_suffix()
+        self._conn.execute(f"SELECT scope_id FROM scopes WHERE scope_id = ?{suffix}", (scope_id,)).fetchone()
 
     def save_scope(self, scope: Scope) -> None:
         self._begin_write()
@@ -2575,21 +2585,64 @@ class SQLAdminRepository(_BaseRepo):
         ).fetchone()
         return int(row["call_count"]) if row else 0
 
-    def increment_daily_ai_usage(self, user_id: str, usage_date: str, now: datetime) -> int:
+    def increment_daily_ai_usage(
+        self,
+        user_id: str,
+        usage_date: str,
+        now: datetime,
+        delta: int = 1,
+    ) -> int:
+        step = max(1, int(delta))
         self._begin_write()
         sql = self._dialect.upsert_sql(
             "ai_usage_daily",
             ("user_id", "usage_date", "call_count", "updated_at"),
             ("user_id", "usage_date"),
             ("call_count", "updated_at"),
-            expr_overrides={"call_count": "ai_usage_daily.call_count + 1"},
+            expr_overrides={
+                "call_count": self._dialect.increment_column_expr("ai_usage_daily", "call_count")
+            },
         )
-        self._conn.execute(sql, (user_id, usage_date, 1, now.isoformat()))
+        self._conn.execute(sql, (user_id, usage_date, step, now.isoformat()))
         row = self._conn.execute(
             "SELECT call_count FROM ai_usage_daily WHERE user_id = ? AND usage_date = ?",
             (user_id, usage_date),
         ).fetchone()
         return int(row["call_count"]) if row else 1
+
+    def consume_daily_ai_usage_if_within_limit(
+        self,
+        user_id: str,
+        usage_date: str,
+        now: datetime,
+        *,
+        limit: int,
+        delta: int = 1,
+    ) -> tuple[bool, int]:
+        step = max(1, int(delta))
+        cap = max(0, int(limit))
+        now_iso = now.isoformat()
+        self._begin_write()
+        seed_sql = self._dialect.insert_ignore_sql(
+            "ai_usage_daily",
+            ("user_id", "usage_date", "call_count", "updated_at"),
+        )
+        self._conn.execute(seed_sql, (user_id, usage_date, 0, now_iso))
+        upd_cur = self._conn.execute(
+            """
+            UPDATE ai_usage_daily
+            SET call_count = call_count + ?, updated_at = ?
+            WHERE user_id = ? AND usage_date = ? AND call_count + ? <= ?
+            """,
+            (step, now_iso, user_id, usage_date, step, cap),
+        )
+        suffix = self._dialect.lock_row_suffix()
+        row = self._conn.execute(
+            f"SELECT call_count FROM ai_usage_daily WHERE user_id = ? AND usage_date = ?{suffix}",
+            (user_id, usage_date),
+        ).fetchone()
+        current = int(row["call_count"]) if row else 0
+        return (upd_cur.rowcount == 1, current)
 
     def collect_stats(self, now: datetime, db_path: Path | None = None) -> InstanceStats:
         now_iso = now.isoformat()
@@ -2829,6 +2882,28 @@ class SQLAttachmentRepository(_BaseRepo):
         row = self._conn.execute(
             "SELECT COALESCE(SUM(size_bytes), 0) AS total_bytes FROM task_attachments WHERE scope_id = ?",
             (scope_id,),
+        ).fetchone()
+        if not row or row["total_bytes"] is None:
+            return 0
+        return int(row["total_bytes"])
+
+    def total_bytes_for_owner_scopes(self, owner_id: str) -> int:
+        row = self._conn.execute(
+            """
+            SELECT COALESCE(SUM(a.size_bytes), 0) AS total_bytes
+            FROM task_attachments a
+            WHERE a.uploader_id = ?
+               OR a.scope_id = ?
+               OR EXISTS (
+                   SELECT 1 FROM scopes s
+                   WHERE s.scope_id = a.scope_id AND s.liaison_user_id = ?
+               )
+               OR EXISTS (
+                   SELECT 1 FROM scope_members m
+                   WHERE m.scope_id = a.scope_id AND m.user_id = ? AND m.role = 'OWNER'
+               )
+            """,
+            (owner_id, f"personal/{owner_id}", owner_id, owner_id),
         ).fetchone()
         if not row or row["total_bytes"] is None:
             return 0

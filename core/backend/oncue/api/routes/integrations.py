@@ -11,7 +11,14 @@ from fastapi import APIRouter, Depends, File, Header, Query, Request, Response, 
 from fastapi.responses import StreamingResponse
 
 from oncue.adapters.parsers.builtin import MarkdownMinutesParser, PlainTextParser
-from oncue.api.deps import AppContainer, extract_raw_token, get_container, get_principal
+from oncue.api.deps import (
+    AppContainer,
+    enforce_rate_limit,
+    extract_client_ip,
+    extract_raw_token,
+    get_container,
+    get_principal,
+)
 from oncue.api.schemas import (
     CreateWebhookRequest,
     SyncExternalBlocksRequest,
@@ -19,7 +26,7 @@ from oncue.api.schemas import (
     task_to_dto,
     webhook_to_dto,
 )
-from oncue.domain.errors import ForbiddenScopeError
+from oncue.domain.errors import DomainError, ForbiddenScopeError, ValidationError
 from oncue.domain.models import DomainEvent, Principal
 from oncue.domain.ports import ExternalBusySlot, IngestionParser
 from oncue.domain.rules.perspective import needs_perspective_prompt
@@ -57,6 +64,7 @@ async def stream_my_events(
     cursor_id = after_event_id
     if cursor_id is None and last_event_id and last_event_id.isdigit():
         cursor_id = int(last_event_id)
+    container.event_bus.ensure_connection_capacity(principal.user_id)
 
     async def event_gen() -> AsyncIterator[str]:
         async with container.event_bus.subscribe(
@@ -101,6 +109,7 @@ async def stream_scope_events(
     cursor_id = after_event_id
     if cursor_id is None and last_event_id and last_event_id.isdigit():
         cursor_id = int(last_event_id)
+    container.event_bus.ensure_connection_capacity(principal.user_id)
 
     async def event_gen() -> AsyncIterator[str]:
         async with container.event_bus.subscribe(
@@ -234,10 +243,37 @@ async def sync_external_blocks(
 
 @router.post("/parsers/upload")
 async def parse_uploaded_file(
+    request: Request,
     file: UploadFile = File(...),
     principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    raw_bytes = await file.read()
+    ensure_permission(principal, "ingest:run")
+    ip = extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers)
+    enforce_rate_limit(
+        container,
+        request,
+        bucket="parser_upload",
+        key=principal.user_id or f"ip:{ip}",
+        limit=container.settings.ai_rate_limit_per_min,
+        detail="文件解析请求过于频繁，请稍后再试。",
+    )
+    max_bytes = container.settings.parser_upload_max_bytes
+    try:
+        raw_bytes = await file.read(max_bytes + 1)
+    finally:
+        await file.close()
+    if not raw_bytes:
+        raise ValidationError("上传文件不能为空。")
+    if len(raw_bytes) > max_bytes:
+        limit_mb = max(1, round(max_bytes / (1024 * 1024)))
+        raise DomainError(
+            f"上传解析文件超出大小上限（最大 {limit_mb} MB）。",
+            code="PARSER_FILE_TOO_LARGE",
+            http_status=413,
+            title="Uploaded parser file exceeds maximum allowed size",
+            meta={"max_bytes": max_bytes},
+        )
     sample = raw_bytes[:1024].decode("utf-8", errors="replace")
     parsers: list[IngestionParser] = [MarkdownMinutesParser(), PlainTextParser()]
     best = max(
@@ -245,6 +281,17 @@ async def parse_uploaded_file(
         key=lambda p: p.can_parse(filename=file.filename, content_type=file.content_type, sample_text=sample),
     )
     doc = best.parse(raw_bytes, filename=file.filename)
+    if len(doc.raw_text) > container.settings.ingest_max_chars:
+        raise DomainError(
+            f"解析后的文本长度超出单次导入上限（最多 {container.settings.ingest_max_chars} 字）。",
+            code="INPUT_TOO_LARGE",
+            http_status=413,
+            title="Parsed text exceeds maximum allowed length",
+            meta={
+                "max_chars": container.settings.ingest_max_chars,
+                "actual_chars": len(doc.raw_text),
+            },
+        )
     return {
         "doc_id": doc.doc_id,
         "filename": doc.source_filename,

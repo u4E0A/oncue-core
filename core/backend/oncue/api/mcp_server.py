@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
-from oncue.api.deps import AppContainer, get_container, get_principal
+from oncue.api.deps import AppContainer, enforce_ai_rate_limit, get_container, get_principal
 from oncue.api.schemas import fact_to_dto, task_to_dto
 from oncue.domain.models import PerspectiveMeta, Principal, TaskAction, TimeMode
 
@@ -123,7 +123,13 @@ MCP_RESOURCES: list[dict[str, str]] = [
 ]
 
 
-async def handle_mcp_request(container: AppContainer, principal: Principal, req: dict[str, Any]) -> dict[str, Any]:
+async def handle_mcp_request(
+    container: AppContainer,
+    principal: Principal,
+    req: dict[str, Any],
+    *,
+    request: Request | None = None,
+) -> dict[str, Any]:
     req_id = req.get("id")
     method = req.get("method")
     params = req.get("params") or {}
@@ -172,7 +178,7 @@ async def handle_mcp_request(container: AppContainer, principal: Principal, req:
         elif method == "tools/call":
             tool_name = str(params.get("name", ""))
             args = params.get("arguments") or {}
-            tool_out = await _call_tool(container, principal, tool_name, args)
+            tool_out = await _call_tool(container, principal, tool_name, args, request=request)
             result = {"content": [{"type": "text", "text": json.dumps(tool_out, ensure_ascii=False)}]}
         else:
             return {
@@ -194,6 +200,8 @@ async def _call_tool(
     principal: Principal,
     name: str,
     args: dict[str, Any],
+    *,
+    request: Request | None = None,
 ) -> dict[str, Any]:
     if name == "get_my_schedule":
         res = container.schedule_service.get_my_schedule(
@@ -214,6 +222,7 @@ async def _call_tool(
         }
     if name == "ingest_text":
         assert container.graph_runner is not None
+        enforce_ai_rate_limit(container, request, principal)
         rec = await container.graph_runner.start_ingest(
             principal,
             str(args["scope_id"]),
@@ -289,7 +298,7 @@ async def mcp_http_endpoint(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     body = await request.json()
-    return await handle_mcp_request(container, principal, body)
+    return await handle_mcp_request(container, principal, body, request=request)
 
 
 async def run_mcp_stdio(pat_token: str | None = None) -> None:

@@ -33,6 +33,7 @@ from oncue.infra.config import Settings, SortableIdGenerator, SystemClock
 from oncue.infra.event_bus import HybridEventBus
 from oncue.infra.llm.openai_compatible import OpenAICompatibleLLMProvider
 from oncue.infra.mailer import SmtpEmailSender
+from oncue.infra.net_guard import SlidingWindowRateLimiter, validate_outbound_url
 from oncue.infra.security import FernetSecretCipher, ScryptPasswordHasher
 from oncue.infra.sql.checkpointer import ManagedCheckpointer
 from oncue.infra.sql.dialect import BackendKind, DBConnection, SQLDialect
@@ -76,6 +77,7 @@ class AppContainer:
     checkpointer_mgr: ManagedCheckpointer
     graph_runner: GraphRunner | None
     dispatcher: BackgroundDispatcher
+    rate_limiter: SlidingWindowRateLimiter
     sql_conn_factory: Callable[[], DBConnection] | None = None
     sql_dialect: SQLDialect | None = None
     commercial_extensions: list[CommercialExtension] = field(default_factory=list)
@@ -96,10 +98,20 @@ class AppContainer:
         sqlite_db_path = cfg.resolved_sqlite_path if storage_rt.backend_id == "sqlite" else None
 
         plugins = discover_plugins(include_commercial=cfg.commercial_extensions_enabled)
-        event_bus = HybridEventBus(uow_factory=uow_factory, clock=clock, id_gen=id_gen)
+        event_bus = HybridEventBus(
+            uow_factory=uow_factory,
+            clock=clock,
+            id_gen=id_gen,
+            max_connections_per_user=cfg.sse_max_connections_per_user,
+        )
         llm_provider = OpenAICompatibleLLMProvider(settings=cfg, uow_factory=uow_factory, cipher=cipher)
         mailer = SmtpEmailSender(cipher)
 
+        url_validator = lambda u: validate_outbound_url(  # noqa: E731
+            u,
+            allow_private=cfg.allow_private_outbound_urls,
+            allow_loopback=False,
+        )
         auth_service = AuthService(
             uow_factory,
             clock,
@@ -108,6 +120,7 @@ class AppContainer:
             cipher,
             mailer=mailer,
             quota_enforcement_enabled=cfg.quota_enforcement_enabled,
+            url_validator=url_validator,
         )
         admin_service = AdminService(
             uow_factory,
@@ -125,8 +138,12 @@ class AppContainer:
         negotiation_service = TaskNegotiationService(uow_factory, clock, id_gen)
         schedule_service = ScheduleService(uow_factory, clock)
         rebalance_service = RebalanceService(uow_factory, clock, id_gen)
-        webhook_service = WebhookService(uow_factory, clock, id_gen, cipher)
-        bridge_service = BridgeService(uow_factory, clock, id_gen)
+        webhook_service = WebhookService(
+            uow_factory, clock, id_gen, cipher, url_validator=url_validator
+        )
+        bridge_service = BridgeService(
+            uow_factory, clock, id_gen, url_validator=url_validator
+        )
         calendar_service = CalendarService(uow_factory, clock, id_gen)
         notification_service = NotificationService(uow_factory, clock, id_gen)
         blob_storage = create_blob_storage(cfg)
@@ -146,7 +163,9 @@ class AppContainer:
             id_gen=id_gen,
             cipher=cipher,
             event_bus=event_bus,
+            url_validator=url_validator,
         )
+        rate_limiter = SlidingWindowRateLimiter()
 
         container = cls(
             settings=cfg,
@@ -178,6 +197,7 @@ class AppContainer:
             checkpointer_mgr=checkpointer_mgr,
             graph_runner=None,
             dispatcher=dispatcher,
+            rate_limiter=rate_limiter,
             sql_conn_factory=storage_rt.conn_factory,
             sql_dialect=storage_rt.dialect,
             _close_storage=storage_rt.close,
@@ -204,18 +224,28 @@ class AppContainer:
 
     async def startup(self) -> None:
         saver = await self.checkpointer_mgr.open()
+
+        def _check_quota(uid: str, units: int = 1) -> None:
+            self.auth_service.consume_ai_quota_or_raise(uid, units=units)
+
         self.graph_runner = GraphRunner(
             uow_factory=self.uow_factory,
             clock=self.clock,
             id_gen=self.id_gen,
             llm_factory=lambda uid: self.llm_provider.for_user(uid),
             llm_configured_fn=lambda uid: self.llm_provider.for_user(uid).is_configured(),
-            quota_check_fn=lambda uid: self.auth_service.consume_ai_quota_or_raise(uid),
+            quota_check_fn=_check_quota,
             task_service=self.task_service,
             fact_service=self.fact_service,
             rebalance_service=self.rebalance_service,
             event_bus=self.event_bus,
             checkpointer=saver,
+            ingest_max_chars=self.settings.ingest_max_chars,
+            plan_max_chars=self.settings.plan_max_chars,
+            ingest_chunk_size=self.settings.ingest_chunk_size,
+            ingest_max_chunks=self.settings.ingest_max_chunks,
+            ai_max_concurrency_per_user=self.settings.ai_max_concurrency_per_user,
+            max_cached_runs=self.settings.max_cached_runs,
         )
         self.dispatcher.start()
 
@@ -291,3 +321,56 @@ def parse_if_match(if_match: str | None = Header(default=None)) -> int | None:
         return int(cleaned)
     except ValueError as exc:
         raise ValidationError("资源版本标识格式无效，请刷新后重试。") from exc
+
+
+def extract_client_ip(request: Request | None, *, trust_proxy_headers: bool) -> str:
+    if request is None:
+        return "stdio"
+    if trust_proxy_headers:
+        xff = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        if xff:
+            return xff
+        x_real = request.headers.get("x-real-ip", "").strip()
+        if x_real:
+            return x_real
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def enforce_rate_limit(
+    container: AppContainer,
+    request: Request | None,
+    *,
+    bucket: str,
+    key: str,
+    limit: int,
+    window_seconds: int = 60,
+    detail: str = "请求过于频繁，请稍后再试。",
+) -> None:
+    if not container.settings.rate_limit_enabled:
+        return
+    container.rate_limiter.check_or_raise(
+        bucket,
+        key,
+        limit=limit,
+        window_seconds=window_seconds,
+        detail=detail,
+    )
+
+
+def enforce_ai_rate_limit(
+    container: AppContainer,
+    request: Request | None,
+    principal: Principal,
+) -> None:
+    ip = extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers)
+    key = principal.user_id or f"ip:{ip}"
+    enforce_rate_limit(
+        container,
+        request,
+        bucket="ai",
+        key=key,
+        limit=container.settings.ai_rate_limit_per_min,
+        detail="AI 请求过于频繁，请稍后再试。",
+    )

@@ -458,6 +458,14 @@ export interface Capabilities {
   llm_source?: "user_byok" | "managed_official" | "none";
   ai_quota?: AIQuotaInfo | null;
   llm_roles: Record<string, boolean>;
+  limits?: {
+    max_ingest_chars?: number;
+    max_plan_chars?: number;
+    max_ingest_chunks?: number;
+    max_parser_upload_bytes?: number;
+    max_json_body_bytes?: number;
+    batch_threshold_chars?: number;
+  };
 }
 
 export interface AdminUser {

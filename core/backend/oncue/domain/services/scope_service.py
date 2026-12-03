@@ -63,6 +63,7 @@ class ScopeService:
     def _enforce_member_limit(self, uow: UnitOfWork, scope_id: str) -> None:
         if self._billing_provider is None or is_personal_scope(scope_id):
             return
+        uow.scopes.lock_scope(scope_id)
         scope = uow.scopes.get_scope(scope_id)
         members = uow.scopes.list_members(scope_id)
         owner_members = [m for m in members if m.role == "OWNER"]
@@ -208,6 +209,7 @@ class ScopeService:
             raise ValidationError("成员名称不能为空。")
 
         with self._uow() as uow:
+            uow.scopes.lock_scope(scope_id)
             if uow.scopes.get_scope(scope_id) is None:
                 raise NotFoundError(f"工作区 '{scope_id}' 不存在。")
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
@@ -255,6 +257,7 @@ class ScopeService:
             raise ValidationError("请指定目标成员的账号 ID（@handle）。")
 
         with self._uow() as uow:
+            uow.scopes.lock_scope(scope_id)
             if uow.scopes.get_scope(scope_id) is None:
                 raise NotFoundError(f"工作区 '{scope_id}' 不存在。")
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
@@ -355,6 +358,7 @@ class ScopeService:
             raise ValidationError("需要用户身份创建邀请。")
 
         with self._uow() as uow:
+            uow.scopes.lock_scope(scope_id)
             if uow.scopes.get_scope(scope_id) is None:
                 raise NotFoundError(f"工作区 '{scope_id}' 不存在。")
             is_member = uow.scopes.get_member(scope_id, principal.user_id) is not None
@@ -429,7 +433,14 @@ class ScopeService:
             raise ValidationError("需要已登录用户接受邀请。")
         code_hash = hash_token_sha256(raw_code.strip())
         now = self._clock.now()
+        with self._uow() as pre_uow:
+            pre_inv = pre_uow.scopes.get_invite(code_hash)
+            if pre_inv is None or pre_inv.accepted_at is not None or pre_inv.expires_at <= now:
+                raise NotFoundError("邀请链接无效或已过期。")
+            target_scope_id = pre_inv.scope_id
+
         with self._uow() as uow:
+            uow.scopes.lock_scope(target_scope_id)
             inv = uow.scopes.get_invite(code_hash)
             if inv is None or inv.accepted_at is not None or inv.expires_at <= now:
                 raise NotFoundError("邀请链接无效或已过期。")

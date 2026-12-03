@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import Any
 
+from oncue.domain.errors import RateLimitedError
 from oncue.domain.models import DomainEvent, WebhookDelivery
 from oncue.domain.ports import Clock, DomainEventHook, IdGenerator, UnitOfWork
 
@@ -27,12 +28,28 @@ class HybridEventBus:
         clock: Clock,
         id_gen: IdGenerator,
         hooks: list[DomainEventHook] | None = None,
+        *,
+        max_connections_per_user: int = 10,
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
         self._hooks: list[DomainEventHook] = hooks or []
+        self._max_connections_per_user = max(1, int(max_connections_per_user))
         self._subs: set[_Subscriber] = set()
+
+    def ensure_connection_capacity(self, user_id: str | None) -> None:
+        if not user_id:
+            return
+        active = sum(1 for sub in self._subs if sub.user_id == user_id)
+        if active >= self._max_connections_per_user:
+            raise RateLimitedError(
+                "实时同步连接数已达上限，请关闭多余页面后重试。",
+                meta={
+                    "limit": self._max_connections_per_user,
+                    "retry_after_seconds": 5,
+                },
+            )
 
     async def publish(self, events: list[DomainEvent]) -> None:
         if not events:
@@ -55,6 +72,7 @@ class HybridEventBus:
         scope_id: str | None,
         after_event_id: int | None = None,
     ) -> AsyncIterator[tuple[list[DomainEvent], asyncio.Queue[DomainEvent]]]:
+        self.ensure_connection_capacity(user_id)
         backlog: list[DomainEvent] = []
         if after_event_id is not None:
             with self._uow_factory() as uow:

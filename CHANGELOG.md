@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+- Added configurable input size, AI amplification, concurrency, and DoS protections across REST, MCP, and parser uploads:
+  - Added `ONCUE_INGEST_MAX_CHARS` (`30000`), `ONCUE_PLAN_MAX_CHARS` (`4000`), `ONCUE_INGEST_MAX_CHUNKS` (`10`, enforcing chunk limits upfront and billing one AI quota unit per chunk across SQLite, PostgreSQL, and MySQL), `ONCUE_PARSER_UPLOAD_MAX_BYTES` (`2 MiB`), `ONCUE_MAX_JSON_BODY_BYTES` (`1 MiB`), `ONCUE_MAX_IDEMPOTENCY_BODY_BYTES` (`256 KiB`), `ONCUE_LLM_MAX_OUTPUT_TOKENS` (`4096`), `ONCUE_AI_MAX_CONCURRENCY_PER_USER` (`2`), and bounded `GraphRunner` run-cache eviction (`ONCUE_MAX_CACHED_RUNS`).
+  - Updated Web `Composer` to pre-check `capabilities.limits` and never fall back to `file.text()` when `/api/v1/parsers/upload` returns an API error (`413` / `429`).
+- Added built-in sliding-window rate limiting (`429 RATE_LIMITED` + `Retry-After`) across auth, email verification resends, admin step-up, AI endpoints, and SSE connection caps (`ONCUE_SSE_MAX_CONNECTIONS_PER_USER`), with `ONCUE_TRUST_PROXY_HEADERS` support for reverse proxies.
+- Added outbound SSRF validation (`core/backend/oncue/infra/net_guard.py`) across webhooks (including pre-dispatch re-checks and `follow_redirects=False`), federation bridges, and BYOK LLM endpoints (`ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=false` default, while permitting operator/admin loopback endpoints).
+- Tightened Pydantic string and collection length bounds across task, fact, webhook, bridge, rebalance, and calendar sync request schemas.
+
 ## [0.1.0] - 2026-12-03
 
 Initial open-source release under the **Apache License 2.0**.

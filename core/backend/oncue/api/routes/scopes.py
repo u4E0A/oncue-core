@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
-from oncue.api.deps import AppContainer, get_container, get_principal
+from oncue.api.deps import AppContainer, enforce_ai_rate_limit, get_container, get_principal
 from oncue.api.schemas import (
     AddRegisteredMemberRequest,
     AIScopeSuggestionsRequest,
@@ -96,9 +96,11 @@ async def get_scope_suggestions(
 async def generate_scope_ai_suggestions(
     scope_id: str,
     body: AIScopeSuggestionsRequest,
+    request: Request,
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    enforce_ai_rate_limit(container, request, principal)
     ctx = container.schedule_service.build_scope_ai_suggest_context(
         principal, scope_id, assignee_id=body.assignee_id, hint=body.hint
     )

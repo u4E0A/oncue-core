@@ -14,9 +14,10 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, SecretStr
 
-from oncue.domain.errors import LLMNotConfiguredError, LLMUpstreamError
+from oncue.domain.errors import LLMNotConfiguredError, LLMUpstreamError, ValidationError
 from oncue.domain.ports import LLMRole, SecretCipher, UnitOfWork
 from oncue.infra.config import Settings
+from oncue.infra.net_guard import validate_outbound_url
 
 TModel = TypeVar("TModel")
 
@@ -170,6 +171,13 @@ class OpenAICompatibleLLMProvider:
                 "尚未配置可用 AI 模型，请联系管理员在系统后台配置，或使用「直接创建」。"
             )
 
+        validate_outbound_url(
+            base_url,
+            allow_private=self._settings.allow_private_outbound_urls,
+            allow_loopback=(origin != "user_byok"),
+            field_label="AI 模型接口地址",
+        )
+
         host = (urlparse(base_url).hostname or "").lower()
         is_local = host in {"127.0.0.1", "localhost", "::1"}
         if not api_key:
@@ -191,6 +199,7 @@ class OpenAICompatibleLLMProvider:
             temperature=temperature,
             timeout=timeout_seconds,
             max_retries=1,
+            max_completion_tokens=self._settings.llm_max_output_tokens,
         )
         return client, model
 
@@ -341,6 +350,20 @@ class OpenAICompatibleLLMProvider:
                 "latency_ms": 0,
                 "error": "请先填写以 http:// 或 https:// 开头的模型接口 Base URL。",
             }
+        try:
+            base_url = validate_outbound_url(
+                base_url,
+                allow_private=self._settings.allow_private_outbound_urls,
+                allow_loopback=bool(self._force_instance),
+                field_label="AI 模型接口地址",
+            ).rstrip("/")
+        except ValidationError as exc:
+            return {
+                "ok": False,
+                "models": [],
+                "latency_ms": 0,
+                "error": exc.detail,
+            }
 
         headers: dict[str, str] = {"Accept": "application/json"}
         if api_key:
@@ -353,7 +376,7 @@ class OpenAICompatibleLLMProvider:
         t0 = time.perf_counter()
         last_err = "接口未返回可用模型清单"
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
                 for idx, url in enumerate(candidates):
                     resp = await client.get(url, headers=headers)
                     if resp.status_code == 404 and idx + 1 < len(candidates):

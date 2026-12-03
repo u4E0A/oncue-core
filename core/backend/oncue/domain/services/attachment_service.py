@@ -84,6 +84,26 @@ class AttachmentService:
     def _uow(self) -> UnitOfWork:
         return self._uow_factory()  # type: ignore[no-any-return]
 
+    def _resolve_quota_owner_id(
+        self,
+        uow: UnitOfWork,
+        *,
+        scope_id: str,
+        uploader_id: str,
+    ) -> str | None:
+        if is_personal_scope(scope_id):
+            return uploader_id or scope_id[len("personal/") :]
+        scope = uow.scopes.get_scope(scope_id)
+        members = uow.scopes.list_members(scope_id)
+        owner_members = [m for m in members if m.role == "OWNER"]
+        if scope is not None and any(m.user_id == scope.liaison_user_id for m in owner_members):
+            return scope.liaison_user_id
+        if owner_members:
+            return owner_members[0].user_id
+        if scope is not None:
+            return scope.liaison_user_id
+        return uploader_id or None
+
     def _enforce_attachment_limits(
         self,
         uow: UnitOfWork,
@@ -95,17 +115,7 @@ class AttachmentService:
         if self._billing_provider is None:
             return
         is_personal = is_personal_scope(scope_id)
-        target_uid: str | None = uploader_id
-        if not is_personal:
-            scope = uow.scopes.get_scope(scope_id)
-            members = uow.scopes.list_members(scope_id)
-            owner_members = [m for m in members if m.role == "OWNER"]
-            if scope is not None and any(m.user_id == scope.liaison_user_id for m in owner_members):
-                target_uid = scope.liaison_user_id
-            elif owner_members:
-                target_uid = owner_members[0].user_id
-            elif scope is not None:
-                target_uid = scope.liaison_user_id
+        target_uid = self._resolve_quota_owner_id(uow, scope_id=scope_id, uploader_id=uploader_id)
         target_user = uow.users.get_by_id(target_uid) if target_uid else None
         if target_user is None or target_user.is_instance_admin:
             return
@@ -125,11 +135,15 @@ class AttachmentService:
                 },
             )
         if ent.max_storage_bytes is not None:
-            used_bytes = (
-                uow.attachments.total_bytes_for_uploader(uploader_id)
-                if is_personal
-                else uow.attachments.total_bytes_for_scope(scope_id)
-            )
+            if is_personal:
+                used_bytes = uow.attachments.total_bytes_for_uploader(target_user.user_id)
+            else:
+                # Bound by both this workspace and total storage across all scopes owned by this user
+                # so creating extra workspaces cannot multiply free storage allowance.
+                used_bytes = max(
+                    uow.attachments.total_bytes_for_scope(scope_id),
+                    uow.attachments.total_bytes_for_owner_scopes(target_user.user_id),
+                )
             if used_bytes + incoming_bytes > ent.max_storage_bytes:
                 limit_mb = max(1, round(ent.max_storage_bytes / (1024 * 1024)))
                 raise PlanLimitExceededError(
@@ -207,40 +221,65 @@ class AttachmentService:
             if existing_count >= self._max_per_task:
                 raise ValidationError(f"单个任务最多支持挂载 {self._max_per_task} 个附件。")
 
-            if principal.user_id is not None:
+            uploader_key = principal.user_id or ""
+            quota_owner_id = self._resolve_quota_owner_id(
+                uow, scope_id=task.scope_id, uploader_id=uploader_key
+            )
+            self._enforce_attachment_limits(
+                uow,
+                scope_id=task.scope_id,
+                uploader_id=uploader_key,
+                incoming_bytes=len(data),
+            )
+
+        att_id = self._id_gen.new_id("att")
+        scope_hash = hashlib.sha256(task.scope_id.encode("utf-8")).hexdigest()[:16]
+        object_key = f"tasks/{scope_hash}/{now.year:04d}/{now.month:02d}/{att_id}"
+        digest = hashlib.sha256(data).hexdigest()
+
+        att = TaskAttachment(
+            attachment_id=att_id,
+            task_id=task.task_id,
+            scope_id=task.scope_id,
+            uploader_id=principal.user_id or "bot",
+            filename=safe_name,
+            content_type=safe_ctype,
+            size_bytes=len(data),
+            sha256=digest,
+            storage_backend=self._blob_storage.backend_id,
+            object_key=object_key,
+            created_at=now,
+        )
+
+        self._blob_storage.put(object_key, data, content_type=safe_ctype)
+        try:
+            with self._uow() as uow:
+                if quota_owner_id:
+                    uow.users.lock_user(quota_owner_id)
+                uow.scopes.lock_scope(task.scope_id)
+
+                locked_task = uow.tasks.get_task(task_id)
+                if locked_task is None:
+                    raise NotFoundError("任务不存在。")
+                is_member = (
+                    principal.user_id is not None
+                    and uow.scopes.get_member(locked_task.scope_id, principal.user_id) is not None
+                )
+                ensure_scope_access(principal, locked_task.scope_id, is_member=is_member, write=True)
+                if uow.attachments.count_for_task(task_id) >= self._max_per_task:
+                    raise ValidationError(f"单个任务最多支持挂载 {self._max_per_task} 个附件。")
                 self._enforce_attachment_limits(
                     uow,
-                    scope_id=task.scope_id,
-                    uploader_id=principal.user_id,
+                    scope_id=locked_task.scope_id,
+                    uploader_id=uploader_key,
                     incoming_bytes=len(data),
                 )
 
-            att_id = self._id_gen.new_id("att")
-            scope_hash = hashlib.sha256(task.scope_id.encode("utf-8")).hexdigest()[:16]
-            object_key = f"tasks/{scope_hash}/{now.year:04d}/{now.month:02d}/{att_id}"
-            digest = hashlib.sha256(data).hexdigest()
-
-            att = TaskAttachment(
-                attachment_id=att_id,
-                task_id=task.task_id,
-                scope_id=task.scope_id,
-                uploader_id=principal.user_id or "bot",
-                filename=safe_name,
-                content_type=safe_ctype,
-                size_bytes=len(data),
-                sha256=digest,
-                storage_backend=self._blob_storage.backend_id,
-                object_key=object_key,
-                created_at=now,
-            )
-
-            self._blob_storage.put(object_key, data, content_type=safe_ctype)
-            try:
                 uow.attachments.create(att)
                 uow.tasks.append_audit(
                     TaskAuditEntry(
                         audit_id=self._id_gen.new_id("aud"),
-                        task_id=task.task_id,
+                        task_id=locked_task.task_id,
                         actor_id=principal.user_id,
                         action="attachment_added",
                         diff={
@@ -256,16 +295,16 @@ class AttachmentService:
                     self._id_gen,
                     self._clock,
                     event_type="task.updated",
-                    scope_id=task.scope_id,
+                    scope_id=locked_task.scope_id,
                     actor_id=principal.user_id,
-                    target_user_ids=tuple({task.creator_id, task.assignee_id}),
-                    payload={"task_id": task.task_id, "attachment_added": att.attachment_id},
+                    target_user_ids=tuple({locked_task.creator_id, locked_task.assignee_id}),
+                    payload={"task_id": locked_task.task_id, "attachment_added": att.attachment_id},
                 )
                 uow.commit()
-            except Exception:
-                with contextlib.suppress(Exception):
-                    self._blob_storage.delete(object_key)
-                raise
+        except Exception:
+            with contextlib.suppress(Exception):
+                self._blob_storage.delete(object_key)
+            raise
 
         return att, [ev]
 

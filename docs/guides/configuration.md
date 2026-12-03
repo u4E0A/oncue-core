@@ -38,6 +38,28 @@ Copy [`.env.example`](../../.env.example) to `.env` in the repository root and a
 | `ONCUE_SECRET_KEY` | *(auto-generated)* | Fernet key for encrypting stored BYOK LLM keys, SMTP credentials, webhook secrets, and extension secrets (auto-created at `<ONCUE_DATA_DIR>/.secret_key` with `0600` permissions if omitted) |
 | `ONCUE_ADMIN_ENABLED` | `true` | Enable `/admin` console and `/api/v1/admin/*` endpoints |
 | `ONCUE_ADMIN_SESSION_TTL_MINUTES` | `30` | Step-up `/admin` cookie lifetime in minutes (`5`–`480`) |
+| `ONCUE_TRUST_PROXY_HEADERS` | `false` | Trust `X-Forwarded-For` / `X-Real-IP` for client IP extraction (`true` behind Nginx/Caddy) |
+| `ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS` | `false` | Allow outbound webhooks, bridges, or BYOK endpoints targeting private/LAN IPs (`false` blocks SSRF) |
+
+### Input Limits, AI Concurrency & Rate Limiting
+
+| Variable | Default | Description |
+| -------- | ------- | ----------- |
+| `ONCUE_INGEST_MAX_CHARS` | `30000` | Maximum characters per capture/extract run (`500`–`200000`; enforced on REST, MCP, and parsed uploads) |
+| `ONCUE_PLAN_MAX_CHARS` | `4000` | Maximum goal characters per `mode="plan"` run (`200`–`50000`) |
+| `ONCUE_INGEST_CHUNK_SIZE` | `1600` | Target character chunk size when splitting long documents (`400`–`8000`) |
+| `ONCUE_INGEST_MAX_CHUNKS` | `10` | Maximum LLM chunks per batch/long-text run (`1`–`50`; batch runs consume one quota unit per chunk) |
+| `ONCUE_PARSER_UPLOAD_MAX_BYTES` | `2097152` (`2 MiB`) | Max uploaded file size for `POST /api/v1/parsers/upload` (`1024`–`20971520`) |
+| `ONCUE_MAX_JSON_BODY_BYTES` | `1048576` (`1 MiB`) | Global request body cap for non-multipart `/api/v1/*` requests (`4096`–`20971520`) |
+| `ONCUE_MAX_IDEMPOTENCY_BODY_BYTES` | `262144` (`256 KiB`) | Max request/response payload size stored by `Idempotency-Key` replay cache |
+| `ONCUE_LLM_MAX_OUTPUT_TOKENS` | `4096` | Upper bound passed to LLM `max_tokens` per call (`256`–`32768`) |
+| `ONCUE_AI_MAX_CONCURRENCY_PER_USER` | `2` | Max concurrent active AI orchestration runs per user (`1`–`20`) |
+| `ONCUE_MAX_CACHED_RUNS` | `500` | Max in-memory orchestration run records kept before evicting terminal runs (`20`–`10000`) |
+| `ONCUE_RATE_LIMIT_ENABLED` | `true` | Enable built-in sliding-window rate limiting across auth, email, and AI endpoints |
+| `ONCUE_AUTH_RATE_LIMIT_PER_MIN` | `30` | Max login, registration, email verify, and admin step-up attempts per minute |
+| `ONCUE_EMAIL_RATE_LIMIT_PER_MIN` | `5` | Max verification email resend attempts per minute per IP and account |
+| `ONCUE_AI_RATE_LIMIT_PER_MIN` | `20` | Max AI orchestration, suggestion, parser, and model-test requests per minute |
+| `ONCUE_SSE_MAX_CONNECTIONS_PER_USER` | `10` | Max concurrent SSE event streams per user (`1`–`200`) |
 
 ### Optional BYOK LLM Fallback
 

@@ -30,12 +30,14 @@ class BackgroundDispatcher:
         id_gen: IdGenerator,
         cipher: SecretCipher,
         event_bus: HybridEventBus,
+        url_validator: Callable[[str], str] | None = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
         self._cipher = cipher
         self._event_bus = event_bus
+        self._url_validator = url_validator
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._last_due_scan_monotonic = 0.0
@@ -183,11 +185,18 @@ class BackgroundDispatcher:
         if not due:
             return
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
             for d in due:
                 sub = subs_by_id.get(d.webhook_id)
                 if sub is None or not sub.active:
                     continue
+                target_url = sub.url
+                blocked_err: str | None = None
+                if self._url_validator is not None:
+                    try:
+                        target_url = self._url_validator(sub.url)
+                    except Exception as exc:  # noqa: BLE001
+                        blocked_err = str(exc)[:240] or "Blocked outbound target"
                 secret = self._cipher.decrypt(sub.secret_encrypted)
                 ts = str(int(now.timestamp()))
                 raw_bytes = d.payload_json.encode("utf-8")
@@ -213,16 +222,17 @@ class BackgroundDispatcher:
                     "X-OnCue-Signature-256": sig,
                 }
                 status_code: int | None = None
-                err_msg: str | None = None
+                err_msg: str | None = blocked_err
                 ok = False
-                try:
-                    resp = await client.post(sub.url, content=raw_bytes, headers=headers)
-                    status_code = resp.status_code
-                    ok = 200 <= resp.status_code < 300
-                    if not ok:
-                        err_msg = f"HTTP {resp.status_code}"
-                except Exception as exc:
-                    err_msg = str(exc)[:240]
+                if err_msg is None:
+                    try:
+                        resp = await client.post(target_url, content=raw_bytes, headers=headers)
+                        status_code = resp.status_code
+                        ok = 200 <= resp.status_code < 300
+                        if not ok:
+                            err_msg = f"HTTP {resp.status_code}"
+                    except Exception as exc:
+                        err_msg = str(exc)[:240]
 
                 with self._uow_factory() as uow:
                     d.attempt_count += 1

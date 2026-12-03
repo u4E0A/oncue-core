@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
-from oncue.api.deps import AppContainer, get_container, get_principal
+from oncue.api.deps import AppContainer, enforce_ai_rate_limit, get_container, get_principal
 from oncue.api.schemas import (
     IngestRequest,
     InitiateRebalanceRequest,
@@ -41,11 +41,13 @@ def _serialize_rebalance_for_caller(
 async def ingest_text(
     scope_id: str,
     body: IngestRequest,
+    request: Request,
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     if container.graph_runner is None:
         raise ValidationError("编排引擎尚未启动。")
+    enforce_ai_rate_limit(container, request, principal)
     speaker_id = body.perspective_meta.speaker_id or principal.user_id or "UNASSIGNED"
     persp = PerspectiveMeta(
         speaker_id=speaker_id,

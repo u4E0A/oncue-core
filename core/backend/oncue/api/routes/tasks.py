@@ -5,10 +5,16 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile
 from fastapi.responses import RedirectResponse
 
-from oncue.api.deps import AppContainer, get_container, get_principal, parse_if_match
+from oncue.api.deps import (
+    AppContainer,
+    enforce_ai_rate_limit,
+    get_container,
+    get_principal,
+    parse_if_match,
+)
 from oncue.api.schemas import (
     CreateTaskRequest,
     ParseTaskNegotiationRequest,
@@ -339,9 +345,11 @@ async def get_task_history(
 async def parse_task_negotiation(
     task_id: str,
     body: ParseTaskNegotiationRequest,
+    request: Request,
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    enforce_ai_rate_limit(container, request, principal)
     ctx = container.negotiation_service.build_parse_context(principal, task_id)
     llm = container.llm_provider.for_user(principal.user_id)
     if not llm.is_configured():
@@ -463,9 +471,11 @@ async def get_task_negotiation_suggestions(
 @router.post("/tasks/{task_id}/negotiations/suggestions/ai")
 async def generate_task_negotiation_ai_suggestions(
     task_id: str,
+    request: Request,
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    enforce_ai_rate_limit(container, request, principal)
     ctx = container.negotiation_service.build_ai_suggest_context(principal, task_id)
     llm = container.llm_provider.for_user(principal.user_id)
     if not llm.is_configured():

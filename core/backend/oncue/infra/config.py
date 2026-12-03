@@ -77,6 +77,25 @@ class Settings(BaseSettings):
     s3_presign_ttl_seconds: int = Field(default=300, ge=30, le=3600)
     s3_auto_create_bucket: bool = Field(default=False)
 
+    # Security, input-size, concurrency, rate-limiting & SSRF guards
+    ingest_max_chars: int = Field(default=30_000, ge=500, le=200_000)
+    plan_max_chars: int = Field(default=4_000, ge=200, le=50_000)
+    ingest_chunk_size: int = Field(default=1_600, ge=400, le=8_000)
+    ingest_max_chunks: int = Field(default=10, ge=1, le=50)
+    parser_upload_max_bytes: int = Field(default=2 * 1024 * 1024, ge=1024, le=20 * 1024 * 1024)
+    max_json_body_bytes: int = Field(default=1 * 1024 * 1024, ge=4096, le=20 * 1024 * 1024)
+    max_idempotency_body_bytes: int = Field(default=256 * 1024, ge=4096, le=4 * 1024 * 1024)
+    llm_max_output_tokens: int = Field(default=4096, ge=256, le=32768)
+    ai_max_concurrency_per_user: int = Field(default=2, ge=1, le=20)
+    max_cached_runs: int = Field(default=500, ge=20, le=10_000)
+    rate_limit_enabled: bool = Field(default=True)
+    auth_rate_limit_per_min: int = Field(default=30, ge=1, le=600)
+    email_rate_limit_per_min: int = Field(default=5, ge=1, le=120)
+    ai_rate_limit_per_min: int = Field(default=20, ge=1, le=600)
+    trust_proxy_headers: bool = Field(default=False)
+    sse_max_connections_per_user: int = Field(default=10, ge=1, le=200)
+    allow_private_outbound_urls: bool = Field(default=False)
+
     @property
     def storage_backend(self) -> Literal["sqlite", "postgresql", "mysql"]:
         raw = self.database_url.strip()

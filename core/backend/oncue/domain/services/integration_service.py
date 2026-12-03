@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -36,11 +37,13 @@ class WebhookService:
         clock: Clock,
         id_gen: IdGenerator,
         cipher: SecretCipher,
+        url_validator: Callable[[str], str] | None = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
         self._cipher = cipher
+        self._url_validator = url_validator
 
     def _uow(self) -> UnitOfWork:
         return self._uow_factory()  # type: ignore[operator, no-any-return]
@@ -56,8 +59,12 @@ class WebhookService:
         ensure_permission(principal, "webhooks:manage")
         if not principal.user_id:
             raise ValidationError("需要用户身份创建 Webhook。")
-        if not url.startswith(("http://", "https://")):
-            raise ValidationError("Webhook URL 必须为 http:// 或 https://。")
+        if self._url_validator is not None:
+            clean_url = self._url_validator(url)
+        else:
+            clean_url = url.strip()
+            if not clean_url.startswith(("http://", "https://")):
+                raise ValidationError("Webhook URL 必须为 http:// 或 https://。")
         if scope_id:
             with self._uow() as uow:
                 is_member = uow.scopes.get_member(scope_id, principal.user_id) is not None
@@ -67,7 +74,7 @@ class WebhookService:
         sub = WebhookSubscription(
             webhook_id=self._id_gen.new_id("wh"),
             scope_id=scope_id,
-            url=url.strip(),
+            url=clean_url,
             secret_encrypted=self._cipher.encrypt(raw_secret),
             events=list(dict.fromkeys(events or ["*"])),
             created_by=principal.user_id,
@@ -134,10 +141,17 @@ class WebhookService:
 
 
 class BridgeService:
-    def __init__(self, uow_factory: object, clock: Clock, id_gen: IdGenerator) -> None:
+    def __init__(
+        self,
+        uow_factory: object,
+        clock: Clock,
+        id_gen: IdGenerator,
+        url_validator: Callable[[str], str] | None = None,
+    ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
+        self._url_validator = url_validator
 
     def _uow(self) -> UnitOfWork:
         return self._uow_factory()  # type: ignore[operator, no-any-return]
@@ -157,6 +171,14 @@ class BridgeService:
             raise ValidationError("需要登录账号后才能创建协作链接。")
         if is_personal_scope(scope_id):
             raise ValidationError("个人私事不支持创建跨组织协作链接。")
+        clean_peer_url: str | None = None
+        if peer_endpoint_url and peer_endpoint_url.strip():
+            if self._url_validator is not None:
+                clean_peer_url = self._url_validator(peer_endpoint_url)
+            else:
+                clean_peer_url = peer_endpoint_url.strip()
+                if not clean_peer_url.startswith(("http://", "https://")):
+                    raise ValidationError("对方回调 URL 必须为 http:// 或 https://。")
         now = self._clock.now()
 
         with self._uow() as uow:
@@ -190,7 +212,7 @@ class BridgeService:
                 scope_id=scope_id,
                 contract_task_id=contract_task.task_id,
                 bridge_token_hash=hash_token_sha256(raw_token),
-                peer_endpoint_url=peer_endpoint_url,
+                peer_endpoint_url=clean_peer_url,
                 status="ACTIVE",
                 created_by=principal.user_id,
                 created_at=now,

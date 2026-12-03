@@ -130,7 +130,7 @@ def parse_flex_window_end_dt(draft: dict[str, Any], default_tz: tzinfo | None) -
     return datetime(parsed_d.year, parsed_d.month, parsed_d.day, 23, 59, tzinfo=default_tz)
 
 
-def _split_chunks(text: str, chunk_size: int = 1600) -> list[str]:
+def split_ingest_chunks(text: str, *, chunk_size: int = 1600) -> list[str]:
     if len(text) <= chunk_size:
         return [text]
     paragraphs = re.split(r"\n{2,}", text)
@@ -151,6 +151,10 @@ def _split_chunks(text: str, chunk_size: int = 1600) -> list[str]:
     if current:
         chunks.append(current)
     return chunks or [text]
+
+
+def _split_chunks(text: str, chunk_size: int = 1600) -> list[str]:
+    return split_ingest_chunks(text, chunk_size=chunk_size)
 
 
 def _item_to_proposal(item: ExtractedTaskItem) -> DraftTaskProposal:
@@ -242,6 +246,8 @@ def build_ingest_graph(
     fact_service: FactService,
     checkpointer: BaseCheckpointSaver[Any],
     stage_callback: Callable[[str, str], Any] | None = None,
+    chunk_size: int = 1600,
+    max_chunks: int = 10,
 ) -> Any:
     tools = DomainTools(uow_factory)
     ctx_builder = ContextBuilder()
@@ -326,7 +332,7 @@ def build_ingest_graph(
         raw_text = state["raw_text"]
         mode = state.get("mode", "auto")
         is_batch = mode == "batch" or len(raw_text) > 2000
-        chunks = _split_chunks(raw_text) if is_batch else [raw_text]
+        chunks = split_ingest_chunks(raw_text, chunk_size=chunk_size)[: max(1, max_chunks)] if is_batch else [raw_text]
         ctx = state.get("context_summary", {})
         now = clock.now()
         tool_round = int(state.get("tool_round", 0))

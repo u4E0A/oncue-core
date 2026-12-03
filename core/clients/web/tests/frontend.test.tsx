@@ -3144,4 +3144,60 @@ describe("Smart suggestions & formal default subtitle", () => {
       expect(screen.queryByText("架构图.png")).not.toBeInTheDocument();
     });
   });
+
+  it("enforces capabilities.limits in Composer and blocks file.text fallback on API errors", async () => {
+    const ingestSpy = vi.spyOn(api, "ingest");
+    const uploadSpy = vi
+      .spyOn(api, "uploadFileForParse")
+      .mockRejectedValue(new ApiProblemError(413, "PARSER_FILE_TOO_LARGE", "上传解析文件超出大小上限（最大 2 MB）。"));
+    const ref = createRef<HTMLTextAreaElement>();
+    useUIStore.setState({ targetScope: "default", toasts: [] });
+
+    const { container } = render(
+      <Composer
+        scopes={SCOPES}
+        membersByScope={MEMBERS}
+        capabilities={{
+          api_version: "1",
+          server_version: "0.1.0",
+          initialized: true,
+          registration_open: true,
+          storage_backend: "sqlite",
+          llm_configured: true,
+          llm_roles: { extraction: true },
+          limits: {
+            max_ingest_chars: 120,
+            max_plan_chars: 60,
+            max_parser_upload_bytes: 2048,
+          },
+        }}
+        currentUserId="u_me"
+        liveStage={null}
+        textareaRef={ref}
+        onCreatedTask={vi.fn()}
+        onRunStarted={vi.fn()}
+      />
+    );
+
+    const ta = screen.getByPlaceholderText(/输入安排，或直接粘贴/) as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: "超".repeat(121) } });
+    fireEvent.keyDown(ta, { key: "Enter", ctrlKey: true });
+
+    await waitFor(() => {
+      expect(useUIStore.getState().toasts.some((t) => t.message.includes("121/120"))).toBe(true);
+    });
+    expect(ingestSpy).not.toHaveBeenCalled();
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const validSizedFile = new File(["不应该泄入输入框的内容"], "minutes.txt", { type: "text/plain" });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [validSizedFile] } });
+    });
+
+    expect(uploadSpy).toHaveBeenCalledWith(validSizedFile);
+    expect(ta.value).not.toContain("不应该泄入输入框的内容");
+    expect(
+      useUIStore.getState().toasts.some((t) => t.message.includes("上传解析文件超出大小上限"))
+    ).toBe(true);
+  });
 });

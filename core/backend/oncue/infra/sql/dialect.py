@@ -328,6 +328,10 @@ class SQLDialect(Protocol):
 
     def insert_ignore_sql(self, table: str, columns: Sequence[str]) -> str: ...
 
+    def increment_column_expr(self, table: str, column: str) -> str: ...
+
+    def lock_row_suffix(self) -> str: ...
+
     def insert_returning_id(
         self,
         conn: DBConnection,
@@ -379,6 +383,12 @@ class SQLiteDialect:
         cols_sql = ", ".join(columns)
         vals_sql = ", ".join("?" for _ in columns)
         return f"INSERT OR IGNORE INTO {table} ({cols_sql}) VALUES ({vals_sql})"
+
+    def increment_column_expr(self, table: str, column: str) -> str:
+        return f"{table}.{column} + excluded.{column}"
+
+    def lock_row_suffix(self) -> str:
+        return ""
 
     def insert_returning_id(
         self,
@@ -446,6 +456,12 @@ class PostgreSQLDialect:
         vals_sql = ", ".join("?" for _ in columns)
         return f"INSERT INTO {table} ({cols_sql}) VALUES ({vals_sql}) ON CONFLICT DO NOTHING"
 
+    def increment_column_expr(self, table: str, column: str) -> str:
+        return f"{table}.{column} + EXCLUDED.{column}"
+
+    def lock_row_suffix(self) -> str:
+        return " FOR UPDATE"
+
     def insert_returning_id(
         self,
         conn: DBConnection,
@@ -507,6 +523,12 @@ class MySQLDialect:
         cols_sql = ", ".join(columns)
         vals_sql = ", ".join("?" for _ in columns)
         return f"INSERT IGNORE INTO {table} ({cols_sql}) VALUES ({vals_sql})"
+
+    def increment_column_expr(self, table: str, column: str) -> str:
+        return f"{table}.{column} + VALUES({column})"
+
+    def lock_row_suffix(self) -> str:
+        return " FOR UPDATE"
 
     def insert_returning_id(
         self,
