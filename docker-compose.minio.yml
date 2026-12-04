@@ -22,7 +22,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: oncue:latest
+    image: ${ONCUE_IMAGE:-u4e0a/oncue:latest}
     container_name: oncue
     restart: unless-stopped
     depends_on:

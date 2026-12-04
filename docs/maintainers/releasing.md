@@ -83,12 +83,34 @@ One to three concise sentences summarizing why this release matters (for example
 
 ---
 
-## 4. Automated Release Workflows
+## 4. Automated Release Workflows & Container Publishing
 
 Both public repositories wire `.github/workflows/release.yml` to `.github/scripts/build_release_notes.py`:
 
-- Pushing a `v*` tag (or triggering `workflow_dispatch`) checks out history with `fetch-depth: 0`, extracts `## [<version>]` from `CHANGELOG.md` (failing fast if the section is missing or empty), computes `compare/<prev_tag>...<curr_tag>`, and creates or updates the GitHub Release.
-- Tags matching `v0.*` or containing `-` (e.g. `-rc.1`) automatically set `--prerelease`.
+- Pushing a `v*` tag (or triggering `workflow_dispatch`) checks out the exact tag with `fetch-depth: 0`, extracts `## [<version>]` from `CHANGELOG.md` (failing fast if the section is missing or empty), computes `compare/<prev_tag>...<curr_tag>`, and creates or updates the GitHub Release.
+- Tags matching `v0.*` or containing `-` (e.g. `-rc.1`) automatically set `--prerelease` on the GitHub Release.
+
+### `oncue-core` Container Image Pipeline (Docker Hub + GHCR)
+
+`oncue-core/.github/workflows/release.yml` validates release readiness, builds multi-architecture images (`linux/amd64` and `linux/arm64`), publishes them **only on tagged releases** (`v*` / `workflow_dispatch`), and then publishes the GitHub Release:
+
+1. **`verify` job**:
+   - Runs `.github/scripts/verify_release_version.py` to enforce exact SemVer alignment between the Git tag (`vX.Y.Z` / `vX.Y.Z-prerelease`), `core/backend/pyproject.toml`, `core/backend/oncue/__init__.py` (`__version__`), `core/clients/web/package.json`, and `CHANGELOG.md`.
+   - Smoke-checks release note generation and executes the full backend (`ruff`, strict `mypy`, offline `pytest`) and frontend (`tsc`, `vitest`, `vite build`) CI checks.
+2. **`publish-docker` job**:
+   - Publishes simultaneously to **Docker Hub (`u4e0a/oncue`)** and **GitHub Container Registry (`ghcr.io/u4e0a/oncue`)**.
+   - Tag mapping stays strictly aligned with GitHub Releases:
+     - Every release pushes `:<version>` (e.g. `0.1.1`) and `:<tag>` (e.g. `v0.1.1`).
+     - Non-prerelease tags (`vX.Y.Z` without `-`) also update `:X.Y` (highest patch in `X.Y`), `:X` (highest in major `X >= 1`), and `:latest` (when highest overall stable release).
+     - SemVer pre-releases (e.g. `v0.2.0-rc.1`) push only exact version tags and never overwrite `:latest`.
+3. **`publish-release` job**:
+   - Generates release notes (including `docker pull` / Compose snippets pinned to `u4e0a/oncue:<tag>`) and creates or updates the GitHub Release.
+
+> [!IMPORTANT]
+> **Required GitHub Actions Secrets (`u4E0A/oncue-core`)**:
+> Configure `DOCKERHUB_USERNAME` (`u4e0a`) and a Docker Hub Read & Write Personal Access Token in `DOCKERHUB_TOKEN` under **Settings -> Secrets and variables -> Actions** (or via `gh secret set`). GHCR authenticates automatically with `GITHUB_TOKEN` (`packages: write`).
+
+Meanwhile, `.github/workflows/ci.yml` runs a push-disabled (`push: false`) `docker` build verification job on `main` and pull requests so `Dockerfile` regressions are caught before tagging.
 
 ---
 
@@ -97,11 +119,14 @@ Both public repositories wire `.github/workflows/release.yml` to `.github/script
 Before tagging `vX.Y.Z`:
 
 ### Common (`oncue-core` & `oncue-client`)
-1. Confirm `CHANGELOG.md` moves changes out of `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD`.
+1. Align version strings before tagging `vX.Y.Z`:
+   - `oncue-core`: keep `core/backend/pyproject.toml` (`version`), `core/backend/oncue/__init__.py` (`__version__`), `core/clients/web/package.json` (`version`), and `CHANGELOG.md` (`## [X.Y.Z] - YYYY-MM-DD`) in sync (`verify_release_version.py` rejects mismatches).
+   - `oncue-client`: move changes into `## [X.Y.Z] - YYYY-MM-DD` and update `pubspec.yaml` (`version: X.Y.Z+N`).
 2. Verify CI passes on `main` with zero warnings/skips:
-   - `oncue-core`: `ruff check`, strict `mypy`, offline `pytest`, frontend `typecheck`, `vitest`, Vite build (`0` warnings, every chunk `< 500 kB`).
+   - `oncue-core`: `ruff check`, strict `mypy`, offline `pytest`, frontend `typecheck`, `vitest`, Vite build (`0` warnings, every chunk `< 500 kB`), and `ci.yml` Docker build check.
    - `oncue-client`: `dart run build_runner` up to date, `flutter analyze` (`0` issues), `flutter test`.
-3. Run pre-push hygiene checks: no machine-specific paths, credentials, test emails, or broken markdown links.
+3. Confirm Docker Hub secrets (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`) exist on `u4E0A/oncue-core` before pushing a `v*` tag.
+4. Run pre-push hygiene checks: no machine-specific paths, credentials, test emails, or broken markdown links.
 
 ### Additional Client Checks (`oncue-client`)
 1. Bump `pubspec.yaml` `version: X.Y.Z+N` with strictly increasing `+N`.

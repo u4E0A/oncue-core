@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Automated multi-architecture container image publishing (`linux/amd64` and `linux/arm64`) to Docker Hub (`u4e0a/oncue`) and GitHub Container Registry (`ghcr.io/u4e0a/oncue`) on version releases (`v*`), paired with release version-alignment checks across backend, Web, and `CHANGELOG.md` manifests.
+
 ### Security
 - Hardened quota and resource enforcement against concurrency races and multi-workspace storage bypass:
   - Replaced read-then-increment daily AI usage tracking with atomic SQL conditional updates (`consume_daily_ai_usage_if_within_limit`) across SQLite, PostgreSQL, and MySQL.

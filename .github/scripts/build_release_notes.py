@@ -58,23 +58,44 @@ def find_previous_tag(current_tag: str, repo_dir: Path) -> str | None:
     return tags[-1]
 
 
-def build_notes(tag: str, repo: str, changelog_path: Path) -> str:
+def build_notes(
+    tag: str,
+    repo: str,
+    changelog_path: Path,
+    *,
+    dockerhub_image: str = "u4e0a/oncue",
+    ghcr_image: str = "",
+) -> str:
     """Build structured release notes for oncue-core."""
     version = tag.removeprefix("v")
     body = extract_changelog_section(changelog_path.read_text(encoding="utf-8"), version)
     prev_tag = find_previous_tag(tag, changelog_path.parent)
+    resolved_dockerhub = dockerhub_image.strip().lower() or "u4e0a/oncue"
+    owner = repo.split("/")[0].lower()
+    resolved_ghcr = ghcr_image.strip().lower() or f"ghcr.io/{owner}/oncue"
 
     parts = [
         "## What's Changed",
         "",
         body,
         "",
-        "## Quick Start",
+        "## Container Images",
+        "",
+        "Prebuilt multi-architecture images (`linux/amd64`, `linux/arm64`) for this release:",
+        "",
+        f"- Docker Hub: `{resolved_dockerhub}:{tag}` (or `{resolved_dockerhub}:{version}`)",
+        f"- GitHub Container Registry: `{resolved_ghcr}:{tag}` (or `{resolved_ghcr}:{version}`)",
         "",
         "```bash",
-        "git clone https://github.com/u4E0A/oncue-core.git",
-        f"cd oncue-core && git checkout {tag}",
-        "docker compose up -d --build",
+        f"docker run -d --name oncue --restart unless-stopped -p 127.0.0.1:8000:8000 -v oncue_data:/data {resolved_dockerhub}:{tag}",
+        "```",
+        "",
+        "Or run with Docker Compose (pinning this exact release):",
+        "",
+        "```bash",
+        "git clone https://github.com/u4E0A/oncue-core.git && cd oncue-core",
+        f"ONCUE_IMAGE={resolved_dockerhub}:{tag} docker compose pull",
+        f"ONCUE_IMAGE={resolved_dockerhub}:{tag} docker compose up -d",
         "```",
         "",
         "Desktop and mobile native clients are published in [`u4E0A/oncue-client`](https://github.com/u4E0A/oncue-client/releases).",
@@ -96,11 +117,19 @@ def main() -> int:
     parser.add_argument("--tag", required=True, help="Release tag, e.g. v0.1.0")
     parser.add_argument("--repo", default="u4E0A/oncue-core", help="owner/repo slug")
     parser.add_argument("--changelog", type=Path, default=Path("CHANGELOG.md"))
+    parser.add_argument("--dockerhub-image", default="u4e0a/oncue")
+    parser.add_argument("--ghcr-image", default="")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
     try:
-        notes = build_notes(args.tag, args.repo, args.changelog)
+        notes = build_notes(
+            args.tag,
+            args.repo,
+            args.changelog,
+            dockerhub_image=args.dockerhub_image,
+            ghcr_image=args.ghcr_image,
+        )
     except (OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

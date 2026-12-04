@@ -6,6 +6,7 @@
 
 [![CI](https://github.com/u4E0A/oncue-core/actions/workflows/ci.yml/badge.svg)](https://github.com/u4E0A/oncue-core/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/u4E0A/oncue-core?include_prereleases&label=Release)](https://github.com/u4E0A/oncue-core/releases)
+[![Docker](https://img.shields.io/badge/Docker-u4e0a%2Foncue-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/u4e0a/oncue)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](core/backend/pyproject.toml)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=18181B)](core/clients/web/package.json)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
@@ -46,14 +47,32 @@
 
 ## 快速开始
 
-### Docker Compose 一键启动（约 60 秒）
+### Docker 一键运行（推荐）
+
+官方多架构镜像（`linux/amd64`、`linux/arm64`）同步发布到 Docker Hub（`u4e0a/oncue:latest`）与 GHCR（`ghcr.io/u4e0a/oncue:latest`），版本号与 GitHub Release tag 对齐（如 `:v0.1.1`）：
+
+```bash
+docker run -d \
+  --name oncue \
+  --restart unless-stopped \
+  -p 127.0.0.1:8000:8000 \
+  -v oncue_data:/data \
+  u4e0a/oncue:latest
+
+curl -s http://127.0.0.1:8000/readyz
+```
+
+### Docker Compose
 
 ```bash
 git clone https://github.com/u4E0A/oncue-core.git
 cd oncue-core
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 curl -s http://127.0.0.1:8000/readyz
 ```
+
+可通过 `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.1.1` 指定版本或镜像源，或在本地源码构建时追加 `--build`（`docker compose up -d --build`）。
 
 浏览器访问 `http://127.0.0.1:8000`，按引导注册首个管理员账号即可开始使用。PostgreSQL / MySQL / MinIO 编排文件（`docker-compose.*.yml`）与 Nginx/Caddy HTTPS 反向代理配置见 [容器部署与反向代理指南](docs/guides/deployment.md)。
 

@@ -10,16 +10,44 @@ The repository root provides [`Dockerfile`](../../Dockerfile), [`.dockerignore`]
 
 ### Multi-Stage Image Layout
 
-1. **`web-builder` (`node:20-slim`)**: Installs dependencies via `npm ci` and builds [`core/clients/web`](../../core/clients/web) into static assets (`vite build`).
+1. **`web-builder` (`node:22-slim` with `--platform=$BUILDPLATFORM`)**: Installs dependencies via `npm ci` and builds [`core/clients/web`](../../core/clients/web) into static assets (`vite build`) natively on the build host.
 2. **`runtime` (`python:3.12-slim`)**: Installs [`core/backend`](../../core/backend) (`ONCUE_EXTRAS=all` by default, including PostgreSQL, MySQL, and `boto3`), copies built frontend assets to `/app/web-dist` (`ONCUE_STATIC_DIST_DIR=/app/web-dist`), runs as non-root `oncue` (`UID 1000`), and persists state under `/data` (`ONCUE_DATA_DIR=/data`).
 
-### Build & Start (Default SQLite Stack)
+### Prebuilt Container Images (Docker Hub & GHCR)
+
+On every tagged release (`v*`), GitHub Actions builds and publishes multi-architecture images (`linux/amd64` and `linux/arm64`) to both registries:
+
+- **Docker Hub**: `u4e0a/oncue`
+- **GitHub Container Registry**: `ghcr.io/u4e0a/oncue`
+
+Published tags stay aligned with the GitHub Release tag (for example, releasing `v0.1.1` publishes `:v0.1.1`, `:0.1.1`, `:0.1`, and `:latest`, while pre-release tags such as `v0.2.0-rc.1` omit floating aliases).
+
+```bash
+# Quick start with the prebuilt image (no local build required)
+docker volume create oncue_data
+docker run -d \
+  --name oncue \
+  --restart unless-stopped \
+  -p 127.0.0.1:8000:8000 \
+  -v oncue_data:/data \
+  u4e0a/oncue:latest
+
+# Or pin a specific release tag
+docker pull u4e0a/oncue:v0.1.1
+# Or pull from GHCR: docker pull ghcr.io/u4e0a/oncue:v0.1.1
+```
+
+### Compose Pull or Build (Default SQLite Stack)
 
 ```bash
 git clone https://github.com/u4E0A/oncue-core.git
 cd oncue-core
 
-# Build image and start in detached mode
+# Option A: pull the published multi-arch image (override version via ONCUE_IMAGE=...)
+docker compose pull
+docker compose up -d
+
+# Option B: build locally from source instead
 docker compose up -d --build
 
 # Check health & readiness probes
@@ -67,9 +95,19 @@ docker compose logs -f oncue
 # Run CLI admin rescue commands inside the running container
 docker compose exec oncue oncue admin grant @alice
 
-# Upgrade to latest code without losing /data
+# Upgrade prebuilt container without losing /data
+docker compose pull && docker compose up -d
+
+# Or rebuild from source after pulling repository updates
 git pull
 docker compose up -d --build
+```
+
+Pin a specific published tag with Compose:
+
+```bash
+ONCUE_IMAGE=u4e0a/oncue:v0.1.1 docker compose pull
+ONCUE_IMAGE=u4e0a/oncue:v0.1.1 docker compose up -d
 ```
 
 ### Direct `docker build` / `docker run` (Without Compose)

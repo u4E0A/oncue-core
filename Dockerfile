@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- Stage 1: Build Frontend SPA ----
-FROM node:20-slim AS web-builder
+FROM --platform=$BUILDPLATFORM node:22-slim AS web-builder
 
 WORKDIR /src/web
 
@@ -14,6 +14,13 @@ RUN npm run build
 
 # ---- Stage 2: Runtime API + Static Web Assets ----
 FROM python:3.12-slim AS runtime
+
+LABEL org.opencontainers.image.title="OnCue" \
+      org.opencontainers.image.description="Self-hosted task coordination and deterministic team scheduling server" \
+      org.opencontainers.image.url="https://github.com/u4E0A/oncue-core" \
+      org.opencontainers.image.source="https://github.com/u4E0A/oncue-core" \
+      org.opencontainers.image.documentation="https://github.com/u4E0A/oncue-core/blob/main/docs/guides/deployment.md" \
+      org.opencontainers.image.licenses="Apache-2.0"
 
 ARG ONCUE_EXTRAS=all
 

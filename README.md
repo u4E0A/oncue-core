@@ -6,6 +6,7 @@
 
 [![CI](https://github.com/u4E0A/oncue-core/actions/workflows/ci.yml/badge.svg)](https://github.com/u4E0A/oncue-core/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/u4E0A/oncue-core?include_prereleases&label=Release)](https://github.com/u4E0A/oncue-core/releases)
+[![Docker](https://img.shields.io/badge/Docker-u4e0a%2Foncue-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/u4e0a/oncue)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](core/backend/pyproject.toml)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=18181B)](core/clients/web/package.json)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
@@ -46,14 +47,32 @@
 
 ## Quick Start
 
-### Docker Compose (Recommended, ~60s)
+### Docker (Recommended)
+
+Multi-architecture images (`linux/amd64`, `linux/arm64`) are published on Docker Hub (`u4e0a/oncue:latest`) and GHCR (`ghcr.io/u4e0a/oncue:latest`) with version-aligned release tags such as `:v0.1.1`:
+
+```bash
+docker run -d \
+  --name oncue \
+  --restart unless-stopped \
+  -p 127.0.0.1:8000:8000 \
+  -v oncue_data:/data \
+  u4e0a/oncue:latest
+
+curl -s http://127.0.0.1:8000/readyz
+```
+
+### Docker Compose
 
 ```bash
 git clone https://github.com/u4E0A/oncue-core.git
 cd oncue-core
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 curl -s http://127.0.0.1:8000/readyz
 ```
+
+Pin a release tag or GHCR mirror via `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.1.1`, or pass `--build` to compile from local source (`docker compose up -d --build`).
 
 Open `http://127.0.0.1:8000` to create your first admin account and start your personal and default team workspaces. Optional PostgreSQL, MySQL, and MinIO stacks (`docker-compose.*.yml`) plus Nginx/Caddy HTTPS proxy guides live in [Container Deployment & Reverse Proxy](docs/guides/deployment.md).
 
