@@ -6,8 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-04
+
+Hardens input bounds, rate limiting, concurrency quota safety, and outbound SSRF protections, and introduces automated multi-architecture Docker Hub/GHCR container releases alongside updated documentation.
+
 ### Added
 - Automated multi-architecture container image publishing (`linux/amd64` and `linux/arm64`) to Docker Hub (`u4e0a/oncue`) and GitHub Container Registry (`ghcr.io/u4e0a/oncue`) on version releases (`v*`), paired with release version-alignment checks across backend, Web, and `CHANGELOG.md` manifests.
+- Overhauled English and Chinese `README` pages, expanded configuration, container deployment, API/MCP, and maintainer release guides, and automated structured GitHub Release notes generation.
 
 ### Security
 - Hardened quota and resource enforcement against concurrency races and multi-workspace storage bypass:
@@ -15,7 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Added row/scope write locks and re-verification around workspace member limits (`ScopeService`), task attachment storage uploads (`AttachmentService`, decoupling external blob I/O from database write locks), and cross-workspace aggregate owner byte accounting (`total_bytes_for_owner_scopes`).
 - Added configurable input size, AI amplification, concurrency, and DoS protections across REST, MCP, and parser uploads:
   - Added `ONCUE_INGEST_MAX_CHARS` (`30000`), `ONCUE_PLAN_MAX_CHARS` (`4000`), `ONCUE_INGEST_MAX_CHUNKS` (`10`, enforcing chunk limits upfront and billing one AI quota unit per chunk across SQLite, PostgreSQL, and MySQL), `ONCUE_PARSER_UPLOAD_MAX_BYTES` (`2 MiB`), `ONCUE_MAX_JSON_BODY_BYTES` (`1 MiB`), `ONCUE_MAX_IDEMPOTENCY_BODY_BYTES` (`256 KiB`), `ONCUE_LLM_MAX_OUTPUT_TOKENS` (`4096`), `ONCUE_AI_MAX_CONCURRENCY_PER_USER` (`2`), and bounded `GraphRunner` run-cache eviction (`ONCUE_MAX_CACHED_RUNS`).
-  - Updated Web `Composer`, settings forms, and Flutter client error handling to align client-side pre-validation (`capabilities.limits`, HTTP(S) URL checks, attachment bounds, and form field limits) and unified `413` / `429 Retry-After` / SSE connection-limit / SSRF prompts across both clients.
+  - Updated Web `Composer`, settings forms, and client error handling to align pre-validation (`capabilities.limits`, HTTP(S) URL checks, attachment bounds, and form field limits) and unified `413` / `429 Retry-After` / SSE connection-limit / SSRF prompts.
 - Added built-in sliding-window rate limiting (`429 RATE_LIMITED` + `Retry-After`) across auth, email verification resends, admin step-up, AI endpoints, and SSE connection caps (`ONCUE_SSE_MAX_CONNECTIONS_PER_USER`), with `ONCUE_TRUST_PROXY_HEADERS` support for reverse proxies.
 - Added outbound SSRF validation (`core/backend/oncue/infra/net_guard.py`) across webhooks (including pre-dispatch re-checks and `follow_redirects=False`), federation bridges, and BYOK LLM endpoints (`ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=false` default, while permitting operator/admin loopback endpoints).
 - Tightened Pydantic string and collection length bounds across task, fact, webhook, bridge, rebalance, and calendar sync request schemas.

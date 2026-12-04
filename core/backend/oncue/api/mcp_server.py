@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
+from oncue import __version__
 from oncue.api.deps import AppContainer, enforce_ai_rate_limit, get_container, get_principal
 from oncue.api.schemas import fact_to_dto, task_to_dto
 from oncue.domain.models import PerspectiveMeta, Principal, TaskAction, TimeMode
@@ -138,7 +139,7 @@ async def handle_mcp_request(
         if method == "initialize":
             result: Any = {
                 "protocolVersion": "2024-11-05",
-                "serverInfo": {"name": "oncue-mcp", "version": "0.1.0"},
+                "serverInfo": {"name": "oncue-mcp", "version": __version__},
                 "capabilities": {"tools": {}, "resources": {}},
             }
         elif method == "tools/list":
