@@ -1,6 +1,10 @@
 <div align="center">
 
-# OnCue
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg" />
+  <img alt="OnCue" src="docs/assets/logo-light.svg" width="220" />
+</picture>
 
 **自部署任务协同与确定性排期系统——把群聊和纪要整理成可执行计划，并在不暴露团队细节的前提下协调冲突。**
 
@@ -13,14 +17,25 @@
 
 [快速开始](#快速开始) · [完整文档](docs/README.md) · [原生客户端](https://github.com/u4E0A/oncue-client) · [English](README.md)
 
-<!-- 准备好产品截图后放入 docs/assets/ 并取消下方注释即可展示：
 <br />
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workspace-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/workspace-light.png" />
-  <img alt="OnCue 工作台时间轴" src="docs/assets/workspace-light.png" width="880" />
-</picture>
--->
+<img alt="OnCue 工作台时间轴" src="docs/assets/workspace-timeline.png" width="880" />
+<br />
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img alt="7 日周视图" src="docs/assets/workspace-week.png" width="280" /><br />
+      <sub><b>7 日周视图</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img alt="状态看板" src="docs/assets/workspace-board.png" width="280" /><br />
+      <sub><b>状态看板</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img alt="待处理与协商" src="docs/assets/workspace-inbox.png" width="280" /><br />
+      <sub><b>待处理与协商</b></sub>
+    </td>
+  </tr>
+</table>
 
 </div>
 

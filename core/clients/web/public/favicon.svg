@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>OnCue</title>
+  <defs>
+    <linearGradient id="oncue-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B" />
+      <stop offset="52%" stop-color="#0F172A" />
+      <stop offset="100%" stop-color="#090F1D" />
+    </linearGradient>
+    <linearGradient id="oncue-rim" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03" />
+    </linearGradient>
+    <linearGradient id="oncue-bar-top" x1="13" y1="18.5" x2="34" y2="25.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F1F5F9" />
+      <stop offset="100%" stop-color="#E2E8F0" />
+    </linearGradient>
+    <linearGradient id="oncue-bar-bot" x1="13" y1="38.5" x2="40" y2="45.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CBD5E1" />
+      <stop offset="100%" stop-color="#94A3B8" />
+    </linearGradient>
+    <linearGradient id="oncue-dot" x1="38.5" y1="15.5" x2="51.5" y2="28.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="55%" stop-color="#06B6D4" />
+      <stop offset="100%" stop-color="#0891B2" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#oncue-bg)" />
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke="url(#oncue-rim)" stroke-width="1.5" />
+  <rect x="13" y="18.5" width="21" height="7" rx="3.5" fill="url(#oncue-bar-top)" />
+  <circle cx="45" cy="22" r="10.5" fill="#22D3EE" fill-opacity="0.18" />
+  <circle cx="45" cy="22" r="6.5" fill="url(#oncue-dot)" />
+  <rect x="16.5" y="28.5" width="2.5" height="7" rx="1.25" fill="#38BDF8" fill-opacity="0.38" />
+  <rect x="13" y="38.5" width="27" height="7" rx="3.5" fill="url(#oncue-bar-bot)" />
+  <rect x="44" y="38.5" width="7.5" height="7" rx="3.5" fill="#22D3EE" fill-opacity="0.45" />
+</svg>

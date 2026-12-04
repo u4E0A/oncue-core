@@ -1,6 +1,10 @@
 <div align="center">
 
-# OnCue
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg" />
+  <img alt="OnCue" src="docs/assets/logo-light.svg" width="220" />
+</picture>
 
 **Self-hosted task coordination and deterministic team scheduling—turning scattered chats and notes into structured plans without exposing private calendars.**
 
@@ -13,14 +17,25 @@
 
 [Quick Start](#quick-start) · [Documentation](docs/README.md) · [Native Client](https://github.com/u4E0A/oncue-client) · [简体中文](README.zh-CN.md)
 
-<!-- Uncomment once screenshots are placed in docs/assets/:
 <br />
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workspace-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/workspace-light.png" />
-  <img alt="OnCue workspace timeline" src="docs/assets/workspace-light.png" width="880" />
-</picture>
--->
+<img alt="OnCue workspace timeline" src="docs/assets/workspace-timeline.png" width="880" />
+<br />
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img alt="7-Day Week Grid" src="docs/assets/workspace-week.png" width="280" /><br />
+      <sub><b>7-Day Week Grid</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img alt="Status Board" src="docs/assets/workspace-board.png" width="280" /><br />
+      <sub><b>Status Board</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img alt="Inbox &amp; Negotiations" src="docs/assets/workspace-inbox.png" width="280" /><br />
+      <sub><b>Inbox &amp; Negotiations</b></sub>
+    </td>
+  </tr>
+</table>
 
 </div>
 
