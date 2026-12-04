@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from oncue.domain.commercial import (
     PaymentWebhookResult,
     PlanDefinition,
 )
+from oncue.domain.errors import AIQuotaExceededError
 from oncue.domain.models import InstanceSettings, User
 from oncue.infra.config import Settings
 
@@ -650,3 +652,84 @@ async def test_commercial_spi_storage_migrations_and_member_attachment_limits(
             assert over_total.status_code == 403
             assert over_total.json()["code"] == "PLAN_LIMIT_EXCEEDED"
             assert over_total.json()["meta"]["limit_kind"] == "max_storage_bytes"
+
+            # Second workspace owned by the same user shares owner total_bytes_for_owner_scopes cap
+            sc2_resp = await client.post(
+                "/api/v1/scopes",
+                json={"name": "第二个团队空间"},
+                headers=owner_hdr,
+            )
+            assert sc2_resp.status_code == 201
+            scope2_id = sc2_resp.json()["scope"]["scope_id"]
+            t2_resp = await client.post(
+                f"/api/v1/scopes/{scope2_id}/tasks",
+                json={"title": "跨空间附件检查", "assignee_id": owner_id, "time_mode": "FLEXIBLE"},
+                headers=owner_hdr,
+            )
+            assert t2_resp.status_code == 201
+            task2_id = t2_resp.json()["task"]["task_id"]
+            cross_over = await client.post(
+                f"/api/v1/tasks/{task2_id}/attachments",
+                files={"file": ("c.txt", b"1234567", "text/plain")},
+                headers=owner_hdr,
+            )
+            assert cross_over.status_code == 403
+            assert cross_over.json()["code"] == "PLAN_LIMIT_EXCEEDED"
+            assert cross_over.json()["meta"]["limit_kind"] == "max_storage_bytes"
+
+
+@pytest.mark.asyncio
+async def test_atomic_ai_quota_concurrency_race_protection(tmp_path: Path) -> None:
+    settings = Settings(
+        data_dir=tmp_path / "ai_race_data",
+        quota_enforcement_enabled=True,
+    )
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        container = app.state.container
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            r_adm = await client.post(
+                "/api/v1/auth/register",
+                json={"username": "raceadmin", "display_name": "Admin", "password": "password123"},
+            )
+            adm_tok = r_adm.json()["session_token"]
+            adm_step = await client.post(
+                "/api/v1/admin/auth/step-up",
+                json={"password": "password123"},
+                headers={"Authorization": f"Bearer {adm_tok}"},
+            )
+            adm_hdr = {
+                "Authorization": f"Bearer {adm_tok}",
+                "X-Admin-Token": adm_step.json()["admin_token"],
+            }
+            assert (
+                await client.patch(
+                    "/api/v1/admin/settings",
+                    json={"free_daily_ai_limit": 3},
+                    headers=adm_hdr,
+                )
+            ).status_code == 200
+
+            r_usr = await client.post(
+                "/api/v1/auth/register",
+                json={"username": "burstuser", "display_name": "Burst", "password": "password123"},
+            )
+            uid = r_usr.json()["user"]["user_id"]
+
+            def _attempt(_idx: int) -> bool:
+                try:
+                    container.auth_service.consume_ai_quota_or_raise(uid)
+                    return True
+                except AIQuotaExceededError:
+                    return False
+
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                outcomes = list(pool.map(_attempt, range(12)))
+
+            assert sum(1 for ok in outcomes if ok) == 3
+            assert sum(1 for ok in outcomes if not ok) == 9
+            snap = container.auth_service.get_ai_quota_snapshot(uid)
+            assert snap.used_today == 3
+            assert snap.remaining_today == 0
