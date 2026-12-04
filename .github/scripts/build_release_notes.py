@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Generate user-facing GitHub Release notes for oncue-core from CHANGELOG.md."""
 
 from __future__ import annotations
@@ -87,7 +86,10 @@ def build_notes(
         f"- GitHub Container Registry: `{resolved_ghcr}:{tag}` (or `{resolved_ghcr}:{version}`)",
         "",
         "```bash",
-        f"docker run -d --name oncue --restart unless-stopped -p 127.0.0.1:8000:8000 -v oncue_data:/data {resolved_dockerhub}:{tag}",
+        (
+            "docker run -d --name oncue --restart unless-stopped "
+            f"-p 127.0.0.1:8000:8000 -v oncue_data:/data {resolved_dockerhub}:{tag}"
+        ),
         "```",
         "",
         "Or run with Docker Compose (pinning this exact release):",

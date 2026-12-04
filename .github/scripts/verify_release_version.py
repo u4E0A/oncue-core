@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Verify release SemVer alignment across OnCue manifests and compute Docker tags."""
 
 from __future__ import annotations
@@ -40,6 +39,8 @@ class ReleaseMetadata:
     """Verified release metadata and computed container image tags."""
 
     parsed: ParsedTag
+    minor_tag: str
+    major_tag: str
     is_prerelease: bool
     is_latest: bool
     docker_tags: tuple[str, ...]
@@ -220,17 +221,22 @@ def compute_release_metadata(
         if candidate and candidate not in normalized_images:
             normalized_images.append(candidate)
 
+    minor_tag = f"{parsed.major}.{parsed.minor}" if is_latest_in_minor else ""
+    major_tag = f"{parsed.major}" if is_latest_in_major else ""
+
     suffixes: list[str] = [parsed.version, parsed.tag]
-    if is_latest_in_minor:
-        suffixes.append(f"{parsed.major}.{parsed.minor}")
-    if is_latest_in_major:
-        suffixes.append(f"{parsed.major}")
+    if minor_tag:
+        suffixes.append(minor_tag)
+    if major_tag:
+        suffixes.append(major_tag)
     if is_latest_overall:
         suffixes.append("latest")
 
     docker_tags = tuple(f"{image}:{suffix}" for image in normalized_images for suffix in suffixes)
     return ReleaseMetadata(
         parsed=parsed,
+        minor_tag=minor_tag,
+        major_tag=major_tag,
         is_prerelease=is_prerelease,
         is_latest=is_latest_overall,
         docker_tags=docker_tags,
@@ -238,16 +244,15 @@ def compute_release_metadata(
 
 
 def write_github_outputs(output_path: Path, meta: ReleaseMetadata) -> None:
-    """Append step outputs to GITHUB_OUTPUT."""
+    """Append secret-free step outputs to GITHUB_OUTPUT."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         f"tag={meta.parsed.tag}",
         f"version={meta.parsed.version}",
+        f"minor_tag={meta.minor_tag}",
+        f"major_tag={meta.major_tag}",
         f"is_prerelease={'true' if meta.is_prerelease else 'false'}",
         f"is_latest={'true' if meta.is_latest else 'false'}",
-        "docker_tags<<EOF_DOCKER_TAGS",
-        *meta.docker_tags,
-        "EOF_DOCKER_TAGS",
     ]
     with output_path.open("a", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")

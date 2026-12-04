@@ -23,9 +23,10 @@ jobs:
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
+      minor_tag: ${{ steps.meta.outputs.minor_tag }}
+      major_tag: ${{ steps.meta.outputs.major_tag }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       is_latest: ${{ steps.meta.outputs.is_latest }}
-      docker_tags: ${{ steps.meta.outputs.docker_tags }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,7 +82,7 @@ jobs:
 
       - name: Lint backend & release scripts with ruff
         shell: bash
-        run: ./.venv/bin/python -m ruff check core/backend .github/scripts
+        run: ./.venv/bin/python -m ruff check --config core/backend/pyproject.toml core/backend .github/scripts
 
       - name: Strict type check with mypy
         shell: bash
@@ -160,7 +161,17 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           provenance: false
-          tags: ${{ needs.verify.outputs.docker_tags }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME || 'u4e0a' }}/oncue:${{ needs.verify.outputs.version }}
+            ${{ secrets.DOCKERHUB_USERNAME || 'u4e0a' }}/oncue:${{ needs.verify.outputs.tag }}
+            ${{ needs.verify.outputs.minor_tag != '' && format('{0}/oncue:{1}', secrets.DOCKERHUB_USERNAME || 'u4e0a', needs.verify.outputs.minor_tag) || '' }}
+            ${{ needs.verify.outputs.major_tag != '' && format('{0}/oncue:{1}', secrets.DOCKERHUB_USERNAME || 'u4e0a', needs.verify.outputs.major_tag) || '' }}
+            ${{ needs.verify.outputs.is_latest == 'true' && format('{0}/oncue:latest', secrets.DOCKERHUB_USERNAME || 'u4e0a') || '' }}
+            ghcr.io/u4e0a/oncue:${{ needs.verify.outputs.version }}
+            ghcr.io/u4e0a/oncue:${{ needs.verify.outputs.tag }}
+            ${{ needs.verify.outputs.minor_tag != '' && format('ghcr.io/u4e0a/oncue:{0}', needs.verify.outputs.minor_tag) || '' }}
+            ${{ needs.verify.outputs.major_tag != '' && format('ghcr.io/u4e0a/oncue:{0}', needs.verify.outputs.major_tag) || '' }}
+            ${{ needs.verify.outputs.is_latest == 'true' && 'ghcr.io/u4e0a/oncue:latest' || '' }}
           labels: |
             org.opencontainers.image.version=${{ needs.verify.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
