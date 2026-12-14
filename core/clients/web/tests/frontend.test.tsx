@@ -2016,8 +2016,9 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     expect(await screen.findByText("https://cue.acme.internal/?invite=inv_domain_123")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /开发者/ }));
+    const fullTitle = await screen.findByRole("button", { name: "完整标题地址" });
     await act(async () => {
-      fireEvent.click(await screen.findByRole("button", { name: "完整标题地址" }));
+      fireEvent.click(fullTitle);
     });
     expect(writeTextMock).toHaveBeenCalledWith(
       "https://cue.acme.internal/api/v1/me/calendar.ics?privacy=full"
@@ -2309,8 +2310,9 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     });
 
     fireEvent.click(screen.getByRole("combobox", { name: "设置周越团队角色" }));
+    const adminOption = await screen.findByRole("option", { name: "负责人" });
     await act(async () => {
-      fireEvent.click(await screen.findByRole("option", { name: "负责人" }));
+      fireEvent.click(adminOption);
     });
     expect(updateRoleSpy).toHaveBeenCalledWith("default", "u_zhou", "ADMIN");
   });

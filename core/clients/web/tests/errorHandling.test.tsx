@@ -441,7 +441,8 @@ describe("Aligned API error parsing & frontend pre-validation", () => {
     ).toBe(true);
   });
 
-  it("renders SSE rate_limited status pill in AppShell with detailed tooltip", () => {
+  it("renders SSE rate_limited status pill in AppShell with detailed tooltip", async () => {
+    vi.spyOn(api, "listNotifications").mockResolvedValue({ items: [], unread_count: 0, total: 0 });
     render(
       <AppShell
         user={SAMPLE_USER}
@@ -458,7 +459,7 @@ describe("Aligned API error parsing & frontend pre-validation", () => {
       </AppShell>
     );
 
-    const pill = screen.getByText("连接达上限");
+    const pill = await screen.findByText("连接达上限");
     expect(pill).toBeInTheDocument();
     expect(pill).toHaveAttribute("title", "实时同步连接数已达上限（请约 5 秒后再试）");
   });
