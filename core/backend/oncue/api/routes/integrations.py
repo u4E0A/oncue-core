@@ -61,31 +61,7 @@ async def stream_my_events(
     ensure_permission(principal, "schedule:read")
     if not principal.user_id:
         raise ForbiddenScopeError("个人事件流需要用户主体。")
-    cursor_id = after_event_id
-    if cursor_id is None and last_event_id and last_event_id.isdigit():
-        cursor_id = int(last_event_id)
-    container.event_bus.ensure_connection_capacity(principal.user_id)
-
-    async def event_gen() -> AsyncIterator[str]:
-        async with container.event_bus.subscribe(
-            user_id=principal.user_id, scope_id=None, after_event_id=cursor_id
-        ) as (backlog, queue):
-            for ev in backlog:
-                yield _format_sse(ev)
-            while True:
-                if await request.is_disconnected():
-                    break
-                try:
-                    ev = await asyncio.wait_for(queue.get(), timeout=15.0)
-                    yield _format_sse(ev)
-                except TimeoutError:
-                    yield ": ping\n\n"
-
-    return StreamingResponse(
-        event_gen(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return _sse_response(request, container, principal.user_id, None, after_event_id, last_event_id)
 
 
 @router.get("/scopes/{scope_id:path}/events")
@@ -106,23 +82,40 @@ async def stream_scope_events(
             principal, scope_id, is_member=is_member, links=links, member_scope_ids=member_scope_ids, write=False
         )
 
+    return _sse_response(request, container, principal.user_id, scope_id, after_event_id, last_event_id)
+
+
+def _sse_response(
+    request: Request,
+    container: AppContainer,
+    user_id: str | None,
+    scope_id: str | None,
+    after_event_id: int | None,
+    last_event_id: str | None,
+) -> StreamingResponse:
     cursor_id = after_event_id
     if cursor_id is None and last_event_id and last_event_id.isdigit():
         cursor_id = int(last_event_id)
-    container.event_bus.ensure_connection_capacity(principal.user_id)
+    container.event_bus.ensure_connection_capacity(user_id)
 
     async def event_gen() -> AsyncIterator[str]:
         async with container.event_bus.subscribe(
-            user_id=principal.user_id, scope_id=scope_id, after_event_id=cursor_id
+            user_id=user_id, scope_id=scope_id, after_event_id=cursor_id
         ) as (backlog, queue):
-            for ev in backlog:
+            replayed_through = 0
+            async for ev in backlog:
+                if await request.is_disconnected():
+                    return
+                replayed_through = ev.event_id
                 yield _format_sse(ev)
             while True:
                 if await request.is_disconnected():
                     break
                 try:
                     ev = await asyncio.wait_for(queue.get(), timeout=15.0)
-                    yield _format_sse(ev)
+                    # A commit during replay can also arrive in the live queue.
+                    if ev.event_id > replayed_through:
+                        yield _format_sse(ev)
                 except TimeoutError:
                     yield ": ping\n\n"
 

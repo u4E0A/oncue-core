@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Reconnecting clients now catch up across multiple pages of events. Personal streams apply the same recipient rules during replay and live delivery.
 - The plan editor keeps each currency's prices when switching the primary currency, preserves zero decimal places and flags invalid amounts before saving. New plans start with blank pricing and quota fields.
 
 ## [0.1.1] - 2026-12-04

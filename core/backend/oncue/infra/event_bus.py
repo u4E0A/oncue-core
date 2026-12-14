@@ -1,4 +1,4 @@
-"""Hybrid SQLite Outbox + asyncio SSE event broadcaster and webhook job enqueuer."""
+"""SQL outbox, asyncio SSE event broadcaster and webhook job enqueuer."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from typing import Any
 from oncue.domain.errors import RateLimitedError
 from oncue.domain.models import DomainEvent, WebhookDelivery
 from oncue.domain.ports import Clock, DomainEventHook, IdGenerator, UnitOfWork
+
+_REPLAY_PAGE_SIZE = 200
 
 
 @dataclass(eq=False)
@@ -57,7 +59,7 @@ class HybridEventBus:
         self._enqueue_webhook_deliveries(events)
         for ev in events:
             for sub in list(self._subs):
-                if self._matches(sub, ev):
+                if ev.matches_stream(user_id=sub.user_id, scope_id=sub.scope_id):
                     with suppress(asyncio.QueueFull):
                         sub.queue.put_nowait(ev)
             for hook in self._hooks:
@@ -71,19 +73,31 @@ class HybridEventBus:
         user_id: str | None,
         scope_id: str | None,
         after_event_id: int | None = None,
-    ) -> AsyncIterator[tuple[list[DomainEvent], asyncio.Queue[DomainEvent]]]:
+    ) -> AsyncIterator[tuple[AsyncIterator[DomainEvent], asyncio.Queue[DomainEvent]]]:
         self.ensure_connection_capacity(user_id)
-        backlog: list[DomainEvent] = []
-        if after_event_id is not None:
-            with self._uow_factory() as uow:
-                backlog = uow.events.list_events_after(after_event_id, user_id=user_id, scope_id=scope_id)
         q: asyncio.Queue[DomainEvent] = asyncio.Queue(maxsize=256)
         sub = _Subscriber(queue=q, user_id=user_id, scope_id=scope_id)
+        # Start buffering live events before the first asynchronous database read.
         self._subs.add(sub)
         try:
-            yield backlog, q
+            yield self._replay(sub, after_event_id), q
         finally:
             self._subs.discard(sub)
+
+    def _read_page(self, cursor: int, scope_id: str | None) -> list[DomainEvent]:
+        with self._uow_factory() as uow:
+            return uow.events.list_events_after(cursor, scope_id=scope_id, limit=_REPLAY_PAGE_SIZE)
+
+    async def _replay(self, sub: _Subscriber, cursor: int | None) -> AsyncIterator[DomainEvent]:
+        while cursor is not None:
+            page = await asyncio.to_thread(self._read_page, cursor, sub.scope_id)
+            for event in page:
+                if event.matches_stream(user_id=sub.user_id, scope_id=sub.scope_id):
+                    yield event
+            if len(page) < _REPLAY_PAGE_SIZE:
+                return
+            # Advance even if this entire page belonged to other recipients.
+            cursor = page[-1].event_id
 
     def _enqueue_webhook_deliveries(self, events: list[DomainEvent]) -> None:
         now = self._clock.now()
@@ -149,17 +163,3 @@ class HybridEventBus:
                         )
                     )
             uow.commit()
-
-    @staticmethod
-    def _matches(sub: _Subscriber, ev: DomainEvent) -> bool:
-        if sub.scope_id is not None:
-            return ev.scope_id == sub.scope_id
-        if sub.user_id is None:
-            return False
-        if "*" in ev.target_user_ids:
-            return True
-        if ev.scope_id and ev.scope_id.startswith("personal/"):
-            return ev.scope_id == f"personal/{sub.user_id}"
-        if ev.target_user_ids and sub.user_id in ev.target_user_ids:
-            return True
-        return ev.actor_id == sub.user_id

@@ -419,6 +419,16 @@ class DomainEvent:
     target_user_ids: tuple[str, ...]
     payload: dict[str, Any]
 
+    def matches_stream(self, *, user_id: str | None, scope_id: str | None) -> bool:
+        """Apply the same recipient rules to live delivery and persisted replay."""
+        if scope_id is not None:
+            return self.scope_id == scope_id
+        if user_id is None:
+            return False
+        if self.scope_id and self.scope_id.startswith("personal/"):
+            return self.scope_id == f"personal/{user_id}"
+        return "*" in self.target_user_ids or user_id in self.target_user_ids or self.actor_id == user_id
+
 
 @dataclass(slots=True)
 class PendingNotification:

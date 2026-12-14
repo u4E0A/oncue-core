@@ -1711,46 +1711,27 @@ class SQLEventRepository(_BaseRepo):
         scope_id: str | None = None,
         limit: int = 200,
     ) -> list[DomainEvent]:
-        rows = self._conn.execute(
-            "SELECT * FROM domain_events WHERE event_id > ? ORDER BY event_id ASC LIMIT ?",
-            (after_event_id, limit),
-        ).fetchall()
+        query = "SELECT * FROM domain_events WHERE event_id > ?"
+        params: list[object] = [after_event_id]
+        if scope_id is not None:
+            query += " AND scope_id = ?"
+            params.append(scope_id)
+        rows = self._conn.execute(query + " ORDER BY event_id ASC LIMIT ?", (*params, limit)).fetchall()
         events: list[DomainEvent] = []
         for r in rows:
-            targets = tuple(json.loads(r["target_user_ids_json"]))
-            ev_scope = str(r["scope_id"]) if r["scope_id"] is not None else None
-            if scope_id is not None and ev_scope != scope_id:
-                continue
-            if (
-                user_id is not None
-                and ev_scope
-                and ev_scope.startswith("personal/")
-                and ev_scope != f"personal/{user_id}"
-            ):
-                continue
-            if (
-                user_id is not None
-                and targets
-                and "*" not in targets
-                and user_id not in targets
-                and scope_id is None
-                and r["actor_id"] != user_id
-                and not ev_scope
-            ):
-                continue
-            events.append(
-                DomainEvent(
-                    event_id=int(r["event_id"]),
-                    event_uid=str(r["event_uid"]),
-                    event_type=str(r["event_type"]),
-                    schema_version=int(r["schema_version"]),
-                    occurred_at=datetime.fromisoformat(str(r["occurred_at"])),
-                    scope_id=ev_scope,
-                    actor_id=str(r["actor_id"]) if r["actor_id"] is not None else None,
-                    target_user_ids=targets,
-                    payload=json.loads(r["payload_json"]),
-                )
+            event = DomainEvent(
+                event_id=int(r["event_id"]),
+                event_uid=str(r["event_uid"]),
+                event_type=str(r["event_type"]),
+                schema_version=int(r["schema_version"]),
+                occurred_at=datetime.fromisoformat(str(r["occurred_at"])),
+                scope_id=str(r["scope_id"]) if r["scope_id"] is not None else None,
+                actor_id=str(r["actor_id"]) if r["actor_id"] is not None else None,
+                target_user_ids=tuple(json.loads(r["target_user_ids_json"])),
+                payload=json.loads(r["payload_json"]),
             )
+            if (user_id is None and scope_id is None) or event.matches_stream(user_id=user_id, scope_id=scope_id):
+                events.append(event)
         return events
 
 

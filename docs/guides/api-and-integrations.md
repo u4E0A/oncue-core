@@ -209,6 +209,8 @@ Subscribe to personal or workspace event streams with replay via `Last-Event-ID`
 
 Each SSE frame provides `id: <event_id>`, `event: <event_type>`, and JSON payload `{event_id, event_uid, event_type, schema_version, occurred_at, scope_id, actor_id, payload}` with 15-second keepalive `: ping` comments. Wildcard `"*"` events (`instance.settings_updated`, `notification.created`) synchronize active tabs without polling.
 
+Save the cursor only after decoding a complete event. On reconnect the server reads past the supplied ID in pages, applies the live stream's recipient rules and skips overlap with buffered live events. Gaps between visible IDs are normal.
+
 ---
 
 ## 5. Outbound Webhooks & Signature Verification
