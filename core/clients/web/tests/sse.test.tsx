@@ -1,0 +1,87 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useRealtimeEvents } from "../src/lib/sse";
+import { useUIStore } from "../src/store/uiStore";
+
+const connections: TestStream[] = [];
+
+class TestStream extends EventTarget {
+  onerror?: () => void;
+  close = vi.fn();
+  constructor(readonly url: string) {
+    super();
+    connections.push(this);
+  }
+
+  send(type: string, id: number, data = JSON.stringify({ event_type: type, payload: {} })) {
+    this.dispatchEvent(new MessageEvent(type, { data, lastEventId: String(id) }));
+  }
+}
+
+function subscribe() {
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const hook = renderHook((user: string) => useRealtimeEvents(user), {
+    initialProps: "alice",
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  return { ...hook, stream: connections[0], invalidate };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("EventSource", TestStream);
+  vi.stubGlobal("fetch", undefined);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  connections.length = 0;
+});
+
+it("batches replay refreshes and updates the actual member query", () => {
+  const { stream, invalidate } = subscribe();
+  const initialTick = useUIStore.getState().notifSyncTick;
+  act(() => {
+    for (let i = 1; i <= 200; i++) stream.send("task.updated", i);
+    stream.send("member.added", 201);
+    stream.send("notification.created", 202);
+    vi.advanceTimersByTime(100);
+  });
+  const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey?.[0]);
+  expect(keys.sort()).toEqual(["members-all", "my-facts", "my-inbox", "my-schedule", "scope-schedule", "scopes"]);
+  expect(useUIStore.getState().notifSyncTick).toBe(initialTick + 1);
+});
+
+it("keeps progress local and discards pending work when the account changes", () => {
+  const { stream, invalidate, rerender, result } = subscribe();
+  act(() => {
+    stream.send("run.stage_changed", 7);
+    vi.advanceTimersByTime(100);
+  });
+  expect(result.current.liveStage).not.toBeNull();
+  act(() => stream.send("task.created", 8));
+  rerender("bob");
+  act(() => {
+    stream.send("scope.updated", 9);
+    vi.advanceTimersByTime(100);
+  });
+  expect(stream.close).toHaveBeenCalledOnce();
+  expect(connections[1].url).not.toContain("after_event_id");
+  expect(result.current.liveStage).toBeNull();
+  expect(invalidate).not.toHaveBeenCalled();
+});
+
+it("reconnects from the last decoded event", () => {
+  const { stream } = subscribe();
+  act(() => {
+    stream.send("task.updated", 20);
+    stream.send("task.updated", 21, "{");
+    stream.onerror?.();
+    vi.advanceTimersByTime(1000);
+  });
+  expect(connections[1].url).toContain("after_event_id=20");
+});

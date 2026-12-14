@@ -208,7 +208,9 @@ function Workspace() {
     }
   }, [authenticated, capabilities?.commercial?.billing_enabled, qc, pushToast]);
 
-  const { reconnecting, sseStatus, sseNotice, liveStage } = useRealtimeEvents(authenticated);
+  const { reconnecting, sseStatus, sseNotice, liveStage } = useRealtimeEvents(
+    authenticated ? user?.user_id : undefined
+  );
 
   const scopesQuery = useQuery({
     queryKey: ["scopes"],

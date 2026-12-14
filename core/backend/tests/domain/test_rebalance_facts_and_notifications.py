@@ -156,8 +156,9 @@ def test_shadow_atomic_claim_and_fact_sync_vs_semantic_alert(
     u_ajie, _ = auth.register_user(username="ajie", display_name="阿杰真身", password="password123")
     p_ajie = Principal("user", u_ajie.user_id, None, ALL_USER_PERMISSIONS)
     _, inv_code = scope_svc.create_invite(p_chen, scope.scope_id, shadow_user_id=shadow.user_id)
-    claim_res = scope_svc.accept_invite(p_ajie, inv_code)
+    claim_res, events = scope_svc.accept_invite(p_ajie, inv_code)
     assert claim_res["reclaimed_tasks"] == 1
+    assert [event.event_type for event in events] == ["member.shadow_promoted"]
     claimed_task = task_svc.get_task(p_ajie, t_shadow.task_id)
     assert claimed_task.assignee_id == u_ajie.user_id
 

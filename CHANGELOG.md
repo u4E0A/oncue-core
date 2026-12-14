@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Direct additions and invite acceptance now publish membership changes immediately. Ordinary invitations emit `member.added` and shadow claims emit `member.shadow_promoted`.
+- Web groups rapid updates into a single refresh per query and keeps replay cursors separate when switching accounts.
 - Reconnecting clients now catch up across multiple pages of events. Personal streams apply the same recipient rules during replay and live delivery.
 - The plan editor keeps each currency's prices when switching the primary currency, preserves zero decimal places and flags invalid amounts before saving. New plans start with blank pricing and quota fields.
 

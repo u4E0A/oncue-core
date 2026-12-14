@@ -211,6 +211,8 @@ Each SSE frame provides `id: <event_id>`, `event: <event_type>`, and JSON payloa
 
 Save the cursor only after decoding a complete event. On reconnect the server reads past the supplied ID in pages, applies the live stream's recipient rules and skips overlap with buffered live events. Gaps between visible IDs are normal.
 
+When a registered account joins directly or accepts an invitation, listen for `member.added`. A claim that replaces a shadow member emits `member.shadow_promoted` instead. Refresh the workspace list and roster after either event.
+
 ---
 
 ## 5. Outbound Webhooks & Signature Verification

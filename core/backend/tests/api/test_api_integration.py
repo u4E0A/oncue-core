@@ -353,16 +353,19 @@ async def test_multi_user_auth_tokens_shadow_claim_bridge_and_sse_replay(
                 json={},
                 headers=hdr_chen,
             )
-            login_claim = await client.post(
-                "/api/v1/auth/login",
-                json={
-                    "username_or_email": "orphan_guard",
-                    "password": "secret123",
-                    "invite_code": inv2.json()["invite_code"],
-                },
-            )
-            assert login_claim.status_code == 200
-            assert login_claim.json()["invite_claimed"]["scope_id"] == "projx"
+            async with app.state.container.event_bus.subscribe(user_id=None, scope_id="projx") as (_, joined):
+                login_claim = await client.post(
+                    "/api/v1/auth/login",
+                    json={
+                        "username_or_email": "orphan_guard",
+                        "password": "secret123",
+                        "invite_code": inv2.json()["invite_code"],
+                    },
+                )
+                assert login_claim.status_code == 200
+                assert login_claim.json()["invite_claimed"]["scope_id"] == "projx"
+                assert joined.get_nowait().event_type == "member.added"
+                assert joined.empty()
 
             # Bot token scoped to projx cannot touch Ajie's personal scope
             bot = await client.post(

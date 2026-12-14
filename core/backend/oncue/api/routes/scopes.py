@@ -187,7 +187,7 @@ async def add_registered_member(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    member, reclaimed = container.scope_service.add_registered_member(
+    member, reclaimed, events = container.scope_service.add_registered_member(
         principal,
         scope_id,
         target_username=body.target_username,
@@ -195,6 +195,7 @@ async def add_registered_member(
         unique_aliases=body.unique_aliases,
         claim_shadow_user_id=body.claim_shadow_user_id,
     )
+    await container.event_bus.publish(events)
     return {"member": member_to_dto(member), "reclaimed_tasks": reclaimed}
 
 
@@ -267,7 +268,9 @@ async def accept_invite(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, object]:
-    return container.scope_service.accept_invite(principal, code)
+    claimed, events = container.scope_service.accept_invite(principal, code)
+    await container.event_bus.publish(events)
+    return claimed
 
 
 @router.get("/scopes/{scope_id:path}/links")

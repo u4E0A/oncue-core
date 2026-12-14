@@ -71,12 +71,18 @@ async def test_notification_center_lifecycle_and_star_broadcast(tmp_path: Path) 
             assert sc_resp.status_code == 201
             scope_id = sc_resp.json()["scope"]["scope_id"]
 
-            add_resp = await client.post(
-                f"/api/v1/scopes/{scope_id}/members/add-user",
-                json={"target_username": "zhouyue"},
-                headers=admin_hdr,
-            )
-            assert add_resp.status_code in (200, 201)
+            async with container.event_bus.subscribe(user_id=member_id, scope_id=None) as (_, added):
+                add_resp = await client.post(
+                    f"/api/v1/scopes/{scope_id}/members/add-user",
+                    json={"target_username": "zhouyue"},
+                    headers=admin_hdr,
+                )
+                assert add_resp.status_code == 201
+                event = added.get_nowait()
+                assert event.event_type == "member.added"
+                assert event.scope_id == scope_id
+                assert event.payload["user_id"] == member_id
+                assert added.empty()
 
             # Register outbound webhook to ensure broadcast/admin meta-events do not enqueue webhooks
             wh_resp = await client.post(

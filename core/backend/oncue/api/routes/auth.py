@@ -82,7 +82,8 @@ async def register(
             ALL_USER_PERMISSIONS,
             is_instance_admin=user.is_instance_admin,
         )
-        claimed = container.scope_service.accept_invite(p, invite_code)
+        claimed, events = container.scope_service.accept_invite(p, invite_code)
+        await container.event_bus.publish(events)
     _, prefs = container.auth_service.get_user_and_prefs(user.user_id)
     if outcome.session_token is not None:
         response.set_cookie(
@@ -129,7 +130,8 @@ async def login(
     claimed: dict[str, object] | None = None
     if invite_code:
         p = Principal("user", user.user_id, None, ALL_USER_PERMISSIONS)
-        claimed = container.scope_service.accept_invite(p, invite_code)
+        claimed, events = container.scope_service.accept_invite(p, invite_code)
+        await container.event_bus.publish(events)
     _, prefs = container.auth_service.get_user_and_prefs(user.user_id)
     response.set_cookie(
         "oncue_session",

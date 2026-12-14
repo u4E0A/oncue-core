@@ -246,7 +246,7 @@ class ScopeService:
         target_user_id: str | None = None,
         unique_aliases: list[str] | None = None,
         claim_shadow_user_id: str | None = None,
-    ) -> tuple[ScopeMember, int]:
+    ) -> tuple[ScopeMember, int, list[DomainEvent]]:
         """Pull an existing registered account directly into a workspace (with optional SHADOW takeover)."""
         ensure_permission(principal, "scopes:admin")
         if is_personal_scope(scope_id):
@@ -312,7 +312,7 @@ class ScopeService:
             )
             uow.scopes.save_member(member)
 
-            emit_domain_event(
+            event = emit_domain_event(
                 uow,
                 self._id_gen,
                 self._clock,
@@ -328,7 +328,7 @@ class ScopeService:
                 },
             )
             uow.commit()
-            return member, reclaimed_count
+            return member, reclaimed_count, [event]
 
     @staticmethod
     def _reclaim_shadow_references(
@@ -428,7 +428,7 @@ class ScopeService:
                 "expires_at": inv.expires_at.isoformat(),
             }
 
-    def accept_invite(self, principal: Principal, raw_code: str) -> dict[str, object]:
+    def accept_invite(self, principal: Principal, raw_code: str) -> tuple[dict[str, object], list[DomainEvent]]:
         if not principal.user_id:
             raise ValidationError("需要已登录用户接受邀请。")
         code_hash = hash_token_sha256(raw_code.strip())
@@ -491,11 +491,11 @@ class ScopeService:
             inv.accepted_at = now
             uow.scopes.save_invite(inv)
 
-            emit_domain_event(
+            event = emit_domain_event(
                 uow,
                 self._id_gen,
                 self._clock,
-                event_type="member.shadow_promoted",
+                event_type="member.shadow_promoted" if claiming_active_shadow else "member.added",
                 scope_id=inv.scope_id,
                 actor_id=user.user_id,
                 target_user_ids=(user.user_id,),
@@ -511,7 +511,7 @@ class ScopeService:
                 "scope_id": inv.scope_id,
                 "user_id": user.user_id,
                 "reclaimed_tasks": reclaimed_count,
-            }
+            }, [event]
 
     def set_scope_link(
         self,

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useUIStore } from "../store/uiStore";
 import { getStoredToken, parseApiProblemResponse } from "./api";
@@ -6,20 +6,18 @@ import { showDesktopNotification } from "./desktopNotifications";
 
 export type SseStatus = "connected" | "reconnecting" | "rate_limited";
 
-export function useRealtimeEvents(enabled: boolean) {
+export function useRealtimeEvents(userId: string | undefined) {
   const qc = useQueryClient();
   const [sseStatus, setSseStatus] = useState<SseStatus>("connected");
   const [sseNotice, setSseNotice] = useState<string | null>(null);
   const [liveStage, setLiveStage] = useState<{ run_id: string; stage: string } | null>(null);
-  const lastEventIdRef = useRef<string | null>(null);
-  const seenNotifIdsRef = useRef<Set<string>>(new Set());
-
   useEffect(() => {
-    if (!enabled) {
-      setSseStatus("connected");
-      setSseNotice(null);
-      return;
-    }
+    setSseStatus("connected");
+    setSseNotice(null);
+    setLiveStage(null);
+    if (!userId) return;
+    let lastEventId: string | null = null;
+    const seenNotifIds = new Set<string>();
     let source: EventSource | null = null;
     let probeController: AbortController | null = null;
     let closed = false;
@@ -27,16 +25,36 @@ export function useRealtimeEvents(enabled: boolean) {
     let reconnectTimer: number | null = null;
     let backoffMs = 800;
 
+    // Replays can deliver hundreds of events in one burst. Flush each query once
+    // per window without postponing updates while the stream stays busy.
+    const pending = new Set<string>();
+    let refreshTimer: number | null = null;
+    const refresh = (...keys: string[]) => {
+      for (const key of keys) pending.add(key);
+      if (refreshTimer !== null) return;
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        for (const key of pending) {
+          if (key === "admin") useUIStore.getState().bumpAdminSync();
+          else if (key === "notifications") useUIStore.getState().bumpNotifSync();
+          else void qc.invalidateQueries({ queryKey: [key] });
+        }
+        pending.clear();
+      }, 80);
+    };
+
     const connect = () => {
       if (closed) return;
       const tok = getStoredToken();
       const params = new URLSearchParams();
       if (tok) params.set("token", tok);
-      if (lastEventIdRef.current) params.set("after_event_id", lastEventIdRef.current);
+      if (lastEventId) params.set("after_event_id", lastEventId);
       const url = `/api/v1/me/events${params.toString() ? `?${params}` : ""}`;
 
-      source = new EventSource(url, { withCredentials: true });
-      source.onopen = () => {
+      const connection = new EventSource(url, { withCredentials: true });
+      source = connection;
+      connection.onopen = () => {
+        if (closed || source !== connection) return;
         backoffMs = 800;
         if (disconnectTimer !== null) {
           window.clearTimeout(disconnectTimer);
@@ -47,18 +65,21 @@ export function useRealtimeEvents(enabled: boolean) {
       };
 
       const handleEvent = (ev: MessageEvent<string>) => {
-        if (ev.lastEventId) lastEventIdRef.current = ev.lastEventId;
+        if (closed || source !== connection) return;
         try {
           const parsed = JSON.parse(ev.data) as {
             event_type?: string;
             occurred_at?: string;
             payload?: Record<string, unknown>;
           };
+          if (!parsed || parsed.event_type !== ev.type) return;
+          if (ev.lastEventId) lastEventId = ev.lastEventId;
           if (parsed.event_type === "run.stage_changed" && parsed.payload) {
             setLiveStage({
               run_id: String(parsed.payload.run_id || ""),
               stage: String(parsed.payload.stage || ""),
             });
+            return;
           } else if (
             parsed.event_type === "run.completed" ||
             parsed.event_type === "run.failed" ||
@@ -67,29 +88,20 @@ export function useRealtimeEvents(enabled: boolean) {
           ) {
             setLiveStage(null);
           } else if (parsed.event_type === "instance.settings_updated") {
-            void qc.invalidateQueries({ queryKey: ["capabilities"] });
-            void qc.invalidateQueries({ queryKey: ["billing-plans"] });
-            void qc.invalidateQueries({ queryKey: ["billing-me"] });
-            useUIStore.getState().bumpAdminSync();
+            refresh("capabilities", "billing-plans", "billing-me", "admin");
+            return;
           } else if (parsed.event_type === "billing.updated") {
-            void qc.invalidateQueries({ queryKey: ["capabilities"] });
-            void qc.invalidateQueries({ queryKey: ["me"] });
-            void qc.invalidateQueries({ queryKey: ["billing-me"] });
-            void qc.invalidateQueries({ queryKey: ["billing-plans"] });
-            void qc.invalidateQueries({ queryKey: ["billing-orders"] });
-            useUIStore.getState().bumpAdminSync();
-          } else if (parsed.event_type === "scope.updated") {
-            void qc.invalidateQueries({ queryKey: ["scopes"] });
-            void qc.invalidateQueries({ queryKey: ["members"] });
+            refresh("capabilities", "me", "billing-me", "billing-plans", "billing-orders", "admin", "notifications");
+            return;
+          } else if (parsed.event_type === "scope.updated" || parsed.event_type.startsWith("member.")) {
+            refresh("scopes", "members-all");
           } else if (parsed.event_type === "notification.created") {
-            void qc.invalidateQueries({ queryKey: ["notifications"] });
-            useUIStore.getState().bumpAdminSync();
-            useUIStore.getState().bumpNotifSync();
+            refresh("notifications", "admin");
             const evKey = ev.lastEventId || String(parsed.payload?.title || "");
             const occurredMs = parsed.occurred_at ? new Date(parsed.occurred_at).getTime() : Date.now();
             const isRecent = !Number.isNaN(occurredMs) && Date.now() - occurredMs < 5 * 60_000;
-            if (isRecent && parsed.payload?.title && !seenNotifIdsRef.current.has(`nc_${evKey}`)) {
-              seenNotifIdsRef.current.add(`nc_${evKey}`);
+            if (isRecent && parsed.payload?.title && !seenNotifIds.has(`nc_${evKey}`)) {
+              seenNotifIds.add(`nc_${evKey}`);
               const t = String(parsed.payload.title);
               const b = String(parsed.payload.body || "");
               useUIStore.getState().pushToast({
@@ -97,14 +109,14 @@ export function useRealtimeEvents(enabled: boolean) {
                 tone: "info",
               });
             }
+            return;
           } else if (parsed.event_type === "notification.dispatched" && parsed.payload) {
-            void qc.invalidateQueries({ queryKey: ["notifications"] });
-            useUIStore.getState().bumpNotifSync();
+            refresh("notifications");
             const notifId = String(parsed.payload.notif_id || ev.lastEventId || "");
             const occurredMs = parsed.occurred_at ? new Date(parsed.occurred_at).getTime() : Date.now();
             const isRecent = !Number.isNaN(occurredMs) && Date.now() - occurredMs < 5 * 60_000;
-            if (isRecent && (!notifId || !seenNotifIdsRef.current.has(notifId))) {
-              if (notifId) seenNotifIdsRef.current.add(notifId);
+            if (isRecent && (!notifId || !seenNotifIds.has(notifId))) {
+              if (notifId) seenNotifIds.add(notifId);
               const title = String(parsed.payload.title || "OnCue 日程提醒");
               const body = String(parsed.payload.body || "");
               const taskId = String(parsed.payload.task_id || "");
@@ -122,16 +134,12 @@ export function useRealtimeEvents(enabled: boolean) {
                 },
               });
             }
+            return;
           }
         } catch {
-          // ignore parse error
+          return;
         }
-        void qc.invalidateQueries({ queryKey: ["my-schedule"] });
-        void qc.invalidateQueries({ queryKey: ["my-inbox"] });
-        void qc.invalidateQueries({ queryKey: ["scope-schedule"] });
-        void qc.invalidateQueries({ queryKey: ["my-facts"] });
-        void qc.invalidateQueries({ queryKey: ["notifications"] });
-        useUIStore.getState().bumpNotifSync();
+        refresh("my-schedule", "my-inbox", "scope-schedule", "my-facts", "notifications");
       };
 
       const eventTypes = [
@@ -168,6 +176,7 @@ export function useRealtimeEvents(enabled: boolean) {
         "run.completed",
         "run.failed",
         "run.cancelled",
+        "member.added",
         "member.shadow_promoted",
         "notification.dispatched",
         "notification.created",
@@ -175,7 +184,7 @@ export function useRealtimeEvents(enabled: boolean) {
         "billing.updated",
       ];
       for (const et of eventTypes) {
-        source.addEventListener(et, handleEvent as EventListener);
+        connection.addEventListener(et, handleEvent as EventListener);
       }
 
       const scheduleStandardReconnect = () => {
@@ -190,9 +199,10 @@ export function useRealtimeEvents(enabled: boolean) {
         }, backoffMs);
       };
 
-      source.onerror = () => {
-        source?.close();
-        if (closed) return;
+      connection.onerror = () => {
+        if (closed || source !== connection) return;
+        connection.close();
+        source = null;
         if (typeof fetch !== "function") {
           scheduleStandardReconnect();
           return;
@@ -251,8 +261,9 @@ export function useRealtimeEvents(enabled: boolean) {
       source?.close();
       if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
     };
-  }, [enabled, qc]);
+  }, [userId, qc]);
 
   return {
     reconnecting: sseStatus !== "connected",
