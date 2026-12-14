@@ -1,5 +1,6 @@
 import { adminRequest } from "./adminApi";
 import { getStoredToken, parseApiProblemResponse } from "./api";
+import { toMajorString } from "./billingPrice";
 import type {
   AdminBillingOrderItem,
   AdminBillingOverview,
@@ -45,9 +46,7 @@ export function formatBillingPrice(
   const meta = currencies?.find((c) => c.code.toUpperCase() === code);
   const symbol = meta?.symbol ?? (code === "CNY" ? "¥" : code === "USD" ? "$" : `${code} `);
   const minor = meta?.minor_unit ?? 2;
-  const divisor = 10 ** minor;
-  const val = amountCents / divisor;
-  return `${symbol}${minor === 0 ? String(Math.round(val)) : val.toFixed(minor)}`;
+  return `${symbol}${toMajorString(amountCents, minor)}`;
 }
 
 export const billingApi = {

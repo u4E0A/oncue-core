@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AdminConsole } from "../src/components/AdminConsole";
+import { BillingTab as AdminBillingTab } from "../src/components/admin/BillingTab";
 import { AppShell } from "../src/components/AppShell";
 import { SettingsDialog } from "../src/components/SettingsDialog";
 import { adminApi } from "../src/lib/adminApi";
 import { api } from "../src/lib/api";
-import { adminBillingApi, billingApi } from "../src/lib/billingApi";
+import { adminBillingApi, billingApi, formatBillingPrice } from "../src/lib/billingApi";
 import type {
   AdminBillingOverview,
   AdminSettings,
@@ -344,8 +345,17 @@ function makeCapabilities(billingEnabled: boolean): Capabilities {
   };
 }
 
+function mockAdminBilling() {
+  const overview = vi.spyOn(adminBillingApi, "overview").mockResolvedValue(SAMPLE_ADMIN_OVERVIEW);
+  const channels = vi.spyOn(adminBillingApi, "listChannels").mockResolvedValue({ items: SAMPLE_ADMIN_CHANNELS });
+  vi.spyOn(adminBillingApi, "listOrders").mockResolvedValue({ items: [], total: 0 });
+  vi.spyOn(adminBillingApi, "listSubscriptions").mockResolvedValue({ items: [], total: 0 });
+  return { overview, channels };
+}
+
 describe("Contract-driven commercial billing UI visibility and flows", () => {
   beforeEach(() => {
+    vi.spyOn(api, "listNotifications").mockResolvedValue({ items: [], unread_count: 0, total: 0 });
     useUIStore.setState({
       settingsOpen: false,
       settingsTab: "account",
@@ -426,7 +436,8 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
       </AppShell>
     );
     fireEvent.click(screen.getByLabelText("账号菜单"));
-    expect(screen.queryByText("订阅与账单")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "账号与偏好设置" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "套餐与账单" })).not.toBeInTheDocument();
   });
 
   it("exposes AppShell billing entry and lazy-loads AdminConsole BillingTab when enabled", async () => {
@@ -439,14 +450,7 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
     vi.spyOn(adminApi, "listUsers").mockResolvedValue({ items: [ADMIN_USER_ROW], total: 1 });
     vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
 
-    const adminOverviewSpy = vi
-      .spyOn(adminBillingApi, "overview")
-      .mockResolvedValue(SAMPLE_ADMIN_OVERVIEW);
-    const adminChannelsSpy = vi
-      .spyOn(adminBillingApi, "listChannels")
-      .mockResolvedValue({ items: SAMPLE_ADMIN_CHANNELS });
-    vi.spyOn(adminBillingApi, "listOrders").mockResolvedValue({ items: [], total: 0 });
-    vi.spyOn(adminBillingApi, "listSubscriptions").mockResolvedValue({ items: [], total: 0 });
+    const { overview: adminOverviewSpy, channels: adminChannelsSpy } = mockAdminBilling();
     const updateChannelSpy = vi
       .spyOn(adminBillingApi, "updateChannel")
       .mockResolvedValue({ channel: SAMPLE_ADMIN_CHANNELS[0] });
@@ -526,6 +530,60 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
         })
       );
     });
+  });
+
+  it("preserves zero decimal places when adding a currency", async () => {
+    mockAdminBilling();
+    const save = vi.spyOn(adminBillingApi, "patchSettings").mockResolvedValue({
+      settings: SAMPLE_ADMIN_OVERVIEW.settings,
+    });
+    render(<AdminBillingTab syncTick={0} />);
+    fireEvent.click(await screen.findByRole("button", { name: "币种与规则" }));
+    fireEvent.change(screen.getByLabelText("代码"), { target: { value: "JPY" } });
+    fireEvent.change(screen.getByLabelText("小数位"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "+ 添加币种" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存规则与币种" }));
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0][0].enabled_currencies).toContainEqual(
+      expect.objectContaining({ code: "JPY", minor_unit: 0 })
+    );
+  });
+
+  it("keeps prices with their currency and rejects invalid edits before saving", async () => {
+    mockAdminBilling();
+    const save = vi.spyOn(adminBillingApi, "updatePlan").mockResolvedValue({ plan: SAMPLE_PLANS[1] });
+    render(<AdminBillingTab syncTick={0} />);
+    fireEvent.click(await screen.findByRole("button", { name: "付费套餐" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "编辑" })[1]);
+    fireEvent.change(screen.getByLabelText("主定价币种"), { target: { value: "USD" } });
+    const monthly = screen.getByLabelText("月付价格（USD）");
+    expect(monthly).toHaveValue("6.00");
+    const submit = screen.getByRole("button", { name: "保存套餐" });
+    for (const value of ["oops", "-1", "1.005", "90071992547409.92", ""]) {
+      fireEvent.change(monthly, { target: { value } });
+      fireEvent.click(submit);
+      expect(save).not.toHaveBeenCalled();
+    }
+    fireEvent.change(monthly, { target: { value: "90071992547409.90" } });
+    fireEvent.change(screen.getByLabelText("年付价格（留空禁用年付）"), { target: { value: "" } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(save).toHaveBeenCalledWith("pro", expect.objectContaining({
+      currency: "USD",
+      monthly_price_cents: 9007199254740990,
+      yearly_price_cents: null,
+      pricing_overrides: { CNY: { monthly_price_cents: 3900, yearly_price_cents: 39000 } },
+    })));
+  });
+
+  it("formats integer minor units without losing digits", () => {
+    expect(formatBillingPrice(9007199254740990, "CNY")).toBe("¥90071992547409.90");
+    expect(formatBillingPrice(1, "USD")).toBe("$0.01");
+    expect(formatBillingPrice(123, "JPY", [
+      { code: "JPY", symbol: "¥", name: "日元", minor_unit: 0, enabled: true },
+    ])).toBe("¥123");
+    expect(formatBillingPrice(7, "TEST", [
+      { code: "TEST", symbol: "T", name: "Test", minor_unit: 4, enabled: true },
+    ])).toBe("T0.0007");
   });
 
   it("renders user SettingsDialog BillingTab and handles QR checkout", async () => {

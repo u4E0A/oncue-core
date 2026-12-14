@@ -6,6 +6,7 @@ import {
   formatBillingPrice,
   type AdminPlanUpsertPayload,
 } from "../../lib/billingApi";
+import { parsePrice, PriceInputError, toMajorString } from "../../lib/billingPrice";
 import type {
   AdminBillingOrderItem,
   AdminBillingOverview,
@@ -62,9 +63,7 @@ interface PlanFormState {
   display_name: string;
   description: string;
   currency: string;
-  monthly_major: string;
-  yearly_major: string;
-  overrides: Record<string, { monthly: string; yearly: string }>;
+  prices: Record<string, { monthly: string; yearly: string }>;
   gateway_price_lines: string;
   daily_ai_limit: string;
   max_team_members: string;
@@ -76,16 +75,23 @@ interface PlanFormState {
   sort_order: string;
 }
 
-function toMajorString(cents: number | null | undefined, minorUnit = 2): string {
-  if (cents === null || cents === undefined) return "";
-  const div = 10 ** minorUnit;
-  return minorUnit === 0 ? String(cents) : (cents / div).toFixed(minorUnit);
-}
-
-function parseMajorToCents(raw: string, minorUnit = 2): number {
-  const num = Number(raw.trim());
-  if (!Number.isFinite(num) || num < 0) return 0;
-  return Math.round(num * 10 ** minorUnit);
+function planPrices(form: PlanFormState, currencies: BillingCurrency[]) {
+  const readPrice = (code: string) => {
+    const minor = currencies.find((c) => c.code === code)?.minor_unit ?? 2;
+    const { monthly, yearly } = form.prices[code] ?? { monthly: "", yearly: "" };
+    return {
+      monthly_price_cents: parsePrice(monthly, minor, `${code} 月付价格`),
+      yearly_price_cents: yearly.trim() ? parsePrice(yearly, minor, `${code} 年付价格`) : null,
+    };
+  };
+  const primary = readPrice(form.currency);
+  const overrides: AdminPlanUpsertPayload["pricing_overrides"] = {};
+  for (const [code, price] of Object.entries(form.prices)) {
+    if (code !== form.currency && (price.monthly.trim() || price.yearly.trim())) {
+      overrides[code] = readPrice(code);
+    }
+  }
+  return { ...primary, pricing_overrides: overrides };
 }
 
 function makePlanForm(plan: BillingPlan | null, defaultCurrency: string, currencies: BillingCurrency[]): PlanFormState {
@@ -98,26 +104,24 @@ function makePlanForm(plan: BillingPlan | null, defaultCurrency: string, currenc
       display_name: "",
       description: "",
       currency: defaultCurrency,
-      monthly_major: "39.00",
-      yearly_major: "390.00",
-      overrides: {},
+      prices: {},
       gateway_price_lines: "",
-      daily_ai_limit: "300",
-      max_team_members: "20",
-      max_attachment_mb: "50",
-      max_storage_mb: "5120",
+      daily_ai_limit: "",
+      max_team_members: "",
+      max_attachment_mb: "",
+      max_storage_mb: "",
       features_text: "",
       is_active: true,
       is_default_free: false,
       sort_order: "40",
     };
   }
-  const ovMap: Record<string, { monthly: string; yearly: string }> = {};
-  for (const [code, ov] of Object.entries(plan.pricing_overrides || {})) {
+  const prices: PlanFormState["prices"] = {};
+  for (const [code, ov] of Object.entries({ [plan.currency]: plan, ...plan.pricing_overrides })) {
     const mu = minor(code);
-    ovMap[code] = {
+    prices[code] = {
       monthly: toMajorString(ov.monthly_price_cents, mu),
-      yearly: ov.yearly_price_cents !== null ? toMajorString(ov.yearly_price_cents, mu) : "",
+      yearly: toMajorString(ov.yearly_price_cents, mu),
     };
   }
   return {
@@ -127,9 +131,7 @@ function makePlanForm(plan: BillingPlan | null, defaultCurrency: string, currenc
     display_name: plan.display_name,
     description: plan.description,
     currency: plan.currency,
-    monthly_major: toMajorString(plan.monthly_price_cents, minor(plan.currency)),
-    yearly_major: plan.yearly_price_cents !== null ? toMajorString(plan.yearly_price_cents, minor(plan.currency)) : "",
-    overrides: ovMap,
+    prices,
     gateway_price_lines: Object.entries(plan.gateway_price_map || {})
       .map(([k, v]) => `${k}=${v}`)
       .join("\n"),
@@ -290,25 +292,23 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
     }
   };
 
+  const priceInput = (code: string, cycle: "monthly" | "yearly") => ({
+    value: planForm?.prices[code]?.[cycle] ?? "",
+    inputMode: "decimal" as const,
+    onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+      const value = event.target.value;
+      setPlanForm((form) => {
+        if (!form) return form;
+        const price = form.prices[code] ?? { monthly: "", yearly: "" };
+        return { ...form, prices: { ...form.prices, [code]: { ...price, [cycle]: value } } };
+      });
+    },
+  });
+
   const handleSavePlan = async () => {
     if (!planForm || !settingsDraft) return;
     setSavingPlan(true);
     try {
-      const currencies = settingsDraft.enabled_currencies;
-      const minorOf = (code: string) => currencies.find((c) => c.code === code)?.minor_unit ?? 2;
-      const primaryMinor = minorOf(planForm.currency);
-
-      const pricingOverrides: AdminPlanUpsertPayload["pricing_overrides"] = {};
-      for (const [code, vals] of Object.entries(planForm.overrides)) {
-        if (code === planForm.currency) continue;
-        if (!vals.monthly.trim() && !vals.yearly.trim()) continue;
-        const mu = minorOf(code);
-        pricingOverrides[code] = {
-          monthly_price_cents: parseMajorToCents(vals.monthly || "0", mu),
-          yearly_price_cents: vals.yearly.trim() ? parseMajorToCents(vals.yearly, mu) : null,
-        };
-      }
-
       const gwMap: Record<string, string> = {};
       for (const line of planForm.gateway_price_lines.split("\n")) {
         const clean = line.trim();
@@ -325,11 +325,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         display_name: planForm.display_name.trim(),
         description: planForm.description.trim(),
         currency: planForm.currency,
-        monthly_price_cents: parseMajorToCents(planForm.monthly_major || "0", primaryMinor),
-        yearly_price_cents: planForm.yearly_major.trim()
-          ? parseMajorToCents(planForm.yearly_major, primaryMinor)
-          : null,
-        pricing_overrides: pricingOverrides,
+        ...planPrices(planForm, settingsDraft.enabled_currencies),
         gateway_price_map: gwMap,
         daily_ai_limit: planForm.daily_ai_limit.trim() ? Number(planForm.daily_ai_limit) : null,
         max_team_members: planForm.max_team_members.trim() ? Number(planForm.max_team_members) : null,
@@ -359,7 +355,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
       pushToast({ message: "付费套餐已保存", tone: "success" });
     } catch (err) {
       pushToast({
-        message: formatFriendlyError(err, "保存套餐失败"),
+        message: err instanceof PriceInputError ? err.message : formatFriendlyError(err, "保存套餐失败"),
         tone: "warn",
       });
     } finally {
@@ -926,8 +922,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                   月付价格（{planForm.currency}）
                   <input
                     type="text"
-                    value={planForm.monthly_major}
-                    onChange={(e) => setPlanForm({ ...planForm, monthly_major: e.target.value })}
+                    {...priceInput(planForm.currency, "monthly")}
                     className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
                   />
                 </label>
@@ -935,8 +930,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                   年付价格（留空禁用年付）
                   <input
                     type="text"
-                    value={planForm.yearly_major}
-                    onChange={(e) => setPlanForm({ ...planForm, yearly_major: e.target.value })}
+                    {...priceInput(planForm.currency, "yearly")}
                     className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
                   />
                 </label>
@@ -1009,7 +1003,6 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                     {enabledCurrencies
                       .filter((c) => c.code !== planForm.currency)
                       .map((c) => {
-                        const curOv = planForm.overrides[c.code] || { monthly: "", yearly: "" };
                         return (
                           <div key={c.code} className="flex items-center gap-2">
                             <span className="font-mono-num w-14 text-[11px] font-semibold text-[#374151]">
@@ -1018,31 +1011,15 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                             <input
                               type="text"
                               placeholder="月付"
-                              value={curOv.monthly}
-                              onChange={(e) =>
-                                setPlanForm({
-                                  ...planForm,
-                                  overrides: {
-                                    ...planForm.overrides,
-                                    [c.code]: { ...curOv, monthly: e.target.value },
-                                  },
-                                })
-                              }
+                              aria-label={`${c.code} 月付价格`}
+                              {...priceInput(c.code, "monthly")}
                               className="font-mono-num w-24 rounded border border-[#D1D5DB] px-2 py-1 text-[11px]"
                             />
                             <input
                               type="text"
                               placeholder="年付"
-                              value={curOv.yearly}
-                              onChange={(e) =>
-                                setPlanForm({
-                                  ...planForm,
-                                  overrides: {
-                                    ...planForm.overrides,
-                                    [c.code]: { ...curOv, yearly: e.target.value },
-                                  },
-                                })
-                              }
+                              aria-label={`${c.code} 年付价格`}
+                              {...priceInput(c.code, "yearly")}
                               className="font-mono-num w-24 rounded border border-[#D1D5DB] px-2 py-1 text-[11px]"
                             />
                           </div>
@@ -1212,14 +1189,13 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
               </label>
               <label className="text-[11px] text-[#4B5563]">
                 小数位
-                <input
-                  type="number"
-                  min={0}
-                  max={4}
+                <select
                   value={newCurMinor}
                   onChange={(e) => setNewCurMinor(e.target.value)}
                   className="font-mono-num mt-0.5 block w-16 rounded border border-[#D1D5DB] px-2 py-1 text-xs"
-                />
+                >
+                  {[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
               </label>
               <button
                 type="button"
@@ -1235,7 +1211,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                         code,
                         symbol: newCurSymbol.trim() || code,
                         name: newCurName.trim() || code,
-                        minor_unit: Number(newCurMinor) || 2,
+                        minor_unit: Number(newCurMinor),
                         enabled: true,
                       },
                     ],
@@ -1243,6 +1219,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                   setNewCurCode("");
                   setNewCurSymbol("");
                   setNewCurName("");
+                  setNewCurMinor("2");
                 }}
                 className="rounded border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
               >
