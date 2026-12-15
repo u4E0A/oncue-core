@@ -6,15 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
+Enhances daily workspace usability and scale with light/dark/system themes, shareable URL deep links, self-service email password recovery, safe raster attachment previews, direct workspace member management, batched database hydration, and tighter real-time sync reliability. Database schema migrations for password reset tokens run automatically on startup, and `oncue-client >= 0.1.0` remains compatible.
+
 ### Added
-- Exposed `current_uow_connection` on `SQLUnitOfWork`, non-mutating `is_limited` / `assert_not_limited` helpers on `SlidingWindowRateLimiter` / `api.deps`, and batch repository helpers (`UserRepository.get_by_ids`, `ScopeRepository.max_member_count_for_owned_scopes`).
+- **Self-Service Password Reset & Safer Mail/LLM Diagnostics**: Added email-based password reset (`/api/v1/auth/forgot-password`, `/api/v1/auth/reset-password`) with single-use expiring tokens, automatic revocation of active sessions, and automatic schema migrations across SQLite, PostgreSQL, and MySQL; added implicit SSL (`SMTP_SSL`) support on port 465 and unsaved-override connectivity tests for SMTP and LLM settings (with loopback SSRF protection on user BYOK URLs).
+- **Light, Dark & System Theme + URL Deep Links**: Added three-way theme switching (`Light`, `Dark`, `System`) in Settings and the account menu with system-preference sync, plus URL query synchronization for active navigation, calendar view mode, week offset, and open task inspector (supporting browser back/forward history and one-click task link copying).
+- **Safe Attachment Image Previews & Clipboard Paste**: Added thumbnail and lightbox previews for raster images (`PNG`, `JPEG`, `WebP`, `GIF`) and direct clipboard screenshot pasting in the task inspector while continuing to block inline `SVG`/`HTML` previews against XSS.
+- **Workspace Member Removal, Self-Leave & Inline Renaming**: Added `DELETE /api/v1/scopes/{scope_id}/members/{member_user_id}` and Web workspace controls for inline renaming, inspecting cross-workspace visibility rules, removing members, and leaving non-personal workspaces (blocking removal on `personal/*` and sole `OWNER` accounts while unassigning active tasks).
+- **Zero-LLM Quick Capture & Batch Parse Controls**: Added upfront one-click Quick Create when no LLM is configured, persisted composer drafts across navigation, batch chunk-count estimates, parallel chunk progress display, mid-run cancellation, and automatic AI quota refunds for cancelled or failed runs.
+- **Admin Pagination & Audit Log Search**: Added server-side pagination (`limit`/`offset`/`total`) and keyword search (`q`) for `/admin` user management and audit logs.
+- **Extension & Repository Primitives**: Exposed `current_uow_connection` on `SQLUnitOfWork`, non-mutating `is_limited` / `assert_not_limited` helpers on `SlidingWindowRateLimiter` / `api.deps`, and batch repository helpers (`UserRepository.get_by_ids`, `ScopeRepository.max_member_count_for_owned_scopes`).
+
+### Changed
+- **Batched Schedule Hydration & Weekday-First Slot Suggestions**: Eliminated N+1 database queries across task dependency, fact reference, and rebalance hydration in schedule and inbox views, and prioritized weekday working hours before falling back to weekends when suggesting free slots.
+- **Enriched `.ics` Calendar Feeds**: Added `DTSTAMP`, checklist/deliverable `DESCRIPTION`, and `VALARM` reminders to `.ics` exports while preserving privacy redaction for private events.
+- **Streamlined Capture, Review, Negotiation, Accessibility & Branding**: Added cursor-aware `@` autocomplete, one-click negotiation suggestion chips, explicit workspace selection for Bot tokens, OS-adaptive shortcut labels (`⌘` vs `Ctrl+`), `prefers-reduced-motion` respect in gesture demos, exact working-hours minute display, anti-double-click action guards, refined Chinese UI labels, and refreshed CueMark branding, favicon, and README screenshots.
 
 ### Fixed
-- Switching tasks in the Web inspector clears the previous task’s negotiation drafts. Late responses can no longer replace newer attachments or history.
-- Direct additions and invite acceptance now publish membership changes immediately. Ordinary invitations emit `member.added` and shadow claims emit `member.shadow_promoted`.
-- Web groups rapid updates into a single refresh per query and keeps replay cursors separate when switching accounts.
-- Reconnecting clients now catch up across multiple pages of events. Personal streams apply the same recipient rules during replay and live delivery.
-- The plan editor keeps each currency's prices when switching the primary currency, preserves zero decimal places and flags invalid amounts before saving. New plans start with blank pricing and quota fields.
+- **Task Inspector Integrity & Cross-Scope Task Navigation**: Prevented background refetches from resetting unsaved inspector edits, added unsaved-change close confirmation, exposed missing-slot and dependency controls inside the drawer, cleared negotiation drafts when switching tasks, prevented late responses from overwriting newer attachments or history, and added a direct `GET /tasks/{id}` fallback for cross-scope notification jumps.
+- **Realtime Sync, Paged Replay & Membership Events**: Published `member.added` and `member.shadow_promoted` immediately on direct additions and invite claims, batched rapid Web query refreshes, isolated replay cursors across account switches, paged missed-event catch-up on reconnect, applied consistent personal-stream recipient rules across replay and live delivery, and broadcast SSE updates after AI ingest commits.
+- **Notifications, Shortcuts, Confirmations & Currency Precision**: Kept clicked unread notifications visible in the unread tab, sanitized raw notification metadata, added foreground suppression (`onlyWhenHidden`) and header desktop-notification toggles, resolved keyboard shortcut conflicts, added inline confirmation for destructive actions, fixed personal-scope preset selection, and preserved exact integer prices and zero-decimal currencies across primary-currency switches in the plan editor.
 
 ## [0.1.1] - 2026-12-04
 
