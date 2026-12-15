@@ -325,6 +325,7 @@ class _RecordingDBConnection:
     def __init__(self, dialect: PostgreSQLDialect | MySQLDialect) -> None:
         self._dialect = dialect
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.lifecycle: list[str] = []
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> _RecordingCursor:
         translated = translate_qmark_placeholders(sql)
@@ -358,13 +359,13 @@ class _RecordingDBConnection:
         return _RecordingCursor()
 
     def commit(self) -> None:
-        return None
+        self.lifecycle.append("commit")
 
     def rollback(self) -> None:
-        return None
+        self.lifecycle.append("rollback")
 
     def close(self) -> None:
-        return None
+        self.lifecycle.append("close")
 
 
 @pytest.mark.parametrize(
@@ -457,6 +458,9 @@ def test_postgres_and_mysql_dialect_sql_generation_and_repo_roundtrip(
         )
         uow.commit()
 
+    assert len(recorded) == 1
+    assert recorded[0].lifecycle.count("commit") == 1
+    assert recorded[0].lifecycle[-1] == "close"
     all_sql = "\n".join(sql for sql, _ in recorded[0].calls)
     assert "INSERT OR " not in all_sql
     assert "tasks_fts" not in all_sql
@@ -476,6 +480,19 @@ def test_postgres_and_mysql_dialect_sql_generation_and_repo_roundtrip(
         assert "INSERT IGNORE INTO task_dependencies" in all_sql
         assert "ON CONFLICT" not in all_sql
         assert "information_schema.tables" in all_sql
+
+
+@pytest.mark.parametrize("dialect", [PostgreSQLDialect(), MySQLDialect()])
+@pytest.mark.parametrize("write", [False, True], ids=["read-only", "uncommitted-write"])
+def test_server_databases_rollback_before_releasing_connection(
+    dialect: PostgreSQLDialect | MySQLDialect, write: bool
+) -> None:
+    conn = _RecordingDBConnection(dialect)
+    with SQLUnitOfWork(lambda: conn, dialect) as uow:
+        uow.users.count_users()
+        if write:
+            uow.admin.save_settings(InstanceSettings(updated_at=datetime.now(UTC)))
+    assert conn.lifecycle == ["rollback", "close"]
 
 
 def test_storage_runtime_resolver_uses_sqlite_url_path(tmp_path: Path) -> None:
