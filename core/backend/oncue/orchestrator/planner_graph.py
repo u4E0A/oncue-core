@@ -13,8 +13,8 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from oncue.domain.context_builder import ContextBuilder
-from oncue.domain.models import PerspectiveMeta, Principal, TimeMode
-from oncue.domain.ports import Clock, LLMProvider, UnitOfWork
+from oncue.domain.models import DomainEvent, PerspectiveMeta, Principal, TimeMode
+from oncue.domain.ports import Clock, EventBus, LLMProvider, UnitOfWork
 from oncue.domain.rules.perspective import (
     _has_ambiguous_name_reference,
     resolve_deterministic_assignee,
@@ -95,6 +95,7 @@ def build_planner_graph(
     llm_factory: Callable[[str | None], LLMProvider],
     task_service: TaskService,
     checkpointer: BaseCheckpointSaver[Any],
+    event_bus: EventBus | None = None,
     stage_callback: Callable[[str, str], Any] | None = None,
 ) -> Any:
     tools = DomainTools(uow_factory)
@@ -270,6 +271,7 @@ def build_planner_graph(
         drafts = list(state.get("drafts", []))
         draft_to_real_id: dict[str, str] = {}
         committed: list[str] = []
+        emitted_events: list[DomainEvent] = []
 
         pending = list(drafts)
         for _ in range(len(pending) + 1):
@@ -287,7 +289,7 @@ def build_planner_graph(
                 resolved_deps = [draft_to_real_id[dd] for dd in dep_drafts if dd in draft_to_real_id]
                 due_dt = datetime.fromisoformat(d["exact_datetime"]) if d.get("exact_datetime") else None
                 flex_end_dt = parse_flex_window_end_dt(d, default_tz)
-                created, _ = task_service.create_task(
+                created, task_events = task_service.create_task(
                     principal,
                     scope_id,
                     title=str(d["title"]),
@@ -304,12 +306,15 @@ def build_planner_graph(
                     source_text=state["goal_text"][:400],
                     mark_conflict_on_hard_lock=True,
                 )
+                emitted_events.extend(task_events)
                 draft_to_real_id[str(d["draft_id"])] = created.task_id
                 committed.append(created.task_id)
                 progressed = True
             pending = next_pending
             if not progressed:
                 break
+        if event_bus is not None and emitted_events:
+            await event_bus.publish(emitted_events)
         return {"stage": "completed", "committed_task_ids": committed}
 
     builder = StateGraph(PlannerState)

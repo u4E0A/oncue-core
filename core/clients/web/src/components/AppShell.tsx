@@ -464,7 +464,7 @@ export function AppShell({
                 ⌘K
               </kbd>
             </button>
-            <NotificationBell />
+            <NotificationBell scopes={scopes} />
             <button
               type="button"
               onClick={() => setShortcutsOpen(true)}

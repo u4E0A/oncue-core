@@ -21,6 +21,7 @@ import { useUIStore } from "./store/uiStore";
 import { AppShell } from "./components/AppShell";
 import { AuthScreen } from "./components/AuthScreen";
 import { Composer } from "./components/Composer";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FlexibleBacklogDock } from "./components/FlexibleBacklogDock";
 import { MemberFilterBar } from "./components/MemberFilterBar";
 import { ReviewPanel } from "./components/ReviewPanel";
@@ -119,6 +120,7 @@ function Workspace() {
     setTeamMemberFilter,
     inspectedTaskId,
     openInspector,
+    closeInspector,
     activeRun,
     setActiveRun,
     commandOpen,
@@ -357,6 +359,7 @@ function Workspace() {
     void qc.invalidateQueries({ queryKey: ["my-facts"] });
     void qc.invalidateQueries({ queryKey: ["scopes"] });
     void qc.invalidateQueries({ queryKey: ["members-all"] });
+    void qc.invalidateQueries({ queryKey: ["task"] });
   };
 
   const handleApiError = (err: unknown) => {
@@ -390,8 +393,8 @@ function Workspace() {
         pushToast({
           message,
           tone: "warn",
-          undoLabel: "查看套餐",
-          onUndo: () => openSettings("billing"),
+          actionLabel: "查看套餐",
+          onAction: () => openSettings("billing"),
         });
         return;
       }
@@ -405,7 +408,7 @@ function Workspace() {
     task: TaskCard,
     action: TaskAction,
     payload: Record<string, unknown> = {}
-  ) => {
+  ): Promise<boolean> => {
     try {
       const res = await api.taskAction(task.task_id, action, payload, task.version);
       invalidateAll();
@@ -434,8 +437,10 @@ function Workspace() {
       } else if (action === "decline") {
         pushToast({ message: `已拒绝「${task.title}」，已通知发起人`, tone: "info" });
       }
+      return true;
     } catch (err) {
       handleApiError(err);
+      return false;
     }
   };
 
@@ -447,7 +452,7 @@ function Workspace() {
       reply?: string;
       assignee_id?: string;
     }
-  ) => {
+  ): Promise<boolean> => {
     try {
       await api.resolveTaskNegotiation(taskId, negotiationId, payload);
       invalidateAll();
@@ -462,8 +467,10 @@ function Workspace() {
           ? "已转为待指派"
           : "协商反馈已处理";
       pushToast({ message: label, tone: "success" });
+      return true;
     } catch (err) {
       handleApiError(err);
+      return false;
     }
   };
 
@@ -471,13 +478,15 @@ function Workspace() {
     taskId: string,
     payload: Record<string, unknown>,
     version: number
-  ) => {
+  ): Promise<boolean> => {
     try {
       await api.patchTask(taskId, payload, version);
       invalidateAll();
       pushToast({ message: "日程详情已更新", tone: "success" });
+      return true;
     } catch (err) {
       handleApiError(err);
+      return false;
     }
   };
 
@@ -662,7 +671,59 @@ function Workspace() {
       if (t) void handleTaskAction(t, "toggle_rigidity");
     },
     orderedTaskIds,
+    enabled: Boolean(
+      authenticated &&
+        pathname !== "/admin" &&
+        pathname !== "/verify-email" &&
+        !negotiateTask &&
+        !activeRun
+    ),
   });
+
+  const inspectedTaskQuery = useQuery({
+    queryKey: ["task", inspectedTaskId],
+    queryFn: () => api.getTask(inspectedTaskId!),
+    enabled: authenticated && Boolean(inspectedTaskId) && !allTasksById[inspectedTaskId!],
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (!inspectedTaskId || !inspectedTaskQuery.isError) return;
+    pushToast({
+      message: formatFriendlyError(
+        inspectedTaskQuery.error,
+        "无法加载该任务（可能已删除或无权访问）"
+      ),
+      tone: "warn",
+    });
+    closeInspector();
+  }, [
+    inspectedTaskId,
+    inspectedTaskQuery.isError,
+    inspectedTaskQuery.error,
+    pushToast,
+    closeInspector,
+  ]);
+
+  const inspectedTask = inspectedTaskId
+    ? allTasksById[inspectedTaskId] || inspectedTaskQuery.data?.task || null
+    : null;
+  const inspectedScope = inspectedTask ? scopesById[inspectedTask.scope_id] : undefined;
+  const inspectedScopeMembersQuery = useQuery({
+    queryKey: ["scope-members", inspectedTask?.scope_id],
+    queryFn: () => api.listMembers(inspectedTask!.scope_id),
+    enabled:
+      authenticated &&
+      Boolean(inspectedTask?.scope_id) &&
+      !membersByScope[inspectedTask!.scope_id],
+  });
+  const inspectedMembers = inspectedTask
+    ? membersByScope[inspectedTask.scope_id] || inspectedScopeMembersQuery.data?.items || []
+    : [];
+  const inspectedScopeTasks = useMemo(() => {
+    if (!inspectedTask) return [];
+    return Object.values(allTasksById).filter((t) => t.scope_id === inspectedTask.scope_id);
+  }, [allTasksById, inspectedTask]);
 
   if (pathname === "/admin") {
     return (
@@ -735,10 +796,6 @@ function Workspace() {
     );
   }
 
-  const inspectedTask = inspectedTaskId ? allTasksById[inspectedTaskId] || null : null;
-  const inspectedScope = inspectedTask ? scopesById[inspectedTask.scope_id] : undefined;
-  const inspectedMembers = inspectedTask ? membersByScope[inspectedTask.scope_id] || [] : [];
-
   const activeTeamMembers = activeTeamScopeId ? membersByScope[activeTeamScopeId] || [] : [];
 
   const showCalendarToolbar = activeNav === "me" || !!activeTeamScopeId;
@@ -759,14 +816,17 @@ function Workspace() {
           ? `共 ${facts.length} 条资料`
           : `${activeTeamMembers.length} 位成员 · ${visibleViewTasks.length} 项进行中`;
 
-  const isMainLoading =
+  const activeViewQuery =
     activeNav === "me"
-      ? myScheduleQuery.isLoading
+      ? myScheduleQuery
       : activeNav === "inbox"
-        ? myInboxQuery.isLoading
+        ? myInboxQuery
         : activeNav === "facts"
-          ? myFactsQuery.isLoading
-          : scopeScheduleQuery.isLoading;
+          ? myFactsQuery
+          : scopeScheduleQuery;
+
+  const isMainLoading = activeViewQuery.isLoading;
+  const isMainError = activeViewQuery.isError;
 
   return (
     <>
@@ -1033,14 +1093,33 @@ function Workspace() {
                 </div>
               ))}
             </div>
-          ) : (
-            <motion.div
-              key={`${activeNav}:${showCalendarToolbar ? calMode : ""}`}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={FADE_QUICK}
+          ) : isMainError ? (
+            <div
+              role="alert"
+              className="flex flex-col items-center gap-3 rounded-2xl border border-[#FECACA] bg-[#FEF2F2]/60 p-6 text-center"
             >
-              {activeNav === "inbox" && inboxData ? (
+              <div className="text-sm font-semibold text-[#991B1B]">数据加载失败</div>
+              <p className="text-xs text-[#B91C1C]">
+                {formatFriendlyError(activeViewQuery.error, "无法获取最新列表，请重试。")}
+              </p>
+              <button
+                type="button"
+                onClick={() => void activeViewQuery.refetch()}
+                className="rounded-lg bg-[#0F172A] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
+              >
+                重试加载
+              </button>
+            </div>
+          ) : (
+            <ErrorBoundary key={`eb:${activeNav}:${showCalendarToolbar ? calMode : ""}`}>
+              <motion.div
+                key={`${activeNav}:${showCalendarToolbar ? calMode : ""}`}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={FADE_QUICK}
+              >
+                {activeNav === "inbox" ? (
+                  inboxData ? (
                 <Suspense
                   fallback={
                     <div className="py-10 text-center text-xs text-[#64748B]">正在加载…</div>
@@ -1093,7 +1172,8 @@ function Workspace() {
                     }}
                   />
                 </Suspense>
-              ) : activeNav === "facts" ? (
+                  ) : null
+                ) : activeNav === "facts" ? (
                 <Suspense
                   fallback={
                     <div className="py-10 text-center text-xs text-[#64748B]">正在加载…</div>
@@ -1191,7 +1271,8 @@ function Workspace() {
                   />
                 </Suspense>
               )}
-            </motion.div>
+              </motion.div>
+            </ErrorBoundary>
           )}
         </div>
       </AppShell>
@@ -1225,12 +1306,14 @@ function Workspace() {
           </Suspense>
         )}
 
-      {inspectedTask && (
+      {(inspectedTask || (inspectedTaskId && inspectedTaskQuery.isLoading)) && (
         <Suspense fallback={null}>
           <LazyInspectorDrawer
             task={inspectedTask}
+            loading={Boolean(inspectedTaskId && !inspectedTask && inspectedTaskQuery.isLoading)}
             scope={inspectedScope}
             members={inspectedMembers}
+            scopeTasks={inspectedScopeTasks}
             currentUserId={user.user_id}
             capabilities={capabilities}
             publicBaseUrl={capabilities?.site?.public_base_url}
@@ -1318,9 +1401,11 @@ function Workspace() {
 export function App() {
   return (
     <MotionConfig reducedMotion="user">
-      <QueryClientProvider client={queryClient}>
-        <Workspace />
-      </QueryClientProvider>
+      <ErrorBoundary fallbackTitle="工作台渲染出现异常">
+        <QueryClientProvider client={queryClient}>
+          <Workspace />
+        </QueryClientProvider>
+      </ErrorBoundary>
     </MotionConfig>
   );
 }

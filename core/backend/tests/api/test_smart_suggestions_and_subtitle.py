@@ -155,6 +155,16 @@ async def test_two_tier_suggestions_for_negotiation_decline_and_assignment(tmp_p
             assert len(sc_data["member_loads"]) == 3
             assert any("验收：网关鉴权改造" in item["title"] for item in sc_data["task_suggestions"])
 
+            # 1b. Personal scope uses personal presets, never team meeting presets
+            personal_sug = await client.get(
+                f"/api/v1/scopes/personal/{dev_id}/suggestions",
+                headers=dev_hdr,
+            )
+            assert personal_sug.status_code == 200, personal_sug.text
+            personal_titles = {item["title"] for item in personal_sug.json()["task_suggestions"]}
+            assert "整理今日核心待办" in personal_titles
+            assert "组织本周需求进度对齐" not in personal_titles
+
             # 2. Layer 1 Task Negotiation & Decline Suggestions (zero LLM required)
             neg_sug = await client.get(f"/api/v1/tasks/{t1_id}/negotiations/suggestions", headers=dev_hdr)
             assert neg_sug.status_code == 200, neg_sug.text

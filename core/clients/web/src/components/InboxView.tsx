@@ -12,6 +12,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { formatShortDateTime } from "../lib/dateUtils";
+import { formatDiffValue } from "../lib/format";
 import { SPRING_SNAPPY } from "../lib/motion";
 import {
   QUICK_DECLINE_REASONS,
@@ -38,7 +39,11 @@ interface InboxViewProps {
   membersMap: Record<string, ScopeMember>;
   membersByScope: Record<string, ScopeMember[]>;
   currentUserId: string;
-  onTaskAction: (task: TaskCard, action: TaskAction, payload?: Record<string, unknown>) => Promise<void>;
+  onTaskAction: (
+    task: TaskCard,
+    action: TaskAction,
+    payload?: Record<string, unknown>
+  ) => Promise<boolean | void> | void;
   onOpenNegotiate?: (task: TaskCard) => void;
   onResolveNegotiation?: (
     taskId: string,
@@ -48,7 +53,7 @@ interface InboxViewProps {
       reply?: string;
       assignee_id?: string;
     }
-  ) => Promise<void>;
+  ) => Promise<boolean | void> | void;
   onRebalanceDecide: (
     rebalanceId: string,
     payload: { decision: "defer" | "handoff" | "decline"; handoff_to_user_id?: string; reason?: string }
@@ -94,6 +99,7 @@ export function InboxView({
   const [negReplies, setNegReplies] = useState<Record<string, string>>({});
   const [negReassignTargets, setNegReassignTargets] = useState<Record<string, string>>({});
   const [expandedNegRaw, setExpandedNegRaw] = useState<Record<string, boolean>>({});
+  const [confirmCancelNegId, setConfirmCancelNegId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const totalCount =
@@ -208,9 +214,17 @@ export function InboxView({
                     )}
                     {ch.suggested_assignee_id && (
                       <span className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[#0F172A]">
-                        建议转派：{neg.suggested_assignee_name || ch.suggested_assignee_id}
+                        建议转派：
+                        {ch.suggested_assignee_id === "UNASSIGNED"
+                          ? "转为待指派"
+                          : neg.suggested_assignee_name || "协作者"}
                       </span>
                     )}
+                    {ch.checklist?.map((step, stepIdx) => (
+                      <span key={stepIdx} className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[#334155]">
+                        步骤 {stepIdx + 1}：{step}
+                      </span>
+                    ))}
                   </div>
                 )}
 
@@ -355,24 +369,50 @@ export function InboxView({
                         </button>
                       )}
 
-                      <button
-                        type="button"
-                        disabled={busyId === neg.negotiation_id}
-                        onClick={async () => {
-                          setBusyId(neg.negotiation_id);
-                          try {
-                            await onResolveNegotiation(neg.task_id, neg.negotiation_id, {
-                              decision: "cancel_task",
-                              reply: negReplies[neg.negotiation_id] || undefined,
-                            });
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
-                        className="ml-auto rounded-lg border border-[#FECACA] bg-white px-2.5 py-1.5 text-[#DC2626] hover:bg-[#FEF2F2]"
-                      >
-                        取消任务
-                      </button>
+                      {confirmCancelNegId === neg.negotiation_id ? (
+                        <div className="ml-auto flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyId === neg.negotiation_id}
+                            onClick={async () => {
+                              setBusyId(neg.negotiation_id);
+                              try {
+                                const res = await onResolveNegotiation(
+                                  neg.task_id,
+                                  neg.negotiation_id,
+                                  {
+                                    decision: "cancel_task",
+                                    reply: negReplies[neg.negotiation_id] || undefined,
+                                  }
+                                );
+                                if (res !== false) setConfirmCancelNegId(null);
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            className="rounded-lg bg-[#DC2626] px-2.5 py-1.5 font-medium text-white hover:bg-[#B91C1C] disabled:opacity-45"
+                          >
+                            确认取消
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === neg.negotiation_id}
+                            onClick={() => setConfirmCancelNegId(null)}
+                            className="rounded-lg px-2 py-1.5 text-[#64748B] hover:bg-[#F1F5F9]"
+                          >
+                            暂不
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busyId === neg.negotiation_id}
+                          onClick={() => setConfirmCancelNegId(neg.negotiation_id)}
+                          className="ml-auto rounded-lg border border-[#FECACA] bg-white px-2.5 py-1.5 text-[#DC2626] hover:bg-[#FEF2F2] disabled:opacity-45"
+                        >
+                          取消任务
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -928,8 +968,10 @@ export function InboxView({
                         <strong className="text-[#0F172A]">
                           {FIELD_LABEL[d.field_name] || d.field_name}
                         </strong>
-                        ：{String(d.before ?? "空")} →{" "}
-                        <span className="font-medium text-[#3B5BDB]">{String(d.after ?? "空")}</span>
+                        ：{formatDiffValue(d.field_name, d.before, { membersMap })} →{" "}
+                        <span className="font-medium text-[#3B5BDB]">
+                          {formatDiffValue(d.field_name, d.after, { membersMap })}
+                        </span>
                       </span>
                     ))}
                   </div>

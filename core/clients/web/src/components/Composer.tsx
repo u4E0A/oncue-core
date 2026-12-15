@@ -425,8 +425,8 @@ export function Composer({
         pushToast({
           message: err.userMessage,
           tone: "warn",
-          undoLabel: "查看套餐",
-          onUndo: () => openSettings("billing"),
+          actionLabel: "查看套餐",
+          onAction: () => openSettings("billing"),
         });
       } else {
         pushToast({ message: formatFriendlyError(err, "提交失败，请稍后重试"), tone: "warn" });

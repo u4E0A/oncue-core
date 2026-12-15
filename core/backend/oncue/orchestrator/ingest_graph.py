@@ -15,6 +15,7 @@ from langgraph.types import interrupt
 
 from oncue.domain.context_builder import ContextBuilder
 from oncue.domain.models import (
+    DomainEvent,
     DraftTaskProposal,
     PerspectiveMeta,
     Principal,
@@ -23,7 +24,7 @@ from oncue.domain.models import (
     TimeAnchor,
     TimeMode,
 )
-from oncue.domain.ports import Clock, IdGenerator, LLMProvider, UnitOfWork
+from oncue.domain.ports import Clock, EventBus, IdGenerator, LLMProvider, UnitOfWork
 from oncue.domain.prompts import PROMPT_SPECS, render_prompt_template
 from oncue.domain.rules.reconcile import reconcile_draft_proposals
 from oncue.domain.services import FactService, TaskService
@@ -245,6 +246,7 @@ def build_ingest_graph(
     task_service: TaskService,
     fact_service: FactService,
     checkpointer: BaseCheckpointSaver[Any],
+    event_bus: EventBus | None = None,
     stage_callback: Callable[[str, str], Any] | None = None,
     chunk_size: int = 1600,
     max_chunks: int = 10,
@@ -513,16 +515,18 @@ def build_ingest_graph(
         scope_id = state["scope_id"]
         default_tz = clock.now().tzinfo
         committed_facts: list[str] = []
+        emitted_events: list[DomainEvent] = []
         for fc in state.get("fact_candidates", []):
             if not fc.get("label") or not fc.get("value"):
                 continue
-            fact, _ = fact_service.create_fact(
+            fact, fact_events = fact_service.create_fact(
                 principal,
                 scope_id,
                 label=str(fc["label"]),
                 definition=str(fc.get("definition") or fc["label"]),
                 value=str(fc["value"]),
             )
+            emitted_events.extend(fact_events)
             committed_facts.append(fact.fact_id)
 
         drafts = list(state.get("drafts", []))
@@ -558,7 +562,7 @@ def build_ingest_graph(
                             excerpt=str(d["source_excerpt"]),
                         )
                     )
-                created, _ = task_service.create_task(
+                created, task_events = task_service.create_task(
                     principal,
                     scope_id,
                     title=str(d["title"]),
@@ -576,12 +580,16 @@ def build_ingest_graph(
                     source_text=str(d.get("source_excerpt") or state["raw_text"][:400]),
                     mark_conflict_on_hard_lock=True,
                 )
+                emitted_events.extend(task_events)
                 draft_to_real_id[str(d["draft_id"])] = created.task_id
                 committed_tasks.append(created.task_id)
                 progressed = True
             pending = next_pending
             if not progressed:
                 break
+
+        if event_bus is not None and emitted_events:
+            await event_bus.publish(emitted_events)
 
         return {
             "stage": "completed",

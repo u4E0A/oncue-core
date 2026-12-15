@@ -1,18 +1,23 @@
 import { useEffect } from "react";
+import { formatFriendlyError } from "../lib/api";
 import { useUIStore } from "../store/uiStore";
 
 interface ShortcutHandlers {
   onFocusComposer: () => void;
   onToggleLock: (taskId: string) => void;
   orderedTaskIds: string[];
+  enabled?: boolean;
 }
 
 export function useKeyboardShortcuts({
   onFocusComposer,
   onToggleLock,
   orderedTaskIds,
+  enabled = true,
 }: ShortcutHandlers) {
   const {
+    activeNav,
+    setActiveNav,
     calMode,
     setCalMode,
     shiftWeek,
@@ -21,7 +26,6 @@ export function useKeyboardShortcuts({
     setFocusedTaskId,
     inspectedTaskId,
     openInspector,
-    closeInspector,
     toggleHideWaiting,
     commandOpen,
     setCommandOpen,
@@ -29,14 +33,18 @@ export function useKeyboardShortcuts({
     setShortcutsOpen,
     settingsOpen,
     closeSettings,
+    mobileSidebarOpen,
+    setMobileSidebarOpen,
     toasts,
     dismissToast,
+    pushToast,
   } = useUIStore();
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       // Never intercept during CJK IME composition
       if (e.isComposing || e.keyCode === 229) return;
+      if (!enabled) return;
 
       const target = e.target as HTMLElement | null;
       const inEditable =
@@ -54,8 +62,14 @@ export function useKeyboardShortcuts({
         const undoable = [...toasts].reverse().find((t) => typeof t.onUndo === "function");
         if (undoable && undoable.onUndo) {
           e.preventDefault();
-          void undoable.onUndo();
+          const undoFn = undoable.onUndo;
           dismissToast(undoable.id);
+          void Promise.resolve(undoFn()).catch((err) => {
+            pushToast({
+              message: formatFriendlyError(err, "撤销失败，请刷新确认最新状态"),
+              tone: "warn",
+            });
+          });
         }
         return;
       }
@@ -69,27 +83,42 @@ export function useKeyboardShortcuts({
           setShortcutsOpen(false);
           return;
         }
-        if (settingsOpen) {
-          closeSettings();
+        if (mobileSidebarOpen) {
+          setMobileSidebarOpen(false);
           return;
         }
-        if (inspectedTaskId) {
-          closeInspector();
+        if (settingsOpen) {
+          closeSettings();
         }
+        // InspectorDrawer handles its own Escape via Radix Dialog so dirty-state prompts run.
         return;
       }
 
-      if (inEditable || commandOpen || settingsOpen) return;
+      const openDialog =
+        typeof document !== "undefined" && Boolean(document.querySelector('[role="dialog"]'));
+      if (
+        inEditable ||
+        commandOpen ||
+        settingsOpen ||
+        shortcutsOpen ||
+        mobileSidebarOpen ||
+        openDialog
+      ) {
+        return;
+      }
 
       const lower = e.key.toLowerCase();
       if (lower === "c") {
         e.preventDefault();
         onFocusComposer();
       } else if (e.key === "1") {
+        if (activeNav === "inbox" || activeNav === "facts") setActiveNav("me");
         setCalMode("timeline");
       } else if (e.key === "2") {
+        if (activeNav === "inbox" || activeNav === "facts") setActiveNav("me");
         setCalMode("week");
       } else if (e.key === "3") {
+        if (activeNav === "inbox" || activeNav === "facts") setActiveNav("me");
         setCalMode("board");
       } else if (e.key === "?") {
         e.preventDefault();
@@ -115,6 +144,10 @@ export function useKeyboardShortcuts({
         const prev = orderedTaskIds[Math.max(0, idx - 1)];
         setFocusedTaskId(prev);
       } else if ((e.key === "Enter" || e.key === " ") && focusedTaskId && !inspectedTaskId) {
+        const onInteractive = !!target?.closest(
+          "button, a, [role='button'], [role='menuitem'], [role='option'], [role='tab'], summary"
+        );
+        if (onInteractive) return;
         e.preventDefault();
         openInspector(focusedTaskId);
       } else if (lower === "l" && (inspectedTaskId || focusedTaskId)) {
@@ -126,24 +159,29 @@ export function useKeyboardShortcuts({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    activeNav,
     calMode,
     commandOpen,
+    enabled,
     focusedTaskId,
     inspectedTaskId,
+    mobileSidebarOpen,
     orderedTaskIds,
     settingsOpen,
     shortcutsOpen,
     toasts,
-    closeInspector,
     closeSettings,
     dismissToast,
     onFocusComposer,
     onToggleLock,
     openInspector,
+    pushToast,
     resetWeek,
+    setActiveNav,
     setCalMode,
     setCommandOpen,
     setFocusedTaskId,
+    setMobileSidebarOpen,
     setShortcutsOpen,
     shiftWeek,
     toggleHideWaiting,

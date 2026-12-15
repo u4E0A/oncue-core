@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Copy, KeyRound, X } from "lucide-react";
 import { adminApi } from "../../lib/adminApi";
 import { formatFriendlyError } from "../../lib/api";
@@ -26,6 +26,24 @@ export function UserDrawer({
   const [busyAction, setBusyAction] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetPasswordVal, setResetPasswordVal] = useState("");
+  const [pendingConfirm, setPendingConfirm] = useState<"admin" | "sessions" | "disable" | null>(
+    null
+  );
+
+  useEffect(() => {
+    setResetOpen(false);
+    setResetPasswordVal("");
+    setPendingConfirm(null);
+  }, [selectedUser?.user_id]);
+
+  useEffect(() => {
+    if (!selectedUser) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedUser, onClose]);
 
   if (!selectedUser) return null;
 
@@ -92,47 +110,78 @@ export function UserDrawer({
           <section className="border-t border-[#E5E7EB] py-4">
             <h3 className="mb-3 font-semibold text-[#111827]">权限与认证</h3>
             <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="font-medium text-[#111827]">系统管理员</div>
-                  <div className="text-[11px] text-[#6B7280]">允许进入 /admin 并修改实例配置</div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={selectedUser.is_instance_admin}
-                  aria-label="系统管理员开关"
-                  disabled={busyAction || selectedUser.user_id === currentUserId}
-                  onClick={async () => {
-                    setBusyAction(true);
-                    try {
-                      await adminApi.patchUser(selectedUser.user_id, {
-                        is_instance_admin: !selectedUser.is_instance_admin,
-                      });
-                      await onMutated();
-                      pushToast({
-                        message: selectedUser.is_instance_admin ? "已撤销管理员权限" : "已设为管理员",
-                        tone: "success",
-                      });
-                    } catch (err) {
-                      pushToast({
-                        message: formatFriendlyError(err, "操作失败"),
-                        tone: "warn",
-                      });
-                    } finally {
-                      setBusyAction(false);
-                    }
-                  }}
-                  className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40 ${
-                    selectedUser.is_instance_admin ? "bg-[#111827]" : "bg-[#D1D5DB]"
-                  }`}
-                >
-                  <span
-                    className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow-2xs transition-transform ${
-                      selectedUser.is_instance_admin ? "translate-x-4.5" : "translate-x-0.5"
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-medium text-[#111827]">系统管理员</div>
+                    <div className="text-[11px] text-[#6B7280]">允许进入 /admin 并修改实例配置</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={selectedUser.is_instance_admin}
+                    aria-label="系统管理员开关"
+                    disabled={busyAction || selectedUser.user_id === currentUserId}
+                    onClick={() => setPendingConfirm((p) => (p === "admin" ? null : "admin"))}
+                    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40 ${
+                      selectedUser.is_instance_admin ? "bg-[#111827]" : "bg-[#D1D5DB]"
                     }`}
-                  />
-                </button>
+                  >
+                    <span
+                      className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow-2xs transition-transform ${
+                        selectedUser.is_instance_admin ? "translate-x-4.5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </button>
+                </div>
+                {pendingConfirm === "admin" && (
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1.5 text-[11px] text-[#78350F]">
+                    <span>
+                      {selectedUser.is_instance_admin
+                        ? "确认撤销该账号的管理员权限？"
+                        : "确认将该账号设为系统管理员？"}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={async () => {
+                          setBusyAction(true);
+                          try {
+                            await adminApi.patchUser(selectedUser.user_id, {
+                              is_instance_admin: !selectedUser.is_instance_admin,
+                            });
+                            await onMutated();
+                            setPendingConfirm(null);
+                            pushToast({
+                              message: selectedUser.is_instance_admin
+                                ? "已撤销管理员权限"
+                                : "已设为管理员",
+                              tone: "success",
+                            });
+                          } catch (err) {
+                            pushToast({
+                              message: formatFriendlyError(err, "操作失败"),
+                              tone: "warn",
+                            });
+                          } finally {
+                            setBusyAction(false);
+                          }
+                        }}
+                        className="rounded bg-[#111827] px-2 py-0.5 font-medium text-white disabled:opacity-40"
+                      >
+                        确认
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingConfirm(null)}
+                        className="rounded px-1.5 py-0.5 text-[#78350F] hover:bg-[#FEF3C7]"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-between gap-3">
@@ -227,31 +276,53 @@ export function UserDrawer({
           <section className="border-t border-[#E5E7EB] py-4">
             <h3 className="mb-3 font-semibold text-[#111827]">会话与安全</h3>
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={busyAction}
-                onClick={async () => {
-                  setBusyAction(true);
-                  try {
-                    const res = await adminApi.revokeUserSessions(selectedUser.user_id);
-                    await onMutated();
-                    pushToast({
-                      message: `已注销 ${res.revoked_sessions} 个活跃会话`,
-                      tone: "success",
-                    });
-                  } catch (err) {
-                    pushToast({
-                      message: formatFriendlyError(err, "操作失败"),
-                      tone: "warn",
-                    });
-                  } finally {
-                    setBusyAction(false);
-                  }
-                }}
-                className="rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 font-medium text-[#374151] hover:bg-[#F9FAFB]"
-              >
-                注销全部会话
-              </button>
+              {pendingConfirm === "sessions" ? (
+                <div className="flex items-center gap-1.5 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1">
+                  <span className="text-[11px] text-[#991B1B]">确认注销全部会话？</span>
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={async () => {
+                      setBusyAction(true);
+                      try {
+                        const res = await adminApi.revokeUserSessions(selectedUser.user_id);
+                        await onMutated();
+                        setPendingConfirm(null);
+                        pushToast({
+                          message: `已注销 ${res.revoked_sessions} 个活跃会话`,
+                          tone: "success",
+                        });
+                      } catch (err) {
+                        pushToast({
+                          message: formatFriendlyError(err, "操作失败"),
+                          tone: "warn",
+                        });
+                      } finally {
+                        setBusyAction(false);
+                      }
+                    }}
+                    className="rounded bg-[#DC2626] px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-40"
+                  >
+                    确认注销
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingConfirm(null)}
+                    className="rounded px-1.5 py-0.5 text-[11px] text-[#4B5563] hover:bg-white"
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => setPendingConfirm("sessions")}
+                  className="rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 font-medium text-[#374151] hover:bg-[#F9FAFB]"
+                >
+                  注销全部会话
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -310,37 +381,77 @@ export function UserDrawer({
 
           <section className="border-t border-[#E5E7EB] pt-4">
             <h3 className="mb-2 font-semibold text-[#111827]">账号状态</h3>
-            <button
-              type="button"
-              disabled={busyAction || selectedUser.user_id === currentUserId}
-              onClick={async () => {
-                setBusyAction(true);
-                try {
-                  await adminApi.patchUser(selectedUser.user_id, {
-                    is_disabled: !selectedUser.is_disabled,
-                  });
-                  await onMutated();
-                  pushToast({
-                    message: selectedUser.is_disabled ? "已恢复该账号" : "已禁用该账号",
-                    tone: "success",
-                  });
-                } catch (err) {
-                  pushToast({
-                    message: formatFriendlyError(err, "操作失败"),
-                    tone: "warn",
-                  });
-                } finally {
-                  setBusyAction(false);
-                }
-              }}
-              className={`rounded-md border px-3 py-1.5 font-medium disabled:opacity-40 ${
-                selectedUser.is_disabled
-                  ? "border-[#E5E7EB] bg-white text-[#111827] hover:bg-[#F9FAFB]"
-                  : "border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] hover:bg-[#FEE2E2]"
-              }`}
-            >
-              {selectedUser.is_disabled ? "恢复此账号" : "禁用此账号"}
-            </button>
+            {selectedUser.is_disabled ? (
+              <button
+                type="button"
+                disabled={busyAction || selectedUser.user_id === currentUserId}
+                onClick={async () => {
+                  setBusyAction(true);
+                  try {
+                    await adminApi.patchUser(selectedUser.user_id, {
+                      is_disabled: false,
+                    });
+                    await onMutated();
+                    pushToast({ message: "已恢复该账号", tone: "success" });
+                  } catch (err) {
+                    pushToast({
+                      message: formatFriendlyError(err, "操作失败"),
+                      tone: "warn",
+                    });
+                  } finally {
+                    setBusyAction(false);
+                  }
+                }}
+                className="rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
+              >
+                恢复此账号
+              </button>
+            ) : pendingConfirm === "disable" ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[11px]">
+                <span className="font-medium text-[#991B1B]">确认禁用该账号并阻断登录？</span>
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={async () => {
+                    setBusyAction(true);
+                    try {
+                      await adminApi.patchUser(selectedUser.user_id, {
+                        is_disabled: true,
+                      });
+                      await onMutated();
+                      setPendingConfirm(null);
+                      pushToast({ message: "已禁用该账号", tone: "success" });
+                    } catch (err) {
+                      pushToast({
+                        message: formatFriendlyError(err, "操作失败"),
+                        tone: "warn",
+                      });
+                    } finally {
+                      setBusyAction(false);
+                    }
+                  }}
+                  className="rounded bg-[#DC2626] px-2.5 py-1 font-medium text-white disabled:opacity-40"
+                >
+                  确认禁用
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingConfirm(null)}
+                  className="rounded px-2 py-1 text-[#4B5563] hover:bg-white"
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busyAction || selectedUser.user_id === currentUserId}
+                onClick={() => setPendingConfirm("disable")}
+                className="rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 font-medium text-[#B91C1C] hover:bg-[#FEE2E2] disabled:opacity-40"
+              >
+                禁用此账号
+              </button>
+            )}
           </section>
         </div>
       </aside>

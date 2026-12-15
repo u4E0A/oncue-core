@@ -7,6 +7,8 @@ export interface ToastItem {
   tone: "info" | "success" | "warn";
   undoLabel?: string;
   onUndo?: () => Promise<void> | void;
+  actionLabel?: string;
+  onAction?: () => Promise<void> | void;
   durationMs: number;
   createdAt: number;
 }
@@ -99,7 +101,7 @@ export const useUIStore = create<UIState>((set) => ({
   setTeamMemberFilter: (teamMemberFilter) => set({ teamMemberFilter }),
   setTargetScope: (targetScope) => set({ targetScope }),
   openInspector: (inspectedTaskId) => set({ inspectedTaskId, focusedTaskId: inspectedTaskId }),
-  closeInspector: () => set({ inspectedTaskId: null }),
+  closeInspector: () => set({ inspectedTaskId: null, focusedTaskId: null }),
   setFocusedTaskId: (focusedTaskId) => set({ focusedTaskId }),
   setActiveRun: (activeRun) => set({ activeRun }),
   setCommandOpen: (commandOpen) => set({ commandOpen }),
@@ -111,17 +113,28 @@ export const useUIStore = create<UIState>((set) => ({
   setQuickCreateSlot: (quickCreateSlot) => set({ quickCreateSlot }),
   pushToast: (t) => {
     const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const durationMs = t.durationMs ?? (t.onUndo ? 5000 : 3200);
+    const durationMs = t.durationMs ?? (t.onUndo ? 5000 : t.onAction ? 4500 : 3200);
     const item: ToastItem = {
       id,
       message: t.message,
       tone: t.tone,
       undoLabel: t.undoLabel ?? (t.onUndo ? "撤销" : undefined),
       onUndo: t.onUndo,
+      actionLabel: t.actionLabel,
+      onAction: t.onAction,
       durationMs,
       createdAt: Date.now(),
     };
-    set((s) => ({ toasts: [...s.toasts.slice(-3), item] }));
+    set((s) => {
+      const next = [...s.toasts];
+      if (next.length >= 4) {
+        // Keep active undoable toasts intact ahead of regular info/warn notifications.
+        const dropIdx = next.findIndex((existing) => typeof existing.onUndo !== "function");
+        next.splice(dropIdx >= 0 ? dropIdx : 0, 1);
+      }
+      next.push(item);
+      return { toasts: next };
+    });
     return id;
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),

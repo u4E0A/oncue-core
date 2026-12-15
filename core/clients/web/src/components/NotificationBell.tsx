@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import {
+  ArrowUpRight,
   Bell,
   CalendarClock,
   CheckCheck,
@@ -9,7 +10,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { api } from "../lib/api";
-import type { UserNotificationItem } from "../lib/types";
+import type { Scope, UserNotificationItem } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 
 type FilterTab = "all" | "unread" | "schedule" | "platform";
@@ -25,6 +26,19 @@ const KIND_LABELS: Record<string, string> = {
   due_soon_worker: "定时提醒",
   due_soon: "即将开始",
   task_due_soon: "即将开始",
+  "task.created": "任务新建",
+  "task.assigned": "任务指派",
+  "task.accepted": "任务确认",
+  "task.declined": "任务拒绝",
+  "task.completed": "任务完成",
+  "task.cancelled": "任务取消",
+  "task.unlocked": "任务解锁",
+  "task.slot_requested": "待补充信息",
+  "task.negotiation_submitted": "协商调整",
+  "task.negotiation_resolved": "协商处理",
+  "fact.definition_changed": "资料说明变更",
+  "rebalance.requested": "排期协调",
+  "rebalance.resolved": "协调完成",
   platform_notice: "系统通知",
   task_negotiation: "协商更新",
   task_assigned: "任务指派",
@@ -36,22 +50,41 @@ const KIND_LABELS: Record<string, string> = {
 };
 
 const SOURCE_LABELS: Record<string, string> = {
+  due_soon: "定时提醒",
   due_soon_worker: "定时提醒",
   scheduler: "排期调度",
   admin: "管理员",
   system: "系统",
 };
 
+const TRIGGER_KIND_LABELS: Record<string, string> = {
+  due_soon: "临近截止提醒",
+  before_start: "临近开始提醒",
+};
+
 const DETAIL_KEY_LABELS: Record<string, string> = {
   sender: "发布人",
   actor: "操作人",
   source: "触发来源",
+  trigger_kind: "提醒类型",
   scope_id: "工作区",
   due_at: "开始时间",
   label: "项目资料",
+  task_title: "关联任务",
+  reason: "原因说明",
 };
 
-const HIDDEN_DETAIL_KEYS = new Set(["event_type", "task_id", "rebalance_id"]);
+const ALLOWED_DETAIL_KEYS = new Set([
+  "sender",
+  "actor",
+  "source",
+  "trigger_kind",
+  "scope_id",
+  "due_at",
+  "label",
+  "task_title",
+  "reason",
+]);
 
 function formatNotifTime(iso: string | null): string {
   if (!iso) return "";
@@ -84,7 +117,7 @@ function getActionMeta(
   return null;
 }
 
-export function NotificationBell() {
+export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
   const notifSyncTick = useUIStore((s) => s.notifSyncTick);
   const openInspector = useUIStore((s) => s.openInspector);
   const setActiveNav = useUIStore((s) => s.setActiveNav);
@@ -97,6 +130,12 @@ export function NotificationBell() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [markingAll, setMarkingAll] = useState(false);
+
+  const scopesById = useMemo(() => {
+    const map: Record<string, Scope> = {};
+    for (const s of scopes) map[s.scope_id] = s;
+    return map;
+  }, [scopes]);
 
   const fetchNotifications = useCallback(async () => {
     setLoading(true);
@@ -124,13 +163,39 @@ export function NotificationBell() {
   }, [open, fetchNotifications]);
 
   const filteredItems = useMemo(() => {
-    if (tab === "unread") return items.filter((it) => !it.read);
+    if (tab === "unread") {
+      return items.filter((it) => !it.read || it.notif_id === expandedId);
+    }
     if (tab === "schedule") return items.filter((it) => it.category === "schedule");
     if (tab === "platform") {
       return items.filter((it) => it.category === "platform" || it.category === "security");
     }
     return items;
-  }, [items, tab]);
+  }, [items, tab, expandedId]);
+
+  const tabCategoryUnread = useMemo(() => {
+    if (tab === "schedule") {
+      return items.filter((it) => it.category === "schedule" && !it.read).length;
+    }
+    if (tab === "platform") {
+      return items.filter(
+        (it) => (it.category === "platform" || it.category === "security") && !it.read
+      ).length;
+    }
+    return unreadCount;
+  }, [items, tab, unreadCount]);
+
+  const formatDetailValue = (key: string, value: unknown): string => {
+    const raw = String(value);
+    if (key === "source") return SOURCE_LABELS[raw] || raw;
+    if (key === "trigger_kind") return TRIGGER_KIND_LABELS[raw] || raw;
+    if (key === "due_at") return formatNotifTime(raw);
+    if (key === "scope_id") {
+      if (raw.startsWith("personal/")) return "个人空间";
+      return scopesById[raw]?.name || "工作区";
+    }
+    return raw;
+  };
 
   const handleMarkOneRead = async (item: UserNotificationItem) => {
     if (item.read) return;
@@ -152,13 +217,34 @@ export function NotificationBell() {
     }
   };
 
-  const handleMarkAllRead = async () => {
+  const handleMarkAllRead = async (scopedCategory?: "schedule" | "platform") => {
     setMarkingAll(true);
     try {
-      const res = await api.markAllNotificationsRead();
+      const res = await api.markAllNotificationsRead(scopedCategory);
       const nowIso = new Date().toISOString();
-      setItems((prev) => prev.map((x) => ({ ...x, read: true, read_at: x.read_at || nowIso })));
-      setUnreadCount(typeof res?.unread_count === "number" ? res.unread_count : 0);
+      setItems((prev) =>
+        prev.map((x) => {
+          if (
+            scopedCategory === "schedule" &&
+            x.category !== "schedule"
+          ) {
+            return x;
+          }
+          if (
+            scopedCategory === "platform" &&
+            x.category !== "platform" &&
+            x.category !== "security"
+          ) {
+            return x;
+          }
+          return { ...x, read: true, read_at: x.read_at || nowIso };
+        })
+      );
+      if (typeof res?.unread_count === "number") {
+        setUnreadCount(res.unread_count);
+      } else if (!scopedCategory) {
+        setUnreadCount(0);
+      }
     } catch {
       // ignore
     } finally {
@@ -173,6 +259,7 @@ export function NotificationBell() {
       void handleMarkOneRead(item);
     }
     setOpen(false);
+    setExpandedId(null);
     if (meta.kind === "task" && item.action_target_id) {
       openInspector(item.action_target_id);
     } else if (meta.kind === "inbox") {
@@ -185,7 +272,13 @@ export function NotificationBell() {
   };
 
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) setExpandedId(null);
+      }}
+    >
       <Popover.Trigger asChild>
         <button
           type="button"
@@ -231,30 +324,45 @@ export function NotificationBell() {
             </button>
           </div>
 
-          <div className="flex items-center gap-1 border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
-            {FILTER_TABS.map((ft) => (
+          <div className="flex items-center justify-between gap-1 border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
+            <div className="flex items-center gap-1">
+              {FILTER_TABS.map((ft) => (
+                <button
+                  key={ft.id}
+                  type="button"
+                  onClick={() => {
+                    setTab(ft.id);
+                    setExpandedId(null);
+                  }}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    tab === ft.id
+                      ? "bg-[#0F172A] text-white"
+                      : "text-[#64748B] hover:bg-[#E2E8F0]/60 hover:text-[#0F172A]"
+                  }`}
+                >
+                  {ft.label}
+                </button>
+              ))}
+            </div>
+            {(tab === "schedule" || tab === "platform") && tabCategoryUnread > 0 && (
               <button
-                key={ft.id}
                 type="button"
-                onClick={() => setTab(ft.id)}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                  tab === ft.id
-                    ? "bg-[#0F172A] text-white"
-                    : "text-[#64748B] hover:bg-[#E2E8F0]/60 hover:text-[#0F172A]"
-                }`}
+                disabled={markingAll}
+                onClick={() => void handleMarkAllRead(tab)}
+                className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490] hover:bg-[#ECFEFF] disabled:opacity-40"
               >
-                {ft.label}
+                仅标本类已读
               </button>
-            ))}
+            )}
           </div>
 
           <div className="max-h-[380px] overflow-y-auto divide-y divide-[#F1F5F9]">
             {loading && items.length === 0 ? (
-              <div className="px-4 py-8 text-center text-xs text-[#94A3B8]">
+              <div className="px-4 py-8 text-center text-xs text-[#64748B]">
                 正在加载通知…
               </div>
             ) : filteredItems.length === 0 ? (
-              <div className="px-4 py-10 text-center text-xs text-[#94A3B8]">
+              <div className="px-4 py-10 text-center text-xs text-[#64748B]">
                 {tab === "unread" ? "暂无未读通知" : "暂无该分类通知"}
               </div>
             ) : (
@@ -262,7 +370,12 @@ export function NotificationBell() {
                 const expanded = expandedId === item.notif_id;
                 const actionMeta = getActionMeta(item);
                 const detailEntries = Object.entries(item.detail || {}).filter(
-                  ([k, v]) => !HIDDEN_DETAIL_KEYS.has(k) && v !== null && v !== undefined && String(v) !== ""
+                  ([k, v]) =>
+                    ALLOWED_DETAIL_KEYS.has(k) &&
+                    v !== null &&
+                    v !== undefined &&
+                    typeof v !== "object" &&
+                    String(v).trim() !== ""
                 );
 
                 return (
@@ -272,58 +385,75 @@ export function NotificationBell() {
                       item.read ? "bg-white" : "bg-[#ECFEFF]/35"
                     } hover:bg-[#F8FAFC]`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setExpandedId(expanded ? null : item.notif_id);
-                        void handleMarkOneRead(item);
-                      }}
-                      className="flex w-full items-start gap-2.5 text-left"
-                    >
-                      <span
-                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
-                          item.category === "security"
-                            ? "bg-[#FEF2F2] text-[#DC2626]"
-                            : item.category === "platform"
-                              ? "bg-[#ECFEFF] text-[#0E7490]"
-                              : "bg-[#F1F5F9] text-[#475569]"
-                        }`}
+                    <div className="flex items-start gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpandedId(expanded ? null : item.notif_id);
+                          void handleMarkOneRead(item);
+                        }}
+                        className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
                       >
-                        {item.category === "security" ? (
-                          <ShieldAlert className="h-3.5 w-3.5" />
-                        ) : item.category === "platform" ? (
-                          <Megaphone className="h-3.5 w-3.5" />
-                        ) : (
-                          <CalendarClock className="h-3.5 w-3.5" />
-                        )}
-                      </span>
+                        <span
+                          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
+                            item.category === "security"
+                              ? "bg-[#FEF2F2] text-[#DC2626]"
+                              : item.category === "platform"
+                                ? "bg-[#ECFEFF] text-[#0E7490]"
+                                : "bg-[#F1F5F9] text-[#475569]"
+                          }`}
+                        >
+                          {item.category === "security" ? (
+                            <ShieldAlert className="h-3.5 w-3.5" />
+                          ) : item.category === "platform" ? (
+                            <Megaphone className="h-3.5 w-3.5" />
+                          ) : (
+                            <CalendarClock className="h-3.5 w-3.5" />
+                          )}
+                        </span>
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="flex items-center gap-1.5 truncate text-xs font-semibold text-[#0F172A]">
-                            {!item.read && (
-                              <span
-                                aria-label="未读标记"
-                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#0E7490]"
-                              />
-                            )}
-                            <span className="truncate">{item.title}</span>
-                          </span>
-                          <span className="font-mono-num shrink-0 text-[10px] text-[#94A3B8]">
-                            {formatNotifTime(item.created_at)}
-                          </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 truncate text-xs font-semibold text-[#0F172A]">
+                              {!item.read && (
+                                <span
+                                  aria-label="未读标记"
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#0E7490]"
+                                />
+                              )}
+                              <span className="truncate">{item.title}</span>
+                            </span>
+                            <span className="font-mono-num shrink-0 text-[10px] text-[#64748B]">
+                              {formatNotifTime(item.created_at)}
+                            </span>
+                          </div>
+                          {item.body ? (
+                            <p
+                              className={`mt-0.5 text-[11px] leading-relaxed text-[#475569] ${
+                                expanded ? "" : "line-clamp-2"
+                              }`}
+                            >
+                              {item.body}
+                            </p>
+                          ) : null}
                         </div>
-                        {item.body ? (
-                          <p
-                            className={`mt-0.5 text-[11px] leading-relaxed text-[#475569] ${
-                              expanded ? "" : "line-clamp-2"
-                            }`}
-                          >
-                            {item.body}
-                          </p>
-                        ) : null}
-                      </div>
-                    </button>
+                      </button>
+
+                      {actionMeta && !expanded && (
+                        <button
+                          type="button"
+                          aria-label={`直达${actionMeta.label}`}
+                          title={actionMeta.label}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAction(item);
+                          }}
+                          className="mt-0.5 shrink-0 rounded-md p-1 text-[#0E7490] hover:bg-[#ECFEFF]"
+                        >
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
 
                     {expanded && (
                       <div className="mt-2.5 ml-8.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-[11px]">
@@ -352,11 +482,7 @@ export function NotificationBell() {
                                   {DETAIL_KEY_LABELS[k] || k}
                                 </span>
                                 <span className="font-mono-num truncate text-[#0F172A]">
-                                  {typeof v === "object"
-                                    ? JSON.stringify(v)
-                                    : k === "source"
-                                      ? SOURCE_LABELS[String(v)] || String(v)
-                                      : String(v)}
+                                  {formatDetailValue(k, v)}
                                 </span>
                               </div>
                             ))}

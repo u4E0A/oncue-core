@@ -28,7 +28,11 @@ interface TaskCardRowProps {
   nowMs?: number;
   isFirstInGroup?: boolean;
   isLastInGroup?: boolean;
-  onAction: (task: TaskCard, action: TaskAction, payload?: Record<string, unknown>) => Promise<void>;
+  onAction: (
+    task: TaskCard,
+    action: TaskAction,
+    payload?: Record<string, unknown>
+  ) => Promise<boolean | void> | void;
   onQuickReschedule?: (task: TaskCard, newDueIso: string, newDurationMin: number) => Promise<void>;
   onMoveToFlexible?: (task: TaskCard) => Promise<void>;
 }

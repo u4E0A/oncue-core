@@ -31,6 +31,7 @@ export function PromptsTab({
   onRollbackPrompt,
 }: PromptsTabProps) {
   const [showPromptHistory, setShowPromptHistory] = useState(true);
+  const [confirmRollbackVersion, setConfirmRollbackVersion] = useState<number | null>(null);
   const selectedPrompt =
     prompts.find((p) => p.prompt_key === selectedPromptKey) ?? prompts[0] ?? null;
   const promptDirty =
@@ -62,6 +63,7 @@ export function PromptsTab({
                     onSelectPromptKey(item.prompt_key);
                     setPromptDraft(item.active_content);
                     setPromptNote("");
+                    setConfirmRollbackVersion(null);
                   }}
                   className={`flex flex-col gap-1 rounded-md px-3 py-2 text-left transition-colors ${
                     active
@@ -148,17 +150,40 @@ export function PromptsTab({
                 className="min-w-[200px] flex-1 rounded-md border border-[#D1D5DB] px-3 py-1.5 text-xs"
               />
               <div className="flex items-center gap-2">
-                {selectedPrompt.is_override && (
-                  <button
-                    type="button"
-                    disabled={savingPrompt}
-                    onClick={() => void onRollbackPrompt(0)}
-                    className="inline-flex items-center gap-1 rounded-md border border-[#D1D5DB] bg-white px-3 py-1.5 font-medium text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-40"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    恢复内置默认
-                  </button>
-                )}
+                {selectedPrompt.is_override &&
+                  (confirmRollbackVersion === 0 ? (
+                    <div className="flex items-center gap-1.5 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1 text-[11px] text-[#78350F]">
+                      <span>确认恢复默认？</span>
+                      <button
+                        type="button"
+                        disabled={savingPrompt}
+                        onClick={async () => {
+                          await onRollbackPrompt(0);
+                          setConfirmRollbackVersion(null);
+                        }}
+                        className="rounded bg-[#B45309] px-2 py-0.5 font-medium text-white disabled:opacity-40"
+                      >
+                        确认恢复
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRollbackVersion(null)}
+                        className="rounded px-1.5 py-0.5 hover:bg-[#FEF3C7]"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={savingPrompt}
+                      onClick={() => setConfirmRollbackVersion(0)}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#D1D5DB] bg-white px-3 py-1.5 font-medium text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-40"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      恢复内置默认
+                    </button>
+                  ))}
                 <button
                   type="button"
                   disabled={savingPrompt || !promptDraft.trim() || !promptDirty}
@@ -204,16 +229,38 @@ export function PromptsTab({
                             {ver.updated_by || "—"} · {formatDateTime(ver.created_at)}
                           </span>
                         </div>
-                        {!ver.is_active && (
-                          <button
-                            type="button"
-                            disabled={savingPrompt}
-                            onClick={() => void onRollbackPrompt(ver.version)}
-                            className="rounded border border-[#D1D5DB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#111827] hover:bg-[#F3F4F6] disabled:opacity-40"
-                          >
-                            回滚至此版
-                          </button>
-                        )}
+                        {!ver.is_active &&
+                          (confirmRollbackVersion === ver.version ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={savingPrompt}
+                                onClick={async () => {
+                                  await onRollbackPrompt(ver.version);
+                                  setConfirmRollbackVersion(null);
+                                }}
+                                className="rounded bg-[#111827] px-2 py-1 text-[11px] font-medium text-white disabled:opacity-40"
+                              >
+                                确认回滚 v{ver.version}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRollbackVersion(null)}
+                                className="rounded px-1.5 py-1 text-[11px] text-[#6B7280] hover:bg-white"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={savingPrompt}
+                              onClick={() => setConfirmRollbackVersion(ver.version)}
+                              className="rounded border border-[#D1D5DB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#111827] hover:bg-[#F3F4F6] disabled:opacity-40"
+                            >
+                              回滚至此版
+                            </button>
+                          ))}
                       </div>
                     ))
                   )}

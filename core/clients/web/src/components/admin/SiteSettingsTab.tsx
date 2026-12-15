@@ -70,6 +70,7 @@ export function SiteSettingsTab({
   const [noticeBody, setNoticeBody] = useState("");
   const [noticeCategory, setNoticeCategory] = useState<NotificationCategory>("platform");
   const [sendingNotice, setSendingNotice] = useState(false);
+  const [confirmBroadcast, setConfirmBroadcast] = useState(false);
 
   const browserOrigin =
     typeof window !== "undefined" ? window.location.origin.replace(/\/+$/, "") : "";
@@ -311,16 +312,44 @@ export function SiteSettingsTab({
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
           </label>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              disabled={!noticeTitle.trim() || sendingNotice}
-              onClick={() => void handleBroadcast()}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-3.5 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
-            >
-              <Send className="h-3.5 w-3.5" />
-              {sendingNotice ? "发送中…" : "推送站内通知"}
-            </button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {confirmBroadcast ? (
+              <>
+                <span className="text-[11px] text-[#78350F]">
+                  确认向全体活跃用户推送此通知？
+                </span>
+                <button
+                  type="button"
+                  disabled={sendingNotice}
+                  onClick={() => setConfirmBroadcast(false)}
+                  className="rounded-md px-2.5 py-1.5 text-xs text-[#4B5563] hover:bg-[#F3F4F6]"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={!noticeTitle.trim() || sendingNotice}
+                  onClick={async () => {
+                    await handleBroadcast();
+                    setConfirmBroadcast(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-3.5 py-1.5 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {sendingNotice ? "发送中…" : "确认推送"}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={!noticeTitle.trim() || sendingNotice}
+                onClick={() => setConfirmBroadcast(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-3.5 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {sendingNotice ? "发送中…" : "推送站内通知"}
+              </button>
+            )}
           </div>
         </div>
       </section>

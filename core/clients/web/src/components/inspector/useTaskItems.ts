@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { TaskCard } from "../../lib/types";
 
-// A refreshed task can arrive over SSE without its version changing.
+// Keep previously fetched items visible across version-unchanged SSE/focus refetches.
 export function useTaskItems<T>(
   task: TaskCard,
   load: (taskId: string) => Promise<{ items: T[] }>,
@@ -10,16 +10,24 @@ export function useTaskItems<T>(
   const [items, setItems] = useState<T[]>([]);
   const [loading, setLoading] = useState(true);
   const request = useRef(0);
+  const loadedTaskId = useRef<string | null>(null);
 
   useEffect(() => {
     const current = ++request.current;
-    setLoading(true);
+    const isNewTask = loadedTaskId.current !== task.task_id;
+    if (isNewTask) {
+      setItems([]);
+      setLoading(true);
+    }
     void load(task.task_id)
       .then((result) => {
-        if (request.current === current) setItems(result.items);
+        if (request.current === current) {
+          loadedTaskId.current = task.task_id;
+          setItems(result.items);
+        }
       })
       .catch(() => {
-        if (request.current === current) setItems([]);
+        if (request.current === current && isNewTask) setItems([]);
       })
       .finally(() => {
         if (request.current === current) setLoading(false);
@@ -27,11 +35,12 @@ export function useTaskItems<T>(
     return () => {
       request.current++;
     };
-  }, [load, task, revision]);
+  }, [load, task.task_id, task.version, task.updated_at, revision]);
 
   // A list requested before an upload or removal must not undo that mutation.
   function updateItems(update: (previous: T[]) => T[]) {
     request.current++;
+    loadedTaskId.current = task.task_id;
     setLoading(false);
     setItems(update);
   }

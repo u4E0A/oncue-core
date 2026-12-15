@@ -1702,8 +1702,10 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     });
 
     const resetBtn = await screen.findByRole("button", { name: "恢复内置默认" });
+    fireEvent.click(resetBtn);
+    expect(rollbackPromptSpy).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.click(resetBtn);
+      fireEvent.click(await screen.findByRole("button", { name: "确认恢复" }));
     });
     expect(rollbackPromptSpy).toHaveBeenCalledWith("ingest_extract", 0);
   });
@@ -2249,8 +2251,10 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     fireEvent.change(screen.getByLabelText("详细内容（选填）"), {
       target: { value: "新增通知中心与模型列表自动获取能力。" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "推送站内通知" }));
+    expect(broadcastSpy).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "推送站内通知" }));
+      fireEvent.click(await screen.findByRole("button", { name: "确认推送" }));
     });
     expect(broadcastSpy).toHaveBeenCalledWith({
       title: "版本发布说明",
@@ -3048,6 +3052,10 @@ describe("Smart suggestions & formal default subtitle", () => {
     const input = await screen.findByPlaceholderText("补充说明（选填）");
     fireEvent.change(input, { target: { value: "已与团队确认" } });
     fireEvent.click(screen.getByRole("button", { name: label }));
+    if (decision === "cancel_task") {
+      expect(resolve).not.toHaveBeenCalled();
+      fireEvent.click(await screen.findByRole("button", { name: "确认取消" }));
+    }
     expect(resolve).toHaveBeenCalledWith("t_1", "neg_1", { decision, reply: "已与团队确认" });
     await waitFor(() => expect(screen.queryByText("推迟一天")).not.toBeInTheDocument());
     expect(list).toHaveBeenLastCalledWith("t_1");
@@ -3209,8 +3217,10 @@ describe("Smart suggestions & formal default subtitle", () => {
     fireEvent.click(screen.getByRole("button", { name: "下载附件 测试计划.pdf" }));
     expect(downloadSpy).toHaveBeenCalledWith(initialAtt);
 
+    fireEvent.click(screen.getByRole("button", { name: "删除附件 架构图.png" }));
+    expect(deleteSpy).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "删除附件 架构图.png" }));
+      fireEvent.click(await screen.findByRole("button", { name: "确认删除" }));
     });
     expect(deleteSpy).toHaveBeenCalledWith("att_2");
     await waitFor(() => {

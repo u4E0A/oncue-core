@@ -11,7 +11,7 @@ interface StatusBoardViewProps {
   membersMap: Record<string, ScopeMember>;
   currentUserId?: string;
   showAssignee: boolean;
-  onAction: (task: TaskCard, action: TaskAction) => Promise<void>;
+  onAction: (task: TaskCard, action: TaskAction) => Promise<boolean | void> | void;
 }
 
 export function StatusBoardView({

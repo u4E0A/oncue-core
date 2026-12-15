@@ -21,6 +21,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
   } = useTaskItems(task, api.listTaskAttachments);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [attachmentDragOver, setAttachmentDragOver] = useState(false);
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -106,8 +107,8 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
         pushToast({
           message: err.userMessage,
           tone: "warn",
-          undoLabel: "查看套餐",
-          onUndo: () => openSettings("billing"),
+          actionLabel: "查看套餐",
+          onAction: () => openSettings("billing"),
         });
       } else {
         pushToast({
@@ -209,7 +210,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
                     <span>{formatBytes(att.size_bytes)}</span>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
                     aria-label={`下载附件 ${att.filename}`}
@@ -219,16 +220,40 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
                   >
                     <Download className="h-3.5 w-3.5" />
                   </button>
-                  <button
-                    type="button"
-                    aria-label={`删除附件 ${att.filename}`}
-                    title="删除附件"
-                    disabled={deleting}
-                    onClick={() => void remove(att)}
-                    className="rounded-md p-1 text-[#94A3B8] transition-colors hover:bg-[#FEF2F2] hover:text-[#DC2626] disabled:opacity-40"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {confirmDeleteId === att.attachment_id ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={async () => {
+                          await remove(att);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="rounded-md bg-[#DC2626] px-2 py-0.5 text-[10px] font-medium text-white hover:bg-[#B91C1C] disabled:opacity-40"
+                      >
+                        确认删除
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="rounded-md px-1.5 py-0.5 text-[10px] text-[#64748B] hover:bg-[#F1F5F9]"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`删除附件 ${att.filename}`}
+                      title="删除附件"
+                      disabled={deleting}
+                      onClick={() => setConfirmDeleteId(att.attachment_id)}
+                      className="rounded-md p-1 text-[#94A3B8] transition-colors hover:bg-[#FEF2F2] hover:text-[#DC2626] disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </li>
             ))}

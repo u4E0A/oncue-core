@@ -11,17 +11,21 @@ import {
   CheckCircle2,
   Clock,
   FileText,
+  GitBranch,
+  HelpCircle,
   Lock,
   MessageSquare,
   MoreHorizontal,
   Pencil,
   Plus,
+  RefreshCw,
   SlidersHorizontal,
   Trash2,
   Unlock,
   X,
 } from "lucide-react";
 import { api, formatFriendlyError, resolvePublicBaseUrl } from "../lib/api";
+import { formatDiffValue } from "../lib/format";
 import {
   canAcceptTask,
   formatShortDateTime,
@@ -51,14 +55,24 @@ import { CueSelect } from "./ui/CueSelect";
 
 interface InspectorDrawerProps {
   task: TaskCard | null;
+  loading?: boolean;
   scope: Scope | undefined;
   members: ScopeMember[];
+  scopeTasks?: TaskCard[];
   currentUserId: string;
   capabilities?: Capabilities;
   publicBaseUrl?: string;
-  onPatchTask: (taskId: string, payload: Record<string, unknown>, version: number) => Promise<void>;
-  onAction: (task: TaskCard, action: TaskAction, payload?: Record<string, unknown>) => Promise<void>;
-  onAckFact: (taskId: string, factId: string) => Promise<void>;
+  onPatchTask: (
+    taskId: string,
+    payload: Record<string, unknown>,
+    version: number
+  ) => Promise<boolean | void> | void;
+  onAction: (
+    task: TaskCard,
+    action: TaskAction,
+    payload?: Record<string, unknown>
+  ) => Promise<boolean | void> | void;
+  onAckFact: (taskId: string, factId: string) => Promise<boolean | void> | void;
   onOpenNegotiate?: (task: TaskCard) => void;
   onResolveNegotiation?: ResolveNegotiation;
 }
@@ -84,8 +98,10 @@ const DURATION_OPTIONS = [
 
 export function InspectorDrawer({
   task,
+  loading = false,
   scope,
   members,
+  scopeTasks = [],
   currentUserId,
   capabilities,
   publicBaseUrl,
@@ -95,7 +111,7 @@ export function InspectorDrawer({
   onOpenNegotiate,
   onResolveNegotiation,
 }: InspectorDrawerProps) {
-  const { inspectedTaskId, closeInspector, pushToast } = useUIStore();
+  const { inspectedTaskId, openInspector, closeInspector, pushToast } = useUIStore();
 
   const [title, setTitle] = useState("");
   const [checklist, setChecklist] = useState<string[]>([]);
@@ -104,7 +120,10 @@ export function InspectorDrawer({
   const [timeMode, setTimeMode] = useState<"EXACT" | "FLEXIBLE" | "TBD">("TBD");
   const [dueLocal, setDueLocal] = useState("");
   const [durationMin, setDurationMin] = useState(60);
+  const [dependsOn, setDependsOn] = useState<string[]>([]);
   const [ripple, setRipple] = useState<RippleImpact | null>(null);
+  const [slotDrafts, setSlotDrafts] = useState<Record<string, string>>({});
+  const [slotSaveAsFact, setSlotSaveAsFact] = useState<Record<string, boolean>>({});
 
   // Sub-panels inside inspector (opened via header overflow menu)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -118,9 +137,17 @@ export function InspectorDrawer({
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [declineOpen, setDeclineOpen] = useState(false);
   const [declineReason, setDeclineReason] = useState("");
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  const [externalUpdateAvailable, setExternalUpdateAvailable] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
 
   const ghostInputRef = useRef<HTMLInputElement | null>(null);
+  const subFormsRef = useRef<HTMLDivElement | null>(null);
+  const loadedTaskIdRef = useRef<string | null>(null);
+  const loadedVersionRef = useRef<number | null>(null);
+  const savedFromVersionRef = useRef<number | null>(null);
+  const isDirtyRef = useRef(false);
 
   const resetFormFromTask = (src: TaskCard) => {
     setTitle(src.title);
@@ -130,11 +157,37 @@ export function InspectorDrawer({
     setTimeMode(src.time_mode);
     setDueLocal(toDatetimeLocalValue(src.due_at));
     setDurationMin(src.duration_minutes);
+    setDependsOn(src.depends_on || []);
     setHandoffTarget(src.assignee_id);
+    setSlotDrafts({});
+    setSlotSaveAsFact({});
   };
 
   useEffect(() => {
-    if (!task) return;
+    if (!task) {
+      loadedTaskIdRef.current = null;
+      loadedVersionRef.current = null;
+      savedFromVersionRef.current = null;
+      setExternalUpdateAvailable(false);
+      return;
+    }
+    const isNewTask = loadedTaskIdRef.current !== task.task_id;
+    const versionChanged = loadedVersionRef.current !== task.version;
+    if (!isNewTask && !versionChanged) {
+      return;
+    }
+    const ownSaveCompleted =
+      !isNewTask &&
+      savedFromVersionRef.current !== null &&
+      task.version > savedFromVersionRef.current;
+    if (!isNewTask && versionChanged && isDirtyRef.current && !ownSaveCompleted) {
+      setExternalUpdateAvailable(true);
+      return;
+    }
+    loadedTaskIdRef.current = task.task_id;
+    loadedVersionRef.current = task.version;
+    savedFromVersionRef.current = null;
+    setExternalUpdateAvailable(false);
     resetFormFromTask(task);
     setMoreMenuOpen(false);
     setRelayOpen(false);
@@ -142,8 +195,15 @@ export function InspectorDrawer({
     setCancelConfirmOpen(false);
     setDeclineOpen(false);
     setDeclineReason("");
+    setDiscardConfirmOpen(false);
     setRipple(null);
   }, [task]);
+
+  useEffect(() => {
+    if (declineOpen || relayOpen || rescheduleOpen || cancelConfirmOpen) {
+      subFormsRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+  }, [declineOpen, relayOpen, rescheduleOpen, cancelConfirmOpen]);
 
   // Live ripple preview when user adjusts dueLocal or duration
   useEffect(() => {
@@ -162,37 +222,53 @@ export function InspectorDrawer({
       }
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [task, timeMode, dueLocal, durationMin]);
+  }, [task?.task_id, timeMode, dueLocal, durationMin]);
 
   // Pre-check target member radar on handoff selection
+  const taskIdForRadar = task?.task_id;
+  const taskScopeIdForRadar = task?.scope_id;
+  const taskAssigneeForRadar = task?.assignee_id;
   useEffect(() => {
     if (
-      !task ||
+      !taskIdForRadar ||
+      !taskScopeIdForRadar ||
       !handoffTarget ||
-      handoffTarget === task.assignee_id ||
-      task.scope_id.startsWith("personal/")
+      handoffTarget === taskAssigneeForRadar ||
+      taskScopeIdForRadar.startsWith("personal/")
     ) {
       setHandoffRadar(null);
       return;
     }
     api
-      .radar(task.scope_id, handoffTarget)
+      .radar(taskScopeIdForRadar, handoffTarget)
       .then(setHandoffRadar)
       .catch(() => setHandoffRadar(null));
-  }, [task, handoffTarget]);
+  }, [taskIdForRadar, taskScopeIdForRadar, taskAssigneeForRadar, handoffTarget]);
 
-  const isOpen = !!inspectedTaskId && !!task;
+  const isOpen = !!inspectedTaskId && (!!task || loading);
   const isPersonal = task ? task.scope_id.startsWith("personal/") : false;
   const isAssignee = task ? task.assignee_id === currentUserId : false;
   const membersRecord = Object.fromEntries(members.map((m) => [m.user_id, m]));
+  const scopeTasksById = useMemo(() => {
+    const map: Record<string, TaskCard> = {};
+    for (const st of scopeTasks) map[st.task_id] = st;
+    return map;
+  }, [scopeTasks]);
   const canAccept = task ? canAcceptTask(task, currentUserId, membersRecord) : false;
   const meta = (task && STATE_META[task.state]) || STATE_META.READY;
   const accent = scope?.accent_color || "#0E7490";
 
+  const maxTitleUnits = capabilities?.limits?.max_task_title_chars ?? MAX_TITLE_VISUAL_UNITS;
+  const maxChecklistItems = capabilities?.limits?.max_checklist_items ?? 3;
+  const maxChecklistItemChars = capabilities?.limits?.max_checklist_item_chars ?? 25;
+
   const effectiveChecklist = useMemo(() => {
     const merged = [...checklist, ...(draftStep.trim() ? [draftStep.trim()] : [])];
-    return merged.map((c) => c.trim()).filter(Boolean).slice(0, 3);
-  }, [checklist, draftStep]);
+    return merged.map((c) => c.trim()).filter(Boolean).slice(0, maxChecklistItems);
+  }, [checklist, draftStep, maxChecklistItems]);
+
+  const dependsChanged =
+    !!task && JSON.stringify(dependsOn) !== JSON.stringify(task.depends_on || []);
 
   const isDirty =
     !!task &&
@@ -201,60 +277,123 @@ export function InspectorDrawer({
       timeMode !== task.time_mode ||
       durationMin !== task.duration_minutes ||
       (timeMode === "EXACT" && dueLocal !== toDatetimeLocalValue(task.due_at)) ||
+      dependsChanged ||
       JSON.stringify(effectiveChecklist) !== JSON.stringify(task.checklist));
+  isDirtyRef.current = isDirty;
 
-  const saveEdits = async () => {
-    if (!task) return;
+  const saveDisabled =
+    !task ||
+    busyAction !== null ||
+    Boolean(ripple?.has_hard_conflict) ||
+    (timeMode === "EXACT" && !dueLocal) ||
+    !title.trim() ||
+    visualWidth(title.trim()) > maxTitleUnits;
+
+  const saveEdits = async (): Promise<boolean> => {
+    if (!task || busyAction) return false;
     const cleanTitle = title.trim();
-    const maxTitleUnits = capabilities?.limits?.max_task_title_chars ?? MAX_TITLE_VISUAL_UNITS;
-    const maxChecklistItems = capabilities?.limits?.max_checklist_items ?? 3;
-    const maxChecklistItemChars = capabilities?.limits?.max_checklist_item_chars ?? 25;
     if (!cleanTitle) {
       pushToast({ message: "请输入任务标题", tone: "warn" });
-      return;
+      return false;
     }
     if (visualWidth(cleanTitle) > maxTitleUnits) {
-      pushToast({ message: `标题视觉长度不可超过 ${maxTitleUnits} 单位`, tone: "warn" });
-      return;
+      pushToast({
+        message: `标题过长（最多约 ${Math.floor(maxTitleUnits / 2)} 个汉字或 ${maxTitleUnits} 个英文字符）`,
+        tone: "warn",
+      });
+      return false;
     }
     if (effectiveChecklist.length > maxChecklistItems) {
       pushToast({ message: `执行步骤最多 ${maxChecklistItems} 项`, tone: "warn" });
-      return;
+      return false;
     }
     if (effectiveChecklist.some((step) => step.length > maxChecklistItemChars)) {
       pushToast({
         message: `每项执行步骤不能超过 ${maxChecklistItemChars} 个字`,
         tone: "warn",
       });
-      return;
+      return false;
+    }
+    if (timeMode === "EXACT" && !dueLocal) {
+      pushToast({ message: "请选择指定的开始时间", tone: "warn" });
+      return false;
     }
     const cleanDeliverable = deliverable.trim();
     if (cleanDeliverable.length > 500) {
       pushToast({ message: "交付物说明不可超过 500 字", tone: "warn" });
-      return;
+      return false;
     }
     const cleanDue = timeMode === "EXACT" ? fromDatetimeLocalValue(dueLocal) : null;
-    await onPatchTask(
-      task.task_id,
-      {
-        title: cleanTitle,
-        checklist: effectiveChecklist,
-        deliverable: cleanDeliverable || null,
-        clear_deliverable: !cleanDeliverable,
-        time_mode: timeMode,
-        due_at: cleanDue,
-        clear_due_at: timeMode !== "EXACT",
-        duration_minutes: durationMin,
-      },
-      task.version
-    );
-    setDraftStep("");
+    const patchPayload: Record<string, unknown> = {
+      title: cleanTitle,
+      checklist: effectiveChecklist,
+      deliverable: cleanDeliverable || null,
+      clear_deliverable: !cleanDeliverable,
+      time_mode: timeMode,
+      due_at: cleanDue,
+      clear_due_at: timeMode !== "EXACT",
+      duration_minutes: durationMin,
+    };
+    if (dependsChanged) {
+      patchPayload.depends_on = dependsOn;
+    }
+    setBusyAction("save");
+    try {
+      savedFromVersionRef.current = task.version;
+      const result = await onPatchTask(task.task_id, patchPayload, task.version);
+      if (result === false) {
+        savedFromVersionRef.current = null;
+        return false;
+      }
+      setDraftStep("");
+      setDiscardConfirmOpen(false);
+      return true;
+    } catch {
+      savedFromVersionRef.current = null;
+      return false;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const runTaskAction = async (
+    action: TaskAction,
+    payload?: Record<string, unknown>,
+    key?: string
+  ): Promise<boolean> => {
+    if (!task || busyAction) return false;
+    setBusyAction(key || action);
+    try {
+      const res = await onAction(task, action, payload);
+      return res !== false;
+    } catch {
+      return false;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const requestClose = () => {
+    if (isDirtyRef.current && !loading) {
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    closeInspector();
+  };
+
+  const navigateToDependency = (depId: string) => {
+    if (isDirtyRef.current) {
+      pushToast({ message: "请先保存或放弃当前修改再切换任务", tone: "warn" });
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    openInspector(depId);
   };
 
   const commitDraftStep = () => {
     const clean = draftStep.trim();
-    if (!clean || checklist.length >= 3) return;
-    setChecklist((prev) => [...prev, clean.slice(0, 50)]);
+    if (!clean || checklist.length >= maxChecklistItems) return;
+    setChecklist((prev) => [...prev, clean.slice(0, maxChecklistItemChars)]);
     setDraftStep("");
   };
 
@@ -277,9 +416,60 @@ export function InspectorDrawer({
 
   const selectedHandoffMember = members.find((m) => m.user_id === handoffTarget);
 
+  const availableDepCandidates = useMemo(() => {
+    if (!task) return [];
+    const linked = new Set([task.task_id, ...dependsOn]);
+    return scopeTasks
+      .filter((t) => !linked.has(t.task_id) && t.state !== "CANCELLED_NOTICE")
+      .map((t) => ({ value: t.task_id, label: t.title }));
+  }, [task, dependsOn, scopeTasks]);
+
   return (
-    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && closeInspector()}>
+    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && requestClose()}>
       <AnimatePresence>
+        {isOpen && !task && loading && (
+          <Dialog.Portal forceMount>
+            <Dialog.Overlay asChild>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="fixed inset-0 z-40 bg-[#0F172A]/25 backdrop-blur-[1.5px]"
+              />
+            </Dialog.Overlay>
+            <Dialog.Content asChild>
+              <motion.aside
+                initial={{ x: "100%" }}
+                animate={{ x: 0 }}
+                exit={{ x: "100%" }}
+                transition={SPRING_DRAWER}
+                className="fixed bottom-0 right-0 top-0 z-50 flex w-full max-w-[436px] flex-col border-l border-[#E2E8F0] bg-[#F8FAFC] shadow-[-8px_0_30px_rgba(15,23,42,0.12)] outline-none"
+              >
+                <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-white px-5 py-3">
+                  <div className="flex items-center gap-2 text-xs text-[#64748B]">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#0E7490]" />
+                    <Dialog.Title className="m-0 text-xs font-medium text-[#475569]">
+                      正在加载任务详情…
+                    </Dialog.Title>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="关闭详情"
+                    onClick={closeInspector}
+                    className="rounded-md p-1.5 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="flex flex-col gap-3 p-5" aria-busy="true">
+                  <div className="h-24 animate-pulse rounded-xl bg-white" />
+                  <div className="h-32 animate-pulse rounded-xl bg-white" />
+                </div>
+              </motion.aside>
+            </Dialog.Content>
+          </Dialog.Portal>
+        )}
         {isOpen && task && (
           <Dialog.Portal forceMount>
             <Dialog.Overlay asChild>
@@ -398,13 +588,33 @@ export function InspectorDrawer({
                     <button
                       type="button"
                       aria-label="关闭详情"
-                      onClick={closeInspector}
+                      onClick={requestClose}
                       className="rounded-md p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
                     >
                       <X className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
+
+                {externalUpdateAvailable && (
+                  <div className="flex items-center justify-between gap-2 border-b border-[#FDE68A] bg-[#FFFBEB] px-5 py-2 text-xs text-[#78350F]">
+                    <span className="flex items-center gap-1.5">
+                      <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                      <span>任务已有新版本（v{task.version}），已保留你的未保存修改</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        loadedVersionRef.current = task.version;
+                        setExternalUpdateAvailable(false);
+                        resetFormFromTask(task);
+                      }}
+                      className="shrink-0 font-semibold text-[#B45309] underline"
+                    >
+                      加载最新
+                    </button>
+                  </div>
+                )}
 
                 {/* Scrollable Body */}
                 <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
@@ -431,12 +641,12 @@ export function InspectorDrawer({
                       <Pencil className="h-3.5 w-3.5 shrink-0 text-[#94A3B8] transition-all group-hover:text-[#0E7490] group-focus-within:hidden" />
                       <span
                         className={`font-mono-num shrink-0 text-[10px] transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${
-                          visualWidth(title) > MAX_TITLE_VISUAL_UNITS
+                          visualWidth(title) > maxTitleUnits
                             ? "font-semibold text-[#E11D48] opacity-100"
                             : "text-[#64748B] opacity-70"
                         }`}
                       >
-                        {visualWidth(title)}/{MAX_TITLE_VISUAL_UNITS}
+                        {visualWidth(title)}/{maxTitleUnits}
                       </span>
                     </div>
 
@@ -537,11 +747,12 @@ export function InspectorDrawer({
                       {task.state === "READY" && (
                         <button
                           type="button"
+                          disabled={busyAction !== null}
                           onClick={async () => {
-                            await onAction(task, "complete");
-                            closeInspector();
+                            const ok = await runTaskAction("complete");
+                            if (ok) closeInspector();
                           }}
-                          className="rounded-lg bg-[#157347] px-4 py-1.5 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#115E3A]"
+                          className="rounded-lg bg-[#157347] px-4 py-1.5 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#115E3A] disabled:opacity-45"
                         >
                           标记完成
                         </button>
@@ -551,8 +762,9 @@ export function InspectorDrawer({
                         (canAccept ? (
                           <button
                             type="button"
-                            onClick={() => void onAction(task, "accept")}
-                            className="rounded-lg bg-[#0F172A] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
+                            disabled={busyAction !== null}
+                            onClick={() => void runTaskAction("accept")}
+                            className="rounded-lg bg-[#0F172A] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
                           >
                             {task.pending_handoff_to === currentUserId
                               ? "接受转派"
@@ -615,11 +827,12 @@ export function InspectorDrawer({
                       {task.state === "CANCELLED_NOTICE" && (
                         <button
                           type="button"
+                          disabled={busyAction !== null}
                           onClick={async () => {
-                            await onAction(task, "ack_cancel");
-                            closeInspector();
+                            const ok = await runTaskAction("ack_cancel");
+                            if (ok) closeInspector();
                           }}
-                          className="rounded-lg bg-[#B45309] px-4 py-1.5 text-xs font-medium text-white"
+                          className="rounded-lg bg-[#B45309] px-4 py-1.5 text-xs font-medium text-white disabled:opacity-45"
                         >
                           知晓并移出
                         </button>
@@ -634,8 +847,9 @@ export function InspectorDrawer({
                           role="switch"
                           aria-checked={task.rigidity === "HARD_LOCK"}
                           aria-label="切换时间锁定状态"
-                          onClick={() => void onAction(task, "toggle_rigidity")}
-                          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                          disabled={busyAction !== null}
+                          onClick={() => void runTaskAction("toggle_rigidity")}
+                          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-45 ${
                             task.rigidity === "HARD_LOCK"
                               ? "bg-[#0F172A] text-white hover:bg-[#1E293B]"
                               : "border border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]"
@@ -657,6 +871,7 @@ export function InspectorDrawer({
                   </div>
 
                   {/* Secondary Contextual Sub-Forms triggered from Header `···` */}
+                  <div ref={subFormsRef} className="flex flex-col gap-3">
                   {declineOpen && (
                     <div className="flex flex-col gap-2.5 rounded-xl border border-[#FECACA] bg-[#FFF1F2]/75 p-3.5 text-xs">
                       <div className="font-semibold text-[#9F1239]">确认拒绝此任务</div>
@@ -697,11 +912,15 @@ export function InspectorDrawer({
                         </button>
                         <button
                           type="button"
+                          disabled={busyAction !== null}
                           onClick={async () => {
-                            await onAction(task, "decline", { reason: declineReason });
-                            setDeclineOpen(false);
+                            const ok = await runTaskAction("decline", { reason: declineReason });
+                            if (ok) {
+                              setDeclineOpen(false);
+                              setDeclineReason("");
+                            }
                           }}
-                          className="rounded-lg bg-[#BE123C] px-3 py-1 font-medium text-white hover:bg-[#9F1239]"
+                          className="rounded-lg bg-[#BE123C] px-3 py-1 font-medium text-white hover:bg-[#9F1239] disabled:opacity-45"
                         >
                           确认拒绝
                         </button>
@@ -737,13 +956,13 @@ export function InspectorDrawer({
                         </button>
                         <button
                           type="button"
-                          disabled={!relayTitle.trim() || !relayAssignee}
+                          disabled={busyAction !== null || !relayTitle.trim() || !relayAssignee}
                           onClick={async () => {
-                            await onAction(task, "complete_and_relay", {
+                            const ok = await runTaskAction("complete_and_relay", {
                               next_assignee_id: relayAssignee,
                               next_title: relayTitle.trim(),
                             });
-                            closeInspector();
+                            if (ok) closeInspector();
                           }}
                           className="rounded-lg bg-[#0E7490] px-3 py-1 font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
                         >
@@ -773,13 +992,17 @@ export function InspectorDrawer({
                         </button>
                         <button
                           type="button"
+                          disabled={busyAction !== null}
                           onClick={async () => {
-                            await onAction(task, "request_reschedule", {
+                            const ok = await runTaskAction("request_reschedule", {
                               reason: rescheduleReason.trim() || "申请调整排期",
                             });
-                            setRescheduleOpen(false);
+                            if (ok) {
+                              setRescheduleOpen(false);
+                              setRescheduleReason("");
+                            }
                           }}
-                          className="rounded-lg bg-[#B45309] px-3 py-1 font-medium text-white"
+                          className="rounded-lg bg-[#B45309] px-3 py-1 font-medium text-white disabled:opacity-45"
                         >
                           提交申请
                         </button>
@@ -807,24 +1030,19 @@ export function InspectorDrawer({
                         </button>
                         <button
                           type="button"
+                          disabled={busyAction !== null}
                           onClick={async () => {
-                            try {
-                              await onAction(task, "cancel");
-                              closeInspector();
-                            } catch (err) {
-                              pushToast({
-                                message: formatFriendlyError(err, "取消任务失败"),
-                                tone: "warn",
-                              });
-                            }
+                            const ok = await runTaskAction("cancel");
+                            if (ok) closeInspector();
                           }}
-                          className="rounded-lg bg-[#DC2626] px-3 py-1 font-medium text-white hover:bg-[#B91C1C]"
+                          className="rounded-lg bg-[#DC2626] px-3 py-1 font-medium text-white hover:bg-[#B91C1C] disabled:opacity-45"
                         >
                           确认取消
                         </button>
                       </div>
                     </div>
                   )}
+                  </div>
 
                   {/* Substantive Diff Alert */}
                   {task.pending_diff.length > 0 && (
@@ -838,21 +1056,127 @@ export function InspectorDrawer({
                             <span className="text-[11px] font-medium text-[#475569]">
                               {DIFF_FIELD_LABELS[d.field_name] || d.field_name}:
                             </span>
-                            <span className="text-[#B91C1C] line-through">{String(d.before)}</span>
+                            <span className="text-[#B91C1C] line-through">
+                              {formatDiffValue(d.field_name, d.before, {
+                                membersMap: membersRecord,
+                                tasksMap: scopeTasksById,
+                              })}
+                            </span>
                             <span>→</span>
-                            <span className="font-medium text-[#157347]">{String(d.after)}</span>
+                            <span className="font-medium text-[#157347]">
+                              {formatDiffValue(d.field_name, d.after, {
+                                membersMap: membersRecord,
+                                tasksMap: scopeTasksById,
+                              })}
+                            </span>
                           </div>
                         ))}
                       </div>
                     </div>
                   )}
 
+                  {/* Missing Slots Fill & Request Block */}
+                  {task.missing_slots.length > 0 &&
+                    task.state !== "DONE" &&
+                    task.state !== "CANCELLED_NOTICE" && (
+                      <div className="flex flex-col gap-2 rounded-xl border border-[#E2E8F0] bg-white p-3.5 text-xs">
+                        <div className="flex items-center gap-1.5 font-medium text-[#475569]">
+                          <HelpCircle className="h-3.5 w-3.5 text-[#D97706]" />
+                          <span>待补充信息（{task.missing_slots.length}）</span>
+                        </div>
+                        {task.missing_slots.map((ms) => {
+                          const draft = slotDrafts[ms.slot_id] ?? "";
+                          const asFact = Boolean(slotSaveAsFact[ms.slot_id]);
+                          return (
+                            <div
+                              key={ms.slot_id}
+                              className="flex flex-col gap-1.5 rounded-lg border border-[#F1F5F9] bg-[#F8FAFC] p-2.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-medium text-[#0F172A]">{ms.label}</span>
+                                {ms.requested && (
+                                  <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] text-[#92400E]">
+                                    已请求补充
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={draft}
+                                  onChange={(e) =>
+                                    setSlotDrafts((p) => ({ ...p, [ms.slot_id]: e.target.value }))
+                                  }
+                                  placeholder={`填入「${ms.label}」…`}
+                                  className="cue-field min-w-0 flex-1 rounded-md px-2 py-1 text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={busyAction !== null || !draft.trim()}
+                                  onClick={async () => {
+                                    const ok = await runTaskAction(
+                                      "fill_slot",
+                                      {
+                                        slot_id: ms.slot_id,
+                                        value: draft.trim(),
+                                        save_as_fact: !isPersonal && asFact,
+                                      },
+                                      `slot:${ms.slot_id}`
+                                    );
+                                    if (ok) {
+                                      setSlotDrafts((p) => ({ ...p, [ms.slot_id]: "" }));
+                                    }
+                                  }}
+                                  className="rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
+                                >
+                                  提交
+                                </button>
+                              </div>
+                              {!isPersonal && (
+                                <div className="flex items-center justify-between gap-2 text-[11px] text-[#64748B]">
+                                  <label className="flex cursor-pointer items-center gap-1">
+                                    <input
+                                      type="checkbox"
+                                      checked={asFact}
+                                      onChange={(e) =>
+                                        setSlotSaveAsFact((p) => ({
+                                          ...p,
+                                          [ms.slot_id]: e.target.checked,
+                                        }))
+                                      }
+                                    />
+                                    <span>同时保存到项目资料</span>
+                                  </label>
+                                  {task.creator_id !== currentUserId && !ms.requested && (
+                                    <button
+                                      type="button"
+                                      disabled={busyAction !== null}
+                                      onClick={() =>
+                                        void runTaskAction(
+                                          "request_slot_fill",
+                                          { slot_id: ms.slot_id },
+                                          `reqslot:${ms.slot_id}`
+                                        )
+                                      }
+                                      className="font-medium text-[#0E7490] hover:underline disabled:opacity-45"
+                                    >
+                                      请求发起人补充
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
                   {/* Figurative Checklist Card (Zero "+ 加一条" Button) & Deliverable */}
                   <div className="flex flex-col gap-3 border-t border-[#E2E8F0] pt-3.5 text-xs">
                     <div className="flex items-center justify-between text-[#475569]">
                       <span className="font-medium">执行步骤</span>
-                      <span className="font-mono-num text-[11px] text-[#94A3B8]">
-                        {effectiveChecklist.length}/3
+                      <span className="font-mono-num text-[11px] text-[#64748B]">
+                        {effectiveChecklist.length}/{maxChecklistItems}
                       </span>
                     </div>
 
@@ -868,7 +1192,7 @@ export function InspectorDrawer({
                           <input
                             type="text"
                             aria-label={`执行步骤 ${idx + 1}`}
-                            maxLength={25}
+                            maxLength={maxChecklistItemChars}
                             value={item}
                             placeholder="输入执行步骤…"
                             onChange={(e) => {
@@ -903,7 +1227,7 @@ export function InspectorDrawer({
                         </div>
                       ))}
 
-                      {checklist.length < 3 && (
+                      {checklist.length < maxChecklistItems && (
                         <div className="flex items-center gap-2.5 bg-[#F8FAFC]/60 px-3 py-2 focus-within:bg-white">
                           <span
                             aria-hidden="true"
@@ -915,7 +1239,7 @@ export function InspectorDrawer({
                             ref={ghostInputRef}
                             type="text"
                             aria-label="添加执行步骤"
-                            maxLength={25}
+                            maxLength={maxChecklistItemChars}
                             value={draftStep}
                             onChange={(e) => setDraftStep(e.target.value)}
                             onBlur={commitDraftStep}
@@ -974,7 +1298,16 @@ export function InspectorDrawer({
                     <CueSegmented
                       ariaLabel="时间模式"
                       value={timeMode}
-                      onValueChange={setTimeMode}
+                      onValueChange={(next) => {
+                        const nextMode = next as "EXACT" | "FLEXIBLE" | "TBD";
+                        setTimeMode(nextMode);
+                        if (nextMode === "EXACT" && !dueLocal) {
+                          const d = new Date();
+                          d.setMinutes(0, 0, 0);
+                          d.setHours(d.getHours() + 1);
+                          setDueLocal(toDatetimeLocalValue(d.toISOString()));
+                        }
+                      }}
                       options={[
                         { value: "EXACT", label: "指定时间" },
                         { value: "FLEXIBLE", label: "本周弹性" },
@@ -1070,7 +1403,12 @@ export function InspectorDrawer({
                   </div>
 
                   {/* Streamlined Assignee Selector (Handoff Confirm appears only on change) */}
-                  {!isPersonal && !task.contract_bridge_id && members.length > 0 && (
+                  {!isPersonal &&
+                    !task.contract_bridge_id &&
+                    members.length > 0 &&
+                    task.state !== "DONE" &&
+                    task.state !== "CANCELLED_NOTICE" &&
+                    task.permissions?.can_assign_others !== false && (
                     <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
                       <span className="font-medium text-[#475569]">负责人与转派</span>
                       <CueSelect
@@ -1089,7 +1427,7 @@ export function InspectorDrawer({
                                     ? ` · 最近空档 ${formatShortDateTime(handoffRadar.suggested_slots[0].start_at)}`
                                     : ""
                                 }`
-                              : `准备转派给「${selectedHandoffMember?.display_name || handoffTarget}」`}
+                              : `准备转派给「${selectedHandoffMember?.display_name || "对方"}」`}
                           </div>
                           <div className="mt-2 flex justify-end gap-2">
                             <button
@@ -1101,16 +1439,84 @@ export function InspectorDrawer({
                             </button>
                             <button
                               type="button"
+                              disabled={busyAction !== null}
                               onClick={() =>
-                                void onAction(task, "handoff", { to_user_id: handoffTarget })
+                                void runTaskAction("handoff", { to_user_id: handoffTarget })
                               }
-                              className="rounded-lg bg-[#0E7490] px-3 py-1 font-medium text-white hover:bg-[#155E75]"
+                              className="rounded-lg bg-[#0E7490] px-3 py-1 font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
                             >
                               确认转派给 {selectedHandoffMember?.display_name || "对方"}
                             </button>
                           </div>
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {/* Upstream Dependencies (depends_on) */}
+                  {(dependsOn.length > 0 ||
+                    (availableDepCandidates.length > 0 &&
+                      task.state !== "DONE" &&
+                      task.state !== "CANCELLED_NOTICE")) && (
+                    <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
+                      <div className="flex items-center gap-1.5 font-medium text-[#475569]">
+                        <GitBranch className="h-3.5 w-3.5 text-[#0E7490]" />
+                        <span>前置依赖（{dependsOn.length}）</span>
+                      </div>
+                      {dependsOn.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {dependsOn.map((depId) => {
+                            const depTask = scopeTasksById[depId];
+                            const depState = depTask ? STATE_META[depTask.state] : null;
+                            return (
+                              <div
+                                key={depId}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px]"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => navigateToDependency(depId)}
+                                  className="font-medium text-[#0F172A] hover:text-[#0E7490] hover:underline"
+                                >
+                                  {depTask?.title || "查看前置任务"}
+                                </button>
+                                {depState && (
+                                  <span className={`text-[10px] ${depState.textClass}`}>
+                                    {depState.label}
+                                  </span>
+                                )}
+                                {task.state !== "DONE" && task.state !== "CANCELLED_NOTICE" && (
+                                  <button
+                                    type="button"
+                                    aria-label={`移除前置依赖 ${depTask?.title || depId}`}
+                                    onClick={() =>
+                                      setDependsOn((prev) => prev.filter((id) => id !== depId))
+                                    }
+                                    className="rounded p-0.5 text-[#94A3B8] hover:text-[#DC2626]"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {availableDepCandidates.length > 0 &&
+                        task.state !== "DONE" &&
+                        task.state !== "CANCELLED_NOTICE" && (
+                          <CueSelect
+                            ariaLabel="添加前置依赖"
+                            size="sm"
+                            value=""
+                            placeholder="添加前置依赖…"
+                            onValueChange={(nextDepId) => {
+                              if (!nextDepId || dependsOn.includes(nextDepId)) return;
+                              setDependsOn((prev) => [...prev, nextDepId]);
+                            }}
+                            options={availableDepCandidates}
+                          />
+                        )}
                     </div>
                   )}
 
@@ -1159,6 +1565,43 @@ export function InspectorDrawer({
                   <TaskHistory key={task.task_id} task={task} revision={historyRevision} />
                 </div>
 
+                {/* Discard Confirmation Guard */}
+                {discardConfirmOpen && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#FDE68A] bg-[#FFFBEB] px-5 py-2.5 text-xs">
+                    <span className="font-medium text-[#78350F]">有未保存修改，关闭将丢失当前编辑</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setDiscardConfirmOpen(false)}
+                        className="rounded-md px-2 py-1 text-[#78350F] hover:bg-[#FEF3C7]"
+                      >
+                        继续编辑
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiscardConfirmOpen(false);
+                          closeInspector();
+                        }}
+                        className="rounded-md border border-[#FECACA] bg-white px-2.5 py-1 text-[#B91C1C] hover:bg-[#FEF2F2]"
+                      >
+                        放弃并关闭
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saveDisabled}
+                        onClick={async () => {
+                          const ok = await saveEdits();
+                          if (ok) closeInspector();
+                        }}
+                        className="rounded-md bg-[#0E7490] px-2.5 py-1 font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
+                      >
+                        保存并关闭
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Sticky Contextual Save Footer (Appears only when dirty) */}
                 <AnimatePresence initial={false}>
                   {isDirty && (
@@ -1173,18 +1616,21 @@ export function InspectorDrawer({
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => resetFormFromTask(task)}
+                          onClick={() => {
+                            resetFormFromTask(task);
+                            setDiscardConfirmOpen(false);
+                          }}
                           className="rounded-lg px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9]"
                         >
                           放弃
                         </button>
                         <button
                           type="button"
-                          disabled={visualWidth(title.trim()) > MAX_TITLE_VISUAL_UNITS || !title.trim()}
+                          disabled={saveDisabled}
                           onClick={() => void saveEdits()}
                           className="rounded-lg bg-[#0E7490] px-4 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-[#155E75] disabled:opacity-45"
                         >
-                          保存更改（⌘S）
+                          {busyAction === "save" ? "保存中…" : "保存更改（⌘S）"}
                         </button>
                       </div>
                     </motion.div>

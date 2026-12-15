@@ -618,6 +618,8 @@ export const api = {
     );
   },
 
+  getTask: (taskId: string) =>
+    request<{ task: TaskCard }>(`/api/v1/tasks/${encodeURIComponent(taskId)}`),
   createTask: (scopeId: string, payload: Record<string, unknown>) =>
     request<{ task: TaskCard }>(`/api/v1/scopes/${encodeURI(scopeId)}/tasks`, {
       method: "POST",

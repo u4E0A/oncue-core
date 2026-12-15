@@ -181,6 +181,8 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
   const [grantPlanId, setGrantPlanId] = useState("pro");
   const [grantDays, setGrantDays] = useState("30");
   const [granting, setGranting] = useState(false);
+  const [confirmDeletePlanId, setConfirmDeletePlanId] = useState<string | null>(null);
+  const [confirmRevokeSub, setConfirmRevokeSub] = useState(false);
 
   const hydrateChannelDrafts = useCallback((items: BillingChannelAdmin[]) => {
     const drafts: Record<string, ChannelDraft> = {};
@@ -824,28 +826,47 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
                         >
                           编辑
                         </button>
-                        {!p.is_default_free && (
-                          <button
-                            type="button"
-                            aria-label={`删除套餐 ${p.display_name}`}
-                            onClick={async () => {
-                              try {
-                                await adminBillingApi.deletePlan(p.plan_id);
-                                await loadBillingAdmin();
-                                onMutated?.();
-                                pushToast({ message: "套餐已删除", tone: "info" });
-                              } catch (err) {
-                                pushToast({
-                                  message: formatFriendlyError(err, "删除失败"),
-                                  tone: "warn",
-                                });
-                              }
-                            }}
-                            className="text-[#9CA3AF] hover:text-[#DC2626]"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                        {!p.is_default_free &&
+                          (confirmDeletePlanId === p.plan_id ? (
+                            <span className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await adminBillingApi.deletePlan(p.plan_id);
+                                    setConfirmDeletePlanId(null);
+                                    await loadBillingAdmin();
+                                    onMutated?.();
+                                    pushToast({ message: "套餐已删除", tone: "info" });
+                                  } catch (err) {
+                                    pushToast({
+                                      message: formatFriendlyError(err, "删除失败"),
+                                      tone: "warn",
+                                    });
+                                  }
+                                }}
+                                className="rounded bg-[#DC2626] px-1.5 py-0.5 text-[10px] font-medium text-white"
+                              >
+                                确认删除
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeletePlanId(null)}
+                                className="text-[10px] text-[#6B7280] hover:underline"
+                              >
+                                取消
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`删除套餐 ${p.display_name}`}
+                              onClick={() => setConfirmDeletePlanId(p.plan_id)}
+                              className="text-[#9CA3AF] hover:text-[#DC2626]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          ))}
                       </div>
                     </td>
                   </tr>
@@ -1432,33 +1453,55 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
               >
                 开通 / 延期
               </button>
-              <button
-                type="button"
-                disabled={granting || !grantIdent.trim()}
-                onClick={async () => {
-                  setGranting(true);
-                  try {
-                    await adminBillingApi.grantSubscription({
-                      target_ident: grantIdent.trim(),
-                      action: "revoke",
-                    });
-                    setGrantIdent("");
-                    await loadBillingAdmin();
-                    onMutated?.();
-                    pushToast({ message: "已回收至免费版", tone: "info" });
-                  } catch (err) {
-                    pushToast({
-                      message: formatFriendlyError(err, "操作失败"),
-                      tone: "warn",
-                    });
-                  } finally {
-                    setGranting(false);
-                  }
-                }}
-                className="rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 text-xs font-medium text-[#B91C1C] disabled:opacity-40"
-              >
-                回收至免费版
-              </button>
+              {confirmRevokeSub ? (
+                <div className="flex items-center gap-1.5 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1 text-[11px]">
+                  <span className="text-[#991B1B]">确认回收「{grantIdent.trim()}」订阅？</span>
+                  <button
+                    type="button"
+                    disabled={granting || !grantIdent.trim()}
+                    onClick={async () => {
+                      setGranting(true);
+                      try {
+                        await adminBillingApi.grantSubscription({
+                          target_ident: grantIdent.trim(),
+                          action: "revoke",
+                        });
+                        setGrantIdent("");
+                        setConfirmRevokeSub(false);
+                        await loadBillingAdmin();
+                        onMutated?.();
+                        pushToast({ message: "已回收至免费版", tone: "info" });
+                      } catch (err) {
+                        pushToast({
+                          message: formatFriendlyError(err, "操作失败"),
+                          tone: "warn",
+                        });
+                      } finally {
+                        setGranting(false);
+                      }
+                    }}
+                    className="rounded bg-[#DC2626] px-2 py-0.5 font-medium text-white disabled:opacity-40"
+                  >
+                    确认回收
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRevokeSub(false)}
+                    className="rounded px-1.5 py-0.5 text-[#4B5563] hover:bg-white"
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={granting || !grantIdent.trim()}
+                  onClick={() => setConfirmRevokeSub(true)}
+                  className="rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 text-xs font-medium text-[#B91C1C] disabled:opacity-40"
+                >
+                  回收至免费版
+                </button>
+              )}
             </div>
           </section>
 

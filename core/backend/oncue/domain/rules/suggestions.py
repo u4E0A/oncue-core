@@ -16,6 +16,7 @@ from oncue.domain.models import (
     TaskCard,
     TaskState,
 )
+from oncue.domain.rules.privacy import is_personal_scope
 from oncue.domain.rules.text_width import truncate_visual_width
 
 DEFAULT_DECLINE_REASONS: tuple[str, ...] = (
@@ -169,7 +170,7 @@ def build_deterministic_scope_task_suggestions(
     now: datetime,
 ) -> list[dict[str, Any]]:
     """Build instant, context-aware task creation/assignment presets for a workspace."""
-    is_personal = scope.scope_id.startswith("scope_personal_")
+    is_personal = is_personal_scope(scope.scope_id)
     valid_ids = {m.user_id for m, _ in members_with_load}
     default_assignee = preferred_assignee_id if preferred_assignee_id in valid_ids else None
     if default_assignee is None and members_with_load:

@@ -169,10 +169,20 @@ async def test_ingest_graph_cold_archive_reconcile_and_interrupt_resume(
         assert drafts[1]["time_mode"] == "TBD"
 
         # Human approves after assigning d_2 to Chen
+        published_batches: list[Any] = []
+        orig_publish = bus.publish
+
+        async def _capture_publish(events: Any) -> None:
+            published_batches.extend(list(events))
+            await orig_publish(events)
+
+        bus.publish = _capture_publish  # type: ignore[method-assign]
         drafts[1]["assignee_id"] = u_chen.user_id
         resumed = await runner.resume_run(p_chen, rec.run_id, {"approved_tasks": drafts, "approved_facts": []})
         assert resumed.status == "COMPLETED"
         assert len(resumed.result["committed_task_ids"]) == 2
+        created_events = [ev for ev in published_batches if getattr(ev, "event_type", "") == "task.created"]
+        assert len(created_events) == 2
     finally:
         await ckpt.close()
 

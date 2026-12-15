@@ -100,6 +100,7 @@ class GraphRunner:
             task_service=task_service,
             fact_service=fact_service,
             checkpointer=checkpointer,
+            event_bus=event_bus,
             stage_callback=self._on_stage,
             chunk_size=self._ingest_chunk_size,
             max_chunks=self._ingest_max_chunks,
@@ -110,6 +111,7 @@ class GraphRunner:
             llm_factory=llm_factory,
             task_service=task_service,
             checkpointer=checkpointer,
+            event_bus=event_bus,
             stage_callback=self._on_stage,
         )
         self._negotiation_graph = build_negotiation_graph(
