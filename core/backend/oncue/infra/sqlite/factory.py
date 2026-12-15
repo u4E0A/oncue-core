@@ -37,4 +37,5 @@ class SQLiteStorageBackendFactory:
                 paramstyle="qmark",
             )
 
+        _conn_factory._oncue_pool_key = resolved.resolve()  # type: ignore[attr-defined]
         return _conn_factory

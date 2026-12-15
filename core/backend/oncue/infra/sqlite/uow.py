@@ -51,4 +51,5 @@ class SQLiteUnitOfWork(SQLUnitOfWork):
                 paramstyle="qmark",
             ),
             dialect=SQLiteDialect(),
+            pool_key=db_path.resolve(),
         )

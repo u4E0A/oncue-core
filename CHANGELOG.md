@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Exposed `current_uow_connection` on `SQLUnitOfWork`, non-mutating `is_limited` / `assert_not_limited` helpers on `SlidingWindowRateLimiter` / `api.deps`, and batch repository helpers (`UserRepository.get_by_ids`, `ScopeRepository.max_member_count_for_owned_scopes`).
+
 ### Fixed
 - Switching tasks in the Web inspector clears the previous task’s negotiation drafts. Late responses can no longer replace newer attachments or history.
 - Direct additions and invite acceptance now publish membership changes immediately. Ordinary invitations emit `member.added` and shadow claims emit `member.shadow_promoted`.

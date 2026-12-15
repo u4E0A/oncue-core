@@ -584,3 +584,55 @@ def test_live_mysql_end_to_end(tmp_path: Path) -> None:
     if not my_url:
         pytest.skip("ONCUE_TEST_MYSQL_URL is not set")
     _run_live_backend_smoke(my_url, "mysql", tmp_path)
+
+
+def test_uow_connection_context_rate_limit_peek_and_batch_repos(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    from oncue.domain.errors import RateLimitedError
+    from oncue.domain.models import MemberStatus, Scope, ScopeMember, User
+    from oncue.infra.net_guard import SlidingWindowRateLimiter
+    from oncue.infra.sql.uow import current_uow_connection
+    from oncue.infra.sqlite.uow import SQLiteUnitOfWork
+
+    db_path = tmp_path / "infra_helpers.db"
+    apply_sqlite_migrations(db_path)
+
+    assert current_uow_connection(db_path.resolve()) is None
+    now = datetime.now(UTC)
+    with SQLiteUnitOfWork(db_path) as uow:
+        assert current_uow_connection(db_path.resolve()) is not None
+        assert current_uow_connection(tmp_path / "other.db") is None
+
+        u1 = User("u_1", "u1", None, "U1", None, created_at=now)
+        u2 = User("u_2", "u2", None, "U2", None, created_at=now)
+        u3 = User("u_3", "u3", None, "U3", None, created_at=now)
+        for u in (u1, u2, u3):
+            uow.users.save(u)
+
+        uow.scopes.save_scope(Scope("personal/u_1", "私事", None, "u_1", created_at=now))
+        uow.scopes.save_member(ScopeMember("personal/u_1", "u_1", "U1", [], MemberStatus.ACTIVE, role="OWNER"))
+        uow.scopes.save_scope(Scope("sc_team1", "Team 1", None, "u_1", created_at=now))
+        uow.scopes.save_member(ScopeMember("sc_team1", "u_1", "U1", [], MemberStatus.ACTIVE, role="OWNER"))
+        uow.scopes.save_member(ScopeMember("sc_team1", "u_2", "U2", [], MemberStatus.ACTIVE, role="MEMBER"))
+        uow.scopes.save_scope(Scope("sc_team2", "Team 2", None, "u_1", created_at=now))
+        uow.scopes.save_member(ScopeMember("sc_team2", "u_1", "U1", [], MemberStatus.ACTIVE, role="OWNER"))
+        uow.scopes.save_member(ScopeMember("sc_team2", "u_2", "U2", [], MemberStatus.ACTIVE, role="MEMBER"))
+        uow.scopes.save_member(ScopeMember("sc_team2", "u_3", "U3", [], MemberStatus.ACTIVE, role="MEMBER"))
+        uow.commit()
+
+        batch = uow.users.get_by_ids(["u_1", "u_3", "u_1", "", "u_missing"])
+        assert set(batch.keys()) == {"u_1", "u_3"}
+        assert uow.scopes.max_member_count_for_owned_scopes("u_1") == 3
+        assert uow.scopes.max_member_count_for_owned_scopes("u_3") == 0
+
+    assert current_uow_connection(db_path.resolve()) is None
+
+    limiter = SlidingWindowRateLimiter()
+    assert limiter.is_limited("b", "k", limit=2) is None
+    assert limiter._events == {}
+    limiter.check_or_raise("b", "k", limit=2)
+    limiter.check_or_raise("b", "k", limit=2)
+    assert limiter.is_limited("b", "k", limit=2) is not None
+    with pytest.raises(RateLimitedError):
+        limiter.assert_not_limited("b", "k", limit=2)

@@ -363,6 +363,28 @@ def enforce_rate_limit(
     )
 
 
+def check_rate_limit_not_exceeded(
+    container: AppContainer,
+    request: Request | None,
+    *,
+    bucket: str,
+    key: str,
+    limit: int,
+    window_seconds: int = 60,
+    detail: str = "请求过于频繁，请稍后再试。",
+) -> None:
+    del request
+    if not container.settings.rate_limit_enabled:
+        return
+    container.rate_limiter.assert_not_limited(
+        bucket,
+        key,
+        limit=limit,
+        window_seconds=window_seconds,
+        detail=detail,
+    )
+
+
 def enforce_ai_rate_limit(
     container: AppContainer,
     request: Request | None,

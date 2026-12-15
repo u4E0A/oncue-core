@@ -168,6 +168,51 @@ class SlidingWindowRateLimiter:
 
             q.append(now)
 
+    def is_limited(
+        self,
+        bucket: str,
+        key: str,
+        *,
+        limit: int,
+        window_seconds: int = 60,
+    ) -> int | None:
+        """Return remaining retry-after seconds if `(bucket, key)` is over limit without mutating."""
+        if limit <= 0 or window_seconds <= 0:
+            return None
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        composite = (bucket, key)
+        with self._lock:
+            q = self._events.get(composite)
+            if not q:
+                return None
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= limit:
+                return max(1, math.ceil(q[0] + window_seconds - now))
+            return None
+
+    def assert_not_limited(
+        self,
+        bucket: str,
+        key: str,
+        *,
+        limit: int,
+        window_seconds: int = 60,
+        detail: str = "请求过于频繁，请稍后再试。",
+    ) -> None:
+        retry_after = self.is_limited(bucket, key, limit=limit, window_seconds=window_seconds)
+        if retry_after is not None:
+            raise RateLimitedError(
+                detail,
+                meta={
+                    "bucket": bucket,
+                    "limit": limit,
+                    "window_seconds": window_seconds,
+                    "retry_after_seconds": retry_after,
+                },
+            )
+
     def _evict_oldest_unlocked(self, cutoff: float) -> None:
         stale = [k for k, vals in self._events.items() if not vals or vals[-1] <= cutoff]
         for k in stale:

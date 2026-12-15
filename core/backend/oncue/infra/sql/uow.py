@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar, Token
 from typing import Any
 
 from oncue.infra.sql.dialect import DBConnection, SQLDialect
@@ -40,21 +41,45 @@ __all__ = [
     "SQLUnitOfWork",
     "SQLUserRepository",
     "SQLWebhookRepository",
+    "current_uow_connection",
 ]
+
+_ACTIVE_UOW_CONNS: ContextVar[tuple[tuple[object, DBConnection], ...]] = ContextVar(
+    "_oncue_active_uow_conns",
+    default=(),
+)
+
+
+def current_uow_connection(pool_key: object | None = None) -> DBConnection | None:
+    """Return the innermost active DBConnection on this context, optionally matching `pool_key`."""
+    entries = _ACTIVE_UOW_CONNS.get()
+    for entry_key, conn in reversed(entries):
+        if pool_key is None or entry_key == pool_key:
+            return conn
+    return None
 
 
 class SQLUnitOfWork:
     """Bind all repositories to one connection and roll back uncommitted work on exit."""
 
-    def __init__(self, conn_factory: Callable[[], DBConnection], dialect: SQLDialect) -> None:
+    def __init__(
+        self,
+        conn_factory: Callable[[], DBConnection],
+        dialect: SQLDialect,
+        *,
+        pool_key: object | None = None,
+    ) -> None:
         self._conn_factory = conn_factory
         self._dialect = dialect
+        self._pool_key: object = conn_factory if pool_key is None else pool_key
         self._conn: DBConnection | None = None
         self._in_tx = False
+        self._ctx_token: Token[tuple[tuple[object, DBConnection], ...]] | None = None
 
     def __enter__(self) -> SQLUnitOfWork:
         self._conn = self._conn_factory()
         self._in_tx = False
+        self._ctx_token = _ACTIVE_UOW_CONNS.set((*_ACTIVE_UOW_CONNS.get(), (self._pool_key, self._conn)))
         repo_args = (self._conn, self._ensure_write_tx, self._dialect)
         self.users = SQLUserRepository(*repo_args)
         self.tokens = SQLTokenRepository(*repo_args)
@@ -81,6 +106,9 @@ class SQLUnitOfWork:
             elif self._conn is not None and self._dialect.backend_id != "sqlite":
                 self._conn.rollback()
         finally:
+            if self._ctx_token is not None:
+                _ACTIVE_UOW_CONNS.reset(self._ctx_token)
+                self._ctx_token = None
             if self._conn is not None:
                 self._conn.close()
                 self._conn = None

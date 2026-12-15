@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime
 
 from oncue.domain.models import AuthSession, LLMConfigRecord, User, UserPreferences, WorkPreset
@@ -15,6 +16,23 @@ class SQLUserRepository(SQLRepository):
     def get_by_id(self, user_id: str) -> User | None:
         row = self._conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
         return user_from_row(row) if row else None
+
+    def get_by_ids(self, user_ids: Sequence[str]) -> dict[str, User]:
+        unique_ids = list(dict.fromkeys(uid for uid in user_ids if uid))
+        if not unique_ids:
+            return {}
+        out: dict[str, User] = {}
+        for start in range(0, len(unique_ids), 500):
+            chunk = unique_ids[start : start + 500]
+            placeholders = ", ".join("?" for _ in chunk)
+            rows = self._conn.execute(
+                f"SELECT * FROM users WHERE user_id IN ({placeholders})",
+                tuple(chunk),
+            ).fetchall()
+            for row in rows:
+                user = user_from_row(row)
+                out[user.user_id] = user
+        return out
 
     def lock_user(self, user_id: str) -> None:
         self._begin_write()

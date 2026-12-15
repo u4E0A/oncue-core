@@ -132,6 +132,29 @@ class SQLScopeRepository(SQLRepository):
         ).fetchall()
         return [self._to_member(r) for r in rows]
 
+    def max_member_count_for_owned_scopes(self, user_id: str) -> int:
+        row = self._conn.execute(
+            """
+            SELECT COALESCE(MAX(cnt), 0) AS max_cnt
+            FROM (
+                SELECT m.scope_id, COUNT(*) AS cnt
+                FROM scope_members m
+                JOIN scopes s ON s.scope_id = m.scope_id
+                WHERE s.scope_id NOT LIKE 'personal/%'
+                  AND (
+                      s.liaison_user_id = ?
+                      OR EXISTS (
+                          SELECT 1 FROM scope_members om
+                          WHERE om.scope_id = s.scope_id AND om.user_id = ? AND om.role = 'OWNER'
+                      )
+                  )
+                GROUP BY m.scope_id
+            ) owned_counts
+            """,
+            (user_id, user_id),
+        ).fetchone()
+        return int(row["max_cnt"]) if row and row["max_cnt"] is not None else 0
+
     def save_member(self, member: ScopeMember) -> None:
         self._begin_write()
         sql = self._dialect.upsert_sql(
