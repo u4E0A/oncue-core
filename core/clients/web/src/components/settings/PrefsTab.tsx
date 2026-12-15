@@ -11,8 +11,14 @@ import {
   setDesktopNotificationEnabled,
   showDesktopNotification,
 } from "../../lib/desktopNotifications";
+import {
+  getThemePreference,
+  setThemePreference,
+  type ThemePreference,
+} from "../../lib/theme";
 import type { User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
+import { CueSegmented } from "../ui/CueSegmented";
 import { CueSelect } from "../ui/CueSelect";
 
 interface PrefsTabProps {
@@ -50,6 +56,7 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
   const [desktopPerm, setDesktopPerm] = useState<DesktopPermissionState>(() =>
     getDesktopNotificationPermission()
   );
+  const [themePref, setThemePref] = useState<ThemePreference>(() => getThemePreference());
 
   useEffect(() => {
     if (!open) return;
@@ -63,6 +70,7 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
     setDueSoonMinutes(user.preferences.due_soon_minutes ?? 120);
     setDesktopEnabled(getDesktopNotificationEnabled());
     setDesktopPerm(getDesktopNotificationPermission());
+    setThemePref(getThemePreference());
   }, [open, user.preferences]);
 
   return (
@@ -269,6 +277,7 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
                 const sent = showDesktopNotification({
                   title: "OnCue 日程提醒测试",
                   body: "日程开始前与前置任务就绪时将通过桌面通知提醒你",
+                  onlyWhenHidden: false,
                 });
                 if (sent) {
                   pushToast({ message: "已发送测试通知", tone: "success" });
@@ -282,6 +291,29 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
             </button>
           )}
         </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+        <div>
+          <div className="font-semibold text-[#0F172A]">界面外观</div>
+          <div className="mt-0.5 text-[11px] text-[#64748B]">
+            支持浅色、深色或跟随系统外观自动切换
+          </div>
+        </div>
+        <CueSegmented<ThemePreference>
+          ariaLabel="界面外观"
+          size="sm"
+          value={themePref}
+          onValueChange={(next) => {
+            setThemePreference(next);
+            setThemePref(next);
+          }}
+          options={[
+            { value: "light", label: "浅色" },
+            { value: "dark", label: "深色" },
+            { value: "system", label: "跟随系统" },
+          ]}
+        />
       </div>
 
       <div className="flex justify-end">

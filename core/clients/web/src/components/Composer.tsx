@@ -12,6 +12,7 @@ import {
 import { api, ApiProblemError, formatFriendlyError, formatLimitBytes } from "../lib/api";
 import { formatShortDateTime, toDatetimeLocalValue } from "../lib/dateUtils";
 import { SPRING_GENTLE } from "../lib/motion";
+import { formatModShortcut } from "../lib/platform";
 import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
 import type {
   Capabilities,
@@ -261,7 +262,7 @@ export function Composer({
     () =>
       scopes.map((s) => ({
         id: s.scope_id,
-        label: s.effective_tier === "PERSONAL" ? "个人私事" : s.name,
+        label: s.effective_tier === "PERSONAL" ? "个人空间" : s.name,
         dotColor: s.accent_color || "#0E7490",
       })),
     [scopes]
@@ -565,7 +566,10 @@ export function Composer({
       return;
     }
     if (visualWidth(title) > maxTitleUnits) {
-      pushToast({ message: `标题视觉长度不可超过 ${maxTitleUnits} 单位`, tone: "warn" });
+      pushToast({
+        message: `标题过长，请精简至 ${Math.floor(maxTitleUnits / 2)} 个汉字或 ${maxTitleUnits} 个英文字符以内`,
+        tone: "warn",
+      });
       return;
     }
     const rawLines = qChecklist
@@ -1415,8 +1419,8 @@ export function Composer({
                 onClick={() => void handleSubmit()}
                 title={
                   capabilities?.llm_configured
-                    ? "AI 解析并排期 (⌘↵)"
-                    : "提交 (⌘↵)"
+                    ? `AI 解析并排期 (${formatModShortcut("↵")})`
+                    : `提交 (${formatModShortcut("↵")})`
                 }
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-60 ${
                   llmDisabledUpfront
@@ -1432,7 +1436,7 @@ export function Composer({
                 <span>{submitting ? "整理中…" : "添加"}</span>
                 {!submitting && text.trim().length > 0 && (
                   <kbd className="font-mono-num hidden rounded bg-white/20 px-1 py-0.2 text-[10px] text-white/95 sm:inline">
-                    ⌘↵
+                    {formatModShortcut("↵")}
                   </kbd>
                 )}
               </button>

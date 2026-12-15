@@ -15,9 +15,12 @@ import {
 import { planSlotsAfterNow, toLocalDateKey } from "./lib/dateUtils";
 import { FADE_QUICK, SPRING_SNAPPY } from "./lib/motion";
 import { useRealtimeEvents } from "./lib/sse";
+import { initTheme } from "./lib/theme";
+import { buildWorkspaceSearch, parseWorkspaceUrl } from "./lib/urlState";
 import type {
   DraftProposal,
   InvitePreview,
+  NavTarget,
   Scope,
   ScopeMember,
   TaskAction,
@@ -113,15 +116,17 @@ function Workspace() {
   } | null>(null);
   const [acceptingInvite, setAcceptingInvite] = useState(false);
   const handledInviteCodeRef = useRef<string | null>(null);
-  const [overflowScopesOpen, setOverflowScopesOpen] = useState(false);
+  const overflowScopesOpenState = useState(false);
+  const overflowScopesOpen = overflowScopesOpenState[0];
+  const setOverflowScopesOpen = overflowScopesOpenState[1];
   const lastUnauthorizedAtRef = useRef(0);
   const [todayKey, setTodayKey] = useState(() => toLocalDateKey(new Date()));
-
-  useEffect(() => {
-    const onPopState = () => setPathname(window.location.pathname);
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  const pendingInitialUrlRef = useRef(
+    typeof window !== "undefined" && window.location.pathname === "/"
+      ? parseWorkspaceUrl(window.location.search)
+      : null
+  );
+  const applyingPopStateRef = useRef(false);
 
   const navigateTo = (nextPath: string) => {
     if (typeof window !== "undefined" && window.location.pathname !== nextPath) {
@@ -134,6 +139,8 @@ function Workspace() {
     setActiveNav,
     calMode,
     setCalMode,
+    weekOffset,
+    setWeekOffset,
     scopeFilter,
     setScopeFilter,
     hideWaiting,
@@ -159,6 +166,41 @@ function Workspace() {
     pushToast,
   } = useUIStore();
 
+  const prevNavForUrlRef = useRef<NavTarget>(activeNav);
+  const prevTaskForUrlRef = useRef<string | null>(inspectedTaskId);
+
+  useEffect(() => {
+    const cleanupTheme = initTheme();
+    const initialUrl = pendingInitialUrlRef.current;
+    if (initialUrl) {
+      if (initialUrl.nav) setActiveNav(initialUrl.nav);
+      if (initialUrl.view) setCalMode(initialUrl.view);
+      if (initialUrl.week !== undefined) setWeekOffset(initialUrl.week);
+      if (initialUrl.task) openInspector(initialUrl.task);
+      prevNavForUrlRef.current = initialUrl.nav || activeNav;
+      prevTaskForUrlRef.current = initialUrl.task ?? inspectedTaskId;
+      pendingInitialUrlRef.current = null;
+    }
+    const onPopState = () => {
+      const nextPath = window.location.pathname;
+      setPathname(nextPath);
+      if (nextPath === "/") {
+        applyingPopStateRef.current = true;
+        const parsed = parseWorkspaceUrl(window.location.search);
+        setActiveNav(parsed.nav || "me");
+        setCalMode(parsed.view || "timeline");
+        setWeekOffset(parsed.week ?? 0);
+        if (parsed.task) openInspector(parsed.task);
+        else closeInspector();
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      cleanupTheme();
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const capQuery = useQuery({
     queryKey: ["capabilities"],
     queryFn: api.capabilities,
@@ -172,6 +214,32 @@ function Workspace() {
   const authenticated = meQuery.isSuccess;
   const user = meQuery.data?.user;
   const capabilities = capQuery.data;
+
+  // Sync workspace view state to URL query parameters for shareable deep links & refresh persistence
+  useEffect(() => {
+    if (!authenticated || pathname !== "/" || typeof window === "undefined") return;
+    if (pendingInitialUrlRef.current !== null) return;
+    const nextSearch = buildWorkspaceSearch(
+      { activeNav, calMode, weekOffset, inspectedTaskId },
+      window.location.search
+    );
+    const nextUrl = `/${nextSearch}`;
+    const curUrl = `${window.location.pathname}${window.location.search}`;
+    if (nextUrl !== curUrl) {
+      if (applyingPopStateRef.current) {
+        applyingPopStateRef.current = false;
+      } else if (
+        prevNavForUrlRef.current !== activeNav ||
+        prevTaskForUrlRef.current !== inspectedTaskId
+      ) {
+        window.history.pushState({}, "", nextUrl);
+      } else {
+        window.history.replaceState({}, "", nextUrl);
+      }
+    }
+    prevNavForUrlRef.current = activeNav;
+    prevTaskForUrlRef.current = inspectedTaskId;
+  }, [authenticated, pathname, activeNav, calMode, weekOffset, inspectedTaskId]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -451,6 +519,15 @@ function Workspace() {
     void qc.invalidateQueries({ queryKey: ["task"] });
   };
 
+  const invalidateScheduleAndTask = (taskId?: string) => {
+    void qc.invalidateQueries({ queryKey: ["my-schedule"] });
+    void qc.invalidateQueries({ queryKey: ["my-inbox"] });
+    void qc.invalidateQueries({ queryKey: ["scope-schedule"] });
+    if (taskId) {
+      void qc.invalidateQueries({ queryKey: ["task", taskId] });
+    }
+  };
+
   const handleApiError = (err: unknown) => {
     if (err instanceof ApiProblemError) {
       if (err.status === 409) {
@@ -500,7 +577,7 @@ function Workspace() {
   ): Promise<boolean> => {
     try {
       const res = await api.taskAction(task.task_id, action, payload, task.version);
-      invalidateAll();
+      invalidateScheduleAndTask(task.task_id);
 
       if (action === "complete") {
         const updatedTask = res.task;
@@ -510,7 +587,7 @@ function Workspace() {
           undoLabel: "撤销",
           onUndo: async () => {
             await api.taskAction(updatedTask.task_id, "undo_complete", {}, updatedTask.version);
-            invalidateAll();
+            invalidateScheduleAndTask(updatedTask.task_id);
           },
         });
       } else if (action === "toggle_rigidity") {
@@ -544,7 +621,7 @@ function Workspace() {
   ): Promise<boolean> => {
     try {
       await api.resolveTaskNegotiation(taskId, negotiationId, payload);
-      invalidateAll();
+      invalidateScheduleAndTask(taskId);
       const label =
         payload.decision === "accept"
           ? "已采纳协商方案并更新任务"
@@ -570,7 +647,7 @@ function Workspace() {
   ): Promise<boolean> => {
     try {
       await api.patchTask(taskId, payload, version);
-      invalidateAll();
+      invalidateScheduleAndTask(taskId);
       pushToast({ message: "日程详情已更新", tone: "success" });
       return true;
     } catch (err) {
@@ -597,7 +674,7 @@ function Workspace() {
         },
         task.version
       );
-      invalidateAll();
+      invalidateScheduleAndTask(task.task_id);
       pushToast({
         message: `已调整「${task.title}」时段`,
         tone: "success",
@@ -613,7 +690,7 @@ function Workspace() {
             },
             res.task.version
           );
-          invalidateAll();
+          invalidateScheduleAndTask(res.task.task_id);
         },
       });
     } catch (err) {
@@ -631,7 +708,7 @@ function Workspace() {
         { time_mode: "FLEXIBLE", clear_due_at: true },
         task.version
       );
-      invalidateAll();
+      invalidateScheduleAndTask(task.task_id);
       pushToast({
         message: `已将「${task.title}」转入弹性待办`,
         tone: "info",
@@ -647,7 +724,7 @@ function Workspace() {
             },
             res.task.version
           );
-          invalidateAll();
+          invalidateScheduleAndTask(res.task.task_id);
         },
       });
     } catch (err) {
@@ -951,6 +1028,10 @@ function Workspace() {
           await api.logout().catch(() => {});
           clearInMemoryAdminToken();
           setStoredToken(null);
+          closeInspector();
+          if (typeof window !== "undefined" && window.location.pathname === "/") {
+            window.history.replaceState({}, "", "/");
+          }
           void qc.resetQueries();
         }}
         onOpenAdmin={

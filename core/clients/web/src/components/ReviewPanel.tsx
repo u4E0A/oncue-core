@@ -133,7 +133,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
       const t = d.title.trim();
       if (!t || visualWidth(t) > MAX_TITLE_VISUAL_UNITS) {
         pushToast({
-          message: `任务标题「${d.title || "未命名"}」不能为空且视觉长度不可超过 ${MAX_TITLE_VISUAL_UNITS} 单位`,
+          message: `任务标题「${d.title || "未命名"}」不能为空，请精简至 ${Math.floor(MAX_TITLE_VISUAL_UNITS / 2)} 个汉字或 ${MAX_TITLE_VISUAL_UNITS} 个英文字符以内`,
           tone: "warn",
         });
         return;

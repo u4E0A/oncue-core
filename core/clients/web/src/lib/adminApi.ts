@@ -80,8 +80,18 @@ export const adminApi = {
       blob_backend?: "local" | "s3";
       commercial?: CommercialInfo;
     }>("/overview"),
-  listUsers: (q: string, status: "all" | "active" | "disabled" | "unverified" | "admin") => {
-    const qs = new URLSearchParams({ q, status, limit: "100" });
+  listUsers: (
+    q: string,
+    status: "all" | "active" | "disabled" | "unverified" | "admin",
+    limit = 25,
+    offset = 0
+  ) => {
+    const qs = new URLSearchParams({
+      q,
+      status,
+      limit: String(limit),
+      offset: String(offset),
+    });
     return adminRequest<{ items: AdminUser[]; total: number }>(`/users?${qs}`);
   },
   patchUser: (
@@ -217,10 +227,14 @@ export const adminApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  auditLogs: (limit = 50, action?: string) => {
-    const qs = new URLSearchParams({ limit: String(limit) });
+  auditLogs: (limit = 50, action?: string, q?: string, offset = 0) => {
+    const qs = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+    });
     if (action) qs.set("action", action);
-    return adminRequest<{ items: AdminAuditLogItem[] }>(`/audit-logs?${qs}`);
+    if (q && q.trim()) qs.set("q", q.trim());
+    return adminRequest<{ items: AdminAuditLogItem[]; total?: number }>(`/audit-logs?${qs}`);
   },
   listPrompts: () => adminRequest<{ items: AdminPromptItem[] }>("/prompts"),
   updatePrompt: (promptKey: string, payload: { content: string; change_note?: string }) =>

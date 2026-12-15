@@ -423,13 +423,17 @@ async def admin_revoke_user_sessions(
 @router.get("/audit-logs")
 async def admin_list_audit_logs(
     action: str | None = Query(default=None),
+    q: str = Query(default=""),
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     _admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     _ensure_admin_enabled(container)
-    logs = container.admin_service.list_audit_logs(action=action, limit=limit)
-    return {"items": [admin_audit_to_dto(item) for item in logs]}
+    logs, total = container.admin_service.list_audit_logs(
+        action=action, query=q, limit=limit, offset=offset
+    )
+    return {"items": [admin_audit_to_dto(item) for item in logs], "total": total}
 
 
 @router.get("/prompts")

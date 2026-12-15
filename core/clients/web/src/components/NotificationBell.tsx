@@ -3,6 +3,7 @@ import * as Popover from "@radix-ui/react-popover";
 import {
   ArrowUpRight,
   Bell,
+  BellOff,
   CalendarClock,
   CheckCheck,
   ChevronRight,
@@ -10,6 +11,13 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { api } from "../lib/api";
+import {
+  getDesktopNotificationEnabled,
+  getDesktopNotificationPermission,
+  isDesktopNotificationSupported,
+  requestDesktopNotificationPermission,
+  setDesktopNotificationEnabled,
+} from "../lib/desktopNotifications";
 import type { Scope, UserNotificationItem } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 
@@ -122,6 +130,7 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
   const openInspector = useUIStore((s) => s.openInspector);
   const setActiveNav = useUIStore((s) => s.setActiveNav);
   const openSettings = useUIStore((s) => s.openSettings);
+  const pushToast = useUIStore((s) => s.pushToast);
 
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<FilterTab>("all");
@@ -130,6 +139,9 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [markingAll, setMarkingAll] = useState(false);
+  const [desktopEnabled, setDesktopEnabled] = useState(() => getDesktopNotificationEnabled());
+  const [desktopPerm, setDesktopPerm] = useState(() => getDesktopNotificationPermission());
+  const desktopSupported = isDesktopNotificationSupported();
 
   const scopesById = useMemo(() => {
     const map: Record<string, Scope> = {};
@@ -158,6 +170,8 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
 
   useEffect(() => {
     if (open) {
+      setDesktopEnabled(getDesktopNotificationEnabled());
+      setDesktopPerm(getDesktopNotificationPermission());
       void fetchNotifications();
     }
   }, [open, fetchNotifications]);
@@ -313,15 +327,55 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              disabled={markingAll || unreadCount === 0}
-              onClick={() => void handleMarkAllRead()}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#0E7490] hover:bg-[#ECFEFF] disabled:opacity-40"
-            >
-              <CheckCheck className="h-3.5 w-3.5" />
-              全部已读
-            </button>
+            <div className="flex items-center gap-1">
+              {desktopSupported && (
+                <button
+                  type="button"
+                  title={
+                    desktopEnabled && desktopPerm === "granted"
+                      ? "点击关闭浏览器桌面提醒"
+                      : "点击开启浏览器桌面提醒"
+                  }
+                  onClick={async () => {
+                    if (desktopEnabled && desktopPerm === "granted") {
+                      setDesktopNotificationEnabled(false);
+                      setDesktopEnabled(false);
+                      pushToast({ message: "已关闭桌面提醒", tone: "info" });
+                      return;
+                    }
+                    const nextPerm = await requestDesktopNotificationPermission();
+                    setDesktopPerm(nextPerm);
+                    const nextEnabled = getDesktopNotificationEnabled();
+                    setDesktopEnabled(nextEnabled);
+                    if (nextPerm === "granted") {
+                      pushToast({ message: "已开启桌面提醒", tone: "success" });
+                    } else if (nextPerm === "denied") {
+                      pushToast({
+                        message: "浏览器已拦截通知权限，请在浏览器设置中允许",
+                        tone: "warn",
+                      });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+                >
+                  {desktopEnabled && desktopPerm === "granted" ? (
+                    <Bell className="h-3.5 w-3.5 text-[#0E7490]" />
+                  ) : (
+                    <BellOff className="h-3.5 w-3.5 text-[#64748B]" />
+                  )}
+                  <span>{desktopEnabled && desktopPerm === "granted" ? "桌面已开启" : "桌面提醒"}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={markingAll || unreadCount === 0}
+                onClick={() => void handleMarkAllRead()}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#0E7490] hover:bg-[#ECFEFF] disabled:opacity-40"
+              >
+                <CheckCheck className="h-3.5 w-3.5" />
+                全部已读
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-1 border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">

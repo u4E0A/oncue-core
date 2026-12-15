@@ -254,6 +254,18 @@ async def update_member_role(
     return {"member": member_to_dto(member)}
 
 
+@router.delete("/scopes/{scope_id:path}/members/{member_user_id}")
+async def remove_member(
+    scope_id: str,
+    member_user_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, object]:
+    res, events = container.scope_service.remove_member(principal, scope_id, member_user_id)
+    await container.event_bus.publish(events)
+    return res
+
+
 @router.get("/invites/{code}")
 async def preview_invite(
     code: str,

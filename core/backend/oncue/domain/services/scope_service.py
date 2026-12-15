@@ -22,6 +22,8 @@ from oncue.domain.models import (
     ScopeMember,
     ScopeRole,
     ScopeTier,
+    TaskAuditEntry,
+    TaskState,
     WorkPreset,
 )
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
@@ -38,6 +40,7 @@ from oncue.domain.services.common import (
     hash_token_sha256,
     member_scope_ids_for_shared_links,
 )
+from oncue.domain.services.task_support import sync_time_block
 
 
 class ScopeService:
@@ -714,3 +717,104 @@ class ScopeService:
             )
             uow.commit()
             return target_member, [ev]
+
+    def remove_member(
+        self,
+        principal: Principal,
+        scope_id: str,
+        member_user_id: str,
+    ) -> tuple[dict[str, object], list[DomainEvent]]:
+        ensure_permission(principal, "tasks:write")
+        if not principal.user_id:
+            raise ValidationError("需要用户身份才能执行成员管理。")
+        if is_personal_scope(scope_id):
+            raise ForbiddenScopeError("个人空间不支持移除或退出成员。")
+
+        now = self._clock.now()
+        with self._uow() as uow:
+            scope = uow.scopes.get_scope(scope_id)
+            if scope is None:
+                raise NotFoundError("工作区不存在。")
+            members = uow.scopes.list_members(scope_id)
+            actor_member = next((m for m in members if m.user_id == principal.user_id), None)
+            ensure_scope_access(principal, scope_id, is_member=actor_member is not None, write=True)
+
+            target_member = next((m for m in members if m.user_id == member_user_id), None)
+            if target_member is None:
+                raise NotFoundError("成员不在当前工作区中。")
+
+            is_self = member_user_id == principal.user_id
+            owner_count = sum(1 for m in members if m.role == "OWNER")
+            if not is_self:
+                if actor_member is None or actor_member.role not in {"OWNER", "ADMIN"}:
+                    raise ForbiddenScopeError("仅所有者或负责人可移除其他成员。")
+                if actor_member.role == "ADMIN" and target_member.role != "MEMBER":
+                    raise ForbiddenScopeError("负责人仅可移除普通成员。")
+            if target_member.role == "OWNER" and owner_count <= 1:
+                raise ValidationError("工作区至少需要保留一位所有者，请先移交所有权后再退出。")
+
+            scope_tasks = uow.tasks.list_tasks_in_scope(scope_id, include_done=False)
+            unassigned_count = 0
+            for task in scope_tasks:
+                if task.state in {TaskState.DONE, TaskState.CANCELLED_NOTICE}:
+                    continue
+                if task.assignee_id != member_user_id and task.pending_handoff_to != member_user_id:
+                    continue
+                prev_version = task.version
+                if task.assignee_id == member_user_id:
+                    task.assignee_id = "UNASSIGNED"
+                    unassigned_count += 1
+                if task.pending_handoff_to == member_user_id:
+                    task.pending_handoff_to = None
+                task.version = prev_version + 1
+                task.updated_at = now
+                uow.tasks.update_task(task, prev_version)
+                sync_time_block(uow, task)
+                uow.tasks.append_audit(
+                    TaskAuditEntry(
+                        audit_id=self._id_gen.new_id("aud"),
+                        task_id=task.task_id,
+                        actor_id=principal.user_id,
+                        action="unassign_member_removed",
+                        diff={
+                            "removed_user_id": member_user_id,
+                            "assignee_id": task.assignee_id,
+                        },
+                        created_at=now,
+                    )
+                )
+
+            uow.scopes.delete_member(scope_id, member_user_id)
+            targets = tuple(
+                sorted(
+                    {
+                        member_user_id,
+                        *(m.user_id for m in members if m.status == MemberStatus.ACTIVE),
+                    }
+                )
+            )
+            ev = emit_domain_event(
+                uow,
+                self._id_gen,
+                self._clock,
+                event_type="scope.member_removed",
+                scope_id=scope_id,
+                actor_id=principal.user_id,
+                target_user_ids=targets,
+                payload={
+                    "scope_id": scope_id,
+                    "user_id": member_user_id,
+                    "self_leave": is_self,
+                    "unassigned_tasks": unassigned_count,
+                },
+            )
+            uow.commit()
+            return (
+                {
+                    "removed": True,
+                    "scope_id": scope_id,
+                    "user_id": member_user_id,
+                    "unassigned_tasks": unassigned_count,
+                },
+                [ev],
+            )

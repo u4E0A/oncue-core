@@ -58,8 +58,25 @@ export function TaskCardRow({
   const [saveAsFact, setSaveAsFact] = useState(true);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [lockPulse, setLockPulse] = useState(0);
+  const [pendingAction, setPendingAction] = useState<TaskAction | null>(null);
+  const actionInFlightRef = useRef(false);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const lockCoach = useGestureCoach("task_lock_guard", { autoShow: false });
+
+  const runAction = async (
+    action: TaskAction,
+    payload?: Record<string, unknown>
+  ): Promise<boolean | void> => {
+    if (actionInFlightRef.current) return;
+    actionInFlightRef.current = true;
+    setPendingAction(action);
+    try {
+      return await onAction(task, action, payload);
+    } finally {
+      actionInFlightRef.current = false;
+      setPendingAction(null);
+    }
+  };
 
   const effectiveNowMs = nowMs ?? Date.now();
   const meta = STATE_META[task.state] || STATE_META.READY;
@@ -211,6 +228,7 @@ export function TaskCardRow({
                   <motion.button
                     type="button"
                     key={lockPulse}
+                    disabled={pendingAction !== null}
                     animate={lockPulse > 0 ? { scale: [1, 1.18, 1] } : undefined}
                     transition={{ duration: 0.15 }}
                     title={task.rigidity === "HARD_LOCK" ? "已锁定时间（点击解锁）" : "锁定时间"}
@@ -218,9 +236,9 @@ export function TaskCardRow({
                       e.stopPropagation();
                       setLockPulse((n) => n + 1);
                       lockCoach.recordSuccess();
-                      void onAction(task, "toggle_rigidity");
+                      void runAction("toggle_rigidity");
                     }}
-                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors ${
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors disabled:opacity-50 ${
                       task.rigidity === "HARD_LOCK"
                         ? "bg-[#F1F5F9] font-medium text-[#0F172A]"
                         : "text-[#94A3B8] hover:bg-[#F4F7FA] hover:text-[#0F172A]"
@@ -370,10 +388,11 @@ export function TaskCardRow({
                   <motion.button
                     whileTap={{ scale: 0.96 }}
                     type="button"
-                    onClick={() => void onAction(task, "accept")}
-                    className="inline-flex min-w-[68px] items-center justify-center rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
+                    disabled={pendingAction !== null}
+                    onClick={() => void runAction("accept")}
+                    className="inline-flex min-w-[68px] items-center justify-center rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-50"
                   >
-                    接受
+                    {pendingAction === "accept" ? "处理中…" : "接受"}
                   </motion.button>
                 ) : (
                   <span className="inline-flex min-w-[68px] items-center justify-center rounded-md bg-[#F1F5F9] px-2 py-1 text-[11px] font-medium text-[#64748B]">
@@ -384,20 +403,22 @@ export function TaskCardRow({
                 <motion.button
                   whileTap={{ scale: 0.96 }}
                   type="button"
-                  onClick={() => void onAction(task, "complete")}
-                  className="inline-flex min-w-[68px] items-center justify-center gap-1 rounded-lg bg-[#F1F5F9] px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#ECFDF5] hover:text-[#157347]"
+                  disabled={pendingAction !== null}
+                  onClick={() => void runAction("complete")}
+                  className="inline-flex min-w-[68px] items-center justify-center gap-1 rounded-lg bg-[#F1F5F9] px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#ECFDF5] hover:text-[#157347] disabled:opacity-50"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  完成
+                  {pendingAction === "complete" ? "处理中…" : "完成"}
                 </motion.button>
               )}
               {task.state === "CANCELLED_NOTICE" && (
                 <button
                   type="button"
-                  onClick={() => void onAction(task, "ack_cancel")}
-                  className="inline-flex min-w-[68px] items-center justify-center rounded-lg bg-[#BE123C] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#9F1239]"
+                  disabled={pendingAction !== null}
+                  onClick={() => void runAction("ack_cancel")}
+                  className="inline-flex min-w-[68px] items-center justify-center rounded-lg bg-[#BE123C] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#9F1239] disabled:opacity-50"
                 >
-                  知晓并移出
+                  {pendingAction === "ack_cancel" ? "处理中…" : "知晓并移出"}
                 </button>
               )}
 
@@ -556,20 +577,21 @@ export function TaskCardRow({
                         {!task.scope_id.startsWith("personal/") && (
                           <button
                             type="button"
+                            disabled={pendingAction !== null}
                             onClick={async () => {
-                              await onAction(task, "request_slot_fill", { slot_id: slot.slot_id });
+                              await runAction("request_slot_fill", { slot_id: slot.slot_id });
                               setSlotPopoverId(null);
                             }}
-                            className="rounded-md border border-[#E2E8F0] px-2.5 py-1 text-[11px] text-[#475569] hover:bg-[#F4F7FA]"
+                            className="rounded-md border border-[#E2E8F0] px-2.5 py-1 text-[11px] text-[#475569] hover:bg-[#F4F7FA] disabled:opacity-50"
                           >
                             请求发起人补充
                           </button>
                         )}
                         <button
                           type="button"
-                          disabled={!slotValue.trim()}
+                          disabled={!slotValue.trim() || pendingAction !== null}
                           onClick={async () => {
-                            await onAction(task, "fill_slot", {
+                            await runAction("fill_slot", {
                               slot_id: slot.slot_id,
                               value: slotValue.trim(),
                               save_as_fact: !task.scope_id.startsWith("personal/") && saveAsFact,

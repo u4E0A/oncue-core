@@ -344,25 +344,47 @@ class SQLAdminRepository(SQLRepository):
             ),
         )
 
-    def list_audit_logs(self, *, action: str | None = None, limit: int = 50) -> list[AdminAuditLog]:
+    def list_audit_logs(
+        self,
+        *,
+        action: str | None = None,
+        query: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[AdminAuditLog], int]:
+        clauses: list[str] = []
+        params: list[Any] = []
         clean = (action or "").strip()
         if clean.endswith("."):
             escaped = escape_like_pattern(clean)
-            rows = self._conn.execute(
-                "SELECT * FROM admin_audit_logs WHERE action LIKE ? ESCAPE '!' ORDER BY created_at DESC LIMIT ?",
-                (f"{escaped}%", limit),
-            ).fetchall()
+            clauses.append("action LIKE ? ESCAPE '!'")
+            params.append(f"{escaped}%")
         elif clean:
-            rows = self._conn.execute(
-                "SELECT * FROM admin_audit_logs WHERE action = ? ORDER BY created_at DESC LIMIT ?",
-                (clean, limit),
-            ).fetchall()
-        else:
-            rows = self._conn.execute(
-                "SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
-        return [
+            clauses.append("action = ?")
+            params.append(clean)
+
+        clean_q = query.strip().lower()
+        if clean_q:
+            like = f"%{escape_like_pattern(clean_q)}%"
+            clauses.append(
+                "(LOWER(summary) LIKE ? ESCAPE '!' "
+                "OR LOWER(actor_label) LIKE ? ESCAPE '!' "
+                "OR LOWER(action) LIKE ? ESCAPE '!' "
+                "OR LOWER(COALESCE(target_id, '')) LIKE ? ESCAPE '!')"
+            )
+            params.extend([like, like, like, like])
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        cnt_row = self._conn.execute(
+            f"SELECT COUNT(*) AS cnt FROM admin_audit_logs {where_sql}",
+            tuple(params),
+        ).fetchone()
+        total = int(cnt_row["cnt"]) if cnt_row else 0
+        rows = self._conn.execute(
+            f"SELECT * FROM admin_audit_logs {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            tuple([*params, limit, offset]),
+        ).fetchall()
+        items = [
             AdminAuditLog(
                 log_id=str(r["log_id"]),
                 actor_user_id=str(r["actor_user_id"]),
@@ -376,6 +398,7 @@ class SQLAdminRepository(SQLRepository):
             )
             for r in rows
         ]
+        return items, total
 
     def get_daily_ai_usage(self, user_id: str, usage_date: str) -> int:
         row = self._conn.execute(

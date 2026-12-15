@@ -599,6 +599,11 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
+  removeScopeMember: (scopeId: string, memberUserId: string) =>
+    request<{ removed: boolean; scope_id: string; user_id: string; unassigned_tasks: number }>(
+      `/api/v1/scopes/${encodeURI(scopeId)}/members/${encodeURIComponent(memberUserId)}`,
+      { method: "DELETE" }
+    ),
   createInvite: (scopeId: string, shadow_user_id?: string | null) =>
     request<{ invite_code: string; expires_at: string }>(
       `/api/v1/scopes/${encodeURI(scopeId)}/invites`,
@@ -609,6 +614,14 @@ export const api = {
       `/api/v1/invites/${encodeURIComponent(code)}/accept`,
       { method: "POST" }
     ),
+  listScopeLinks: (scopeId: string) =>
+    request<{
+      items: Array<{
+        source_scope_id: string;
+        target_scope_id: string;
+        tier: "SHARED" | "SCOPED" | "FEDERATED";
+      }>;
+    }>(`/api/v1/scopes/${encodeURI(scopeId)}/links`),
   setScopeLink: (sourceScopeId: string, target_scope_id: string, tier: "SHARED" | "SCOPED" | "FEDERATED") =>
     request<{ link: unknown }>(`/api/v1/scopes/${encodeURI(sourceScopeId)}/links`, {
       method: "POST",
@@ -852,6 +865,24 @@ export const api = {
       `/api/v1/attachments/${encodeURIComponent(attachmentId)}`,
       { method: "DELETE" }
     ),
+  fetchAttachmentBlobUrl: async (att: TaskAttachmentItem): Promise<string> => {
+    const headers = new Headers();
+    const tok = getStoredToken();
+    if (tok) {
+      headers.set("Authorization", `Bearer ${tok}`);
+    }
+    const url = att.download_url || `/api/v1/attachments/${encodeURIComponent(att.attachment_id)}/download`;
+    const resp = await fetch(url, {
+      method: "GET",
+      headers,
+      credentials: "include",
+    });
+    if (!resp.ok) {
+      throw await parseApiProblemResponse(resp, "加载附件预览失败");
+    }
+    const blob = await resp.blob();
+    return URL.createObjectURL(blob);
+  },
   downloadTaskAttachment: async (att: TaskAttachmentItem): Promise<void> => {
     const headers = new Headers();
     const tok = getStoredToken();

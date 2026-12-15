@@ -154,6 +154,7 @@ export function useRealtimeEvents(userId: string | undefined) {
                 title,
                 body,
                 tag: notifId || undefined,
+                onlyWhenHidden: true,
                 onClick: () => {
                   if (taskId) useUIStore.getState().openInspector(taskId);
                 },

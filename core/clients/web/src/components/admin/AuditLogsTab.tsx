@@ -1,17 +1,37 @@
+import { Search } from "lucide-react";
 import type { AdminAuditLogItem } from "../../lib/types";
 import { ACTION_LABELS, formatDateTime } from "./adminShared";
 
 interface AuditLogsTabProps {
   auditFilter: string;
   setAuditFilter: (val: string) => void;
+  auditQuery?: string;
+  setAuditQuery?: (val: string) => void;
   auditLogs: AdminAuditLogItem[];
+  total?: number;
+  page?: number;
+  pageSize?: number;
+  onPageChange?: (page: number) => void;
 }
 
-export function AuditLogsTab({ auditFilter, setAuditFilter, auditLogs }: AuditLogsTabProps) {
+export function AuditLogsTab({
+  auditFilter,
+  setAuditFilter,
+  auditQuery = "",
+  setAuditQuery,
+  auditLogs,
+  total,
+  page = 0,
+  pageSize = 50,
+  onPageChange,
+}: AuditLogsTabProps) {
+  const effectiveTotal = total ?? auditLogs.length;
+  const totalPages = Math.max(1, Math.ceil(effectiveTotal / pageSize));
+
   return (
     <div className="flex flex-col gap-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-0.5">
+        <div className="inline-flex flex-wrap rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-0.5">
           {[
             { value: "", label: "全部" },
             { value: "admin.", label: "后台管理" },
@@ -34,7 +54,23 @@ export function AuditLogsTab({ auditFilter, setAuditFilter, auditLogs }: AuditLo
             </button>
           ))}
         </div>
-        <span className="text-[11px] text-[#6B7280]">最近 {auditLogs.length} 条记录</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {setAuditQuery && (
+            <div className="relative min-w-[200px]">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9CA3AF]" />
+              <input
+                type="text"
+                value={auditQuery}
+                onChange={(e) => setAuditQuery(e.target.value)}
+                placeholder="搜索操作者、摘要或目标…"
+                className="w-full rounded-md border border-[#E5E7EB] py-1 pl-8 pr-2.5 text-xs outline-none focus:border-[#111827]"
+              />
+            </div>
+          )}
+          <span className="font-mono-num text-[11px] text-[#6B7280]">
+            共 {effectiveTotal} 条记录
+          </span>
+        </div>
       </div>
 
       <div className="overflow-x-auto rounded-lg border border-[#E5E7EB]">
@@ -73,6 +109,32 @@ export function AuditLogsTab({ auditFilter, setAuditFilter, auditLogs }: AuditLo
           </tbody>
         </table>
       </div>
+
+      {effectiveTotal > 0 && onPageChange && (
+        <div className="flex items-center justify-between text-xs text-[#6B7280]">
+          <span className="font-mono-num">
+            共 {effectiveTotal} 条记录 · 第 {page + 1} / {totalPages} 页
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={page <= 0}
+              onClick={() => onPageChange(Math.max(0, page - 1))}
+              className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-45"
+            >
+              上一页
+            </button>
+            <button
+              type="button"
+              disabled={page + 1 >= totalPages}
+              onClick={() => onPageChange(page + 1)}
+              className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-45"
+            >
+              下一页
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

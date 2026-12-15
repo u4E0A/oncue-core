@@ -39,16 +39,11 @@ router = APIRouter(prefix="/api/v1")
 
 
 def _load_facts_map(container: AppContainer, task_or_tasks: list[Any]) -> dict[str, Any]:
-    fids = {fid for t in task_or_tasks for fid in t.fact_refs}
+    fids = list({fid for t in task_or_tasks for fid in t.fact_refs})
     if not fids:
         return {}
-    out: dict[str, Any] = {}
     with container.uow_factory() as uow:
-        for fid in fids:
-            f = uow.facts.get_fact(fid)
-            if f is not None:
-                out[fid] = f
-    return out
+        return uow.facts.get_facts_by_ids(fids)
 
 
 def _serialize_tasks(
@@ -79,11 +74,13 @@ async def get_my_schedule(
     all_t = [*res["scheduled_tasks"], *res["flex_tasks"]]
     facts_map = _load_facts_map(container, all_t)
     with container.uow_factory() as uow:
+        team_a_ids = [r.team_a_task_id for r in res["rebalance_requests"] if r.team_a_task_id]
+        team_a_map = uow.tasks.get_tasks_by_ids(team_a_ids)
         reb_dtos = [
             rebalance_to_dto(
                 r,
                 viewer_role="mediator",
-                team_a_task=uow.tasks.get_task(r.team_a_task_id),
+                team_a_task=team_a_map.get(r.team_a_task_id),
             )
             for r in res["rebalance_requests"]
         ]
@@ -114,12 +111,18 @@ async def get_my_inbox(
     ]
     facts_map = _load_facts_map(container, all_t)
     with container.uow_factory() as uow:
+        team_a_ids = [
+            r.team_a_task_id
+            for r in (*inbox["my_rebalances"], *inbox["team_a_approvals"])
+            if r.team_a_task_id
+        ]
+        team_a_map = uow.tasks.get_tasks_by_ids(team_a_ids)
         my_rebs = [
-            rebalance_to_dto(r, viewer_role="mediator", team_a_task=uow.tasks.get_task(r.team_a_task_id))
+            rebalance_to_dto(r, viewer_role="mediator", team_a_task=team_a_map.get(r.team_a_task_id))
             for r in inbox["my_rebalances"]
         ]
         team_a_rebs = [
-            rebalance_to_dto(r, viewer_role="team_a_creator", team_a_task=uow.tasks.get_task(r.team_a_task_id))
+            rebalance_to_dto(r, viewer_role="team_a_creator", team_a_task=team_a_map.get(r.team_a_task_id))
             for r in inbox["team_a_approvals"]
         ]
         cancelled_dtos = build_task_dtos(

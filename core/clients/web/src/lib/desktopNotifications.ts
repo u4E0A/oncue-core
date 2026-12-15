@@ -44,11 +44,20 @@ export function showDesktopNotification(options: {
   title: string;
   body?: string;
   tag?: string;
+  onlyWhenHidden?: boolean;
   onClick?: () => void;
 }): boolean {
   if (!isDesktopNotificationSupported()) return false;
   if (!getDesktopNotificationEnabled()) return false;
   if (window.Notification.permission !== "granted") return false;
+  if (
+    options.onlyWhenHidden &&
+    typeof document !== "undefined" &&
+    document.visibilityState === "visible" &&
+    (typeof document.hasFocus !== "function" || document.hasFocus())
+  ) {
+    return false;
+  }
 
   try {
     const notif = new window.Notification(options.title, {

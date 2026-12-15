@@ -163,7 +163,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                 onValueChange={setNewScopeId}
                 options={scopes.map((s) => ({
                   value: s.scope_id,
-                  label: s.effective_tier === "PERSONAL" ? "个人私事" : s.name,
+                  label: s.effective_tier === "PERSONAL" ? "个人空间" : s.name,
                   dotColor: s.accent_color || "#0E7490",
                 }))}
               />

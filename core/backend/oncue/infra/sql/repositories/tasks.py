@@ -35,6 +35,22 @@ class SQLTaskRepository(SQLRepository):
         row = self._conn.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
         return self._hydrate_task(row) if row else None
 
+    def get_tasks_by_ids(self, task_ids: list[str]) -> dict[str, TaskCard]:
+        unique_ids = list(dict.fromkeys(tid for tid in task_ids if tid))
+        if not unique_ids:
+            return {}
+        rows: list[RowMapping] = []
+        for idx in range(0, len(unique_ids), 400):
+            chunk = unique_ids[idx : idx + 400]
+            placeholders = ",".join("?" for _ in chunk)
+            rows.extend(
+                self._conn.execute(
+                    f"SELECT * FROM tasks WHERE task_id IN ({placeholders})",
+                    tuple(chunk),
+                ).fetchall()
+            )
+        return {task.task_id: task for task in self._hydrate_tasks(rows)}
+
     def get_by_external_ref(self, system: str, external_id: str, scope_ids: list[str]) -> TaskCard | None:
         if not scope_ids:
             return None
@@ -56,7 +72,7 @@ class SQLTaskRepository(SQLRepository):
             sql += " AND state != 'DONE'"
         sql += " ORDER BY COALESCE(due_at, '9999'), created_at"
         rows = self._conn.execute(sql, (scope_id,)).fetchall()
-        return [self._hydrate_task(r) for r in rows]
+        return self._hydrate_tasks(rows)
 
     def list_tasks_for_assignee(self, user_id: str, *, include_done: bool = False) -> list[TaskCard]:
         sql = "SELECT * FROM tasks WHERE assignee_id = ?"
@@ -64,7 +80,7 @@ class SQLTaskRepository(SQLRepository):
             sql += " AND state != 'DONE'"
         sql += " ORDER BY COALESCE(due_at, '9999'), created_at"
         rows = self._conn.execute(sql, (user_id,)).fetchall()
-        return [self._hydrate_task(r) for r in rows]
+        return self._hydrate_tasks(rows)
 
     def list_due_soon_candidates(self, now: datetime, max_horizon_minutes: int = 1440) -> list[TaskCard]:
         rows = self._conn.execute(
@@ -79,8 +95,7 @@ class SQLTaskRepository(SQLRepository):
         ).fetchall()
         horizon = now + timedelta(minutes=max_horizon_minutes)
         candidates: list[TaskCard] = []
-        for r in rows:
-            task = self._hydrate_task(r)
+        for task in self._hydrate_tasks(rows):
             if task.due_at is None:
                 continue
             due = task.due_at if task.due_at.tzinfo is not None else task.due_at.replace(tzinfo=now.tzinfo)
@@ -97,7 +112,7 @@ class SQLTaskRepository(SQLRepository):
         if not include_done:
             sql += " AND t.state != 'DONE'"
         rows = self._conn.execute(sql, (upstream_task_id,)).fetchall()
-        return [self._hydrate_task(r) for r in rows]
+        return self._hydrate_tasks(rows)
 
     def list_tasks_referencing_fact(self, fact_id: str, *, include_done: bool = False) -> list[TaskCard]:
         sql = """
@@ -108,7 +123,7 @@ class SQLTaskRepository(SQLRepository):
         if not include_done:
             sql += " AND t.state != 'DONE'"
         rows = self._conn.execute(sql, (fact_id,)).fetchall()
-        return [self._hydrate_task(r) for r in rows]
+        return self._hydrate_tasks(rows)
 
     def search_tasks(
         self,
@@ -153,7 +168,7 @@ class SQLTaskRepository(SQLRepository):
                 """,
                 [*scope_ids, like, like, like, like, limit],
             ).fetchall()
-        return [self._hydrate_task(r) for r in rows]
+        return self._hydrate_tasks(rows)
 
     def create_task(self, task: TaskCard) -> None:
         self._begin_write()
@@ -281,6 +296,41 @@ class SQLTaskRepository(SQLRepository):
                 ),
             )
 
+    def _hydrate_tasks(self, rows: list[RowMapping]) -> list[TaskCard]:
+        if not rows:
+            return []
+        task_ids = list(dict.fromkeys(str(r["task_id"]) for r in rows))
+        deps_by_task: dict[str, list[str]] = {tid: [] for tid in task_ids}
+        refs_by_task: dict[str, list[str]] = {tid: [] for tid in task_ids}
+        ack_by_task: dict[str, dict[str, int]] = {tid: {} for tid in task_ids}
+
+        for idx in range(0, len(task_ids), 400):
+            chunk = task_ids[idx : idx + 400]
+            placeholders = ",".join("?" for _ in chunk)
+            for dep_row in self._conn.execute(
+                f"SELECT task_id, depends_on_task_id FROM task_dependencies WHERE task_id IN ({placeholders})",
+                tuple(chunk),
+            ).fetchall():
+                deps_by_task[str(dep_row["task_id"])].append(str(dep_row["depends_on_task_id"]))
+            for fact_row in self._conn.execute(
+                f"SELECT task_id, fact_id, ack_semantic_version FROM task_fact_refs WHERE task_id IN ({placeholders})",
+                tuple(chunk),
+            ).fetchall():
+                tid = str(fact_row["task_id"])
+                fid = str(fact_row["fact_id"])
+                refs_by_task[tid].append(fid)
+                ack_by_task[tid][fid] = int(fact_row["ack_semantic_version"])
+
+        return [
+            self._build_task_card(
+                r,
+                deps=deps_by_task[str(r["task_id"])],
+                fact_refs=refs_by_task[str(r["task_id"])],
+                fact_ack=ack_by_task[str(r["task_id"])],
+            )
+            for r in rows
+        ]
+
     def _hydrate_task(self, row: RowMapping) -> TaskCard:
         tid = str(row["task_id"])
         deps = [
@@ -294,6 +344,17 @@ class SQLTaskRepository(SQLRepository):
         ).fetchall()
         fact_refs = [str(r["fact_id"]) for r in fact_rows]
         fact_ack = {str(r["fact_id"]): int(r["ack_semantic_version"]) for r in fact_rows}
+        return self._build_task_card(row, deps=deps, fact_refs=fact_refs, fact_ack=fact_ack)
+
+    @staticmethod
+    def _build_task_card(
+        row: RowMapping,
+        *,
+        deps: list[str],
+        fact_refs: list[str],
+        fact_ack: dict[str, int],
+    ) -> TaskCard:
+        tid = str(row["task_id"])
 
         slots = [
             MissingSlot(

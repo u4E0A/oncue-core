@@ -4,6 +4,10 @@ import { PLAN_LABELS, formatShortDate } from "./adminShared";
 
 interface UsersTabProps {
   users: AdminUser[];
+  total?: number;
+  page?: number;
+  pageSize?: number;
+  onPageChange?: (page: number) => void;
   userQuery: string;
   setUserQuery: (q: string) => void;
   userStatus: "all" | "active" | "disabled" | "unverified" | "admin";
@@ -14,6 +18,10 @@ interface UsersTabProps {
 
 export function UsersTab({
   users,
+  total,
+  page = 0,
+  pageSize = 25,
+  onPageChange,
   userQuery,
   setUserQuery,
   userStatus,
@@ -21,6 +29,8 @@ export function UsersTab({
   quotaEnabled,
   onSelectUser,
 }: UsersTabProps) {
+  const effectiveTotal = total ?? users.length;
+  const totalPages = Math.max(1, Math.ceil(effectiveTotal / pageSize));
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -152,6 +162,32 @@ export function UsersTab({
           </tbody>
         </table>
       </div>
+
+      {effectiveTotal > 0 && onPageChange && (
+        <div className="flex items-center justify-between text-xs text-[#6B7280]">
+          <span className="font-mono-num">
+            共 {effectiveTotal} 位用户 · 第 {page + 1} / {totalPages} 页
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={page <= 0}
+              onClick={() => onPageChange(Math.max(0, page - 1))}
+              className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-45"
+            >
+              上一页
+            </button>
+            <button
+              type="button"
+              disabled={page + 1 >= totalPages}
+              onClick={() => onPageChange(page + 1)}
+              className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-45"
+            >
+              下一页
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

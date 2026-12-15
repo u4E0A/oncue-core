@@ -76,13 +76,20 @@ export function AdminConsole({
   const [storageBackend, setStorageBackend] = useState<"sqlite" | "postgresql" | "mysql">("sqlite");
   const [blobBackend, setBlobBackend] = useState<"local" | "s3">("local");
   const [commercial, setCommercial] = useState<CommercialInfo | null>(null);
+  const USER_PAGE_SIZE = 25;
+  const AUDIT_PAGE_SIZE = 50;
+
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [userTotal, setUserTotal] = useState(0);
+  const [userPage, setUserPage] = useState(0);
   const [userQuery, setUserQuery] = useState("");
   const [userStatus, setUserStatus] = useState<
     "all" | "active" | "disabled" | "unverified" | "admin"
   >("all");
   const [auditFilter, setAuditFilter] = useState("");
+  const [auditQuery, setAuditQuery] = useState("");
+  const [auditPage, setAuditPage] = useState(0);
+  const [auditTotal, setAuditTotal] = useState(0);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLogItem[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
 
@@ -253,12 +260,18 @@ export function AdminConsole({
           }
         }
         const [uRes, aRes] = await Promise.all([
-          adminApi.listUsers(userQuery, userStatus),
-          adminApi.auditLogs(100, auditFilter || undefined),
+          adminApi.listUsers(userQuery, userStatus, USER_PAGE_SIZE, userPage * USER_PAGE_SIZE),
+          adminApi.auditLogs(
+            AUDIT_PAGE_SIZE,
+            auditFilter || undefined,
+            auditQuery,
+            auditPage * AUDIT_PAGE_SIZE
+          ),
         ]);
         setUsers(uRes.items);
         setUserTotal(uRes.total);
         setAuditLogs(aRes.items);
+        setAuditTotal(aRes.total ?? aRes.items.length);
         return true;
       } catch (err) {
         if (err instanceof ApiProblemError && err.status === 401) {
@@ -282,7 +295,10 @@ export function AdminConsole({
     [
       userQuery,
       userStatus,
+      userPage,
       auditFilter,
+      auditQuery,
+      auditPage,
       syncSettingsForms,
       pushToast,
       siteDirty,
@@ -333,7 +349,7 @@ export function AdminConsole({
     if (!stats) return;
     const timer = window.setTimeout(() => {
       adminApi
-        .listUsers(userQuery, userStatus)
+        .listUsers(userQuery, userStatus, USER_PAGE_SIZE, userPage * USER_PAGE_SIZE)
         .then((res) => {
           setUsers(res.items);
           setUserTotal(res.total);
@@ -341,15 +357,26 @@ export function AdminConsole({
         .catch(() => {});
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [userQuery, userStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [userQuery, userStatus, userPage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!stats) return;
-    adminApi
-      .auditLogs(100, auditFilter || undefined)
-      .then((res) => setAuditLogs(res.items))
-      .catch(() => {});
-  }, [auditFilter]); // eslint-disable-line react-hooks/exhaustive-deps
+    const timer = window.setTimeout(() => {
+      adminApi
+        .auditLogs(
+          AUDIT_PAGE_SIZE,
+          auditFilter || undefined,
+          auditQuery,
+          auditPage * AUDIT_PAGE_SIZE
+        )
+        .then((res) => {
+          setAuditLogs(res.items);
+          setAuditTotal(res.total ?? res.items.length);
+        })
+        .catch(() => {});
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [auditFilter, auditQuery, auditPage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadPrompts = useCallback(async () => {
     setPromptsLoading(true);
@@ -536,8 +563,16 @@ export function AdminConsole({
     setPromptDraft(updated.active_content);
     setPromptNote("");
     adminApi
-      .auditLogs(100, auditFilter || undefined)
-      .then((res) => setAuditLogs(res.items))
+      .auditLogs(
+        AUDIT_PAGE_SIZE,
+        auditFilter || undefined,
+        auditQuery,
+        auditPage * AUDIT_PAGE_SIZE
+      )
+      .then((res) => {
+        setAuditLogs(res.items);
+        setAuditTotal(res.total ?? res.items.length);
+      })
       .catch(() => {});
   };
 
@@ -862,10 +897,20 @@ export function AdminConsole({
           {nav === "users" && (
             <UsersTab
               users={users}
+              total={userTotal}
+              page={userPage}
+              pageSize={USER_PAGE_SIZE}
+              onPageChange={setUserPage}
               userQuery={userQuery}
-              setUserQuery={setUserQuery}
+              setUserQuery={(q) => {
+                setUserPage(0);
+                setUserQuery(q);
+              }}
               userStatus={userStatus}
-              setUserStatus={setUserStatus}
+              setUserStatus={(s) => {
+                setUserPage(0);
+                setUserStatus(s);
+              }}
               quotaEnabled={quotaEnabled}
               onSelectUser={setSelectedUserId}
             />
@@ -976,8 +1021,20 @@ export function AdminConsole({
           {nav === "audit" && (
             <AuditLogsTab
               auditFilter={auditFilter}
-              setAuditFilter={setAuditFilter}
+              setAuditFilter={(val) => {
+                setAuditPage(0);
+                setAuditFilter(val);
+              }}
+              auditQuery={auditQuery}
+              setAuditQuery={(q) => {
+                setAuditPage(0);
+                setAuditQuery(q);
+              }}
               auditLogs={auditLogs}
+              total={auditTotal}
+              page={auditPage}
+              pageSize={AUDIT_PAGE_SIZE}
+              onPageChange={setAuditPage}
             />
           )}
         </main>

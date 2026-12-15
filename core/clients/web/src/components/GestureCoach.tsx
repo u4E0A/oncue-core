@@ -1,4 +1,4 @@
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { Lock, RotateCcw, Unlock, X } from "lucide-react";
 import type { CoachId, CoachTriggerReason, GestureCoachHandle } from "../lib/gestureCoach";
 import { SPRING_SNAPPY } from "../lib/motion";
@@ -697,7 +697,7 @@ export function GestureDemoScene({ id }: { id: CoachId }) {
   else if (id === "review_bidirectional_link") scene = <ReviewLinkDemo />;
   else scene = <TaskLockDemo />;
 
-  return <MotionConfig reducedMotion="never">{scene}</MotionConfig>;
+  return <>{scene}</>;
 }
 
 export function GestureCoachPopover({

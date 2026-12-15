@@ -29,6 +29,12 @@ const ROLE_LABELS: Record<ScopeRole, string> = {
   MEMBER: "成员 (MEMBER)",
 };
 
+const LINK_TIER_LABELS: Record<ScopeTier, string> = {
+  SHARED: "共享日程详情",
+  SCOPED: "仅忙闲（隐藏详情）",
+  FEDERATED: "仅同步关键节点",
+};
+
 export function ScopesTab({
   open,
   scopes,
@@ -43,6 +49,14 @@ export function ScopesTab({
   const [selectedScopeId, setSelectedScopeId] = useState(
     scopes.find((s) => s.effective_tier !== "PERSONAL")?.scope_id || scopes[0]?.scope_id || ""
   );
+  const [renameDraft, setRenameDraft] = useState("");
+  const [savingName, setSavingName] = useState(false);
+  const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
+  const [removingUid, setRemovingUid] = useState<string | null>(null);
+  const [confirmLeaveSelf, setConfirmLeaveSelf] = useState(false);
+  const [existingLinks, setExistingLinks] = useState<
+    Array<{ source_scope_id: string; target_scope_id: string; tier: ScopeTier }>
+  >([]);
   const [memberSearchQ, setMemberSearchQ] = useState("");
   const [memberSearchResults, setMemberSearchResults] = useState<DirectoryUser[]>([]);
   const [searchingUsers, setSearchingUsers] = useState(false);
@@ -65,6 +79,43 @@ export function ScopesTab({
     : undefined;
   const canManageGovernance =
     !currentUserId || actorMember?.role === "OWNER" || actorMember?.role === "ADMIN";
+  const ownerCount = activeMembers.filter((m) => m.role === "OWNER").length;
+  const canLeaveSelf =
+    Boolean(currentUserId) &&
+    Boolean(actorMember) &&
+    activeScope?.effective_tier !== "PERSONAL" &&
+    !(actorMember?.role === "OWNER" && ownerCount <= 1);
+
+  useEffect(() => {
+    if (!activeScope) return;
+    setRenameDraft(activeScope.name);
+    setConfirmRemoveUid(null);
+    setConfirmLeaveSelf(false);
+  }, [activeScope?.scope_id, activeScope?.name]);
+
+  useEffect(() => {
+    if (!open || !activeScope || activeScope.effective_tier === "PERSONAL") {
+      setExistingLinks([]);
+      return;
+    }
+    if (typeof api.listScopeLinks !== "function") {
+      setExistingLinks([]);
+      return;
+    }
+    let cancelled = false;
+    Promise.resolve(api.listScopeLinks(activeScope.scope_id))
+      .then((res) => {
+        if (!cancelled && res && Array.isArray(res.items)) {
+          setExistingLinks(res.items);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setExistingLinks([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeScope?.scope_id, activeScope?.effective_tier, scopes.length]);
   const governance = activeScope?.governance || {
     mode: "FLAT" as ScopeGovernanceMode,
     allow_subordinate_direct_decline: true,
@@ -109,33 +160,44 @@ export function ScopesTab({
           }}
           options={scopes.map((s) => ({
             value: s.scope_id,
-            label: s.effective_tier === "PERSONAL" ? "个人私事" : s.name,
+            label: s.effective_tier === "PERSONAL" ? "个人空间" : s.name,
             dotColor: s.accent_color || "#0E7490",
           }))}
           className="min-w-[180px]"
         />
-        <button
-          type="button"
-          onClick={async () => {
-            try {
-              const inv = await api.createInvite(activeScope.scope_id);
-              const link = `${publicBaseUrl}/?invite=${inv.invite_code}`;
-              setGeneratedInvite(link);
-              pushToast({ message: "已生成成员邀请链接", tone: "success" });
-            } catch (err) {
-              pushToast({
-                message: formatFriendlyError(err, "生成邀请链接失败"),
-                tone: "warn",
-              });
-            }
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white"
-        >
-          <Link2 className="h-3.5 w-3.5" />
-          生成成员邀请链接
-        </button>
+        {activeScope.effective_tier !== "PERSONAL" && (
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const inv = await api.createInvite(activeScope.scope_id);
+                const link = `${publicBaseUrl}/?invite=${inv.invite_code}`;
+                setGeneratedInvite(link);
+                pushToast({ message: "已生成成员邀请链接", tone: "success" });
+              } catch (err) {
+                pushToast({
+                  message: formatFriendlyError(err, "生成邀请链接失败"),
+                  tone: "warn",
+                });
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white"
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            生成成员邀请链接
+          </button>
+        )}
       </div>
 
+      {activeScope.effective_tier === "PERSONAL" ? (
+        <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-xs text-[#475569]">
+          <div className="font-semibold text-[#0F172A]">个人空间</div>
+          <p className="mt-1.5 leading-relaxed">
+            个人空间仅对你本人可见，团队成员与第三方自动化令牌均无法访问其中的任务细节。如需与同事协作或跨组共享忙闲，请切换至对应的团队工作区。
+          </p>
+        </div>
+      ) : (
+        <>
       {generatedInvite && (
         <div className="flex items-center justify-between gap-2 rounded-lg border border-[#A5F3FC] bg-[#ECFEFF]/75 px-3 py-2">
           <span className="truncate font-mono-num text-[11px] text-[#0E7490]">
@@ -152,8 +214,139 @@ export function ScopesTab({
         </div>
       )}
 
-      {activeScope.effective_tier !== "PERSONAL" && (
-        <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+      {canManageGovernance && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+          <span className="text-[11px] font-medium text-[#475569]">工作区名称</span>
+          <input
+            type="text"
+            aria-label="工作区名称"
+            value={renameDraft}
+            maxLength={40}
+            onChange={(e) => setRenameDraft(e.target.value)}
+            className="cue-field min-w-[160px] flex-1 rounded-lg px-2.5 py-1 text-xs"
+          />
+          <button
+            type="button"
+            disabled={savingName || !renameDraft.trim() || renameDraft.trim() === activeScope.name}
+            onClick={async () => {
+              const cleanName = renameDraft.trim();
+              if (!cleanName) return;
+              setSavingName(true);
+              try {
+                await api.updateScope(activeScope.scope_id, { name: cleanName });
+                pushToast({ message: `工作区已重命名为「${cleanName}」`, tone: "success" });
+                onChanged();
+              } catch (err) {
+                pushToast({
+                  message: formatFriendlyError(err, "重命名工作区失败"),
+                  tone: "warn",
+                });
+              } finally {
+                setSavingName(false);
+              }
+            }}
+            className="rounded-lg bg-[#0F172A] px-3 py-1 text-xs font-medium text-white disabled:opacity-45"
+          >
+            {savingName ? "保存中…" : "保存名称"}
+          </button>
+          {canLeaveSelf && (
+            confirmLeaveSelf ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={removingUid === currentUserId}
+                  onClick={async () => {
+                    if (!currentUserId) return;
+                    setRemovingUid(currentUserId);
+                    try {
+                      await api.removeScopeMember(activeScope.scope_id, currentUserId);
+                      setConfirmLeaveSelf(false);
+                      pushToast({ message: `已退出「${activeScope.name}」`, tone: "info" });
+                      onChanged();
+                    } catch (err) {
+                      pushToast({
+                        message: formatFriendlyError(err, "退出工作区失败"),
+                        tone: "warn",
+                      });
+                    } finally {
+                      setRemovingUid(null);
+                    }
+                  }}
+                  className="rounded-lg bg-[#DC2626] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#B91C1C]"
+                >
+                  确认退出
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmLeaveSelf(false)}
+                  className="text-[11px] text-[#64748B] hover:text-[#0F172A]"
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmLeaveSelf(true)}
+                className="rounded-lg border border-[#FECACA] px-2.5 py-1 text-[11px] text-[#DC2626] hover:bg-[#FEF2F2]"
+              >
+                退出工作区
+              </button>
+            )
+          )}
+        </div>
+      )}
+
+      {!canManageGovernance && canLeaveSelf && (
+        <div className="flex items-center justify-end">
+          {confirmLeaveSelf ? (
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-[#64748B]">确定退出「{activeScope.name}」？</span>
+              <button
+                type="button"
+                disabled={removingUid === currentUserId}
+                onClick={async () => {
+                  if (!currentUserId) return;
+                  setRemovingUid(currentUserId);
+                  try {
+                    await api.removeScopeMember(activeScope.scope_id, currentUserId);
+                    setConfirmLeaveSelf(false);
+                    pushToast({ message: `已退出「${activeScope.name}」`, tone: "info" });
+                    onChanged();
+                  } catch (err) {
+                    pushToast({
+                      message: formatFriendlyError(err, "退出工作区失败"),
+                      tone: "warn",
+                    });
+                  } finally {
+                    setRemovingUid(null);
+                  }
+                }}
+                className="rounded-lg bg-[#DC2626] px-2.5 py-1 text-[11px] font-medium text-white"
+              >
+                确认退出
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmLeaveSelf(false)}
+                className="text-[11px] text-[#64748B]"
+              >
+                取消
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmLeaveSelf(true)}
+              className="rounded-lg border border-[#FECACA] px-2.5 py-1 text-[11px] text-[#DC2626] hover:bg-[#FEF2F2]"
+            >
+              退出工作区
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
               <Shield className="h-4 w-4 text-[#0E7490]" />
@@ -262,7 +455,6 @@ export function ScopesTab({
             ))}
           </div>
         </div>
-      )}
 
       <div>
         <div className="mb-2 font-semibold text-[#0F172A]">
@@ -371,14 +563,65 @@ export function ScopesTab({
                       生成邀请链接
                     </button>
                   )}
+                  {Boolean(currentUserId) &&
+                    m.user_id !== currentUserId &&
+                    ((actorMember?.role === "OWNER" && m.role !== "OWNER") ||
+                      (actorMember?.role === "ADMIN" && m.role === "MEMBER")) &&
+                    (confirmRemoveUid === m.user_id ? (
+                      <span className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={removingUid === m.user_id}
+                          onClick={async () => {
+                            setRemovingUid(m.user_id);
+                            try {
+                              const res = await api.removeScopeMember(activeScope.scope_id, m.user_id);
+                              setConfirmRemoveUid(null);
+                              pushToast({
+                                message:
+                                  res.unassigned_tasks > 0
+                                    ? `已移除「${m.display_name}」，${res.unassigned_tasks} 项任务已转为待指派`
+                                    : `已移除「${m.display_name}」`,
+                                tone: "info",
+                              });
+                              onChanged();
+                            } catch (err) {
+                              pushToast({
+                                message: formatFriendlyError(err, "移除成员失败"),
+                                tone: "warn",
+                              });
+                            } finally {
+                              setRemovingUid(null);
+                            }
+                          }}
+                          className="rounded bg-[#DC2626] px-1.5 py-0.5 text-[10px] font-medium text-white"
+                        >
+                          确认移除
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRemoveUid(null)}
+                          className="text-[10px] text-[#64748B]"
+                        >
+                          取消
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRemoveUid(m.user_id)}
+                        className="text-[11px] text-[#DC2626] hover:underline"
+                      >
+                        移除
+                      </button>
+                    ))}
                 </div>
               </div>
             );
           })}
         </div>
 
-        {activeScope.effective_tier !== "PERSONAL" && (
-          <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3">
+        <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3">
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="font-semibold text-[#0F172A]">搜索已注册账号并直接拉入团队</span>
               {activeMembers.some((m) => m.status === "SHADOW") && (
@@ -482,7 +725,6 @@ export function ScopesTab({
               </div>
             )}
           </div>
-        )}
 
         <div className="mt-2.5 flex flex-wrap gap-2">
           <input
@@ -537,6 +779,26 @@ export function ScopesTab({
       {scopes.length > 1 && (
         <div className="border-t border-[#E2E8F0] pt-4">
           <div className="mb-2 font-semibold text-[#0F172A]">跨工作区可见范围</div>
+          {existingLinks.length > 0 && (
+            <div className="mb-2.5 flex flex-wrap gap-1.5">
+              {existingLinks.map((lk) => {
+                const peerId =
+                  lk.source_scope_id === activeScope.scope_id
+                    ? lk.target_scope_id
+                    : lk.source_scope_id;
+                const peerName = scopes.find((s) => s.scope_id === peerId)?.name || peerId;
+                return (
+                  <span
+                    key={`${lk.source_scope_id}-${lk.target_scope_id}`}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] text-[#0F172A]"
+                  >
+                    <span>{peerName}</span>
+                    <span className="text-[#64748B]">· {LINK_TIER_LABELS[lk.tier] || lk.tier}</span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[#64748B]">对目标工作区</span>
             <CueSelect
@@ -635,6 +897,8 @@ export function ScopesTab({
           </div>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 }

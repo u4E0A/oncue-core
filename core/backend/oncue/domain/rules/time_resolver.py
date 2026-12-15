@@ -96,6 +96,7 @@ def suggest_free_slots(
     scope: Scope | None,
     max_suggestions: int = 2,
     horizon_days: int = 7,
+    work_days: tuple[int, ...] = (0, 1, 2, 3, 4),
 ) -> tuple[FreeSlotSuggestion, ...]:
     """Deterministically scan work hours over upcoming days for zero-conflict openings."""
     work_start_min, work_end_min, tz_name = resolve_work_window(prefs, scope)
@@ -108,24 +109,36 @@ def suggest_free_slots(
     clamped_start = max(0, min(work_start_min, 24 * 60 - 1))
     clamped_end = max(clamped_start + 1, min(work_end_min, 24 * 60))
 
-    for day_offset in range(horizon_days):
-        day = local_start.date() + timedelta(days=day_offset)
-        day_midnight = datetime.combine(day, time(0, 0), tzinfo=tz)
-        day_start = day_midnight + timedelta(minutes=clamped_start)
-        day_end = day_midnight + timedelta(minutes=clamped_end)
-        cursor = max(day_start, local_start)
-        # Align cursor strictly upward to 30-min boundary without rounding backward
-        rem = cursor.minute % 30
-        if rem != 0 or cursor.second != 0 or cursor.microsecond != 0:
-            cursor = cursor.replace(second=0, microsecond=0) + timedelta(minutes=(30 - rem))
+    primary_days = [
+        day_offset
+        for day_offset in range(horizon_days)
+        if (local_start.date() + timedelta(days=day_offset)).weekday() in work_days
+    ]
+    fallback_days = [
+        day_offset
+        for day_offset in range(horizon_days)
+        if (local_start.date() + timedelta(days=day_offset)).weekday() not in work_days
+    ]
 
-        while cursor + duration <= day_end:
-            candidate_end = cursor + duration
-            if not find_overlapping_blocks(cursor, candidate_end, blocks):
-                suggestions.append(FreeSlotSuggestion(start_at=cursor, end_at=candidate_end))
-                if len(suggestions) >= max_suggestions:
-                    return tuple(suggestions)
-                cursor = candidate_end
-            else:
-                cursor += step
+    for day_offsets in (primary_days, fallback_days):
+        for day_offset in day_offsets:
+            day = local_start.date() + timedelta(days=day_offset)
+            day_midnight = datetime.combine(day, time(0, 0), tzinfo=tz)
+            day_start = day_midnight + timedelta(minutes=clamped_start)
+            day_end = day_midnight + timedelta(minutes=clamped_end)
+            cursor = max(day_start, local_start)
+            # Align cursor strictly upward to 30-min boundary without rounding backward
+            rem = cursor.minute % 30
+            if rem != 0 or cursor.second != 0 or cursor.microsecond != 0:
+                cursor = cursor.replace(second=0, microsecond=0) + timedelta(minutes=(30 - rem))
+
+            while cursor + duration <= day_end:
+                candidate_end = cursor + duration
+                if not find_overlapping_blocks(cursor, candidate_end, blocks):
+                    suggestions.append(FreeSlotSuggestion(start_at=cursor, end_at=candidate_end))
+                    if len(suggestions) >= max_suggestions:
+                        return tuple(suggestions)
+                    cursor = candidate_end
+                else:
+                    cursor += step
     return tuple(suggestions)

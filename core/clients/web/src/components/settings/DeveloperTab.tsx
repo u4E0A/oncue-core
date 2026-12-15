@@ -213,7 +213,7 @@ export function DeveloperTab({
             <div className="mb-1.5 flex items-center justify-between">
               <span className="font-medium text-[#475569]">
                 {newTokenType === "bot"
-                  ? "绑定工作区（Bot 必填，自动排除个人私事）："
+                  ? "绑定工作区（Bot 必填，自动排除个人空间）："
                   : "限制可用工作区（留空表示本人全部工作区）："}
               </span>
               <button

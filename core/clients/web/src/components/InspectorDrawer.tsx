@@ -10,6 +10,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  Copy,
   FileText,
   GitBranch,
   HelpCircle,
@@ -35,6 +36,7 @@ import {
   toDatetimeLocalValue,
 } from "../lib/dateUtils";
 import { SPRING_DRAWER } from "../lib/motion";
+import { formatModShortcut } from "../lib/platform";
 import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
 import {
   QUICK_DECLINE_REASONS,
@@ -397,11 +399,7 @@ export function InspectorDrawer({
     setDraftStep("");
   };
 
-  const hasSecondaryActions =
-    !!task &&
-    ((task.state === "READY" && !isPersonal) ||
-      (["PENDING_CONFIRM", "READY", "WAITING"].includes(task.state) && !isPersonal) ||
-      (task.state !== "DONE" && task.state !== "CANCELLED_NOTICE"));
+  const hasSecondaryActions = !!task;
 
   const memberOptions = useMemo(
     () =>
@@ -527,6 +525,26 @@ export function InspectorDrawer({
                             onOpenAutoFocus={(e) => e.preventDefault()}
                             className="pointer-events-auto z-[90] flex w-44 flex-col gap-0.5 rounded-xl border border-[#CBD5E1] bg-white p-1.5 text-xs shadow-[0_12px_32px_rgba(15,23,42,0.14)] outline-none"
                           >
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setMoreMenuOpen(false);
+                                const base = resolvePublicBaseUrl(publicBaseUrl);
+                                const link = `${base}/?task=${encodeURIComponent(task.task_id)}`;
+                                try {
+                                  if (navigator.clipboard?.writeText) {
+                                    await navigator.clipboard.writeText(link);
+                                  }
+                                  pushToast({ message: "已复制任务链接", tone: "success" });
+                                } catch {
+                                  pushToast({ message: `链接：${link}`, tone: "info" });
+                                }
+                              }}
+                              className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#0F172A] hover:bg-[#F1F5F9]"
+                            >
+                              <Copy className="h-3.5 w-3.5 text-[#64748B]" />
+                              <span>复制任务链接</span>
+                            </button>
                             {task.state === "READY" && !isPersonal && (
                               <button
                                 type="button"
@@ -1630,7 +1648,7 @@ export function InspectorDrawer({
                           onClick={() => void saveEdits()}
                           className="rounded-lg bg-[#0E7490] px-4 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-[#155E75] disabled:opacity-45"
                         >
-                          {busyAction === "save" ? "保存中…" : "保存更改（⌘S）"}
+                          {busyAction === "save" ? "保存中…" : `保存更改（${formatModShortcut("S")}）`}
                         </button>
                       </div>
                     </motion.div>

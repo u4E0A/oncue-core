@@ -19,7 +19,13 @@ import {
   X,
 } from "lucide-react";
 import { SPRING_SNAPPY } from "../lib/motion";
+import { formatModShortcut } from "../lib/platform";
 import type { SseStatus } from "../lib/sse";
+import {
+  getThemePreference,
+  setThemePreference,
+  type ThemePreference,
+} from "../lib/theme";
 import type { NavTarget, Scope, User } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueMark } from "./CueMark";
@@ -87,6 +93,7 @@ export function AppShell({
   const [newTeamName, setNewTeamName] = useState("");
   const [creating, setCreating] = useState(false);
   const [accountMenuSide, setAccountMenuSide] = useState<"desktop" | "mobile" | null>(null);
+  const [themePref, setThemePref] = useState<ThemePreference>(() => getThemePreference());
   const [dismissedBanner, setDismissedBanner] = useState<string>("");
   const [clockTick, setClockTick] = useState(() => Date.now());
 
@@ -271,8 +278,11 @@ export function AppShell({
                     {user.display_name}
                   </div>
                   <div className="truncate text-[11px] text-[#64748B]">
-                    @{user.username} · {String(Math.floor(user.preferences.work_start_min / 60)).padStart(2, "0")}:00–
-                    {String(Math.floor(user.preferences.work_end_min / 60)).padStart(2, "0")}:00
+                    @{user.username} ·{" "}
+                    {String(Math.floor(user.preferences.work_start_min / 60)).padStart(2, "0")}:
+                    {String(user.preferences.work_start_min % 60).padStart(2, "0")}–
+                    {String(Math.floor(user.preferences.work_end_min / 60)).padStart(2, "0")}:
+                    {String(user.preferences.work_end_min % 60).padStart(2, "0")}
                   </div>
                 </div>
               </div>
@@ -357,6 +367,35 @@ export function AppShell({
                   <span>管理后台</span>
                 </button>
               )}
+
+              <div className="my-1 border-t border-[#E2E8F0] px-2.5 pt-2 pb-1">
+                <div className="mb-1 text-[10px] font-medium text-[#64748B]">外观主题</div>
+                <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#F1F5F9] p-0.5 text-[11px]">
+                  {(
+                    [
+                      { id: "light", label: "浅色" },
+                      { id: "dark", label: "深色" },
+                      { id: "system", label: "系统" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setThemePreference(opt.id);
+                        setThemePref(opt.id);
+                      }}
+                      className={`rounded-md py-1 font-medium transition-colors ${
+                        themePref === opt.id
+                          ? "bg-white text-[#0F172A] shadow-2xs"
+                          : "text-[#64748B] hover:text-[#0F172A]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               {onLogout && (
                 <>
@@ -477,7 +516,7 @@ export function AppShell({
               <Search className="h-3.5 w-3.5 text-[#64748B]" />
               <span className="hidden sm:inline">搜索任务、资料或命令…</span>
               <kbd className="font-mono-num rounded border border-[#E2E8F0] bg-[#F1F5F9] px-1 py-0.5 text-[10px] text-[#475569]">
-                ⌘K
+                {formatModShortcut("K")}
               </kbd>
             </button>
             <NotificationBell scopes={scopes} />

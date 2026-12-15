@@ -710,9 +710,18 @@ class AdminService:
             uow.commit()
             return revoked
 
-    def list_audit_logs(self, *, action: str | None = None, limit: int = 50) -> list[AdminAuditLog]:
+    def list_audit_logs(
+        self,
+        *,
+        action: str | None = None,
+        query: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[AdminAuditLog], int]:
         with self._uow() as uow:
-            return uow.admin.list_audit_logs(action=action, limit=limit)
+            return uow.admin.list_audit_logs(
+                action=action, query=query, limit=limit, offset=offset
+            )
 
     def record_audit_log(
         self,

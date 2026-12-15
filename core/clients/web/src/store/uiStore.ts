@@ -52,6 +52,7 @@ interface UIState {
   setCalMode: (mode: CalMode) => void;
   shiftWeek: (delta: number) => void;
   resetWeek: () => void;
+  setWeekOffset: (offset: number) => void;
   setScopeFilter: (sid: string) => void;
   toggleHideWaiting: () => void;
   toggleShowCompletedBoard: () => void;
@@ -111,6 +112,7 @@ export const useUIStore = create<UIState>((set) => ({
   setCalMode: (calMode) => set({ calMode }),
   shiftWeek: (delta) => set((s) => ({ weekOffset: s.weekOffset + delta })),
   resetWeek: () => set({ weekOffset: 0 }),
+  setWeekOffset: (weekOffset) => set({ weekOffset }),
   setScopeFilter: (scopeFilter) => set({ scopeFilter }),
   toggleHideWaiting: () => set((s) => ({ hideWaiting: !s.hideWaiting })),
   toggleShowCompletedBoard: () => set((s) => ({ showCompletedBoard: !s.showCompletedBoard })),

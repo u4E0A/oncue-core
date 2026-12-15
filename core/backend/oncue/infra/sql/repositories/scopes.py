@@ -159,9 +159,13 @@ class SQLScopeRepository(SQLRepository):
             (display_name, user_id),
         )
 
-    def delete_member(self, scope_id: str, user_id: str) -> None:
+    def delete_member(self, scope_id: str, user_id: str) -> bool:
         self._begin_write()
-        self._conn.execute("DELETE FROM scope_members WHERE scope_id = ? AND user_id = ?", (scope_id, user_id))
+        cur = self._conn.execute(
+            "DELETE FROM scope_members WHERE scope_id = ? AND user_id = ?",
+            (scope_id, user_id),
+        )
+        return cur.rowcount > 0
 
     def save_invite(self, invite: ScopeInvite) -> None:
         self._begin_write()
