@@ -29,6 +29,7 @@ import type {
   TaskNegotiationSuggestionsResponse,
   User,
   UserNotificationItem,
+  WebhookDeliveryItem,
 } from "./types";
 
 export function parseRetryAfterSeconds(
@@ -335,6 +336,22 @@ export function resolvePublicBaseUrl(publicBaseUrl?: string | null): string {
   return typeof window !== "undefined" ? window.location.origin.replace(/\/+$/, "") : "";
 }
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedHandler = fn;
+}
+
+const AUTH_EXEMPT_401_PATHS = new Set([
+  "/api/v1/auth/login",
+  "/api/v1/auth/register",
+  "/api/v1/auth/reset-password",
+  "/api/v1/auth/forgot-password",
+  "/api/v1/auth/verify-email",
+  "/api/v1/auth/me",
+  "/api/v1/me",
+]);
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (!headers.has("Content-Type") && !(init.body instanceof FormData)) {
@@ -350,6 +367,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     credentials: "include",
   });
   if (!resp.ok) {
+    if (resp.status === 401 && !AUTH_EXEMPT_401_PATHS.has(path.split("?")[0])) {
+      setStoredToken(null);
+      unauthorizedHandler?.();
+    }
     throw await parseApiProblemResponse(resp, "请求失败");
   }
   if (resp.status === 204) return undefined as T;
@@ -378,6 +399,7 @@ export const api = {
     password: string;
     confirm_password?: string;
     email?: string;
+    timezone?: string;
     invite_code?: string;
   }) =>
     request<{
@@ -402,6 +424,16 @@ export const api = {
     request<{ delivery: string; sent: boolean; message: string }>("/api/v1/auth/resend-verification", {
       method: "POST",
       body: JSON.stringify({ username_or_email }),
+    }),
+  forgotPassword: (username_or_email: string) =>
+    request<{ sent: boolean; message: string }>("/api/v1/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ username_or_email }),
+    }),
+  resetPassword: (payload: { token: string; new_password: string }) =>
+    request<{ reset: boolean; username: string }>("/api/v1/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   logout: () => request<{ status: string }>("/api/v1/auth/logout", { method: "POST" }),
   logoutAll: (keepCurrent = true) =>
@@ -473,10 +505,15 @@ export const api = {
     request<{ status: string }>("/api/v1/me/llm-config", {
       method: "DELETE",
     }),
-  testLLMConfig: () =>
+  testLLMConfig: (payload?: {
+    base_url?: string;
+    api_key?: string;
+    model?: string;
+    role?: "extraction" | "planning" | "negotiation";
+  }) =>
     request<{ ok: boolean; model: string; latency_ms: number; preview: string }>(
       "/api/v1/me/llm-config/test",
-      { method: "POST" }
+      payload ? { method: "POST", body: JSON.stringify(payload) } : { method: "POST" }
     ),
   fetchLLMModels: (payload: { base_url?: string; api_key?: string } = {}) =>
     request<LLMModelsResponse>("/api/v1/me/llm-config/models", {
@@ -603,12 +640,15 @@ export const api = {
       team_a_approvals: RebalanceItem[];
       task_negotiations?: TaskNegotiationItem[];
     }>("/api/v1/me/inbox"),
-  search: (q: string) =>
-    request<{
+  search: (q: string, includeArchive = false) => {
+    const qs = new URLSearchParams({ q });
+    if (includeArchive) qs.set("include_archive", "true");
+    return request<{
       tasks: TaskCard[];
       facts: CanonicalFact[];
       members: Array<{ user_id: string; username?: string | null; display_name: string; scope_id: string }>;
-    }>(`/api/v1/me/search?q=${encodeURIComponent(q)}`),
+    }>(`/api/v1/me/search?${qs}`);
+  },
 
   radar: (scopeId: string, uid: string, fromIso?: string, durationMinutes = 60) => {
     const qs = new URLSearchParams({ duration_minutes: String(durationMinutes) });
@@ -778,11 +818,13 @@ export const api = {
         addressee_id?: string | null;
         input_mode: "self_composer" | "im_dm" | "pasted_dm_to_me" | "pasted_dm_from_me" | "group_chat";
       };
-    }
+    },
+    options?: { signal?: AbortSignal }
   ) =>
     request<{ run: RunRecord }>(`/api/v1/scopes/${encodeURI(scopeId)}/ingest`, {
       method: "POST",
       body: JSON.stringify(payload),
+      signal: options?.signal,
     }),
   resumeRun: (runId: string, resume: Record<string, unknown>) =>
     request<{ run: RunRecord }>(`/api/v1/runs/${encodeURIComponent(runId)}/resume`, {
@@ -869,8 +911,12 @@ export const api = {
         token_type: string;
         name: string;
         token_prefix: string;
+        permissions?: string[];
+        allowed_scope_ids?: string[] | null;
         created_at: string;
+        expires_at?: string | null;
         revoked_at: string | null;
+        last_used_at?: string | null;
       }>;
     }>("/api/v1/tokens"),
   createToken: (payload: {
@@ -878,6 +924,7 @@ export const api = {
     name: string;
     permissions: string[];
     allowed_scope_ids?: string[] | null;
+    expires_days?: number | null;
   }) => request<{ token: string }>("/api/v1/tokens", { method: "POST", body: JSON.stringify(payload) }),
   revokeToken: (id: string) => request<{ status: string }>(`/api/v1/tokens/${id}`, { method: "DELETE" }),
 
@@ -892,4 +939,13 @@ export const api = {
     }),
   deleteWebhook: (id: string) =>
     request<{ status: string }>(`/api/v1/webhooks/${id}`, { method: "DELETE" }),
+  listWebhookDeliveries: (webhookId: string) =>
+    request<{ items: WebhookDeliveryItem[] }>(
+      `/api/v1/webhooks/${encodeURIComponent(webhookId)}/deliveries`
+    ),
+  replayWebhookDelivery: (webhookId: string, deliveryId: string) =>
+    request<{ delivery: WebhookDeliveryItem }>(
+      `/api/v1/webhooks/${encodeURIComponent(webhookId)}/deliveries/${encodeURIComponent(deliveryId)}/replay`,
+      { method: "POST" }
+    ),
 };

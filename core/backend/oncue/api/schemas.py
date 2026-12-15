@@ -105,6 +105,13 @@ class LLMModelsFetchRequest(BaseModel):
     api_key: str = ""
 
 
+class LLMTestRequest(BaseModel):
+    base_url: str = ""
+    api_key: str = ""
+    model: str = ""
+    role: Literal["extraction", "planning", "negotiation"] = "extraction"
+
+
 class CreateTokenRequest(BaseModel):
     token_type: Literal["pat", "bot"] = "pat"
     name: str = Field(min_length=1, max_length=60)
@@ -156,6 +163,15 @@ class ResendVerificationRequest(BaseModel):
     username_or_email: str = Field(min_length=1, max_length=120)
 
 
+class ForgotPasswordRequest(BaseModel):
+    username_or_email: str = Field(min_length=1, max_length=120)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=4, max_length=256)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
 class AdminStepUpRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
@@ -192,6 +208,13 @@ class AdminSettingsPatchRequest(BaseModel):
 
 class AdminTestSmtpRequest(BaseModel):
     to_email: str = Field(min_length=3, max_length=160)
+    smtp_host: str | None = None
+    smtp_port: int | None = None
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    clear_smtp_password: bool = False
+    smtp_from: str | None = None
+    smtp_use_tls: bool | None = None
 
 
 class AdminUserPatchRequest(BaseModel):

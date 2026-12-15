@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, BookMarked, Plus, RefreshCw, Search } from "lucide-react";
 import type { CanonicalFact, Scope } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
@@ -20,6 +20,9 @@ interface FactsViewProps {
 
 export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsViewProps) {
   const pushToast = useUIStore((s) => s.pushToast);
+  const highlightedFactId = useUIStore((s) => s.highlightedFactId);
+  const setHighlightedFactId = useUIStore((s) => s.setHighlightedFactId);
+  const factRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const [newScopeId, setNewScopeId] = useState<string>(scopes[0]?.scope_id || "default");
@@ -49,6 +52,14 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
         f.definition.toLowerCase().includes(q)
     );
   }, [facts, query]);
+
+  useEffect(() => {
+    if (!highlightedFactId) return;
+    factRefs.current[highlightedFactId]?.scrollIntoView?.({
+      behavior: "smooth",
+      block: "center",
+    });
+  }, [highlightedFactId]);
 
   const handleCreate = async () => {
     const label = newLabel.trim();
@@ -220,10 +231,21 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
           {filtered.map((fact) => {
             const scope = scopesById[fact.scope_id];
             const isEditing = editingFact?.fact_id === fact.fact_id;
+            const isHighlighted = highlightedFactId === fact.fact_id;
             return (
               <div
                 key={fact.fact_id}
-                className="flex flex-col justify-between rounded-xl border border-[#E2E8F0] bg-white p-4 transition-colors hover:border-[#CBD5E1]"
+                ref={(el) => {
+                  factRefs.current[fact.fact_id] = el;
+                }}
+                onClick={() => {
+                  if (isHighlighted) setHighlightedFactId(null);
+                }}
+                className={`flex flex-col justify-between rounded-xl border bg-white p-4 transition-colors ${
+                  isHighlighted
+                    ? "border-[#0E7490] ring-2 ring-[#0E7490]/20"
+                    : "border-[#E2E8F0] hover:border-[#CBD5E1]"
+                }`}
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">

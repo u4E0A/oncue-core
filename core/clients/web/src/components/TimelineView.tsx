@@ -181,6 +181,11 @@ export function TimelineView({
 
   const groups = groupTasksByDay(tasks);
   const hasToday = groups.some((g) => formatDayHeading(g.dayKey).isToday);
+  const overdueMovableAll = tasks.filter(
+    (t) =>
+      getTaskTimingStatus(t, nowMs)?.kind === "overdue" &&
+      canQuickRescheduleTask(t, currentUserId, membersMap)
+  );
 
   // Align tick cleanly to wall-clock minute boundaries so `此刻` & task badges transition on the exact minute
   useEffect(() => {
@@ -226,15 +231,24 @@ export function TimelineView({
       />
 
       {hasToday && (
-        <div className="flex justify-end">
+        <div className="pointer-events-none sticky top-16 z-10 flex justify-end">
           <button
             type="button"
             onClick={() => todayRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" })}
-            className="rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] shadow-2xs transition-colors hover:border-[#0E7490] hover:text-[#0E7490]"
+            className="pointer-events-auto rounded-full border border-[#E2E8F0] bg-white/95 px-2.5 py-1 text-[11px] font-medium text-[#475569] shadow-xs backdrop-blur-xs transition-colors hover:border-[#0E7490] hover:text-[#0E7490]"
           >
             回到今天
           </button>
         </div>
+      )}
+
+      {!hasToday && overdueMovableAll.length > 0 && (
+        <NowCueNeedle
+          nowMs={nowMs}
+          crossPulseKey={crossPulseKey}
+          overdueMovable={overdueMovableAll}
+          onBatchMigrateOverdue={onBatchMigrateOverdue}
+        />
       )}
 
       {groups.length === 0 ? (
@@ -262,13 +276,7 @@ export function TimelineView({
               })
             : -1;
 
-          const overdueMovableToday = heading.isToday
-            ? grp.items.filter(
-                (t) =>
-                  getTaskTimingStatus(t, nowMs)?.kind === "overdue" &&
-                  canQuickRescheduleTask(t, currentUserId, membersMap)
-              )
-            : [];
+          const overdueMovableForNeedle = heading.isToday ? overdueMovableAll : [];
 
           type TimelineEntry =
             | { kind: "task"; key: string; task: TaskCard }
@@ -330,7 +338,7 @@ export function TimelineView({
                           key={entry.key}
                           nowMs={nowMs}
                           crossPulseKey={crossPulseKey}
-                          overdueMovable={overdueMovableToday}
+                          overdueMovable={overdueMovableForNeedle}
                           onBatchMigrateOverdue={onBatchMigrateOverdue}
                         />
                       ) : (

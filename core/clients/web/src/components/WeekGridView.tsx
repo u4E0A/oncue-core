@@ -24,8 +24,8 @@ interface WeekGridViewProps {
   onReschedule: (task: TaskCard, newDueIso: string, newDurationMin: number) => Promise<void>;
 }
 
-const HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
-const START_HOUR = 8;
+const DEFAULT_START_HOUR = 8;
+const DEFAULT_END_HOUR = 22;
 const PX_PER_HOUR = 56;
 const SNAP_MINUTES = 15;
 
@@ -63,9 +63,20 @@ export function WeekGridView({
   } = useUIStore();
   const days = useMemo(() => getWeekDays(weekOffset), [weekOffset]);
   const [drag, setDrag] = useState<DragSession | null>(null);
+  const [pendingMove, setPendingMove] = useState<{
+    taskId: string;
+    dueAt: string;
+    durationMinutes: number;
+  } | null>(null);
   const [ripple, setRipple] = useState<RippleImpact | null>(null);
   const [shakeTaskId, setShakeTaskId] = useState<string | null>(null);
   const [activeCoachKind, setActiveCoachKind] = useState<"move" | "resize" | "other_locked">("move");
+  const [mobileSpan, setMobileSpan] = useState<1 | 3 | 7>(3);
+  const [isNarrow, setIsNarrow] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 767px)").matches
+      : false
+  );
   const [nowMinutes, setNowMinutes] = useState(() => {
     const n = new Date();
     return n.getHours() * 60 + n.getMinutes();
@@ -117,6 +128,61 @@ export function WeekGridView({
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsNarrow(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
+
+  const effectiveTasks = useMemo(() => {
+    if (!pendingMove) return tasks;
+    return tasks.map((t) =>
+      t.task_id === pendingMove.taskId
+        ? { ...t, due_at: pendingMove.dueAt, duration_minutes: pendingMove.durationMinutes }
+        : t
+    );
+  }, [tasks, pendingMove]);
+
+  const visibleDays = useMemo(() => {
+    const indexed = days.map((day, dayIdx) => ({ day, dayIdx }));
+    if (!isNarrow || mobileSpan === 7) return indexed;
+    const todayPos = indexed.findIndex((item) => item.day.isToday);
+    const anchor = todayPos >= 0 ? todayPos : 0;
+    const start = Math.max(0, Math.min(7 - mobileSpan, anchor));
+    return indexed.slice(start, start + mobileSpan);
+  }, [days, isNarrow, mobileSpan]);
+
+  const { startHour, hours } = useMemo(() => {
+    const visibleDates = new Set(days.map((d) => d.isoDate));
+    let minHour = DEFAULT_START_HOUR;
+    let maxHour = DEFAULT_END_HOUR;
+    for (const t of effectiveTasks) {
+      if (!t.due_at || t.time_mode === "FLEXIBLE") continue;
+      const dt = new Date(t.due_at);
+      if (!visibleDates.has(toLocalDateKey(dt))) continue;
+      const startMin = dt.getHours() * 60 + dt.getMinutes();
+      const endMin = startMin + Math.max(15, t.duration_minutes);
+      minHour = Math.min(minHour, Math.floor(startMin / 60));
+      maxHour = Math.max(maxHour, Math.floor(Math.max(0, endMin - 1) / 60));
+    }
+    const clampedMin = Math.max(0, minHour);
+    const clampedMax = Math.min(23, Math.max(clampedMin, maxHour));
+    return {
+      startHour: clampedMin,
+      hours: Array.from({ length: clampedMax - clampedMin + 1 }, (_, i) => clampedMin + i),
+    };
+  }, [days, effectiveTasks]);
+
+  const visibleDaysRef = useRef(visibleDays);
+  visibleDaysRef.current = visibleDays;
+  const startHourRef = useRef(startHour);
+  startHourRef.current = startHour;
+  const hoursRef = useRef(hours);
+  hoursRef.current = hours;
+
   // Build proposed ISO from current drag session
   const dragProposedIso = useMemo(() => {
     if (!drag || !drag.moved) return null;
@@ -129,8 +195,8 @@ export function WeekGridView({
 
   // 200ms debounced ripple preview while dragging
   useEffect(() => {
+    setRipple(null);
     if (!drag || !drag.moved || !dragProposedIso) {
-      setRipple(null);
       return;
     }
     const timer = window.setTimeout(async () => {
@@ -146,7 +212,7 @@ export function WeekGridView({
       }
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [drag, dragProposedIso]);
+  }, [drag?.task.task_id, drag?.moved, drag?.currentDurationMin, dragProposedIso]);
 
   const startDrag = (
     e: React.PointerEvent,
@@ -189,13 +255,19 @@ export function WeekGridView({
 
       let nextSession: DragSession;
       if (cur.mode === "move") {
+        const curVisible = visibleDaysRef.current;
+        const colCount = curVisible.length || 7;
         const rectWidth = gridColsRef.current?.getBoundingClientRect().width ?? 0;
-        const colWidth = rectWidth > 0 ? rectWidth / 7 : 150;
+        const colWidth = rectWidth > 0 ? rectWidth / colCount : 150;
         const colDelta = Math.round(dx / colWidth);
-        const nextDayIdx = Math.max(0, Math.min(6, cur.initialDayIdx + colDelta));
-        const maxStart = (HOURS[HOURS.length - 1] + 1) * 60 - cur.initialDurationMin;
+        const initialPos = curVisible.findIndex((item) => item.dayIdx === cur.initialDayIdx);
+        const basePos = initialPos >= 0 ? initialPos : 0;
+        const nextPos = Math.max(0, Math.min(colCount - 1, basePos + colDelta));
+        const nextDayIdx = curVisible[nextPos]?.dayIdx ?? Math.max(0, Math.min(6, cur.initialDayIdx + colDelta));
+        const curHours = hoursRef.current;
+        const maxStart = (curHours[curHours.length - 1] + 1) * 60 - cur.initialDurationMin;
         const nextStart = Math.max(
-          START_HOUR * 60,
+          startHourRef.current * 60,
           Math.min(maxStart, cur.initialStartMin + deltaMinSnap)
         );
         nextSession = {
@@ -215,9 +287,18 @@ export function WeekGridView({
     const cleanup = () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
       if (dragCleanupRef.current === cleanup) {
         dragCleanupRef.current = null;
       }
+    };
+
+    const onPointerCancel = () => {
+      cleanup();
+      dragRef.current = null;
+      setDrag(null);
+      rippleRef.current = null;
+      setRipple(null);
     };
 
     const onPointerUp = async () => {
@@ -277,22 +358,33 @@ export function WeekGridView({
       if (!dayInfo) return;
       const d = new Date(dayInfo.dateObj);
       d.setHours(Math.floor(active.currentStartMin / 60), active.currentStartMin % 60, 0, 0);
-      await onReschedule(active.task, d.toISOString(), active.currentDurationMin);
-      if (active.mode === "resize") {
-        resizeCoach.recordSuccess();
-      } else {
-        dragCoach.recordSuccess();
+      const nextIso = d.toISOString();
+      setPendingMove({
+        taskId: active.task.task_id,
+        dueAt: nextIso,
+        durationMinutes: active.currentDurationMin,
+      });
+      try {
+        await onReschedule(active.task, nextIso, active.currentDurationMin);
+        if (active.mode === "resize") {
+          resizeCoach.recordSuccess();
+        } else {
+          dragCoach.recordSuccess();
+        }
+      } finally {
+        setPendingMove(null);
       }
     };
 
     dragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp, { once: true });
+    window.addEventListener("pointercancel", onPointerCancel, { once: true });
   };
 
-  const totalH = HOURS.length * PX_PER_HOUR;
+  const totalH = hours.length * PX_PER_HOUR;
   const weekRangeLabel = `${days[0].dateLabel} – ${days[6].dateLabel}`;
-  const currentLineTop = ((nowMinutes - START_HOUR * 60) / 60) * PX_PER_HOUR;
+  const currentLineTop = ((nowMinutes - startHour * 60) / 60) * PX_PER_HOUR;
   const nowStamp = `${String(Math.floor(nowMinutes / 60)).padStart(2, "0")}:${String(
     nowMinutes % 60
   ).padStart(2, "0")}`;
@@ -309,6 +401,7 @@ export function WeekGridView({
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointercancel", onUp);
       if (triedDrag) {
         suppressClickTaskRef.current = task.task_id;
         window.setTimeout(() => {
@@ -324,6 +417,7 @@ export function WeekGridView({
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp, { once: true });
+    window.addEventListener("pointercancel", onUp, { once: true });
   };
 
   const shownCoach =
@@ -362,6 +456,23 @@ export function WeekGridView({
           </button>
           <span className="font-mono-num ml-2 text-xs text-[#64748B]">{weekRangeLabel}</span>
         </div>
+
+        <div className="flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white p-0.5 md:hidden">
+          {([1, 3, 7] as const).map((span) => (
+            <button
+              key={span}
+              type="button"
+              onClick={() => setMobileSpan(span)}
+              className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                mobileSpan === span
+                  ? "bg-[#0E7490] text-white"
+                  : "text-[#64748B] hover:text-[#0F172A]"
+              }`}
+            >
+              {span}天
+            </button>
+          ))}
+        </div>
       </div>
 
       <GestureCoachPopover
@@ -369,14 +480,17 @@ export function WeekGridView({
         className="absolute right-0 top-9 z-40"
       />
 
-      <div className="overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
-        <div className="min-w-[680px]">
+      <div className="overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white shadow-[0_2px_10px_rgba(15,23,42,0.03)] md:overflow-x-visible">
+        <div className={isNarrow && mobileSpan < 7 ? "min-w-0" : "min-w-[680px] md:min-w-0"}>
           {/* 7-Day Column Header */}
-          <div className="grid grid-cols-[52px_repeat(7,minmax(0,1fr))] border-b border-[#E2E8F0] bg-[#F1F5F9] text-xs">
-            <div className="font-mono-num px-1.5 py-2 text-right text-[10px] text-[#64748B]">
+          <div
+            className="sticky top-14 z-20 grid border-b border-[#E2E8F0] bg-[#F1F5F9] text-xs"
+            style={{ gridTemplateColumns: `52px repeat(${visibleDays.length}, minmax(0, 1fr))` }}
+          >
+            <div className="font-mono-num sticky left-0 z-30 bg-[#F1F5F9] px-1.5 py-2 text-right text-[10px] text-[#64748B]">
               时间
             </div>
-            {days.map((d, dayIdx) => {
+            {visibleDays.map(({ day: d, dayIdx }) => {
               const isDragTarget = Boolean(drag?.moved && drag.currentDayIdx === dayIdx);
               return (
                 <div
@@ -404,8 +518,8 @@ export function WeekGridView({
 
           {/* 7-Day Time Canvas */}
           <div className="relative grid grid-cols-[52px_1fr]" style={{ height: totalH }}>
-            <div className="relative bg-[#F8FAFC]">
-              {HOURS.map((h, i) => (
+            <div className="sticky left-0 z-20 relative border-r border-[#E2E8F0] bg-[#F8FAFC]">
+              {hours.map((h, i) => (
                 <div
                   key={h}
                   className="font-mono-num absolute right-2 text-[10px] text-[#94A3B8]"
@@ -416,9 +530,13 @@ export function WeekGridView({
               ))}
             </div>
 
-            <div ref={gridColsRef} className="relative grid grid-cols-7">
-              {days.map((d, dayIdx) => {
-                const dayTasks = tasks.filter(
+            <div
+              ref={gridColsRef}
+              className="relative grid"
+              style={{ gridTemplateColumns: `repeat(${visibleDays.length}, minmax(0, 1fr))` }}
+            >
+              {visibleDays.map(({ day: d, dayIdx }) => {
+                const dayTasks = effectiveTasks.filter(
                   (t) =>
                     t.due_at &&
                     t.time_mode !== "FLEXIBLE" &&
@@ -438,7 +556,7 @@ export function WeekGridView({
                           : "bg-white"
                     }`}
                   >
-                    {HOURS.map((h) => {
+                    {hours.map((h) => {
                       const hh = String(h).padStart(2, "0");
                       const slotDueLocal = `${d.isoDate}T${hh}:00`;
                       const slotLabel = `${d.fullLabel} ${hh}:00`;
@@ -448,7 +566,8 @@ export function WeekGridView({
                           type="button"
                           title={`在此新建任务（${slotLabel}）`}
                           onClick={() => {
-                            if (llmConfigured) {
+                            const hasDraft = Boolean(useUIStore.getState().composerDraft.trim());
+                            if (llmConfigured && !hasDraft) {
                               setComposerPrefill(`${d.shortLabel} ${hh}:00 `);
                               pushToast({
                                 message: `已预填 ${slotLabel}`,
@@ -486,7 +605,7 @@ export function WeekGridView({
                     {dayTasks.map((t) => {
                       const dt = new Date(t.due_at!);
                       const startMin = dt.getHours() * 60 + dt.getMinutes();
-                      const top = Math.max(0, ((startMin - START_HOUR * 60) / 60) * PX_PER_HOUR + 2);
+                      const top = Math.max(0, ((startMin - startHour * 60) / 60) * PX_PER_HOUR + 2);
                       const height = Math.max(46, (t.duration_minutes / 60) * PX_PER_HOUR - 4);
                       const laneInfo = lanesMap.get(t.task_id) ?? { lane: 0, laneCount: 1 };
                       const leftPct = (laneInfo.lane / laneInfo.laneCount) * 100;
@@ -535,7 +654,7 @@ export function WeekGridView({
                               borderLeftColor: accent,
                             }}
                             className={`group absolute z-10 flex select-none flex-col justify-between overflow-hidden rounded-lg border border-[#E2E8F0] px-2 py-1 text-left leading-tight shadow-2xs transition-shadow hover:shadow-md ${
-                              canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+                              canDrag ? "cursor-grab touch-none active:cursor-grabbing" : "cursor-pointer"
                             } ${
                               isBeingDragged
                                 ? "border-dashed border-[#94A3B8] bg-[#F1F5F9]/70 opacity-45"
@@ -575,9 +694,12 @@ export function WeekGridView({
                             {canDrag && (
                               <div
                                 onPointerDown={(e) => startDrag(e, t, "resize", dayIdx, startMin)}
-                                title="调整预估时长"
-                                className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize opacity-0 transition-opacity group-hover:opacity-100"
-                              />
+                                title="拖拽底部调整时长"
+                                aria-label="调整任务时长"
+                                className="group/resize absolute bottom-0 left-0 right-0 flex h-3 touch-none cursor-ns-resize items-end justify-center pb-0.5 opacity-60 transition-opacity group-hover:opacity-100"
+                              >
+                                <span className="mx-auto mb-0.5 h-1 w-6 rounded-full bg-[#CBD5E1] transition-colors group-hover/resize:bg-[#0E7490]" />
+                              </div>
                             )}
                           </motion.div>
 
@@ -589,7 +711,7 @@ export function WeekGridView({
                                   0,
                                   ((new Date(rippleImpact.projected_due_at).getHours() * 60 +
                                     new Date(rippleImpact.projected_due_at).getMinutes() -
-                                    START_HOUR * 60) /
+                                    startHour * 60) /
                                     60) *
                                     PX_PER_HOUR +
                                     2
@@ -622,7 +744,7 @@ export function WeekGridView({
                         style={{
                           top: Math.max(
                             0,
-                            ((drag.currentStartMin - START_HOUR * 60) / 60) * PX_PER_HOUR + 2
+                            ((drag.currentStartMin - startHour * 60) / 60) * PX_PER_HOUR + 2
                           ),
                           height: Math.max(46, (drag.currentDurationMin / 60) * PX_PER_HOUR - 4),
                         }}

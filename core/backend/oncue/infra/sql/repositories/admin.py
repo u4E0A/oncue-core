@@ -12,6 +12,7 @@ from oncue.domain.models import (
     EmailVerificationTokenRecord,
     InstanceSettings,
     InstanceStats,
+    PasswordResetTokenRecord,
     PromptKey,
     PromptTemplateRecord,
     RegistrationMode,
@@ -270,6 +271,56 @@ class SQLAdminRepository(SQLRepository):
             (consumed_at.isoformat(), user_id),
         )
 
+    def create_password_reset_token(self, record: PasswordResetTokenRecord) -> None:
+        self._begin_write()
+        self._conn.execute(
+            """
+            INSERT INTO password_reset_tokens (
+              token_id, user_id, email, token_hash, created_at, expires_at, consumed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record.token_id,
+                record.user_id,
+                record.email,
+                record.token_hash,
+                record.created_at.isoformat(),
+                record.expires_at.isoformat(),
+                encode_datetime(record.consumed_at),
+            ),
+        )
+
+    def get_password_reset_token(self, token_hash: str) -> PasswordResetTokenRecord | None:
+        row = self._conn.execute(
+            "SELECT * FROM password_reset_tokens WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if not row:
+            return None
+        return PasswordResetTokenRecord(
+            token_id=str(row["token_id"]),
+            user_id=str(row["user_id"]),
+            email=str(row["email"]),
+            token_hash=str(row["token_hash"]),
+            created_at=decode_datetime(row["created_at"]) or datetime.now(UTC),
+            expires_at=decode_datetime(row["expires_at"]) or datetime.now(UTC),
+            consumed_at=decode_datetime(row["consumed_at"]),
+        )
+
+    def mark_password_reset_consumed(self, token_id: str, consumed_at: datetime) -> None:
+        self._begin_write()
+        self._conn.execute(
+            "UPDATE password_reset_tokens SET consumed_at = ? WHERE token_id = ?",
+            (consumed_at.isoformat(), token_id),
+        )
+
+    def invalidate_pending_password_reset_tokens(self, user_id: str, consumed_at: datetime) -> None:
+        self._begin_write()
+        self._conn.execute(
+            "UPDATE password_reset_tokens SET consumed_at = ? WHERE user_id = ? AND consumed_at IS NULL",
+            (consumed_at.isoformat(), user_id),
+        )
+
     def append_audit_log(self, log: AdminAuditLog) -> None:
         self._begin_write()
         created = encode_datetime(log.created_at) or datetime.now(UTC).isoformat()
@@ -389,6 +440,31 @@ class SQLAdminRepository(SQLRepository):
         ).fetchone()
         current = int(row["call_count"]) if row else 0
         return (upd_cur.rowcount == 1, current)
+
+    def refund_daily_ai_usage(
+        self,
+        user_id: str,
+        usage_date: str,
+        now: datetime,
+        delta: int = 1,
+    ) -> int:
+        step = max(1, int(delta))
+        now_iso = now.isoformat()
+        self._begin_write()
+        self._conn.execute(
+            """
+            UPDATE ai_usage_daily
+            SET call_count = CASE WHEN call_count >= ? THEN call_count - ? ELSE 0 END,
+                updated_at = ?
+            WHERE user_id = ? AND usage_date = ?
+            """,
+            (step, step, now_iso, user_id, usage_date),
+        )
+        row = self._conn.execute(
+            "SELECT call_count FROM ai_usage_daily WHERE user_id = ? AND usage_date = ?",
+            (user_id, usage_date),
+        ).fetchone()
+        return int(row["call_count"]) if row else 0
 
     def collect_stats(self, now: datetime, db_path: Path | None = None) -> InstanceStats:
         now_iso = now.isoformat()

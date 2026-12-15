@@ -299,6 +299,16 @@ class BridgeService:
             return task, [evt]
 
 
+def _escape_ics_text(value: str) -> str:
+    return (
+        value.replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\r\n", "\\n")
+        .replace("\n", "\\n")
+    )
+
+
 class CalendarService:
     def __init__(self, uow_factory: object, clock: Clock, id_gen: IdGenerator) -> None:
         self._uow_factory = uow_factory
@@ -341,8 +351,11 @@ class CalendarService:
         ensure_permission(principal, "schedule:read")
         if not principal.user_id:
             raise ForbiddenScopeError("日历订阅需要用户主体。")
+        dtstamp = self._clock.now().astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
         with self._uow() as uow:
             tasks = uow.tasks.list_tasks_for_assignee(principal.user_id, include_done=False)
+            prefs = uow.users.get_preferences(principal.user_id)
+            due_soon_mins = prefs.due_soon_minutes if prefs is not None else 0
             lines = [
                 "BEGIN:VCALENDAR",
                 "VERSION:2.0",
@@ -355,24 +368,38 @@ class CalendarService:
                     continue
                 start_utc = t.due_at.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
                 end_utc = (t.due_at + timedelta(minutes=t.duration_minutes)).astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
-                raw_summary = "BUSY" if privacy == "busy_only" or is_personal_scope(t.scope_id) else t.title
-                summary = (
-                    raw_summary.replace("\\", "\\\\")
-                    .replace(";", "\\;")
-                    .replace(",", "\\,")
-                    .replace("\r\n", "\\n")
-                    .replace("\n", "\\n")
-                )
-                lines.extend(
-                    [
-                        "BEGIN:VEVENT",
-                        f"UID:{t.task_id}@oncue.local",
-                        f"DTSTART:{start_utc}",
-                        f"DTEND:{end_utc}",
-                        f"SUMMARY:{summary}",
-                        f"STATUS:{'CONFIRMED' if t.state == TaskState.READY else 'TENTATIVE'}",
-                        "END:VEVENT",
-                    ]
-                )
+                is_masked = privacy == "busy_only" or is_personal_scope(t.scope_id)
+                raw_summary = "BUSY" if is_masked else t.title
+                summary = _escape_ics_text(raw_summary)
+                event_lines = [
+                    "BEGIN:VEVENT",
+                    f"UID:{t.task_id}@oncue.local",
+                    f"DTSTAMP:{dtstamp}",
+                    f"DTSTART:{start_utc}",
+                    f"DTEND:{end_utc}",
+                    f"SUMMARY:{summary}",
+                ]
+                if not is_masked:
+                    desc_parts: list[str] = []
+                    if t.checklist:
+                        desc_parts.extend(f"• {step}" for step in t.checklist)
+                    if t.deliverable:
+                        desc_parts.append(f"交付物：{t.deliverable}")
+                    if desc_parts:
+                        joined_desc = "\n".join(desc_parts)
+                        event_lines.append(f"DESCRIPTION:{_escape_ics_text(joined_desc)}")
+                event_lines.append(f"STATUS:{'CONFIRMED' if t.state == TaskState.READY else 'TENTATIVE'}")
+                if due_soon_mins > 0:
+                    event_lines.extend(
+                        [
+                            "BEGIN:VALARM",
+                            "ACTION:DISPLAY",
+                            f"TRIGGER:-PT{due_soon_mins}M",
+                            "DESCRIPTION:OnCue 日程提醒",
+                            "END:VALARM",
+                        ]
+                    )
+                event_lines.append("END:VEVENT")
+                lines.extend(event_lines)
             lines.append("END:VCALENDAR")
             return "\r\n".join(lines) + "\r\n"

@@ -13,9 +13,14 @@ import type {
 
 // Keep short-lived admin Step-up token strictly in JS memory (paired with HttpOnly SameSite=Strict cookie on /api/v1/admin).
 let inMemoryAdminToken: string | null = null;
+let adminUnauthorizedHandler: (() => void) | null = null;
 
 export function clearInMemoryAdminToken(): void {
   inMemoryAdminToken = null;
+}
+
+export function setAdminUnauthorizedHandler(fn: (() => void) | null): void {
+  adminUnauthorizedHandler = fn;
 }
 
 export async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -38,6 +43,9 @@ export async function adminRequest<T>(path: string, init: RequestInit = {}): Pro
   if (!resp.ok) {
     if (resp.status === 401 || resp.status === 403) {
       inMemoryAdminToken = null;
+      if (resp.status === 401 && path !== "/auth/step-up") {
+        adminUnauthorizedHandler?.();
+      }
     }
     throw await parseApiProblemResponse(resp, "管理请求失败");
   }
@@ -169,15 +177,31 @@ export const adminApi = {
     }
     return { filename, size: blob.size };
   },
-  testSmtp: (to_email: string) =>
+  testSmtp: (
+    to_email: string,
+    overrides?: {
+      smtp_host?: string;
+      smtp_port?: number;
+      smtp_username?: string;
+      smtp_password?: string;
+      clear_smtp_password?: boolean;
+      smtp_from?: string;
+      smtp_use_tls?: boolean;
+    }
+  ) =>
     adminRequest<{ sent_to: string; latency_ms: number }>("/settings/test-smtp", {
       method: "POST",
-      body: JSON.stringify({ to_email }),
+      body: JSON.stringify({ to_email, ...(overrides ?? {}) }),
     }),
-  testLlm: () =>
+  testLlm: (overrides?: {
+    base_url?: string;
+    api_key?: string;
+    model?: string;
+    role?: "extraction" | "planning" | "negotiation";
+  }) =>
     adminRequest<{ ok: boolean; model: string; latency_ms: number; preview: string }>(
       "/settings/test-llm",
-      { method: "POST" }
+      overrides ? { method: "POST", body: JSON.stringify(overrides) } : { method: "POST" }
     ),
   fetchLlmModels: (payload: { base_url?: string; api_key?: string } = {}) =>
     adminRequest<LLMModelsResponse>("/settings/llm-models", {

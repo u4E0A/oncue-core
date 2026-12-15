@@ -35,6 +35,13 @@ interface AiConfigTabProps {
   onSaveAi: () => Promise<void>;
 }
 
+const ADMIN_PROVIDER_PRESETS: Array<{ label: string; baseUrl: string; model: string }> = [
+  { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+  { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
+  { label: "Ollama 本机", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b" },
+];
+
 export function AiConfigTab({
   settings,
   quotaEnabled,
@@ -117,6 +124,23 @@ export function AiConfigTab({
           {settings.has_llm_api_key && !clearLlmApiKey && (
             <span className="text-[11px] text-[#047857]">已加密存储服务端密钥</span>
           )}
+        </div>
+
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span className="text-[#6B7280]">常用预设：</span>
+          {ADMIN_PROVIDER_PRESETS.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              onClick={() => {
+                setLlmBaseUrl(p.baseUrl);
+                if (!llmModel.trim()) setLlmModel(p.model);
+              }}
+              className="rounded border border-[#E5E7EB] bg-[#F9FAFB] px-2 py-0.5 text-[#374151] hover:border-[#111827]"
+            >
+              {p.label}
+            </button>
+          ))}
         </div>
 
         <div className="grid grid-cols-1 gap-4 rounded-lg border border-[#E5E7EB] p-4 sm:grid-cols-2">
@@ -232,12 +256,16 @@ export function AiConfigTab({
             )}
             <button
               type="button"
-              disabled={testingAi || !settings.llm_configured}
+              disabled={testingAi || (!settings.llm_configured && (!llmBaseUrl.trim() || !llmModel.trim()))}
               onClick={async () => {
                 setTestingAi(true);
                 setAiTestResult(null);
                 try {
-                  const res = await adminApi.testLlm();
+                  const res = await adminApi.testLlm({
+                    base_url: llmBaseUrl.trim() || undefined,
+                    api_key: llmApiKey.trim() || undefined,
+                    model: llmModel.trim() || undefined,
+                  });
                   setAiTestResult({
                     ok: true,
                     msg: `连通正常（${res.model}，${res.latency_ms} ms）：${res.preview}`,

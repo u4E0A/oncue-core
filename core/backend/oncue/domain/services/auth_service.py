@@ -24,6 +24,7 @@ from oncue.domain.models import (
     InstanceSettings,
     LLMConfigRecord,
     MemberStatus,
+    PasswordResetTokenRecord,
     Principal,
     Scope,
     ScopeMember,
@@ -116,6 +117,11 @@ class AuthService:
     def _build_verification_url(settings: InstanceSettings, raw_token: str, base_url_fallback: str) -> str:
         base = (settings.public_base_url or base_url_fallback).strip().rstrip("/")
         return f"{base}/verify-email?token={raw_token}" if base else f"/verify-email?token={raw_token}"
+
+    @staticmethod
+    def _build_password_reset_url(settings: InstanceSettings, raw_token: str, base_url_fallback: str) -> str:
+        base = (settings.public_base_url or base_url_fallback).strip().rstrip("/")
+        return f"{base}/reset-password?token={raw_token}" if base else f"/reset-password?token={raw_token}"
 
     def _prepare_verification_record(
         self,
@@ -599,6 +605,97 @@ class AuthService:
             "message": "验证邮件暂未发出，请稍后重试或联系管理员核实邮箱状态。",
         }
 
+    def request_password_reset(
+        self,
+        username_or_email: str,
+        *,
+        base_url_fallback: str = "",
+    ) -> dict[str, Any]:
+        ident = username_or_email.strip().lstrip("@").lower()
+        if not ident:
+            raise ValidationError("请输入账号 ID 或绑定邮箱。")
+        now = self._clock.now()
+        settings_snapshot: InstanceSettings
+        raw_token: str | None = None
+        target_user: User | None = None
+
+        with self._uow() as uow:
+            settings_snapshot = uow.admin.get_settings()
+            if self._mailer is None or not self._mailer.is_configured(settings_snapshot):
+                raise ValidationError(
+                    "当前站点未配置邮件服务，请联系管理员协助重置密码。",
+                    code="SMTP_REQUIRED",
+                )
+            target_user = uow.users.get_by_username(ident) or uow.users.get_by_email(ident)
+            if target_user is not None and not target_user.is_disabled and target_user.email:
+                uow.admin.invalidate_pending_password_reset_tokens(target_user.user_id, now)
+                raw_token = generate_raw_token("oc_rst_")
+                uow.admin.create_password_reset_token(
+                    PasswordResetTokenRecord(
+                        token_id=self._id_gen.new_id("rst"),
+                        user_id=target_user.user_id,
+                        email=target_user.email,
+                        token_hash=hash_token_sha256(raw_token),
+                        created_at=now,
+                        expires_at=now + timedelta(hours=1),
+                    )
+                )
+                uow.commit()
+
+        neutral_msg = "若该账号存在且已绑定邮箱，重置密码邮件已发送，请查收邮箱（1 小时内有效）。"
+        if target_user is None or target_user.is_disabled or not target_user.email:
+            return {"sent": True, "message": neutral_msg}
+
+        assert raw_token is not None
+        assert self._mailer is not None
+        reset_url = self._build_password_reset_url(settings_snapshot, raw_token, base_url_fallback)
+        sent, err = self._mailer.send_password_reset_email(
+            settings_snapshot,
+            to_email=target_user.email,
+            display_name=target_user.display_name,
+            reset_url=reset_url,
+            raw_token=raw_token,
+        )
+        if sent:
+            return {"sent": True, "message": neutral_msg}
+        return {
+            "sent": False,
+            "message": f"重置邮件发送失败（{err or '未知错误'}），请稍后重试或联系管理员。",
+        }
+
+    def reset_password_with_token(self, *, raw_token: str, new_password: str) -> User:
+        token_clean = raw_token.strip()
+        if not token_clean:
+            raise ValidationError("请提供密码重置令牌。")
+        if len(new_password) < 6:
+            raise ValidationError("新密码至少需要 6 个字符。")
+        now = self._clock.now()
+        token_hash = hash_token_sha256(token_clean)
+        with self._uow() as uow:
+            rec = uow.admin.get_password_reset_token(token_hash)
+            if rec is None:
+                raise NotFoundError("重置链接无效或不存在。")
+            if rec.consumed_at is not None:
+                raise ValidationError("该重置链接已使用，请重新申请或直接登录。")
+            if rec.expires_at <= now:
+                raise ValidationError("该重置链接已过期，请重新申请。")
+            user = uow.users.get_by_id(rec.user_id)
+            if user is None:
+                raise NotFoundError("账号不存在。")
+            if user.is_disabled:
+                raise ForbiddenScopeError("该账号已被管理员禁用，请联系系统管理员。", code="ACCOUNT_DISABLED")
+            if (user.email or "").lower() != rec.email.lower():
+                raise ValidationError("绑定邮箱已变更，该重置链接已失效。")
+
+            user.password_hash = self._hasher.hash_password(new_password)
+            uow.users.save(user)
+            uow.admin.mark_password_reset_consumed(rec.token_id, now)
+            uow.admin.invalidate_pending_password_reset_tokens(user.user_id, now)
+            uow.users.delete_all_sessions(user.user_id)
+            uow.admin.delete_admin_sessions_for_user(user.user_id)
+            uow.commit()
+            return user
+
     def change_password(
         self,
         user_id: str,
@@ -942,6 +1039,16 @@ class AuthService:
                     unlimited_reason=None,
                 )
             return snap
+
+    def refund_ai_quota(self, user_id: str, *, units: int = 1) -> None:
+        if not self._quota_enforcement_enabled and self._billing_provider is None:
+            return
+        step = max(1, int(units))
+        now = self._clock.now()
+        usage_date = now.strftime("%Y-%m-%d")
+        with self._uow() as uow:
+            uow.admin.refund_daily_ai_usage(user_id, usage_date, now, delta=step)
+            uow.commit()
 
     @staticmethod
     def _validate_timezone(tz_name: str) -> None:

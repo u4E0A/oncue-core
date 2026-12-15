@@ -1,6 +1,16 @@
 import { create } from "zustand";
 import type { CalMode, NavTarget, RunRecord } from "../lib/types";
 
+const COMPOSER_DRAFT_KEY = "oncue_composer_draft";
+
+function loadInitialComposerDraft(): string {
+  try {
+    return typeof sessionStorage !== "undefined" ? sessionStorage.getItem(COMPOSER_DRAFT_KEY) || "" : "";
+  } catch {
+    return "";
+  }
+}
+
 export interface ToastItem {
   id: string;
   message: string;
@@ -30,7 +40,9 @@ interface UIState {
   settingsOpen: boolean;
   settingsTab: "account" | "prefs" | "llm" | "scopes" | "dev" | "billing";
   mobileSidebarOpen: boolean;
+  composerDraft: string;
   composerPrefill: string;
+  highlightedFactId: string | null;
   quickCreateSlot: { dueLocal: string; label: string } | null;
   toasts: ToastItem[];
   adminSyncTick: number;
@@ -54,7 +66,9 @@ interface UIState {
   openSettings: (tab?: "account" | "prefs" | "llm" | "scopes" | "dev" | "billing") => void;
   closeSettings: () => void;
   setMobileSidebarOpen: (open: boolean) => void;
+  setComposerDraft: (text: string) => void;
   setComposerPrefill: (text: string) => void;
+  setHighlightedFactId: (factId: string | null) => void;
   setQuickCreateSlot: (slot: { dueLocal: string; label: string } | null) => void;
   pushToast: (toast: Omit<ToastItem, "id" | "createdAt" | "durationMs"> & { durationMs?: number }) => string;
   dismissToast: (id: string) => void;
@@ -79,7 +93,9 @@ export const useUIStore = create<UIState>((set) => ({
   settingsOpen: false,
   settingsTab: "prefs",
   mobileSidebarOpen: false,
+  composerDraft: loadInitialComposerDraft(),
   composerPrefill: "",
+  highlightedFactId: null,
   quickCreateSlot: null,
   toasts: [],
   adminSyncTick: 0,
@@ -109,7 +125,19 @@ export const useUIStore = create<UIState>((set) => ({
   openSettings: (tab = "prefs") => set({ settingsOpen: true, settingsTab: tab }),
   closeSettings: () => set({ settingsOpen: false }),
   setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
+  setComposerDraft: (composerDraft) => {
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        if (composerDraft) sessionStorage.setItem(COMPOSER_DRAFT_KEY, composerDraft);
+        else sessionStorage.removeItem(COMPOSER_DRAFT_KEY);
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+    set({ composerDraft });
+  },
   setComposerPrefill: (composerPrefill) => set({ composerPrefill }),
+  setHighlightedFactId: (highlightedFactId) => set({ highlightedFactId }),
   setQuickCreateSlot: (quickCreateSlot) => set({ quickCreateSlot }),
   pushToast: (t) => {
     const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;

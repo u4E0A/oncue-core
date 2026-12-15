@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import {
   Activity,
   ArrowLeft,
@@ -12,7 +13,7 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react";
-import { adminApi } from "../lib/adminApi";
+import { adminApi, setAdminUnauthorizedHandler } from "../lib/adminApi";
 import { ApiProblemError, formatFriendlyError } from "../lib/api";
 import type {
   AdminAuditLogItem,
@@ -63,6 +64,11 @@ export function AdminConsole({
   const [stepUpPassword, setStepUpPassword] = useState("");
   const [stepUpError, setStepUpError] = useState<string | null>(null);
   const [stepUpSubmitting, setStepUpSubmitting] = useState(false);
+  const [stepUpExpiredModalOpen, setStepUpExpiredModalOpen] = useState(false);
+  const [reAuthPassword, setReAuthPassword] = useState("");
+  const [reAuthError, setReAuthError] = useState<string | null>(null);
+  const [reAuthSubmitting, setReAuthSubmitting] = useState(false);
+  const statsRef = useRef<AdminStats | null>(null);
 
   const [nav, setNav] = useState<AdminNav>("overview");
   const [stats, setStats] = useState<AdminStats | null>(null);
@@ -207,6 +213,7 @@ export function AdminConsole({
       try {
         const ov = await adminApi.overview();
         setStats(ov.stats);
+        statsRef.current = ov.stats;
         setStorageBackend(ov.storage_backend ?? "sqlite");
         setBlobBackend(ov.blob_backend ?? "local");
         setCommercial(ov.commercial ?? null);
@@ -254,8 +261,18 @@ export function AdminConsole({
         setAuditLogs(aRes.items);
         return true;
       } catch (err) {
-        if (err instanceof ApiProblemError && (err.status === 401 || err.status === 403)) {
+        if (err instanceof ApiProblemError && err.status === 401) {
+          if (preserveDirty && statsRef.current) {
+            setStepUpExpiredModalOpen(true);
+            return false;
+          }
           setStats(null);
+          statsRef.current = null;
+          return false;
+        }
+        if (err instanceof ApiProblemError && err.status === 403) {
+          setStats(null);
+          statsRef.current = null;
           return false;
         }
         pushToast({ message: formatFriendlyError(err, "加载后台数据失败"), tone: "warn" });
@@ -274,6 +291,16 @@ export function AdminConsole({
       aiDirty,
     ]
   );
+
+  useEffect(() => {
+    setAdminUnauthorizedHandler(() => {
+      if (statsRef.current) {
+        setReAuthError(null);
+        setStepUpExpiredModalOpen(true);
+      }
+    });
+    return () => setAdminUnauthorizedHandler(null);
+  }, []);
 
   useEffect(() => {
     if (!user || !user.is_instance_admin || !adminEnabled) {
@@ -362,6 +389,22 @@ export function AdminConsole({
       setStepUpError(formatFriendlyError(err, "密码验证未通过"));
     } finally {
       setStepUpSubmitting(false);
+    }
+  };
+
+  const handleInlineReAuth = async (e: FormEvent) => {
+    e.preventDefault();
+    setReAuthError(null);
+    setReAuthSubmitting(true);
+    try {
+      await adminApi.stepUp(reAuthPassword);
+      setReAuthPassword("");
+      setStepUpExpiredModalOpen(false);
+      pushToast({ message: "管理会话已续期，未保存的修改已保留", tone: "success" });
+    } catch (err) {
+      setReAuthError(formatFriendlyError(err, "密码验证未通过"));
+    } finally {
+      setReAuthSubmitting(false);
     }
   };
 
@@ -682,13 +725,26 @@ export function AdminConsole({
                 Admin
               </span>
             </div>
-            <button
-              type="button"
-              onClick={onBackWorkspace}
-              className="text-[11px] text-[#6B7280] hover:text-[#111827] md:hidden"
-            >
-              返回工作台
-            </button>
+            <div className="flex items-center gap-2 md:hidden">
+              <button
+                type="button"
+                onClick={async () => {
+                  await adminApi.logout();
+                  statsRef.current = null;
+                  setStats(null);
+                }}
+                className="text-[11px] text-[#6B7280] hover:text-[#111827]"
+              >
+                退出会话
+              </button>
+              <button
+                type="button"
+                onClick={onBackWorkspace}
+                className="text-[11px] text-[#6B7280] hover:text-[#111827]"
+              >
+                返回工作台
+              </button>
+            </div>
           </div>
 
           <nav aria-label="系统管理导航" className="flex gap-1 overflow-x-auto p-2.5 md:flex-col">
@@ -739,6 +795,7 @@ export function AdminConsole({
               type="button"
               onClick={async () => {
                 await adminApi.logout();
+                statsRef.current = null;
                 setStats(null);
               }}
               className="flex items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-[#4B5563] hover:bg-[#ECEEF2] hover:text-[#111827]"
@@ -935,6 +992,52 @@ export function AdminConsole({
           await loadConsoleData({ preserveDirty: true });
         }}
       />
+
+      <Dialog.Root open={stepUpExpiredModalOpen} onOpenChange={setStepUpExpiredModalOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-[#0F172A]/35 backdrop-blur-[1.5px]" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[92vw] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[#E5E7EB] bg-white p-5 shadow-2xl outline-none">
+            <Dialog.Title className="text-sm font-semibold text-[#111827]">
+              管理会话已过期，请重新验证
+            </Dialog.Title>
+            <Dialog.Description className="mt-1 text-xs leading-relaxed text-[#6B7280]">
+              验证通过后将直接继续当前操作，你尚未保存的表单内容已完整保留。
+            </Dialog.Description>
+            <form onSubmit={handleInlineReAuth} className="mt-4 flex flex-col gap-3 text-xs">
+              <input
+                required
+                autoFocus
+                type="password"
+                value={reAuthPassword}
+                onChange={(e) => setReAuthPassword(e.target.value)}
+                placeholder="输入当前管理员密码"
+                className="w-full rounded-md border border-[#D1D5DB] px-3 py-2 text-sm text-[#111827] outline-none focus:border-[#111827]"
+              />
+              {reAuthError && (
+                <div role="alert" className="rounded-md bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
+                  {reAuthError}
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStepUpExpiredModalOpen(false)}
+                  className="rounded-md border border-[#D1D5DB] px-3 py-1.5 text-xs text-[#4B5563]"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={reAuthSubmitting || !reAuthPassword}
+                  className="rounded-md bg-[#111827] px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-45"
+                >
+                  {reAuthSubmitting ? "验证中…" : "验证并继续"}
+                </button>
+              </div>
+            </form>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </div>
   );
 }

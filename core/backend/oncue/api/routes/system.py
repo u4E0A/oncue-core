@@ -97,6 +97,7 @@ async def capabilities(
         "limits": {
             "max_ingest_chars": container.settings.ingest_max_chars,
             "max_plan_chars": container.settings.plan_max_chars,
+            "ingest_chunk_size": container.settings.ingest_chunk_size,
             "max_ingest_chunks": container.settings.ingest_max_chunks,
             "max_parser_upload_bytes": container.settings.parser_upload_max_bytes,
             "max_json_body_bytes": container.settings.max_json_body_bytes,

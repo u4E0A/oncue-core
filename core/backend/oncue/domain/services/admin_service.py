@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -489,16 +490,48 @@ class AdminService:
             )
             uow.commit()
 
-    def test_smtp(self, actor: User, *, to_email: str) -> dict[str, Any]:
+    def test_smtp(
+        self,
+        actor: User,
+        *,
+        to_email: str,
+        smtp_host: str | None = None,
+        smtp_port: int | None = None,
+        smtp_username: str | None = None,
+        smtp_password: str | None = None,
+        clear_smtp_password: bool = False,
+        smtp_from: str | None = None,
+        smtp_use_tls: bool | None = None,
+    ) -> dict[str, Any]:
         clean_to = to_email.strip().lower()
         if not _EMAIL_RE.fullmatch(clean_to):
             raise ValidationError("请输入有效的测试收件人邮箱。")
         with self._uow() as uow:
             settings = uow.admin.get_settings()
-        if not self._mailer.is_configured(settings):
+
+        updates: dict[str, Any] = {}
+        if smtp_host is not None:
+            updates["smtp_host"] = smtp_host.strip()
+        if smtp_port is not None:
+            if not (1 <= smtp_port <= 65535):
+                raise ValidationError("SMTP 端口需在 1–65535 之间。")
+            updates["smtp_port"] = smtp_port
+        if smtp_username is not None:
+            updates["smtp_username"] = smtp_username.strip()
+        if clear_smtp_password:
+            updates["smtp_password_encrypted"] = ""
+        elif smtp_password is not None and smtp_password.strip():
+            updates["smtp_password_encrypted"] = self._cipher.encrypt(smtp_password.strip())
+        if smtp_from is not None:
+            updates["smtp_from"] = smtp_from.strip()
+        if smtp_use_tls is not None:
+            updates["smtp_use_tls"] = smtp_use_tls
+        effective = replace(settings, **updates) if updates else settings
+
+        if not self._mailer.is_configured(effective):
             raise ValidationError("请先填写 SMTP 服务器地址与发件人邮箱。")
         try:
-            latency_ms = self._mailer.send_test_email(settings, to_email=clean_to)
+            latency_ms = self._mailer.send_test_email(effective, to_email=clean_to)
         except Exception as exc:  # noqa: BLE001
             raise ValidationError(f"SMTP 测试发送失败：{exc}") from exc
 

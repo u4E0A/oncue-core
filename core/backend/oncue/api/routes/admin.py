@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
@@ -33,6 +33,7 @@ from oncue.api.schemas import (
     AdminTestSmtpRequest,
     AdminUserPatchRequest,
     LLMModelsFetchRequest,
+    LLMTestRequest,
     admin_audit_to_dto,
     admin_settings_to_dto,
     admin_stats_to_dto,
@@ -231,17 +232,33 @@ async def admin_test_smtp(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     _ensure_admin_enabled(container)
-    return container.admin_service.test_smtp(admin_user, to_email=body.to_email)
+    return container.admin_service.test_smtp(
+        admin_user,
+        to_email=body.to_email,
+        smtp_host=body.smtp_host,
+        smtp_port=body.smtp_port,
+        smtp_username=body.smtp_username,
+        smtp_password=body.smtp_password,
+        clear_smtp_password=body.clear_smtp_password,
+        smtp_from=body.smtp_from,
+        smtp_use_tls=body.smtp_use_tls,
+    )
 
 
 @router.post("/settings/test-llm")
 async def admin_test_llm(
+    body: LLMTestRequest = Body(default_factory=LLMTestRequest),
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     _ensure_admin_enabled(container)
     try:
-        res = await container.llm_provider.for_instance().test_connection(role="extraction")
+        res = await container.llm_provider.for_instance().test_connection(
+            role=body.role,
+            base_url_override=body.base_url,
+            api_key_override=body.api_key,
+            model_override=body.model,
+        )
     except Exception as exc:
         container.admin_service.record_llm_test_audit(
             admin_user,

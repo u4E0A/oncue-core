@@ -53,6 +53,27 @@ class _CapturingTestMailer:
         )
         return True, None
 
+    def send_password_reset_email(
+        self,
+        settings: InstanceSettings,
+        *,
+        to_email: str,
+        display_name: str,
+        reset_url: str,
+        raw_token: str,
+    ) -> tuple[bool, str | None]:
+        del display_name
+        if not self.is_configured(settings):
+            return False, "smtp_not_configured"
+        self.sent.append(
+            _SentVerificationMail(
+                to_email=to_email,
+                verification_url=reset_url,
+                raw_token=raw_token,
+            )
+        )
+        return True, None
+
     def send_test_email(self, settings: InstanceSettings, *, to_email: str) -> int:
         del settings
         self.test_emails.append(to_email)

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bell, BellOff } from "lucide-react";
 import { api, formatFriendlyError } from "../../lib/api";
-import { IANA_TIMEZONE_OPTIONS } from "../../lib/dateUtils";
+import { getAllIanaTimezones, getBrowserTimezone } from "../../lib/dateUtils";
 import {
   type DesktopPermissionState,
   getDesktopNotificationEnabled,
@@ -98,9 +98,27 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
             className="mt-1 w-full"
             value={timezone}
             onValueChange={setTimezone}
-            options={IANA_TIMEZONE_OPTIONS.map((tz) => ({ value: tz, label: tz }))}
+            options={getAllIanaTimezones(timezone).map((tz) => ({ value: tz, label: tz }))}
           />
         </label>
+        {(() => {
+          const browserTz = getBrowserTimezone();
+          if (!browserTz || browserTz === timezone) return null;
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#A5F3FC] bg-[#ECFEFF]/75 px-3 py-2 text-[11px] text-[#155E75] sm:col-span-2">
+              <span>
+                检测到浏览器时区为 <code className="font-mono-num font-medium">{browserTz}</code>，与当前账号时区不同
+              </span>
+              <button
+                type="button"
+                onClick={() => setTimezone(browserTz)}
+                className="rounded bg-white px-2.5 py-0.5 font-medium text-[#0E7490] shadow-2xs hover:bg-[#F8FAFC]"
+              >
+                同步为浏览器时区
+              </button>
+            </div>
+          );
+        })()}
         <label className="text-[#475569]">
           工作开始
           <input

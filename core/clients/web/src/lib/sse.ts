@@ -1,18 +1,25 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useUIStore } from "../store/uiStore";
-import { getStoredToken, parseApiProblemResponse } from "./api";
+import { getStoredToken, parseApiProblemResponse, setStoredToken } from "./api";
 import { showDesktopNotification } from "./desktopNotifications";
+import type { LiveStageInfo } from "./types";
 
-export type SseStatus = "connected" | "reconnecting" | "rate_limited";
+export type SseStatus = "connected" | "reconnecting" | "rate_limited" | "offline" | "unauthorized";
 
 export function useRealtimeEvents(userId: string | undefined) {
   const qc = useQueryClient();
   const [sseStatus, setSseStatus] = useState<SseStatus>("connected");
   const [sseNotice, setSseNotice] = useState<string | null>(null);
-  const [liveStage, setLiveStage] = useState<{ run_id: string; stage: string } | null>(null);
+  const [liveStage, setLiveStage] = useState<LiveStageInfo | null>(null);
+  const manualReconnectRef = useRef<(() => void) | null>(null);
+
+  const reconnectNow = useCallback(() => {
+    manualReconnectRef.current?.();
+  }, []);
+
   useEffect(() => {
-    setSseStatus("connected");
+    setSseStatus(typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "connected");
     setSseNotice(null);
     setLiveStage(null);
     if (!userId) return;
@@ -21,6 +28,7 @@ export function useRealtimeEvents(userId: string | undefined) {
     let source: EventSource | null = null;
     let probeController: AbortController | null = null;
     let closed = false;
+    let hadDisconnect = false;
     let disconnectTimer: number | null = null;
     let reconnectTimer: number | null = null;
     let backoffMs = 800;
@@ -45,6 +53,11 @@ export function useRealtimeEvents(userId: string | undefined) {
 
     const connect = () => {
       if (closed) return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setSseStatus("offline");
+        setSseNotice("网络连接已断开");
+        return;
+      }
       const tok = getStoredToken();
       const params = new URLSearchParams();
       if (tok) params.set("token", tok);
@@ -62,6 +75,10 @@ export function useRealtimeEvents(userId: string | undefined) {
         }
         setSseStatus("connected");
         setSseNotice(null);
+        if (hadDisconnect) {
+          hadDisconnect = false;
+          refresh("my-schedule", "my-inbox", "scope-schedule", "my-facts", "notifications");
+        }
       };
 
       const handleEvent = (ev: MessageEvent<string>) => {
@@ -78,6 +95,14 @@ export function useRealtimeEvents(userId: string | undefined) {
             setLiveStage({
               run_id: String(parsed.payload.run_id || ""),
               stage: String(parsed.payload.stage || ""),
+              completed_chunks:
+                typeof parsed.payload.completed_chunks === "number"
+                  ? parsed.payload.completed_chunks
+                  : undefined,
+              total_chunks:
+                typeof parsed.payload.total_chunks === "number"
+                  ? parsed.payload.total_chunks
+                  : undefined,
             });
             return;
           } else if (
@@ -189,6 +214,7 @@ export function useRealtimeEvents(userId: string | undefined) {
 
       const scheduleStandardReconnect = () => {
         if (closed) return;
+        hadDisconnect = true;
         setSseNotice(null);
         if (disconnectTimer === null) {
           disconnectTimer = window.setTimeout(() => setSseStatus("reconnecting"), 3000);
@@ -201,6 +227,8 @@ export function useRealtimeEvents(userId: string | undefined) {
 
       connection.onerror = () => {
         if (closed || source !== connection) return;
+        hadDisconnect = true;
+        setLiveStage(null);
         connection.close();
         source = null;
         if (typeof fetch !== "function") {
@@ -224,6 +252,10 @@ export function useRealtimeEvents(userId: string | undefined) {
             }
             if (resp.status === 401) {
               closed = true;
+              setStoredToken(null);
+              setSseStatus("unauthorized");
+              setLiveStage(null);
+              void qc.invalidateQueries({ queryKey: ["me"] });
               return;
             }
             if (resp.status === 429) {
@@ -254,9 +286,53 @@ export function useRealtimeEvents(userId: string | undefined) {
       };
     };
 
+    const forceReconnect = () => {
+      if (closed) return;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (disconnectTimer !== null) {
+        window.clearTimeout(disconnectTimer);
+        disconnectTimer = null;
+      }
+      probeController?.abort();
+      source?.close();
+      source = null;
+      backoffMs = 800;
+      hadDisconnect = true;
+      setSseStatus("reconnecting");
+      setSseNotice(null);
+      connect();
+    };
+    manualReconnectRef.current = forceReconnect;
+
+    const onOffline = () => {
+      hadDisconnect = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      source?.close();
+      source = null;
+      setLiveStage(null);
+      setSseStatus("offline");
+      setSseNotice("网络连接已断开");
+    };
+
+    const onOnline = () => {
+      forceReconnect();
+    };
+
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+
     connect();
     return () => {
       closed = true;
+      manualReconnectRef.current = null;
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
       probeController?.abort();
       source?.close();
       if (disconnectTimer !== null) window.clearTimeout(disconnectTimer);
@@ -270,5 +346,6 @@ export function useRealtimeEvents(userId: string | undefined) {
     sseStatus,
     sseNotice,
     liveStage,
+    reconnectNow,
   };
 }

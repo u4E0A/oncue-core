@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import inspect
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -14,6 +16,7 @@ from oncue.domain.errors import (
     DomainError,
     ForbiddenScopeError,
     LLMNotConfiguredError,
+    LLMUpstreamError,
     NotFoundError,
     RateLimitedError,
     ValidationError,
@@ -51,6 +54,7 @@ class GraphRunner:
         llm_factory: Callable[[str | None], LLMProvider],
         llm_configured_fn: Callable[[str | None], bool],
         quota_check_fn: Callable[[str], Any] | None = None,
+        quota_refund_fn: Callable[[str, int], Any] | None = None,
         task_service: TaskService,
         fact_service: FactService,
         rebalance_service: RebalanceService,
@@ -68,6 +72,7 @@ class GraphRunner:
         self._id_gen = id_gen
         self._llm_configured_fn = llm_configured_fn
         self._quota_check_fn = quota_check_fn
+        self._quota_refund_fn = quota_refund_fn
         self._quota_accepts_units = False
         if quota_check_fn is not None:
             try:
@@ -85,6 +90,7 @@ class GraphRunner:
         self._event_bus = event_bus
         self._runs: dict[str, RunRecord] = {}
         self._active_runs_by_user: dict[str, int] = {}
+        self._active_tasks: dict[str, asyncio.Task[Any]] = {}
         self._ingest_max_chars = max(500, int(ingest_max_chars))
         self._plan_max_chars = max(200, int(plan_max_chars))
         self._ingest_chunk_size = max(400, int(ingest_chunk_size))
@@ -123,11 +129,14 @@ class GraphRunner:
             stage_callback=self._on_stage,
         )
 
-    async def _on_stage(self, run_id: str, stage: str) -> None:
+    async def _on_stage(self, run_id: str, stage: str, meta: dict[str, Any] | None = None) -> None:
         rec = self._runs.get(run_id)
         if rec is None:
             return
         rec.stage = stage
+        payload: dict[str, Any] = {"run_id": run_id, "graph_name": rec.graph_name, "stage": stage}
+        if meta:
+            payload.update(meta)
         with self._uow_factory() as uow:
             ev = uow.events.append_event(
                 event_uid=self._id_gen.new_id("evt"),
@@ -136,7 +145,7 @@ class GraphRunner:
                 scope_id=rec.scope_id,
                 actor_id=rec.owner_user_id,
                 target_user_ids=(rec.owner_user_id,),
-                payload={"run_id": run_id, "graph_name": rec.graph_name, "stage": stage},
+                payload=payload,
             )
             uow.commit()
         await self._event_bus.publish([ev])
@@ -148,6 +157,12 @@ class GraphRunner:
             self._quota_check_fn(user_id, units)  # type: ignore[call-arg]
         else:
             self._quota_check_fn(user_id)
+
+    def _refund_quota_safe(self, user_id: str, units: int) -> None:
+        if self._quota_refund_fn is None or units <= 0:
+            return
+        with contextlib.suppress(Exception):
+            self._quota_refund_fn(user_id, units)
 
     def _acquire_user_slot(self, user_id: str) -> None:
         active = self._active_runs_by_user.get(user_id, 0)
@@ -255,9 +270,14 @@ class GraphRunner:
         }
 
         rec: RunRecord | None = None
+        charged_units = 0
         self._acquire_user_slot(principal.user_id)
+        cur_task = asyncio.current_task()
+        if cur_task is not None:
+            self._active_tasks[run_id] = cur_task
         try:
             self._consume_quota(principal.user_id, required_units)
+            charged_units = required_units
             rec = RunRecord(
                 run_id=run_id,
                 graph_name=graph_name,
@@ -284,12 +304,25 @@ class GraphRunner:
                         {**common_state, "goal_text": raw_text},
                         config={"configurable": {"thread_id": f"{run_id}:planner"}},
                     )
+            if rec.status == "CANCELLED":
+                return rec
             await self._finalize_invoke_output(rec, out)
+        except asyncio.CancelledError:
+            self._refund_quota_safe(principal.user_id, charged_units)
+            if rec is not None and rec.status == "CANCELLED":
+                return rec
+            if rec is not None:
+                rec.status = "CANCELLED"
+                rec.stage = "cancelled"
+            raise
         except Exception as exc:
+            if isinstance(exc, LLMUpstreamError) and charged_units > 0:
+                self._refund_quota_safe(principal.user_id, charged_units)
             if rec is not None:
                 await self._record_failure(rec, exc)
             raise
         finally:
+            self._active_tasks.pop(run_id, None)
             self._release_user_slot(principal.user_id)
         return rec
 
@@ -307,9 +340,14 @@ class GraphRunner:
 
         run_id = self._id_gen.new_id("run")
         rec: RunRecord | None = None
+        charged_units = 0
         self._acquire_user_slot(principal.user_id)
+        cur_task = asyncio.current_task()
+        if cur_task is not None:
+            self._active_tasks[run_id] = cur_task
         try:
             self._consume_quota(principal.user_id, 1)
+            charged_units = 1
             rec = RunRecord(
                 run_id=run_id,
                 graph_name="negotiation",
@@ -330,12 +368,25 @@ class GraphRunner:
                 },
                 config=config,
             )
+            if rec.status == "CANCELLED":
+                return rec
             await self._finalize_invoke_output(rec, out)
+        except asyncio.CancelledError:
+            self._refund_quota_safe(principal.user_id, charged_units)
+            if rec is not None and rec.status == "CANCELLED":
+                return rec
+            if rec is not None:
+                rec.status = "CANCELLED"
+                rec.stage = "cancelled"
+            raise
         except Exception as exc:
+            if isinstance(exc, LLMUpstreamError) and charged_units > 0:
+                self._refund_quota_safe(principal.user_id, charged_units)
             if rec is not None:
                 await self._record_failure(rec, exc)
             raise
         finally:
+            self._active_tasks.pop(run_id, None)
             self._release_user_slot(principal.user_id)
         return rec
 
@@ -374,6 +425,9 @@ class GraphRunner:
         rec = self.get_run(principal, run_id)
         rec.status = "CANCELLED"
         rec.stage = "cancelled"
+        active_task = self._active_tasks.pop(run_id, None)
+        if active_task is not None and not active_task.done() and active_task is not asyncio.current_task():
+            active_task.cancel()
         with self._uow_factory() as uow:
             ev = uow.events.append_event(
                 event_uid=self._id_gen.new_id("evt"),

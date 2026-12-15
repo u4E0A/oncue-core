@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import calendar
+import inspect
 import json
 import re
 from collections.abc import Callable
@@ -253,6 +255,27 @@ def build_ingest_graph(
 ) -> Any:
     tools = DomainTools(uow_factory)
     ctx_builder = ContextBuilder()
+    stage_accepts_meta = False
+    if stage_callback is not None:
+        try:
+            sig = inspect.signature(stage_callback)
+            pos_params = [
+                p
+                for p in sig.parameters.values()
+                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+            stage_accepts_meta = has_varargs or "meta" in sig.parameters or len(pos_params) >= 3
+        except (TypeError, ValueError):
+            stage_accepts_meta = False
+
+    async def _emit_stage(run_id: str, stage: str, meta: dict[str, Any] | None = None) -> None:
+        if stage_callback is None:
+            return
+        if stage_accepts_meta:
+            await stage_callback(run_id, stage, meta)  # type: ignore[call-arg]
+        else:
+            await stage_callback(run_id, stage)
 
     def _principal_from_state(state: IngestState) -> Principal:
         allowed = state.get("allowed_scope_ids")
@@ -265,8 +288,7 @@ def build_ingest_graph(
         )
 
     async def prepare_context(state: IngestState) -> dict[str, Any]:
-        if stage_callback:
-            await stage_callback(state["run_id"], "reading_context")
+        await _emit_stage(state["run_id"], "reading_context")
         principal = _principal_from_state(state)
         with uow_factory() as uow:
             ctx = ctx_builder.build_for_scope(uow, principal, state["scope_id"])
@@ -328,8 +350,7 @@ def build_ingest_graph(
         return {"archive_hits": hits}
 
     async def extract_tasks(state: IngestState) -> dict[str, Any]:
-        if stage_callback:
-            await stage_callback(state["run_id"], "extracting")
+        await _emit_stage(state["run_id"], "extracting")
         llm = llm_factory(state["actor_id"])
         raw_text = state["raw_text"]
         mode = state.get("mode", "auto")
@@ -365,8 +386,8 @@ def build_ingest_graph(
         obsolete_notes: list[str] = []
         seen_titles: set[str] = set()
 
-        for idx, chunk in enumerate(chunks):
-            sys_prompt = load_rendered_prompt(
+        def _render_extract_prompt() -> str:
+            return load_rendered_prompt(
                 uow_factory,
                 "ingest_extract",
                 {
@@ -382,45 +403,90 @@ def build_ingest_graph(
                     "tool_round": str(tool_round),
                 },
             )
-            extracted = await llm.generate_structured(
-                role="extraction",
-                messages=[
-                    {"role": "system", "content": sys_prompt},
-                    {"role": "user", "content": chunk},
-                ],
-                output_schema=IngestExtractionOutput,
+
+        if is_batch and len(chunks) > 1:
+            total_chunks = len(chunks)
+            await _emit_stage(
+                state["run_id"],
+                "extracting",
+                {"completed_chunks": 0, "total_chunks": total_chunks},
             )
+            sem = asyncio.Semaphore(3)
+            completed_chunks = 0
+            sys_prompt = _render_extract_prompt()
 
-            if not is_batch:
-                if mode == "auto" and extracted.detected_intent == "plan":
-                    return {
-                        "detected_intent": "plan",
-                        "handoff_to_planner": True,
-                        "pending_tool_requests": [],
-                        "stage": "handoff_to_planner",
-                    }
-                if tool_round == 0 and extracted.tool_requests:
-                    return {
-                        "pending_tool_requests": [r.model_dump() for r in extracted.tool_requests[:3]],
-                        "tool_round": 1,
-                        "handoff_to_planner": False,
-                        "detected_intent": "extract",
-                    }
+            async def _extract_one(idx: int, chunk_text: str) -> IngestExtractionOutput:
+                nonlocal completed_chunks
+                async with sem:
+                    extracted = await llm.generate_structured(
+                        role="extraction",
+                        messages=[
+                            {"role": "system", "content": sys_prompt},
+                            {"role": "user", "content": chunk_text},
+                        ],
+                        output_schema=IngestExtractionOutput,
+                    )
+                completed_chunks += 1
+                await _emit_stage(
+                    state["run_id"],
+                    "extracting",
+                    {"completed_chunks": completed_chunks, "total_chunks": total_chunks},
+                )
+                return extracted
 
-            for item in extracted.tasks:
-                norm_title = re.sub(r"\s+", "", item.title).lower()
-                if norm_title in seen_titles:
-                    continue
-                seen_titles.add(norm_title)
-                if is_batch:
+            chunk_outputs = await asyncio.gather(*[_extract_one(idx, c) for idx, c in enumerate(chunks)])
+            for idx, extracted in enumerate(chunk_outputs):
+                for item in extracted.tasks:
+                    norm_title = re.sub(r"\s+", "", item.title).lower()
+                    if norm_title in seen_titles:
+                        continue
+                    seen_titles.add(norm_title)
                     item.draft_id = f"b_{idx}_{item.draft_id}"
-                raw_items.append(item)
-            for fc in extracted.fact_candidates:
-                fact_candidates.append(fc.model_dump())
-            obsolete_notes.extend(extracted.obsolete_notes)
+                    raw_items.append(item)
+                for fc in extracted.fact_candidates:
+                    fact_candidates.append(fc.model_dump())
+                obsolete_notes.extend(extracted.obsolete_notes)
+        else:
+            for idx, chunk in enumerate(chunks):
+                sys_prompt = _render_extract_prompt()
+                extracted = await llm.generate_structured(
+                    role="extraction",
+                    messages=[
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": chunk},
+                    ],
+                    output_schema=IngestExtractionOutput,
+                )
 
-        if stage_callback:
-            await stage_callback(state["run_id"], "checking_conflicts")
+                if not is_batch:
+                    if mode == "auto" and extracted.detected_intent == "plan":
+                        return {
+                            "detected_intent": "plan",
+                            "handoff_to_planner": True,
+                            "pending_tool_requests": [],
+                            "stage": "handoff_to_planner",
+                        }
+                    if tool_round == 0 and extracted.tool_requests:
+                        return {
+                            "pending_tool_requests": [r.model_dump() for r in extracted.tool_requests[:3]],
+                            "tool_round": 1,
+                            "handoff_to_planner": False,
+                            "detected_intent": "extract",
+                        }
+
+                for item in extracted.tasks:
+                    norm_title = re.sub(r"\s+", "", item.title).lower()
+                    if norm_title in seen_titles:
+                        continue
+                    seen_titles.add(norm_title)
+                    if is_batch:
+                        item.draft_id = f"b_{idx}_{item.draft_id}"
+                    raw_items.append(item)
+                for fc in extracted.fact_candidates:
+                    fact_candidates.append(fc.model_dump())
+                obsolete_notes.extend(extracted.obsolete_notes)
+
+        await _emit_stage(state["run_id"], "checking_conflicts")
 
         with uow_factory() as uow:
             scope = uow.scopes.get_scope(state["scope_id"])
@@ -453,8 +519,7 @@ def build_ingest_graph(
         }
 
     async def execute_tools(state: IngestState) -> dict[str, Any]:
-        if stage_callback:
-            await stage_callback(state["run_id"], "reading_context")
+        await _emit_stage(state["run_id"], "reading_context")
         principal = _principal_from_state(state)
         archive_hits = list(state.get("archive_hits", []))
         seen_task_ids = {str(h["task_id"]) for h in archive_hits if "task_id" in h}

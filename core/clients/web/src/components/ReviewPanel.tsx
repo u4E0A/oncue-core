@@ -1,25 +1,47 @@
 import { useRef, useState } from "react";
 import { motion } from "motion/react";
-import { Plus } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus } from "lucide-react";
+import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../lib/dateUtils";
 import { useGestureCoach } from "../lib/gestureCoach";
 import { SPRING_GENTLE } from "../lib/motion";
+import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
 import type { DraftProposal, RunRecord, ScopeMember } from "../lib/types";
+import { useUIStore } from "../store/uiStore";
 import { GestureCoachPopover } from "./GestureCoach";
 import { CueSelect } from "./ui/CueSelect";
 
 interface ReviewPanelProps {
   run: RunRecord;
   members: ScopeMember[];
-  onConfirm: (drafts: DraftProposal[]) => Promise<void>;
+  onConfirm: (
+    drafts: DraftProposal[],
+    approvedFacts?: Array<{ label: string; definition: string; value: string }>
+  ) => Promise<void>;
   onCancel: () => Promise<void>;
+}
+
+function clipVisualTitle(input: string, maxUnits: number): string {
+  let out = "";
+  for (const ch of input) {
+    if (visualWidth(out + ch) > maxUnits) break;
+    out += ch;
+  }
+  return out.trim();
 }
 
 export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelProps) {
   const payload = run.interrupt_payload;
+  const pushToast = useUIStore((s) => s.pushToast);
   const [drafts, setDrafts] = useState<DraftProposal[]>(() => payload?.drafts || []);
+  const facts = payload?.fact_candidates || [];
+  const [selectedFactIdx, setSelectedFactIdx] = useState<Set<number>>(
+    () => new Set(facts.map((_, i) => i))
+  );
+  const [expandedDetailIds, setExpandedDetailIds] = useState<Set<string>>(() => new Set());
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [committing, setCommitting] = useState(false);
   const spanRefs = useRef<Record<string, HTMLSpanElement | null>>({});
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const reviewCoach = useGestureCoach("review_bidirectional_link");
 
   if (!payload) return null;
@@ -30,9 +52,12 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
     setHoveredId(draftId);
     if (draftId) {
       reviewCoach.recordSuccess();
-      const span = spans.find((s) => s.draft_id === draftId);
+      const target = drafts.find((d) => d.draft_id === draftId);
+      const span = spans.find(
+        (s) => s.draft_id === draftId || (target?.source_span_id && s.span_id === target.source_span_id)
+      );
       if (span && spanRefs.current[span.span_id]) {
-        spanRefs.current[span.span_id]?.scrollIntoView({
+        spanRefs.current[span.span_id]?.scrollIntoView?.({
           block: "center",
           behavior: "smooth",
         });
@@ -40,15 +65,24 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
     }
   };
 
-  const addDraftFromExcerpt = (excerpt: string) => {
+  const focusCardFromSpan = (draftId: string) => {
+    setHoveredId(draftId);
+    reviewCoach.recordSuccess();
+    cardRefs.current[draftId]?.scrollIntoView?.({
+      block: "center",
+      behavior: "smooth",
+    });
+  };
+
+  const addDraftFromExcerpt = (spanId: string, excerpt: string) => {
     const newId = `manual_${Date.now()}`;
     reviewCoach.recordSuccess();
     setDrafts((prev) => [
       ...prev,
       {
         draft_id: newId,
-        title: excerpt.slice(0, 15) || "补录任务",
-        checklist: ["从原文补录"],
+        title: clipVisualTitle(excerpt, MAX_TITLE_VISUAL_UNITS) || "补录任务",
+        checklist: [],
         deliverable: null,
         assignee_id: "UNASSIGNED",
         time_mode: "TBD",
@@ -59,10 +93,11 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
         depends_on_draft_ids: [],
         fact_refs: [],
         missing_slots: [],
-        source_span_id: null,
+        source_span_id: spanId,
         source_excerpt: excerpt,
       },
     ]);
+    setHoveredId(newId);
   };
 
   const updateDraft = (draftId: string, patch: Partial<DraftProposal>) => {
@@ -70,11 +105,47 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
     setDrafts((prev) => prev.map((d) => (d.draft_id === draftId ? { ...d, ...patch } : d)));
   };
 
+  const toggleDetails = (draftId: string) => {
+    setExpandedDetailIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(draftId)) next.delete(draftId);
+      else next.add(draftId);
+      return next;
+    });
+  };
+
   const formatMemberOption = (m: ScopeMember) => {
     const handleText = m.username ? ` (@${m.username})` : "";
     const aliasText = m.unique_aliases.length > 0 ? ` · ${m.unique_aliases[0]}` : "";
     const shadowText = m.status === "SHADOW" ? " · 未加入" : "";
     return `${m.display_name}${handleText}${aliasText}${shadowText}`;
+  };
+
+  const hasInvalidDraft = drafts.some((d) => {
+    const t = d.title.trim();
+    if (!t || visualWidth(t) > MAX_TITLE_VISUAL_UNITS) return true;
+    if (d.checklist.length > 3 || d.checklist.some((step) => step.length > 25)) return true;
+    return false;
+  });
+
+  const handleConfirmSubmit = async () => {
+    for (const d of drafts) {
+      const t = d.title.trim();
+      if (!t || visualWidth(t) > MAX_TITLE_VISUAL_UNITS) {
+        pushToast({
+          message: `任务标题「${d.title || "未命名"}」不能为空且视觉长度不可超过 ${MAX_TITLE_VISUAL_UNITS} 单位`,
+          tone: "warn",
+        });
+        return;
+      }
+    }
+    setCommitting(true);
+    try {
+      const approvedFacts = facts.filter((_, idx) => selectedFactIdx.has(idx));
+      await onConfirm(drafts, approvedFacts);
+    } finally {
+      setCommitting(false);
+    }
   };
 
   return (
@@ -88,6 +159,11 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-[#A5F3FC] bg-[#ECFEFF]/75 px-4 py-2.5">
         <div className="flex items-center gap-2 text-xs">
           <strong className="text-[#164E63]">核对待办事项</strong>
+          {facts.length > 0 && (
+            <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] text-[#0E7490]">
+              含 {selectedFactIdx.size}/{facts.length} 条项目资料
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -99,18 +175,11 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
           </button>
           <button
             type="button"
-            disabled={committing || drafts.length === 0}
-            onClick={async () => {
-              setCommitting(true);
-              try {
-                await onConfirm(drafts);
-              } finally {
-                setCommitting(false);
-              }
-            }}
+            disabled={committing || (drafts.length === 0 && selectedFactIdx.size === 0) || hasInvalidDraft}
+            onClick={() => void handleConfirmSubmit()}
             className="rounded-lg bg-[#0E7490] px-3 py-1 text-xs font-medium text-white hover:bg-[#155E75] disabled:opacity-50"
           >
-            确认添加（{drafts.length}）
+            {committing ? "添加中…" : `确认添加（${drafts.length}）`}
           </button>
         </div>
       </div>
@@ -125,8 +194,10 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
           <div className="mb-2 text-[11px] font-medium text-[#94A3B8]">原文分段</div>
           <div className="flex flex-col gap-2 text-sm leading-relaxed">
             {spans.map((sp) => {
-              const linked = drafts.find((d) => d.draft_id === sp.draft_id);
-              const active = hoveredId === sp.draft_id;
+              const linked = drafts.find(
+                (d) => d.draft_id === sp.draft_id || d.source_span_id === sp.span_id
+              );
+              const active = Boolean(linked && hoveredId === linked.draft_id);
               return (
                 <span
                   key={sp.span_id}
@@ -136,15 +207,17 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                   onMouseEnter={() => linked && setHoveredId(linked.draft_id)}
                   onMouseLeave={() => setHoveredId(null)}
                   onClick={() => {
-                    if (!linked) {
+                    if (linked) {
+                      focusCardFromSpan(linked.draft_id);
+                    } else {
                       reviewCoach.recordFailure();
                     }
                   }}
                   className={`rounded px-1.5 py-1 transition-colors duration-150 ${
                     linked
                       ? active
-                        ? "bg-[#CFFAFE] text-[#0F172A]"
-                        : "bg-[#ECFEFF]/80 text-[#0F172A]"
+                        ? "cursor-pointer bg-[#CFFAFE] text-[#0F172A]"
+                        : "cursor-pointer bg-[#ECFEFF]/80 text-[#0F172A]"
                       : "cursor-pointer text-[#94A3B8] hover:border hover:border-dashed hover:border-[#CBD5E1] hover:text-[#475569]"
                   }`}
                 >
@@ -154,7 +227,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        addDraftFromExcerpt(sp.excerpt);
+                        addDraftFromExcerpt(sp.span_id, sp.excerpt);
                       }}
                       className="ml-2 inline-flex items-center gap-0.5 text-[11px] text-[#0E7490]"
                     >
@@ -175,9 +248,15 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
           <div className="flex flex-col gap-2.5">
             {drafts.map((d) => {
               const active = hoveredId === d.draft_id;
+              const titleUnits = visualWidth(d.title.trim());
+              const titleErr = !d.title.trim() || titleUnits > MAX_TITLE_VISUAL_UNITS;
+              const detailsExpanded = expandedDetailIds.has(d.draft_id);
               return (
                 <div
                   key={d.draft_id}
+                  ref={(el) => {
+                    cardRefs.current[d.draft_id] = el;
+                  }}
                   onMouseEnter={() => handleHoverCard(d.draft_id)}
                   onMouseLeave={() => handleHoverCard(null)}
                   className={`rounded-lg border p-3 transition-colors duration-150 ${
@@ -187,7 +266,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="cue-inline-title flex-1 rounded px-1.5 py-0.5">
+                    <div className="cue-inline-title flex flex-1 items-center gap-1.5 rounded px-1.5 py-0.5">
                       <input
                         type="text"
                         maxLength={30}
@@ -195,6 +274,11 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                         onChange={(e) => updateDraft(d.draft_id, { title: e.target.value })}
                         className="w-full bg-transparent text-[13px] font-semibold text-[#0F172A] outline-none"
                       />
+                      {titleErr && (
+                        <span className="shrink-0 font-mono-num text-[10px] text-[#E11D48]">
+                          {titleUnits}/{MAX_TITLE_VISUAL_UNITS}
+                        </span>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -258,7 +342,74 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                         { value: "TBD", label: "待定" },
                       ]}
                     />
+
+                    {d.time_mode === "EXACT" && (
+                      <input
+                        type="datetime-local"
+                        aria-label={`编辑 ${d.title} 开始时间`}
+                        value={toDatetimeLocalValue(d.exact_datetime)}
+                        onChange={(e) =>
+                          updateDraft(d.draft_id, {
+                            exact_datetime: fromDatetimeLocalValue(e.target.value),
+                          })
+                        }
+                        className="cue-field font-mono-num rounded px-2 py-0.5 text-[11px]"
+                      />
+                    )}
                   </div>
+
+                  {!detailsExpanded && (d.checklist.length > 0 || d.deliverable) && (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-[#64748B]">
+                      {d.checklist.length > 0 && <span>{d.checklist.length} 项步骤</span>}
+                      {d.deliverable && <span className="truncate">· 交付物：{d.deliverable}</span>}
+                    </div>
+                  )}
+
+                  <div className="mt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleDetails(d.draft_id)}
+                      className="inline-flex items-center gap-1 text-[11px] text-[#64748B] hover:text-[#0F172A]"
+                    >
+                      {detailsExpanded ? (
+                        <ChevronUp className="h-3 w-3" />
+                      ) : (
+                        <ChevronDown className="h-3 w-3" />
+                      )}
+                      <span>{detailsExpanded ? "收起步骤与交付物" : "编辑步骤与交付物"}</span>
+                    </button>
+                  </div>
+
+                  {detailsExpanded && (
+                    <div className="mt-2 flex flex-col gap-2 border-t border-[#F1F5F9] pt-2 text-[11px]">
+                      <textarea
+                        rows={2}
+                        aria-label={`执行步骤 ${d.title}`}
+                        value={d.checklist.join("\n")}
+                        onChange={(e) =>
+                          updateDraft(d.draft_id, {
+                            checklist: e.target.value
+                              .split("\n")
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                        placeholder="执行步骤（每行一项，最多 3 行）"
+                        className="cue-field w-full resize-none rounded px-2 py-1 text-[11px]"
+                      />
+                      <input
+                        type="text"
+                        maxLength={500}
+                        aria-label={`交付物 ${d.title}`}
+                        value={d.deliverable || ""}
+                        onChange={(e) =>
+                          updateDraft(d.draft_id, { deliverable: e.target.value || null })
+                        }
+                        placeholder="交付物说明（选填）"
+                        className="cue-field w-full rounded px-2 py-1 text-[11px]"
+                      />
+                    </div>
+                  )}
 
                   {d.missing_slots.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1.5">
@@ -267,7 +418,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                           key={ms}
                           className="rounded border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-2 py-0.5 text-[11px] text-[#64748B]"
                         >
-                          + 补{ms}
+                          待补充：{ms}
                         </span>
                       ))}
                     </div>
@@ -276,6 +427,40 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
               );
             })}
           </div>
+
+          {facts.length > 0 && (
+            <div className="mt-4 border-t border-[#E2E8F0] pt-3">
+              <div className="mb-2 text-[11px] font-medium text-[#64748B]">
+                识别到的项目资料（勾选同步保存）
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {facts.map((f, idx) => (
+                  <label
+                    key={`${f.label}-${idx}`}
+                    className="flex cursor-pointer items-start gap-2 rounded-lg border border-[#E2E8F0] bg-white p-2 text-xs"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedFactIdx.has(idx)}
+                      onChange={() =>
+                        setSelectedFactIdx((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(idx)) next.delete(idx);
+                          else next.add(idx);
+                          return next;
+                        })
+                      }
+                      className="mt-0.5 accent-[#0E7490]"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-medium text-[#0F172A]">{f.label}</div>
+                      <div className="font-mono-num text-[11px] text-[#475569]">{f.value}</div>
+                    </div>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </motion.section>

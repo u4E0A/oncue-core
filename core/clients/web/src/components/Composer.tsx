@@ -15,6 +15,7 @@ import { SPRING_GENTLE } from "../lib/motion";
 import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
 import type {
   Capabilities,
+  LiveStageInfo,
   RadarSnapshot,
   RunRecord,
   Scope,
@@ -33,7 +34,7 @@ interface ComposerProps {
   currentUserId: string;
   isInstanceAdmin?: boolean;
   onOpenAdmin?: () => void;
-  liveStage: { run_id: string; stage: string } | null;
+  liveStage: LiveStageInfo | null;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   onCreatedTask: () => void;
   onRunStarted: (run: RunRecord) => void;
@@ -59,6 +60,16 @@ const STAGE_LABEL: Record<string, string> = {
 const SPEAKER_HEADER_RE =
   /(^|\n)\s*[\w\u4e00-\u9fff\u3040-\u30ff]+(?:\s+(?!\d{1,2}:\d{2})[\w\u4e00-\u9fff\u3040-\u30ff]+)?(?:\s+\d{1,2}:\d{2})?\s*[:：]/m;
 
+function clipToVisualWidth(input: string, maxUnits: number): string {
+  let out = "";
+  for (const ch of input) {
+    const candidate = out + ch;
+    if (visualWidth(candidate) > maxUnits) break;
+    out = candidate;
+  }
+  return out.trim();
+}
+
 export function Composer({
   scopes,
   membersByScope,
@@ -74,6 +85,8 @@ export function Composer({
   const {
     targetScope,
     setTargetScope,
+    composerDraft,
+    setComposerDraft,
     composerPrefill,
     setComposerPrefill,
     quickCreateSlot,
@@ -82,7 +95,18 @@ export function Composer({
     pushToast,
   } = useUIStore();
 
-  const [text, setText] = useState("");
+  const text = composerDraft;
+  const setText = (next: string | ((prev: string) => string)) => {
+    if (typeof next === "function") {
+      const current = useUIStore.getState().composerDraft;
+      setComposerDraft(next(current));
+    } else {
+      setComposerDraft(next);
+    }
+  };
+
+  const [cursorPos, setCursorPos] = useState(0);
+  const [acDismissed, setAcDismissed] = useState(false);
   const [perspectiveMode, setPerspectiveMode] = useState<"to_me" | "from_me" | "group">("to_me");
   const [fromMeTarget, setFromMeTarget] = useState<string>("");
   const [draggingFile, setDraggingFile] = useState(false);
@@ -102,6 +126,8 @@ export function Composer({
   const [qChecklist, setQChecklist] = useState("");
   const [qDueLocal, setQDueLocal] = useState("");
   const [qTimeMode, setQTimeMode] = useState<"EXACT" | "FLEXIBLE" | "TBD">("TBD");
+  const [qDuration, setQDuration] = useState<number>(60);
+  const [qRigidity, setQRigidity] = useState<"NEGOTIABLE" | "HARD_LOCK">("NEGOTIABLE");
   const [qAssignee, setQAssignee] = useState<string>(currentUserId);
   const [qDeliverable, setQDeliverable] = useState("");
   const [scopeSuggestions, setScopeSuggestions] = useState<ScopeSuggestionsResponse | null>(null);
@@ -158,8 +184,8 @@ export function Composer({
       if (Array.isArray(res?.items)) {
         setAiTaskSuggestions(res.items);
       }
-    } catch {
-      // Keep deterministic recommendations visible when AI fails.
+    } catch (err) {
+      pushToast({ message: formatFriendlyError(err, "AI 推荐生成失败"), tone: "warn" });
     } finally {
       setLoadingAiTasks(false);
     }
@@ -168,6 +194,9 @@ export function Composer({
   const composingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const quickTitleRef = useRef<HTMLInputElement | null>(null);
+  const ingestAbortRef = useRef<AbortController | null>(null);
+  const quickPrefilledFromDraftRef = useRef(false);
+  const cancelledByUserRef = useRef(false);
 
   const trimmedInput = text.trim();
   const isPlanInput = /^\/(plan|规划)\b/i.test(trimmedInput);
@@ -178,11 +207,22 @@ export function Composer({
   const activeMaxChars = isPlanInput
     ? (capabilities?.limits?.max_plan_chars ?? 4000)
     : (capabilities?.limits?.max_ingest_chars ?? 30000);
+  const batchThreshold = capabilities?.limits?.batch_threshold_chars ?? 2000;
+  const chunkSize = capabilities?.limits?.ingest_chunk_size ?? 1600;
+  const maxIngestChunks = capabilities?.limits?.max_ingest_chunks ?? 10;
   const cleanCharCount = cleanComposerText.length;
+  const isBatchEstimate =
+    !isPlanInput && (/^\/(batch|批量)\b/i.test(trimmedInput) || cleanCharCount > batchThreshold);
+  const estimatedChunks =
+    isBatchEstimate && cleanCharCount > 0 ? Math.max(1, Math.ceil(cleanCharCount / chunkSize)) : 0;
 
   useEffect(() => {
     if (composerPrefill) {
-      setText(composerPrefill);
+      const existing = useUIStore.getState().composerDraft;
+      const next = existing ? `${existing.trimEnd()} ${composerPrefill}` : composerPrefill;
+      setText(next);
+      setCursorPos(next.length);
+      setAcDismissed(false);
       setComposerPrefill("");
       textareaRef.current?.focus();
     }
@@ -190,12 +230,16 @@ export function Composer({
 
   useEffect(() => {
     if (!quickCreateSlot) return;
+    quickPrefilledFromDraftRef.current = false;
     if (quickCreateSlot.dueLocal) {
       setQTimeMode("EXACT");
       setQDueLocal(quickCreateSlot.dueLocal);
     } else {
       setQTimeMode("TBD");
+      setQDueLocal("");
     }
+    setQDuration(60);
+    setQRigidity("NEGOTIABLE");
     setQAssignee(currentUserId);
     setQuickOpen(true);
     setQuickCreateSlot(null);
@@ -243,8 +287,11 @@ export function Composer({
     return /(?:你|你们|您|\b(?:you|your|yours)\b|あなた|君|そちら)/i.test(text);
   }, [text]);
 
-  // Slash or @ autocomplete items
+  // Slash or @ autocomplete items (cursor-aware)
+  const effectiveCursor = Math.min(text.length, Math.max(0, cursorPos || text.length));
+  const textBeforeCursor = text.slice(0, effectiveCursor);
   const acItems = useMemo(() => {
+    if (acDismissed) return [];
     const slashMatch = text.match(/^\/([^\s]*)$/);
     if (slashMatch) {
       const q = slashMatch[1].toLowerCase();
@@ -255,7 +302,7 @@ export function Composer({
           c.label.includes(q)
       ).map((c) => ({ kind: "slash" as const, ...c }));
     }
-    const atMatch = text.match(/@([^\s@]*)$/);
+    const atMatch = textBeforeCursor.match(/@([^\s@]*)$/);
     if (atMatch && scopeMembers.length > 0) {
       const q = atMatch[1].toLowerCase();
       return scopeMembers
@@ -274,7 +321,7 @@ export function Composer({
         }));
     }
     return [];
-  }, [text, scopeMembers]);
+  }, [acDismissed, text, textBeforeCursor, scopeMembers]);
 
   useEffect(() => {
     setAcIndex(0);
@@ -313,15 +360,30 @@ export function Composer({
     const item = acItems[idx];
     if (!item) return;
     if (item.kind === "slash") {
+      let nextVal = `/${item.id} `;
       if (item.id === "private") {
         const personal = scopes.find((s) => s.effective_tier === "PERSONAL");
         if (personal) setTargetScope(personal.scope_id);
-        setText("/private ");
-      } else {
-        setText(`/${item.id} `);
+        nextVal = "/private ";
       }
+      setText(nextVal);
+      setCursorPos(nextVal.length);
+      setAcDismissed(false);
     } else {
-      setText((prev) => prev.replace(/@[^\s@]*$/, `@${item.name} `));
+      const prefix = textBeforeCursor.replace(/@[^\s@]*$/, `@${item.name} `);
+      const suffix = text.slice(effectiveCursor);
+      const nextVal = `${prefix}${suffix}`;
+      setText(nextVal);
+      setCursorPos(prefix.length);
+      setAcDismissed(false);
+      window.setTimeout(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange?.(prefix.length, prefix.length);
+        }
+      }, 0);
+      return;
     }
     textareaRef.current?.focus();
   };
@@ -332,6 +394,11 @@ export function Composer({
       return;
     }
     if (acItems.length > 0) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setAcDismissed(true);
+        return;
+      }
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setAcIndex((i) => (i + 1) % acItems.length);
@@ -396,17 +463,26 @@ export function Composer({
 
     setSubmitting(true);
     setLlmPromptVisible(false);
+    cancelledByUserRef.current = false;
+    ingestAbortRef.current?.abort();
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    ingestAbortRef.current = controller;
     try {
-      const { run } = await api.ingest(effectiveScope, {
-        raw_text: cleanText,
-        mode,
-        perspective_meta: {
-          speaker_id: currentUserId,
-          addressee_id:
-            inputMode === "pasted_dm_from_me" && fromMeTarget ? fromMeTarget : null,
-          input_mode: inputMode,
+      const { run } = await api.ingest(
+        effectiveScope,
+        {
+          raw_text: cleanText,
+          mode,
+          perspective_meta: {
+            speaker_id: currentUserId,
+            addressee_id:
+              inputMode === "pasted_dm_from_me" && fromMeTarget ? fromMeTarget : null,
+            input_mode: inputMode,
+          },
         },
-      });
+        controller ? { signal: controller.signal } : undefined
+      );
+      if (cancelledByUserRef.current) return;
       setRunningId(run.run_id);
       onRunStarted(run);
       if (run.status === "COMPLETED") {
@@ -415,6 +491,9 @@ export function Composer({
         pushToast({ message: "已添加并更新排期", tone: "success" });
       }
     } catch (err) {
+      if (cancelledByUserRef.current || (err instanceof DOMException && err.name === "AbortError")) {
+        return;
+      }
       if (err instanceof ApiProblemError && err.code === "LLM_NOT_CONFIGURED") {
         setLlmPromptVisible(true);
       } else if (
@@ -432,9 +511,48 @@ export function Composer({
         pushToast({ message: formatFriendlyError(err, "提交失败，请稍后重试"), tone: "warn" });
       }
     } finally {
+      if (ingestAbortRef.current === controller) {
+        ingestAbortRef.current = null;
+      }
       setSubmitting(false);
       setRunningId(null);
     }
+  };
+
+  const openQuickCreateFromDraft = () => {
+    const raw = text.trim();
+    if (!raw) {
+      quickPrefilledFromDraftRef.current = false;
+      setQAssignee(currentUserId);
+      setQuickOpen(true);
+      return;
+    }
+    quickPrefilledFromDraftRef.current = true;
+    const isPrivate = /^\/(private|私事)\b/i.test(raw);
+    if (isPrivate) {
+      const personal = scopes.find((s) => s.effective_tier === "PERSONAL");
+      if (personal) setTargetScope(personal.scope_id);
+    }
+    let cleaned = raw.replace(/^\/(assign|private|notes|batch|plan|安排|私事|纪要|批量|规划)\s*/i, "");
+    let matchedMemberId = currentUserId;
+    const mention = cleaned.match(/@([^\s@]+)/);
+    if (mention && !targetScope.startsWith("personal/")) {
+      const tok = mention[1].toLowerCase();
+      const matched = scopeMembers.find(
+        (m) =>
+          m.display_name.toLowerCase() === tok ||
+          (m.username && m.username.toLowerCase() === tok) ||
+          m.unique_aliases.some((a) => a.toLowerCase() === tok)
+      );
+      if (matched) {
+        matchedMemberId = matched.user_id;
+        cleaned = cleaned.replace(mention[0], "").trim();
+      }
+    }
+    const maxTitleUnits = capabilities?.limits?.max_task_title_chars ?? MAX_TITLE_VISUAL_UNITS;
+    setQTitle(clipToVisualWidth(cleaned, maxTitleUnits));
+    setQAssignee(matchedMemberId);
+    setQuickOpen(true);
   };
 
   const handleQuickCreate = async () => {
@@ -475,14 +593,23 @@ export function Composer({
         assignee_id: targetScope.startsWith("personal/") ? currentUserId : qAssignee || currentUserId,
         due_at: qTimeMode === "EXACT" && qDueLocal ? new Date(qDueLocal).toISOString() : null,
         time_mode: qTimeMode,
-        source_text: text.trim() || null,
+        duration_minutes: qDuration,
+        rigidity: qRigidity,
+        source_text: quickPrefilledFromDraftRef.current && text.trim() ? text.trim() : null,
       });
       setQuickOpen(false);
       setQTitle("");
       setQChecklist("");
       setQDeliverable("");
+      setQDueLocal("");
+      setQTimeMode("TBD");
+      setQDuration(60);
+      setQRigidity("NEGOTIABLE");
       setLlmPromptVisible(false);
-      if (text.trim()) setText("");
+      if (quickPrefilledFromDraftRef.current && text.trim()) {
+        setText("");
+      }
+      quickPrefilledFromDraftRef.current = false;
       onCreatedTask();
       pushToast({ message: `已创建「${title}」`, tone: "success" });
     } catch (err) {
@@ -546,8 +673,16 @@ export function Composer({
     void handleFiles(e.dataTransfer.files);
   };
 
+  const activeRunId = runningId || liveStage?.run_id || null;
   const activeStage = liveStage?.stage || (submitting ? "starting" : null);
   const isWaitingStage = Boolean(activeStage);
+  const llmDisabledUpfront = capabilities?.llm_configured === false;
+  const maxChecklistItems = capabilities?.limits?.max_checklist_items ?? 3;
+  const maxChecklistItemChars = capabilities?.limits?.max_checklist_item_chars ?? 25;
+  const qChecklistLines = qChecklist.split("\n").map((s) => s.trim()).filter(Boolean);
+  const qHasChecklistErr =
+    qChecklistLines.length > maxChecklistItems ||
+    qChecklistLines.some((l) => l.length > maxChecklistItemChars);
 
   useEffect(() => {
     if (!isWaitingStage) {
@@ -651,73 +786,98 @@ export function Composer({
         </AnimatePresence>
 
         <div className="px-4 pb-3 pt-3.5">
-          <textarea
-            ref={textareaRef}
-            rows={2}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onCompositionStart={() => {
-              composingRef.current = true;
-            }}
-            onCompositionEnd={() => {
-              composingRef.current = false;
-            }}
+          <div className="relative">
+            <textarea
+              ref={textareaRef}
+              rows={2}
+              value={text}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                const sel = e.currentTarget.selectionStart;
+                const nextPos =
+                  typeof sel === "number" && (sel > 0 || nextVal.length === 0)
+                    ? sel
+                    : nextVal.length;
+                setText(nextVal);
+                setCursorPos(nextPos);
+                setAcDismissed(false);
+              }}
+              onClick={(e) => {
+                const sel = e.currentTarget.selectionStart;
+                if (typeof sel === "number") setCursorPos(sel);
+                setAcDismissed(false);
+              }}
+              onKeyUp={(e) => {
+                const sel = e.currentTarget.selectionStart;
+                if (typeof sel === "number") setCursorPos(sel);
+              }}
+              onCompositionStart={() => {
+                composingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                composingRef.current = false;
+              }}
               onKeyDown={handleKeyDown}
-              placeholder="输入安排，或直接粘贴聊天与纪要…"
+              placeholder={
+                llmDisabledUpfront
+                  ? "输入安排，或直接粘贴内容（当前未启用 AI，点右侧「快速新建」）"
+                  : "输入安排，或直接粘贴聊天与纪要…"
+              }
               className="w-full resize-none border-none bg-transparent text-sm leading-relaxed text-[#0F172A] outline-none placeholder:text-[#94A3B8]"
             />
 
-          {/* Slash / @ Autocomplete Popover */}
-          <AnimatePresence>
-            {acItems.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, scale: 0.97, y: -4 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.97, y: -4 }}
-                transition={{ duration: 0.13 }}
-                className="absolute left-4 top-[68px] z-40 w-80 max-w-[calc(100%-32px)] rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-[0_12px_30px_rgba(15,23,42,0.14)]"
-              >
-                <div className="flex items-center justify-between px-2 py-1 text-[10px] font-medium text-[#94A3B8]">
-                  <span>{acItems[0].kind === "slash" ? "命令" : "成员"}</span>
-                  <span className="font-mono-num">↑↓ ↵</span>
-                </div>
-                {acItems.map((it, idx) => (
-                  <button
-                    key={it.kind === "slash" ? it.id : it.user_id}
-                    type="button"
-                    onClick={() => applyAcItem(idx)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
-                      idx === acIndex
-                        ? "bg-[#ECFEFF] text-[#164E63]"
-                        : "hover:bg-[#F4F7FA]"
-                    }`}
-                  >
-                    {it.kind === "slash" ? (
-                      <div>
-                        <div className="font-medium">
-                          <span className="font-mono-num text-[#0E7490]">{it.en}</span>{" "}
-                          <span className="font-normal text-[#64748B]">· {it.zh}</span>
+            {/* Slash / @ Autocomplete Popover anchored cleanly under textarea */}
+            <AnimatePresence>
+              {acItems.length > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.97, y: -4 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.97, y: -4 }}
+                  transition={{ duration: 0.13 }}
+                  className="absolute left-0 top-full z-40 mt-1 w-80 max-w-full rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-[0_12px_30px_rgba(15,23,42,0.14)]"
+                >
+                  <div className="flex items-center justify-between px-2 py-1 text-[10px] font-medium text-[#94A3B8]">
+                    <span>{acItems[0].kind === "slash" ? "命令" : "成员"}</span>
+                    <span className="font-mono-num">↑↓ ↵ · Esc</span>
+                  </div>
+                  {acItems.map((it, idx) => (
+                    <button
+                      key={it.kind === "slash" ? it.id : it.user_id}
+                      type="button"
+                      onClick={() => applyAcItem(idx)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
+                        idx === acIndex
+                          ? "bg-[#ECFEFF] text-[#164E63]"
+                          : "hover:bg-[#F4F7FA]"
+                      }`}
+                    >
+                      {it.kind === "slash" ? (
+                        <div>
+                          <div className="font-medium">
+                            <span className="font-mono-num text-[#0E7490]">{it.en}</span>{" "}
+                            <span className="font-normal text-[#64748B]">· {it.zh}</span>
+                          </div>
+                          <div className="text-[11px] text-[#64748B]">{it.desc}</div>
                         </div>
-                        <div className="text-[11px] text-[#64748B]">{it.desc}</div>
-                      </div>
-                    ) : (
-                      <>
-                        <span className="font-medium">
-                          @{it.name}
-                          {it.handle && (
-                            <span className="ml-1.5 font-mono-num text-[10px] font-normal text-[#64748B]">
-                              @{it.handle}
-                            </span>
-                          )}
-                        </span>
-                        <span className="text-[11px] text-[#64748B]">{it.meta}</span>
-                      </>
-                    )}
-                  </button>
-                ))}
-              </motion.div>
-            )}
-          </AnimatePresence>
+                      ) : (
+                        <>
+                          <span className="font-medium">
+                            @{it.name}
+                            {it.handle && (
+                              <span className="ml-1.5 font-mono-num text-[10px] font-normal text-[#64748B]">
+                                @{it.handle}
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-[11px] text-[#64748B]">{it.meta}</span>
+                        </>
+                      )}
+                    </button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
 
           {/* Sanitized Live Radar Strip */}
           <AnimatePresence initial={false}>
@@ -793,7 +953,9 @@ export function Composer({
                   <span className="flex flex-wrap items-center gap-2">
                     <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0E7490]" />
                     <span className="font-medium">
-                      {STAGE_LABEL[activeStage] || "正在整理…"}
+                      {activeStage === "extracting" && liveStage?.total_chunks && liveStage.total_chunks > 1
+                        ? `正在分段提取待办（${liveStage.completed_chunks ?? 0}/${liveStage.total_chunks} 段）…`
+                        : STAGE_LABEL[activeStage] || "正在整理…"}
                     </span>
                     {elapsedSec >= 3 && (
                       <span className="font-mono-num rounded bg-white/80 px-1.5 py-0.5 text-[11px] text-[#0E7490]">
@@ -806,10 +968,19 @@ export function Composer({
                       </span>
                     )}
                   </span>
-                  {runningId && (
+                  {(submitting || activeRunId) && (
                     <button
                       type="button"
-                      onClick={() => void api.cancelRun(runningId)}
+                      onClick={() => {
+                        cancelledByUserRef.current = true;
+                        ingestAbortRef.current?.abort();
+                        if (activeRunId) {
+                          void api.cancelRun(activeRunId).catch(() => {});
+                        }
+                        setSubmitting(false);
+                        setRunningId(null);
+                        pushToast({ message: "已取消本次分析", tone: "info" });
+                      }}
                       className="text-[11px] text-[#475569] underline hover:text-[#0F172A]"
                     >
                       取消
@@ -850,8 +1021,7 @@ export function Composer({
                   <button
                     type="button"
                     onClick={() => {
-                      setQTitle(text.trim().slice(0, 15));
-                      setQuickOpen(true);
+                      openQuickCreateFromDraft();
                     }}
                     className="rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] shadow-xs hover:bg-[#F4F7FA]"
                   >
@@ -898,6 +1068,19 @@ export function Composer({
               {activeSlashCmd && (
                 <span className="rounded-md border border-[#A5F3FC] bg-[#ECFEFF] px-2 py-0.5 text-[11px] font-medium text-[#155E75]">
                   {activeSlashCmd.label}
+                </span>
+              )}
+
+              {estimatedChunks > 1 && (
+                <span
+                  data-testid="composer-chunk-estimate"
+                  className={`font-mono-num rounded-md border px-2 py-0.5 text-[11px] ${
+                    estimatedChunks > maxIngestChunks
+                      ? "border-[#FECACA] bg-[#FEF2F2] font-medium text-[#B91C1C]"
+                      : "border-[#E2E8F0] bg-[#F8FAFC] text-[#475569]"
+                  }`}
+                >
+                  长文分段：约 {estimatedChunks} 段
                 </span>
               )}
 
@@ -959,11 +1142,12 @@ export function Composer({
                   <button
                     type="button"
                     title="手动新建任务"
-                    onClick={() => {
-                      if (!qTitle && text.trim()) setQTitle(text.trim().slice(0, 15));
-                      setQAssignee(currentUserId);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+                    onClick={() => openQuickCreateFromDraft()}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      llmDisabledUpfront
+                        ? "border-[#0F172A] bg-[#0F172A] text-white hover:bg-[#1E293B]"
+                        : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+                    }`}
                   >
                     <PlusCircle className="h-3.5 w-3.5" />
                     <span>快速新建</span>
@@ -973,7 +1157,7 @@ export function Composer({
                   <Popover.Content
                     align="end"
                     sideOffset={8}
-                    className="z-50 w-80 rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_14px_34px_rgba(15,23,42,0.14)]"
+                    className="z-50 w-80 max-h-[80vh] overflow-y-auto rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_14px_34px_rgba(15,23,42,0.14)]"
                   >
                     <div className="mb-3 flex items-center justify-between">
                       <span className="text-xs font-semibold text-[#0F172A]">新建任务</span>
@@ -1068,19 +1252,41 @@ export function Composer({
                           className="cue-field w-full rounded-lg px-2.5 py-1.5 text-xs"
                         />
                       </div>
-                      <textarea
-                        rows={2}
-                        value={qChecklist}
-                        onChange={(e) => setQChecklist(e.target.value)}
-                        placeholder="执行步骤（最多 3 行，选填）"
-                        className="cue-field w-full resize-none rounded-lg px-2.5 py-1.5 text-xs"
-                      />
+                      <div>
+                        <div className="mb-1 flex justify-between text-[11px] text-[#64748B]">
+                          <span>执行步骤（每行 ≤{maxChecklistItemChars} 字）</span>
+                          <span
+                            className={`font-mono-num ${
+                              qHasChecklistErr ? "font-semibold text-[#E11D48]" : ""
+                            }`}
+                          >
+                            {qChecklistLines.length}/{maxChecklistItems} 项
+                          </span>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={qChecklist}
+                          onChange={(e) => setQChecklist(e.target.value)}
+                          placeholder={`执行步骤（最多 ${maxChecklistItems} 行，选填）`}
+                          className="cue-field w-full resize-none rounded-lg px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
                       <div className="flex flex-col gap-2">
                         <CueSegmented
                           ariaLabel="时间模式"
                           size="sm"
                           value={qTimeMode}
-                          onValueChange={setQTimeMode}
+                          onValueChange={(nextMode) => {
+                            setQTimeMode(nextMode);
+                            if (nextMode === "EXACT" && !qDueLocal) {
+                              const d = new Date();
+                              d.setDate(d.getDate() + 1);
+                              const p = (n: number) => String(n).padStart(2, "0");
+                              setQDueLocal(
+                                `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T10:00`
+                              );
+                            }
+                          }}
                           options={[
                             { value: "EXACT", label: "指定时间" },
                             { value: "FLEXIBLE", label: "本周弹性" },
@@ -1089,13 +1295,29 @@ export function Composer({
                         />
                         {qTimeMode === "EXACT" && (
                           <div className="flex flex-col gap-1.5">
-                            <input
-                              type="datetime-local"
-                              aria-label="开始时间"
-                              value={qDueLocal}
-                              onChange={(e) => setQDueLocal(e.target.value)}
-                              className="cue-field font-mono-num w-full rounded-lg px-2.5 py-1.5 text-xs"
-                            />
+                            <div className="flex gap-1.5">
+                              <input
+                                type="datetime-local"
+                                aria-label="开始时间"
+                                value={qDueLocal}
+                                onChange={(e) => setQDueLocal(e.target.value)}
+                                className="cue-field font-mono-num min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs"
+                              />
+                              <CueSelect
+                                ariaLabel="预计时长"
+                                size="sm"
+                                value={String(qDuration)}
+                                onValueChange={(v) => setQDuration(Number(v))}
+                                options={[
+                                  { value: "15", label: "15分钟" },
+                                  { value: "30", label: "30分钟" },
+                                  { value: "45", label: "45分钟" },
+                                  { value: "60", label: "1小时" },
+                                  { value: "90", label: "1.5小时" },
+                                  { value: "120", label: "2小时" },
+                                ]}
+                              />
+                            </div>
                             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#64748B]">
                               <span>快捷填充：</span>
                               {(scopeSuggestions?.assignee_free_slots ?? []).map((slot) => (
@@ -1140,21 +1362,33 @@ export function Composer({
                           </div>
                         )}
                       </div>
-                      {scopeMembers.length > 0 ? (
+                      <div className="grid grid-cols-2 gap-2">
+                        {scopeMembers.length > 0 ? (
+                          <CueSelect
+                            ariaLabel="负责人"
+                            size="sm"
+                            value={qAssignee}
+                            onValueChange={setQAssignee}
+                            options={scopeMembers.map((m) => ({
+                              value: m.user_id,
+                              label: m.display_name,
+                              avatarText: m.display_name.slice(0, 1),
+                            }))}
+                          />
+                        ) : (
+                          <div className="flex items-center px-1 text-[11px] text-[#64748B]">指派给自己</div>
+                        )}
                         <CueSelect
-                          ariaLabel="负责人"
+                          ariaLabel="排期弹性"
                           size="sm"
-                          value={qAssignee}
-                          onValueChange={setQAssignee}
-                          options={scopeMembers.map((m) => ({
-                            value: m.user_id,
-                            label: m.display_name,
-                            avatarText: m.display_name.slice(0, 1),
-                          }))}
+                          value={qRigidity}
+                          onValueChange={(v) => setQRigidity(v as "NEGOTIABLE" | "HARD_LOCK")}
+                          options={[
+                            { value: "NEGOTIABLE", label: "可协商" },
+                            { value: "HARD_LOCK", label: "已锁定" },
+                          ]}
                         />
-                      ) : (
-                        <div className="px-1 text-[11px] text-[#64748B]">指派给自己</div>
-                      )}
+                      </div>
                       <input
                         type="text"
                         value={qDeliverable}
@@ -1164,7 +1398,7 @@ export function Composer({
                       />
                       <button
                         type="button"
-                        disabled={!qTitle.trim() || visualWidth(qTitle.trim()) > MAX_TITLE_VISUAL_UNITS}
+                        disabled={!qTitle.trim()}
                         onClick={() => void handleQuickCreate()}
                         className="mt-1 rounded-lg bg-[#0F172A] py-2 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
                       >
@@ -1184,7 +1418,11 @@ export function Composer({
                     ? "AI 解析并排期 (⌘↵)"
                     : "提交 (⌘↵)"
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E7490] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#155E75] disabled:opacity-60"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-60 ${
+                  llmDisabledUpfront
+                    ? "border border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+                    : "bg-[#0E7490] text-white hover:bg-[#155E75]"
+                }`}
               >
                 {submitting ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />

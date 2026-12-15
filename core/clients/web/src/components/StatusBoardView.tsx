@@ -24,19 +24,25 @@ export function StatusBoardView({
 }: StatusBoardViewProps) {
   const { showCompletedBoard, openInspector } = useUIStore();
 
+  const hasConflicts = tasks.some((t) => t.state === "CONFLICT");
+
   const cols = [
+    ...(hasConflicts ? [{ key: "CONFLICT", title: "排期冲突", dot: "#D97706" }] : []),
     { key: "PENDING_CONFIRM", title: "待确认", dot: "#3B5BDB" },
     { key: "WAITING", title: "等待前置", dot: "#94A3B8" },
     { key: "READY", title: "可执行", dot: "#157347" },
     ...(showCompletedBoard ? [{ key: "DONE", title: "已完成", dot: "#CBD5E1" }] : []),
   ];
 
+  const gridColsClass =
+    cols.length >= 5
+      ? "md:grid-cols-5"
+      : cols.length === 4
+        ? "md:grid-cols-4"
+        : "md:grid-cols-3";
+
   return (
-    <div
-      className={`grid grid-cols-1 gap-4 ${
-        showCompletedBoard ? "md:grid-cols-4" : "md:grid-cols-3"
-      }`}
-    >
+    <div className={`grid grid-cols-1 gap-4 ${gridColsClass}`}>
       {cols.map((col) => {
         const colTasks = tasks.filter((t) => t.state === col.key);
         return (

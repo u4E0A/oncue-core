@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import * as Popover from "@radix-ui/react-popover";
 import {
@@ -34,6 +34,7 @@ interface AppShellProps {
   reconnecting: boolean;
   sseStatus?: SseStatus;
   sseNotice?: string | null;
+  onReconnect?: () => void;
   siteName?: string;
   announcementBanner?: string;
   headerSummary?: string;
@@ -61,6 +62,7 @@ export function AppShell({
   reconnecting,
   sseStatus,
   sseNotice,
+  onReconnect,
   siteName,
   announcementBanner,
   headerSummary,
@@ -86,6 +88,12 @@ export function AppShell({
   const [creating, setCreating] = useState(false);
   const [accountMenuSide, setAccountMenuSide] = useState<"desktop" | "mobile" | null>(null);
   const [dismissedBanner, setDismissedBanner] = useState<string>("");
+  const [clockTick, setClockTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockTick(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const teamScopes = scopes.filter((s) => s.effective_tier !== "PERSONAL");
   const activeTeam = activeNav.startsWith("team:")
@@ -104,7 +112,7 @@ export function AppShell({
   const isWideWeekGrid =
     calMode === "week" && (activeNav === "me" || activeNav.startsWith("team:"));
 
-  const now = new Date();
+  const now = new Date(clockTick);
   const todayStamp = `${String(now.getMonth() + 1).padStart(2, "0")}/${String(now.getDate()).padStart(2, "0")} ${WEEKDAY_SHORT[now.getDay()]}`;
 
   const submitNewTeam = async () => {
@@ -436,19 +444,27 @@ export function AppShell({
                 {headerSummary}
               </span>
             )}
-            {(sseStatus === "rate_limited" || reconnecting) && (
-              <span
+            {(sseStatus === "rate_limited" || sseStatus === "offline" || reconnecting) && (
+              <button
+                type="button"
+                onClick={() => onReconnect?.()}
                 title={
                   sseNotice ||
-                  (sseStatus === "rate_limited"
-                    ? "实时同步连接数已达上限，请关闭多余页面后重试"
-                    : "实时同步连接中断，正在自动重连")
+                  (sseStatus === "offline"
+                    ? "当前无网络连接，恢复网络后将自动重连"
+                    : sseStatus === "rate_limited"
+                      ? "实时同步连接数已达上限，请关闭多余页面后点击重试"
+                      : "实时同步连接中断，点击立即重连")
                 }
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-medium text-[#B45309]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-medium text-[#B45309] transition-colors hover:bg-[#FEF3C7]"
               >
                 <WifiOff className="h-3 w-3" />
-                {sseStatus === "rate_limited" ? "连接达上限" : "连接中断，正在重连…"}
-              </span>
+                {sseStatus === "offline"
+                  ? "网络已断开，点击重连"
+                  : sseStatus === "rate_limited"
+                    ? "连接达上限"
+                    : "连接中断，点击重连"}
+              </button>
             )}
           </div>
 

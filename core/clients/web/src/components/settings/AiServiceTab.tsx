@@ -39,6 +39,12 @@ interface AiServiceTabProps {
   onOpenBilling?: () => void;
 }
 
+const BYOK_PROVIDER_PRESETS: Array<{ label: string; baseUrl: string; model: string }> = [
+  { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+  { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
+];
+
 export function AiServiceTab({
   user,
   quotaEnabled,
@@ -273,7 +279,14 @@ export function AiServiceTab({
                     setHasKey(false);
                     setApiKey("");
                     setLlmTestResult(null);
-                    setLlmSource("managed_official");
+                    try {
+                      const refreshed = await api.getLLMConfig();
+                      setLlmConfigured(refreshed.configured);
+                      setLlmSource(refreshed.source);
+                    } catch {
+                      setLlmConfigured(false);
+                      setLlmSource("none");
+                    }
                     pushToast({ message: "已清除个人配置，恢复使用站点默认模型", tone: "info" });
                     onChanged();
                   } catch (err) {
@@ -288,6 +301,24 @@ export function AiServiceTab({
                 恢复站点默认
               </button>
             )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-[#64748B]">常用预设：</span>
+            {BYOK_PROVIDER_PRESETS.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => {
+                  setBaseUrl(p.baseUrl);
+                  if (!modelName.trim()) setModelName(p.model);
+                }}
+                className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[#334155] hover:border-[#0E7490] hover:bg-[#ECFEFF]"
+              >
+                {p.label}
+              </button>
+            ))}
+            <span className="text-[#94A3B8]">· 本机 localhost/Ollama 请在管理员后台配置</span>
           </div>
 
           <label className="text-[#475569]">
@@ -388,7 +419,11 @@ export function AiServiceTab({
                 setTestingLlm(true);
                 setLlmTestResult(null);
                 try {
-                  const res = await api.testLLMConfig();
+                  const res = await api.testLLMConfig({
+                    base_url: baseUrl.trim() || undefined,
+                    api_key: apiKey.trim() || undefined,
+                    model: modelName.trim() || undefined,
+                  });
                   setLlmTestResult({
                     ok: true,
                     msg: `连接成功（${res.model}，${res.latency_ms} ms）：${res.preview}`,

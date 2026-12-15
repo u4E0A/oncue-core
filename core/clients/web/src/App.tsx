@@ -1,15 +1,23 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, MotionConfig } from "motion/react";
+import * as Dialog from "@radix-ui/react-dialog";
 import * as Popover from "@radix-ui/react-popover";
 import { ChevronDown } from "lucide-react";
 import { clearInMemoryAdminToken } from "./lib/adminApi";
-import { api, ApiProblemError, formatFriendlyError, setStoredToken } from "./lib/api";
+import {
+  api,
+  ApiProblemError,
+  formatFriendlyError,
+  setStoredToken,
+  setUnauthorizedHandler,
+} from "./lib/api";
 import { planSlotsAfterNow, toLocalDateKey } from "./lib/dateUtils";
 import { FADE_QUICK, SPRING_SNAPPY } from "./lib/motion";
 import { useRealtimeEvents } from "./lib/sse";
 import type {
   DraftProposal,
+  InvitePreview,
   Scope,
   ScopeMember,
   TaskAction,
@@ -92,6 +100,22 @@ function Workspace() {
       ? params.get("token") || ""
       : params.get("verify_token") || "";
   });
+  const [initialResetToken, setInitialResetToken] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    const params = new URLSearchParams(window.location.search);
+    return window.location.pathname === "/reset-password"
+      ? params.get("token") || ""
+      : params.get("reset_token") || "";
+  });
+  const [pendingInvite, setPendingInvite] = useState<{
+    code: string;
+    preview: InvitePreview;
+  } | null>(null);
+  const [acceptingInvite, setAcceptingInvite] = useState(false);
+  const handledInviteCodeRef = useRef<string | null>(null);
+  const [overflowScopesOpen, setOverflowScopesOpen] = useState(false);
+  const lastUnauthorizedAtRef = useRef(0);
+  const [todayKey, setTodayKey] = useState(() => toLocalDateKey(new Date()));
 
   useEffect(() => {
     const onPopState = () => setPathname(window.location.pathname);
@@ -130,6 +154,8 @@ function Workspace() {
     settingsOpen,
     openSettings,
     closeSettings,
+    setComposerDraft,
+    setHighlightedFactId,
     pushToast,
   } = useUIStore();
 
@@ -153,6 +179,61 @@ function Workspace() {
     document.title = pathname === "/admin" ? `${baseName} · 管理后台` : baseName;
   }, [capabilities?.site?.site_name, pathname]);
 
+  // Keep todayKey current across midnight rollover
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const nextKey = toLocalDateKey(new Date());
+      setTodayKey((prev) => (prev === nextKey ? prev : nextKey));
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Global 401 session expiration handler
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setStoredToken(null);
+      void qc.invalidateQueries({ queryKey: ["me"] });
+      const now = Date.now();
+      if (now - lastUnauthorizedAtRef.current > 3000) {
+        lastUnauthorizedAtRef.current = now;
+        pushToast({ message: "登录状态已失效，请重新登录", tone: "warn" });
+      }
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [qc, pushToast]);
+
+  // Verify email token seamlessly even when user is already authenticated
+  useEffect(() => {
+    const cleanTok = initialVerifyToken.trim();
+    if (!authenticated || pathname !== "/verify-email" || !cleanTok) return;
+    let cancelled = false;
+    api
+      .verifyEmail(cleanTok)
+      .then(() => {
+        if (cancelled) return;
+        pushToast({ message: "绑定邮箱验证成功", tone: "success" });
+        void qc.invalidateQueries({ queryKey: ["me"] });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        pushToast({
+          message: formatFriendlyError(err, "邮箱验证链接无效或已过期"),
+          tone: "warn",
+        });
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setInitialVerifyToken("");
+        if (typeof window !== "undefined") {
+          window.history.replaceState({}, "", "/");
+        }
+        setPathname("/");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authenticated, pathname, initialVerifyToken, qc, pushToast]);
+
   // Clear invalid/expired stored session token cleanly in an effect (never during render)
   useEffect(() => {
     if (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401) {
@@ -160,26 +241,27 @@ function Workspace() {
     }
   }, [meQuery.error]);
 
-  // Claim invite URL seamlessly even when user is already authenticated
+  // Preview invite URL and ask confirmation before joining when user is already authenticated
   useEffect(() => {
     if (!authenticated) return;
     const params = new URLSearchParams(window.location.search);
-    const code = params.get("invite");
-    if (!code) return;
+    const code = (params.get("invite") || "").trim();
+    if (!code || handledInviteCodeRef.current === code) return;
+    handledInviteCodeRef.current = code;
     api
-      .acceptInvite(code)
-      .then((res) => {
-        pushToast({
-          message: `已加入工作区，认领 ${res.reclaimed_tasks} 项待办`,
-          tone: "success",
-        });
+      .previewInvite(code)
+      .then((preview) => {
         window.history.replaceState({}, "", window.location.pathname);
-        void qc.invalidateQueries();
+        setPendingInvite({ code, preview });
       })
-      .catch(() => {
+      .catch((err) => {
         window.history.replaceState({}, "", window.location.pathname);
+        pushToast({
+          message: formatFriendlyError(err, "邀请链接无效或已过期"),
+          tone: "warn",
+        });
       });
-  }, [authenticated, qc, pushToast]);
+  }, [authenticated, pushToast]);
 
   // Verify billing return callback when redirected back from hosted checkout
   useEffect(() => {
@@ -210,7 +292,7 @@ function Workspace() {
     }
   }, [authenticated, capabilities?.commercial?.billing_enabled, qc, pushToast]);
 
-  const { reconnecting, sseStatus, sseNotice, liveStage } = useRealtimeEvents(
+  const { reconnecting, sseStatus, sseNotice, liveStage, reconnectNow } = useRealtimeEvents(
     authenticated ? user?.user_id : undefined
   );
 
@@ -241,7 +323,7 @@ function Workspace() {
   const membersByScope = membersByScopeQuery.data || {};
 
   const myScheduleQuery = useQuery({
-    queryKey: ["my-schedule", showCompletedBoard],
+    queryKey: ["my-schedule"],
     queryFn: () => api.mySchedule(true),
     enabled: authenticated,
   });
@@ -344,6 +426,13 @@ function Workspace() {
       return t.state !== "DONE" && t.state !== "CANCELLED_NOTICE";
     });
   }, [activeTeamScopeId, rawViewTasks, flexTasks, scopeFilter, hideWaiting]);
+
+  const boardTasks = useMemo(() => {
+    if (activeTeamScopeId) return visibleViewTasks;
+    const seen = new Set(visibleViewTasks.map((t) => t.task_id));
+    const extraFlex = visibleFlexTasks.filter((t) => !seen.has(t.task_id));
+    return [...visibleViewTasks, ...extraFlex];
+  }, [activeTeamScopeId, visibleViewTasks, visibleFlexTasks]);
 
   const orderedTaskIds = useMemo(
     () => visibleViewTasks.map((t) => t.task_id),
@@ -757,16 +846,31 @@ function Workspace() {
     );
   }
 
-  if (pathname === "/verify-email" || (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401)) {
+  if (
+    pathname === "/reset-password" ||
+    (pathname === "/verify-email" && (!authenticated || !initialVerifyToken.trim())) ||
+    (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401)
+  ) {
     return (
       <>
         <AuthScreen
           initialized={capabilities?.initialized ?? true}
           capabilities={capabilities}
           initialVerifyToken={initialVerifyToken}
+          initialResetToken={initialResetToken}
           onVerifyHandled={() => {
             setInitialVerifyToken("");
+            if (authenticated) void qc.invalidateQueries({ queryKey: ["me"] });
             if (typeof window !== "undefined" && window.location.pathname === "/verify-email") {
+              window.history.replaceState({}, "", "/");
+              setPathname("/");
+            }
+          }}
+          onResetHandled={() => {
+            setInitialResetToken("");
+            setStoredToken(null);
+            void qc.invalidateQueries({ queryKey: ["me"] });
+            if (typeof window !== "undefined" && window.location.pathname === "/reset-password") {
               window.history.replaceState({}, "", "/");
               setPathname("/");
             }
@@ -800,7 +904,6 @@ function Workspace() {
 
   const showCalendarToolbar = activeNav === "me" || !!activeTeamScopeId;
 
-  const todayKey = toLocalDateKey(new Date());
   const todayCount = visibleViewTasks.filter(
     (t) => t.due_at && t.time_mode !== "TBD" && toLocalDateKey(new Date(t.due_at)) === todayKey
   ).length;
@@ -839,6 +942,7 @@ function Workspace() {
         reconnecting={reconnecting}
         sseStatus={sseStatus}
         sseNotice={sseNotice}
+        onReconnect={reconnectNow}
         siteName={capabilities?.site?.site_name}
         announcementBanner={capabilities?.site?.announcement_banner}
         headerSummary={headerSummary}
@@ -902,12 +1006,24 @@ function Workspace() {
                   (activeRun.scope_id && membersByScope[activeRun.scope_id]) ||
                   Object.values(membersMap)
                 }
-                onConfirm={async (drafts: DraftProposal[]) => {
+                onConfirm={async (drafts: DraftProposal[], approvedFacts) => {
                   try {
-                    await api.resumeRun(activeRun.run_id, { approved_tasks: drafts });
+                    await api.resumeRun(activeRun.run_id, {
+                      approved_tasks: drafts,
+                      ...(approvedFacts && approvedFacts.length > 0
+                        ? { approved_facts: approvedFacts }
+                        : {}),
+                    });
                     setActiveRun(null);
+                    setComposerDraft("");
                     invalidateAll();
-                    pushToast({ message: `已创建 ${drafts.length} 项任务`, tone: "success" });
+                    pushToast({
+                      message:
+                        approvedFacts && approvedFacts.length > 0
+                          ? `已创建 ${drafts.length} 项任务与 ${approvedFacts.length} 条资料`
+                          : `已创建 ${drafts.length} 项任务`,
+                      tone: "success",
+                    });
                   } catch (err) {
                     handleApiError(err);
                   }
@@ -998,7 +1114,10 @@ function Workspace() {
                         </button>
                       ))}
                       {overflowScopes.length > 0 && (
-                        <Popover.Root>
+                        <Popover.Root
+                          open={overflowScopesOpen}
+                          onOpenChange={setOverflowScopesOpen}
+                        >
                           <Popover.Trigger asChild>
                             <button
                               type="button"
@@ -1018,7 +1137,10 @@ function Workspace() {
                                 <button
                                   key={s.scope_id}
                                   type="button"
-                                  onClick={() => setScopeFilter(s.scope_id)}
+                                  onClick={() => {
+                                    setScopeFilter(s.scope_id);
+                                    setOverflowScopesOpen(false);
+                                  }}
                                   className="rounded-lg px-2.5 py-1.5 text-left text-[#0F172A] hover:bg-[#F4F7FA]"
                                 >
                                   {s.effective_tier === "PERSONAL" ? "私事" : s.name}
@@ -1262,7 +1384,7 @@ function Workspace() {
                   }
                 >
                   <LazyStatusBoardView
-                    tasks={visibleViewTasks}
+                    tasks={boardTasks}
                     scopesById={scopesById}
                     membersMap={membersMap}
                     currentUserId={user.user_id}
@@ -1289,6 +1411,7 @@ function Workspace() {
                 try {
                   await api.resumeRun(activeRun.run_id, payload);
                   setActiveRun(null);
+                  setComposerDraft("");
                   invalidateAll();
                   pushToast({
                     message: `已导入 ${payload.approved_tasks.length} 项任务与 ${payload.approved_facts.length} 条资料`,
@@ -1362,6 +1485,14 @@ function Workspace() {
             onFocusComposer={() => textareaRef.current?.focus()}
             onOpenInspector={openInspector}
             onOpenSettings={openSettings}
+            onSelectMember={(scopeId, userId) => {
+              setActiveNav(`team:${scopeId}`);
+              setTeamMemberFilter(userId);
+            }}
+            onSelectFact={(factId) => {
+              setHighlightedFactId(factId);
+              setActiveNav("facts");
+            }}
           />
         </Suspense>
       )}
@@ -1391,6 +1522,75 @@ function Workspace() {
             }
           />
         </Suspense>
+      )}
+
+      {pendingInvite && (
+        <Dialog.Root
+          open={Boolean(pendingInvite)}
+          onOpenChange={(open) => {
+            if (!open && !acceptingInvite) setPendingInvite(null);
+          }}
+        >
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[1px]" />
+            <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[92vw] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xl">
+              <Dialog.Title className="text-sm font-semibold text-[#0F172A]">
+                确认加入团队工作区
+              </Dialog.Title>
+              <Dialog.Description className="mt-1.5 text-xs text-[#475569]">
+                「{pendingInvite.preview.inviter_name}」邀请你加入工作区
+                <span className="font-semibold text-[#0F172A]">
+                  「{pendingInvite.preview.scope_name}」
+                </span>
+                。
+              </Dialog.Description>
+              {pendingInvite.preview.shadow_display_name && (
+                <div className="mt-3 rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/70 px-3 py-2.5 text-xs text-[#155E75]">
+                  加入后将认领虚拟成员「{pendingInvite.preview.shadow_display_name}」
+                  {pendingInvite.preview.shadow_task_count > 0
+                    ? `名下的 ${pendingInvite.preview.shadow_task_count} 项待办任务`
+                    : "的协作席位"}
+                  。
+                </div>
+              )}
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={acceptingInvite}
+                  onClick={() => setPendingInvite(null)}
+                  className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F8FAFC] disabled:opacity-60"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={acceptingInvite}
+                  onClick={async () => {
+                    if (!pendingInvite) return;
+                    setAcceptingInvite(true);
+                    try {
+                      const res = await api.acceptInvite(pendingInvite.code);
+                      pushToast({
+                        message: `已加入工作区，认领 ${res.reclaimed_tasks} 项待办`,
+                        tone: "success",
+                      });
+                      setPendingInvite(null);
+                      invalidateAll();
+                      setActiveNav(`team:${res.scope_id}`);
+                    } catch (err) {
+                      handleApiError(err);
+                    } finally {
+                      setAcceptingInvite(false);
+                    }
+                  }}
+                  className="rounded-lg bg-[#0E7490] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#0C5F76] disabled:opacity-60"
+                >
+                  {acceptingInvite ? "正在加入…" : "确认加入"}
+                </button>
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
       )}
 
       <ToastStack />

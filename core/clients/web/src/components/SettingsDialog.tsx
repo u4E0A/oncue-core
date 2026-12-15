@@ -222,6 +222,7 @@ export function SettingsDialog({
                 setTokens={setTokens}
                 webhooks={webhooks}
                 setWebhooks={setWebhooks}
+                scopes={scopes}
                 publicBaseUrl={publicBaseUrl}
                 onCopyText={copyText}
               />

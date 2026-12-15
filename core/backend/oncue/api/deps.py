@@ -228,6 +228,9 @@ class AppContainer:
         def _check_quota(uid: str, units: int = 1) -> None:
             self.auth_service.consume_ai_quota_or_raise(uid, units=units)
 
+        def _refund_quota(uid: str, units: int = 1) -> None:
+            self.auth_service.refund_ai_quota(uid, units=units)
+
         self.graph_runner = GraphRunner(
             uow_factory=self.uow_factory,
             clock=self.clock,
@@ -235,6 +238,7 @@ class AppContainer:
             llm_factory=lambda uid: self.llm_provider.for_user(uid),
             llm_configured_fn=lambda uid: self.llm_provider.for_user(uid).is_configured(),
             quota_check_fn=_check_quota,
+            quota_refund_fn=_refund_quota,
             task_service=self.task_service,
             fact_service=self.fact_service,
             rebalance_service=self.rebalance_service,

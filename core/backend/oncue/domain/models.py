@@ -602,6 +602,17 @@ class EmailVerificationTokenRecord:
 
 
 @dataclass(slots=True)
+class PasswordResetTokenRecord:
+    token_id: str
+    user_id: str
+    email: str
+    token_hash: str
+    created_at: datetime
+    expires_at: datetime
+    consumed_at: datetime | None = None
+
+
+@dataclass(slots=True)
 class AdminAuditLog:
     log_id: str
     actor_user_id: str

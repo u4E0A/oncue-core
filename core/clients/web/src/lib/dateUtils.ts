@@ -13,6 +13,41 @@ export const IANA_TIMEZONE_OPTIONS = [
   "America/Los_Angeles",
 ] as const;
 
+export function getBrowserTimezone(): string | null {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return tz && typeof tz === "string" ? tz : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getAllIanaTimezones(currentTz?: string): string[] {
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  const add = (tz: string | null | undefined) => {
+    const clean = (tz || "").trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      ordered.push(clean);
+    }
+  };
+  add(currentTz);
+  add(getBrowserTimezone());
+  for (const tz of IANA_TIMEZONE_OPTIONS) add(tz);
+  try {
+    const supportedFn = (
+      Intl as unknown as { supportedValuesOf?: (key: string) => string[] }
+    ).supportedValuesOf;
+    if (typeof supportedFn === "function") {
+      for (const tz of supportedFn("timeZone")) add(tz);
+    }
+  } catch {
+    // fallback to common zones when Intl.supportedValuesOf is unavailable
+  }
+  return ordered;
+}
+
 const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
 export interface WeekDayInfo {
@@ -87,7 +122,7 @@ export function formatTimeRange(dueAt: string | null, durationMin: number, timeM
   const start = new Date(dueAt);
   const sh = String(start.getHours()).padStart(2, "0");
   const sm = String(start.getMinutes()).padStart(2, "0");
-  if (durationMin <= 60) return `${sh}:${sm}`;
+  if (durationMin === 60) return `${sh}:${sm}`;
   const end = new Date(start.getTime() + durationMin * 60000);
   const eh = String(end.getHours()).padStart(2, "0");
   const em = String(end.getMinutes()).padStart(2, "0");

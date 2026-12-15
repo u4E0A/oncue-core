@@ -269,8 +269,112 @@ class OpenAICompatibleLLMProvider:
             meta={"role": role},
         ) from last_exc
 
-    async def test_connection(self, *, role: LLMRole = "extraction") -> dict[str, Any]:
-        client, model = self._build_client(role, temperature=0.0, timeout_seconds=30.0)
+    def _build_override_client(
+        self,
+        *,
+        role: LLMRole,
+        base_url_override: str,
+        api_key_override: str,
+        model_override: str,
+        timeout_seconds: float,
+    ) -> tuple[ChatOpenAI, str]:
+        with self._uow_factory() as uow:
+            inst = uow.admin.get_settings()
+            rec = (
+                uow.users.get_llm_config(self._user_id)
+                if (self._user_id and not self._force_instance and inst.allow_user_byok)
+                else None
+            )
+
+        clean_base_override = base_url_override.strip().rstrip("/")
+        clean_key_override = api_key_override.strip()
+        clean_model_override = model_override.strip()
+
+        def _pick_model(primary: str, planning: str, negotiation: str) -> str:
+            if role == "planning" and planning.strip():
+                return planning.strip()
+            if role == "negotiation" and negotiation.strip():
+                return negotiation.strip()
+            return primary.strip()
+
+        if not self._force_instance:
+            # Security: never fall back to admin/env credentials when testing user-supplied base_url overrides.
+            base_url = clean_base_override or (rec.base_url.strip().rstrip("/") if rec else "")
+            if clean_key_override:
+                api_key = clean_key_override
+            elif not clean_base_override or (rec and clean_base_override == rec.base_url.strip().rstrip("/")):
+                api_key = self._cipher.decrypt(rec.api_key_encrypted) if (rec and rec.api_key_encrypted) else ""
+            else:
+                api_key = ""
+            saved_model = _pick_model(rec.model, rec.planning_model or "", rec.negotiation_model or "") if rec else ""
+            model = clean_model_override or saved_model
+        else:
+            saved_base = inst.llm_base_url.strip().rstrip("/") or self._settings.llm_base_url.strip().rstrip("/")
+            base_url = clean_base_override or saved_base
+            same_endpoint = not clean_base_override or clean_base_override == saved_base
+            if clean_key_override:
+                api_key = clean_key_override
+            elif same_endpoint and inst.llm_api_key_encrypted:
+                api_key = self._cipher.decrypt(inst.llm_api_key_encrypted)
+            elif same_endpoint:
+                api_key = self._settings.llm_api_key.strip()
+            else:
+                api_key = ""
+            if inst.llm_base_url.strip() and inst.llm_model.strip():
+                saved_model = _pick_model(inst.llm_model, inst.llm_planning_model, inst.llm_negotiation_model)
+            else:
+                saved_model = _pick_model(
+                    self._settings.llm_model,
+                    self._settings.llm_planning_model,
+                    self._settings.llm_negotiation_model,
+                )
+            model = clean_model_override or saved_model
+
+        if not base_url or not model:
+            raise LLMNotConfiguredError("请先填写模型接口 Base URL 与模型名称。")
+
+        validate_outbound_url(
+            base_url,
+            allow_private=self._settings.allow_private_outbound_urls,
+            allow_loopback=bool(self._force_instance),
+            field_label="AI 模型接口地址",
+        )
+        host = (urlparse(base_url).hostname or "").lower()
+        if not api_key:
+            if self._force_instance and host in {"127.0.0.1", "localhost", "::1"}:
+                api_key = "ollama"
+            else:
+                raise LLMNotConfiguredError("请填写 AI 模型 API Key。")
+
+        client = ChatOpenAI(
+            base_url=base_url,
+            api_key=SecretStr(api_key),
+            model=model,
+            temperature=0.0,
+            timeout=timeout_seconds,
+            max_retries=1,
+            max_completion_tokens=self._settings.llm_max_output_tokens,
+        )
+        return client, model
+
+    async def test_connection(
+        self,
+        *,
+        role: LLMRole = "extraction",
+        base_url_override: str = "",
+        api_key_override: str = "",
+        model_override: str = "",
+    ) -> dict[str, Any]:
+        if base_url_override.strip() or api_key_override.strip() or model_override.strip():
+            client, model = self._build_override_client(
+                role=role,
+                base_url_override=base_url_override,
+                api_key_override=api_key_override,
+                model_override=model_override,
+                timeout_seconds=30.0,
+            )
+        else:
+            client, model = self._build_client(role, temperature=0.0, timeout_seconds=30.0)
         t0 = time.perf_counter()
         try:
             resp = await client.ainvoke([HumanMessage(content="Reply with just: OK")])

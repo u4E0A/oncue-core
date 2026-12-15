@@ -138,7 +138,9 @@ export function MailTab({
               checked={smtpUseTls}
               onChange={(e) => setSmtpUseTls(e.target.checked)}
             />
-            启用 STARTTLS 传输加密
+            {smtpPort.trim() === "465"
+              ? "端口 465 自动使用隐式 SSL/TLS 加密"
+              : "启用 STARTTLS 传输加密"}
           </label>
         </div>
 
@@ -168,7 +170,9 @@ export function MailTab({
 
       <section className="border-t border-[#E5E7EB] pt-6">
         <h2 className="mb-1 text-sm font-semibold text-[#111827]">发信测试</h2>
-        <p className="mb-3 text-[#6B7280]">发送一封测试邮件以验证连通性（需先保存配置）。</p>
+        <p className="mb-3 text-[#6B7280]">
+          支持直接使用当前表单参数测试连通性，确认无误后再保存。
+        </p>
         <div className="flex items-center gap-2">
           <input
             type="email"
@@ -179,11 +183,23 @@ export function MailTab({
           />
           <button
             type="button"
-            disabled={!settings.smtp_configured || testingSmtp || !testEmailTo.trim()}
+            disabled={
+              testingSmtp ||
+              !testEmailTo.trim() ||
+              (!settings.smtp_configured && (!smtpHost.trim() || !smtpFrom.trim()))
+            }
             onClick={async () => {
               setTestingSmtp(true);
               try {
-                const res = await adminApi.testSmtp(testEmailTo.trim());
+                const res = await adminApi.testSmtp(testEmailTo.trim(), {
+                  smtp_host: smtpHost.trim(),
+                  smtp_port: Number(smtpPort) || 587,
+                  smtp_username: smtpUsername.trim(),
+                  smtp_password: smtpPassword || undefined,
+                  clear_smtp_password: clearSmtpPassword,
+                  smtp_from: smtpFrom.trim(),
+                  smtp_use_tls: smtpUseTls,
+                });
                 pushToast({
                   message: `已投递至 ${res.sent_to} (${res.latency_ms} ms)`,
                   tone: "success",

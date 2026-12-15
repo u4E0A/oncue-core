@@ -461,6 +461,7 @@ export interface Capabilities {
   limits?: {
     max_ingest_chars?: number;
     max_plan_chars?: number;
+    ingest_chunk_size?: number;
     max_ingest_chunks?: number;
     max_parser_upload_bytes?: number;
     max_json_body_bytes?: number;
@@ -605,6 +606,26 @@ export interface DraftProposal {
   missing_slots: string[];
   source_span_id: string | null;
   source_excerpt: string | null;
+}
+
+export interface LiveStageInfo {
+  run_id: string;
+  stage: string;
+  completed_chunks?: number;
+  total_chunks?: number;
+}
+
+export interface WebhookDeliveryItem {
+  delivery_id: string;
+  webhook_id: string;
+  event_id: number;
+  event_uid: string;
+  status: string;
+  attempt_count: number;
+  next_retry_at: string | null;
+  last_status_code: number | null;
+  last_error: string | null;
+  updated_at: string;
 }
 
 export interface RunRecord {

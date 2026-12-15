@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { AlertTriangle, MessageSquare, Sparkles, X } from "lucide-react";
-import { api, ApiProblemError, formatFriendlyError } from "../lib/api";
+import { AlertTriangle, CheckCircle2, MessageSquare, Sparkles, X } from "lucide-react";
+import { api, formatFriendlyError } from "../lib/api";
 import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../lib/dateUtils";
 import type {
   RippleImpact,
@@ -45,6 +45,7 @@ export function TaskNegotiateDialog({
 
   const [rawMessage, setRawMessage] = useState("");
   const [parseSource, setParseSource] = useState<"llm" | "manual">("manual");
+  const [hasParsedWithAi, setHasParsedWithAi] = useState(false);
   const [previewReady, setPreviewReady] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -67,6 +68,7 @@ export function TaskNegotiateDialog({
     if (!open || !task) return;
     setRawMessage("");
     setParseSource("manual");
+    setHasParsedWithAi(false);
     setPreviewReady(!llmConfigured);
     setParseNotice(
       llmConfigured
@@ -179,6 +181,7 @@ export function TaskNegotiateDialog({
     try {
       const res = await api.parseTaskNegotiation(task.task_id, cleanRaw);
       setParseSource(res.parse_source);
+      setHasParsedWithAi(true);
       setStance(res.stance);
       setSummaryForRecipient(res.summary_for_recipient);
       const ch = res.proposed_changes;
@@ -190,17 +193,13 @@ export function TaskNegotiateDialog({
       setImpact(res.impact_summary);
       setPreviewReady(true);
     } catch (err) {
-      if (err instanceof ApiProblemError && err.status === 503) {
-        setParseNotice(`${err.userMessage} 已切换为手动填写`);
-        setParseSource("manual");
+      const msg = formatFriendlyError(err, "AI 解析不可用");
+      setParseNotice(`${msg}，已展开手动调整表单`);
+      setParseSource("manual");
+      if (!summaryForRecipient.trim()) {
         setSummaryForRecipient(cleanRaw.slice(0, 160));
-        setPreviewReady(true);
-      } else {
-        pushToast({
-          message: formatFriendlyError(err, "AI 解析失败，请改用手动表单"),
-          tone: "warn",
-        });
       }
+      setPreviewReady(true);
     } finally {
       setParsing(false);
     }
@@ -223,44 +222,46 @@ export function TaskNegotiateDialog({
     }
 
     const changes: TaskNegotiationProposedChanges = {};
-    const dueIso = dueLocal ? fromDatetimeLocalValue(dueLocal) : null;
-    if (dueIso && dueLocal !== toDatetimeLocalValue(task.due_at)) {
-      changes.due_at = dueIso;
-      changes.time_mode = "EXACT";
-    }
-    const parsedDur = Number(durationMin);
-    if (durationMin && !Number.isNaN(parsedDur) && parsedDur !== task.duration_minutes) {
-      changes.duration_minutes = Math.max(15, Math.min(480, Math.round(parsedDur)));
-    }
-    const cleanDeliv = deliverable.trim();
-    if (cleanDeliv.length > 500) {
-      pushToast({ message: "交付物说明不能超过 500 个字", tone: "warn" });
-      return;
-    }
-    if (cleanDeliv && cleanDeliv !== (task.deliverable || "")) {
-      changes.deliverable = cleanDeliv;
-    }
-    const rawChecklistLines = checklistText
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (rawChecklistLines.length > 3) {
-      pushToast({ message: "执行步骤最多 3 项", tone: "warn" });
-      return;
-    }
-    if (rawChecklistLines.some((line) => line.length > 25)) {
-      pushToast({ message: "每项执行步骤不能超过 25 个字", tone: "warn" });
-      return;
-    }
-    const cleanChecklist = rawChecklistLines;
-    if (
-      cleanChecklist.length > 0 &&
-      JSON.stringify(cleanChecklist) !== JSON.stringify(task.checklist)
-    ) {
-      changes.checklist = cleanChecklist;
-    }
-    if (suggestedAssigneeId) {
-      changes.suggested_assignee_id = suggestedAssigneeId;
+    if (stance !== "SUGGEST_CANCEL") {
+      const dueIso = dueLocal ? fromDatetimeLocalValue(dueLocal) : null;
+      if (dueIso && dueLocal !== toDatetimeLocalValue(task.due_at)) {
+        changes.due_at = dueIso;
+        changes.time_mode = "EXACT";
+      }
+      const parsedDur = Number(durationMin);
+      if (durationMin && !Number.isNaN(parsedDur) && parsedDur !== task.duration_minutes) {
+        changes.duration_minutes = Math.max(15, Math.min(480, Math.round(parsedDur)));
+      }
+      const cleanDeliv = deliverable.trim();
+      if (cleanDeliv.length > 500) {
+        pushToast({ message: "交付物说明不能超过 500 个字", tone: "warn" });
+        return;
+      }
+      if (cleanDeliv && cleanDeliv !== (task.deliverable || "")) {
+        changes.deliverable = cleanDeliv;
+      }
+      const rawChecklistLines = checklistText
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (rawChecklistLines.length > 3) {
+        pushToast({ message: "执行步骤最多 3 项", tone: "warn" });
+        return;
+      }
+      if (rawChecklistLines.some((line) => line.length > 25)) {
+        pushToast({ message: "每项执行步骤不能超过 25 个字", tone: "warn" });
+        return;
+      }
+      const cleanChecklist = rawChecklistLines;
+      if (
+        cleanChecklist.length > 0 &&
+        JSON.stringify(cleanChecklist) !== JSON.stringify(task.checklist)
+      ) {
+        changes.checklist = cleanChecklist;
+      }
+      if (suggestedAssigneeId) {
+        changes.suggested_assignee_id = suggestedAssigneeId;
+      }
     }
 
     setSubmitting(true);
@@ -367,17 +368,23 @@ export function TaskNegotiateDialog({
                 className="cue-field w-full rounded-xl px-3 py-2 text-xs"
               />
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                {!previewReady && (
+                {llmConfigured && (
                   <button
                     type="button"
                     onClick={() => {
-                      setParseSource("manual");
-                      setSummaryForRecipient(rawMessage.trim().slice(0, 160));
-                      setPreviewReady(true);
+                      if (!previewReady) {
+                        setParseSource("manual");
+                        if (!summaryForRecipient.trim() && rawMessage.trim()) {
+                          setSummaryForRecipient(rawMessage.trim().slice(0, 160));
+                        }
+                        setPreviewReady(true);
+                      } else {
+                        setPreviewReady(false);
+                      }
                     }}
                     className="text-[11px] font-medium text-[#64748B] underline hover:text-[#0F172A]"
                   >
-                    直接手动填写
+                    {previewReady ? "收起详细调整项" : "展开详细调整项"}
                   </button>
                 )}
                 <div className="ml-auto flex items-center gap-2">
@@ -389,7 +396,7 @@ export function TaskNegotiateDialog({
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E7490] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      {parsing ? "解析中…" : previewReady ? "重新解析" : "AI 解析方案"}
+                      {parsing ? "解析中…" : hasParsedWithAi ? "重新解析" : "AI 解析方案"}
                     </button>
                   )}
                 </div>
@@ -417,25 +424,31 @@ export function TaskNegotiateDialog({
                   />
                 </div>
 
-                {(impact?.has_hard_conflict || impact?.causes_cascade) && (
-                  <div className="flex items-start gap-2 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 text-[11px] text-[#991B1B]">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <div>
-                      <div className="font-medium">排期影响提示</div>
-                      {impact.has_hard_conflict && <div>目标时段与已锁定日程冲突</div>}
-                      {impact.causes_cascade && (
-                        <div>
-                          可能影响 {impact.downstream_shift_count || impact.downstream_titles?.length || 1}{" "}
-                          项后续关联任务
-                          {impact.downstream_titles && impact.downstream_titles.length > 0
-                            ? `（${impact.downstream_titles.join("、")}）`
-                            : ""}
-                          。
-                        </div>
-                      )}
+                {stance !== "SUGGEST_CANCEL" &&
+                  ((impact?.has_hard_conflict || impact?.causes_cascade) ? (
+                    <div className="flex items-start gap-2 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 text-[11px] text-[#991B1B]">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <div>
+                        <div className="font-medium">排期影响提示</div>
+                        {impact.has_hard_conflict && <div>目标时段与已锁定日程冲突</div>}
+                        {impact.causes_cascade && (
+                          <div>
+                            可能影响 {impact.downstream_shift_count || impact.downstream_titles?.length || 1}{" "}
+                            项后续关联任务
+                            {impact.downstream_titles && impact.downstream_titles.length > 0
+                              ? `（${impact.downstream_titles.join("、")}）`
+                              : ""}
+                            。
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  ) : impact && dueLocal ? (
+                    <div className="flex items-center gap-1.5 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-1.5 text-[11px] text-[#047857]">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>目标时段无排期冲突</span>
+                    </div>
+                  ) : null)}
 
                 <div className="flex flex-col gap-1">
                   <span className="text-[11px] text-[#64748B]">给发起人的调整摘要</span>
@@ -449,44 +462,9 @@ export function TaskNegotiateDialog({
                   />
                 </div>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] text-[#64748B]">建议时间</span>
-                    <input
-                      type="datetime-local"
-                      value={dueLocal}
-                      onChange={(e) => setDueLocal(e.target.value)}
-                      className="cue-field font-mono-num rounded-lg px-2.5 py-1.5 text-xs"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] text-[#64748B]">预计时长（分钟）</span>
-                    <input
-                      type="number"
-                      min={15}
-                      max={480}
-                      step={15}
-                      value={durationMin}
-                      onChange={(e) => setDurationMin(e.target.value)}
-                      className="cue-field font-mono-num rounded-lg px-2.5 py-1.5 text-xs"
-                    />
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] text-[#64748B]">建议交付物范围</span>
-                    <input
-                      type="text"
-                      maxLength={120}
-                      value={deliverable}
-                      onChange={(e) => setDeliverable(e.target.value)}
-                      placeholder="选填：如先交核心模块"
-                      className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
-                    />
-                  </label>
+                {stance === "REQUEST_REASSIGN" && (
                   <div className="flex flex-col gap-1">
-                    <span className="text-[11px] text-[#64748B]">建议改派对象（选填）</span>
+                    <span className="text-[11px] font-medium text-[#0F172A]">建议改派对象</span>
                     <CueSelect
                       ariaLabel="建议改派对象"
                       value={suggestedAssigneeId}
@@ -502,18 +480,79 @@ export function TaskNegotiateDialog({
                       ]}
                     />
                   </div>
-                </div>
+                )}
 
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-[#64748B]">建议执行步骤（每行一条，最多 3 条）</span>
-                  <textarea
-                    rows={2}
-                    value={checklistText}
-                    onChange={(e) => setChecklistText(e.target.value)}
-                    placeholder="每行填写一条执行步骤…"
-                    className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
-                  />
-                </label>
+                {stance !== "SUGGEST_CANCEL" && (
+                  <>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] text-[#64748B]">建议时间</span>
+                        <input
+                          type="datetime-local"
+                          value={dueLocal}
+                          onChange={(e) => setDueLocal(e.target.value)}
+                          className="cue-field font-mono-num rounded-lg px-2.5 py-1.5 text-xs"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] text-[#64748B]">预计时长（分钟）</span>
+                        <input
+                          type="number"
+                          min={15}
+                          max={480}
+                          step={15}
+                          value={durationMin}
+                          onChange={(e) => setDurationMin(e.target.value)}
+                          className="cue-field font-mono-num rounded-lg px-2.5 py-1.5 text-xs"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] text-[#64748B]">建议交付物范围</span>
+                        <input
+                          type="text"
+                          maxLength={500}
+                          value={deliverable}
+                          onChange={(e) => setDeliverable(e.target.value)}
+                          placeholder="选填：如先交核心模块"
+                          className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
+                        />
+                      </label>
+                      {stance !== "REQUEST_REASSIGN" && (
+                        <div className="flex flex-col gap-1">
+                          <span className="text-[11px] text-[#64748B]">建议改派对象（选填）</span>
+                          <CueSelect
+                            ariaLabel="建议改派对象"
+                            value={suggestedAssigneeId}
+                            onValueChange={setSuggestedAssigneeId}
+                            options={[
+                              { value: "", label: "维持原负责人" },
+                              { value: "UNASSIGNED", label: "转为待指派" },
+                              ...members.map((m) => ({
+                                value: m.user_id,
+                                label: m.display_name,
+                                avatarText: m.display_name.slice(0, 1),
+                              })),
+                            ]}
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] text-[#64748B]">建议执行步骤（每行一条，最多 3 条）</span>
+                      <textarea
+                        rows={2}
+                        value={checklistText}
+                        onChange={(e) => setChecklistText(e.target.value)}
+                        placeholder="每行填写一条执行步骤…"
+                        className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
+                      />
+                    </label>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -528,7 +567,7 @@ export function TaskNegotiateDialog({
             </button>
             <button
               type="button"
-              disabled={!previewReady || submitting || (!rawMessage.trim() && !summaryForRecipient.trim())}
+              disabled={submitting || (!rawMessage.trim() && !summaryForRecipient.trim())}
               onClick={() => void handleSubmit()}
               className="rounded-lg bg-[#0F172A] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
             >

@@ -19,8 +19,10 @@ from oncue.api.deps import (
 from oncue.api.schemas import (
     ChangePasswordRequest,
     CreateTokenRequest,
+    ForgotPasswordRequest,
     LLMConfigPutRequest,
     LLMModelsFetchRequest,
+    LLMTestRequest,
     LoginRequest,
     LogoutAllRequest,
     NotificationMarkAllReadRequest,
@@ -28,6 +30,7 @@ from oncue.api.schemas import (
     ProfileUpdateRequest,
     RegisterRequest,
     ResendVerificationRequest,
+    ResetPasswordRequest,
     VerifyEmailRequest,
     quota_to_dto,
     token_to_dto,
@@ -282,6 +285,48 @@ async def resend_verification(
     )
 
 
+@router.post("/auth/forgot-password")
+async def forgot_password(
+    body: ForgotPasswordRequest,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    ip = extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers)
+    enforce_rate_limit(
+        container,
+        request,
+        bucket="email",
+        key=f"{ip}:{body.username_or_email.strip().lower()}",
+        limit=container.settings.email_rate_limit_per_min,
+        detail="密码重置邮件发送过于频繁，请稍后再试。",
+    )
+    return container.auth_service.request_password_reset(
+        body.username_or_email,
+        base_url_fallback=str(request.base_url).rstrip("/"),
+    )
+
+
+@router.post("/auth/reset-password")
+async def reset_password(
+    body: ResetPasswordRequest,
+    request: Request,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    enforce_rate_limit(
+        container,
+        request,
+        bucket="auth",
+        key=extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers),
+        limit=container.settings.auth_rate_limit_per_min,
+        detail="密码重置请求过于频繁，请稍后再试。",
+    )
+    user = container.auth_service.reset_password_with_token(
+        raw_token=body.token,
+        new_password=body.new_password,
+    )
+    return {"reset": True, "username": user.username}
+
+
 @router.patch("/auth/profile")
 async def update_profile(
     body: ProfileUpdateRequest,
@@ -459,6 +504,7 @@ async def delete_llm_config(
 @router.post("/me/llm-config/test")
 async def test_llm_config(
     request: Request,
+    body: LLMTestRequest = Body(default_factory=LLMTestRequest),
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
@@ -471,7 +517,12 @@ async def test_llm_config(
             "当前站点使用统一 AI 服务，不支持个人自定义 API Key 测试。",
             code="USER_BYOK_DISABLED",
         )
-    return await container.llm_provider.for_user(principal.user_id).test_connection()
+    return await container.llm_provider.for_user(principal.user_id).test_connection(
+        role=body.role,
+        base_url_override=body.base_url,
+        api_key_override=body.api_key,
+        model_override=body.model,
+    )
 
 
 @router.post("/me/llm-config/models")
