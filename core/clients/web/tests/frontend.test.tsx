@@ -6,6 +6,8 @@ import { AppShell } from "../src/components/AppShell";
 import { AuthScreen } from "../src/components/AuthScreen";
 import { Composer } from "../src/components/Composer";
 import { InboxView } from "../src/components/InboxView";
+import { TaskNegotiations } from "../src/components/inspector/TaskNegotiations";
+import { TaskHistory } from "../src/components/inspector/TaskHistory";
 import { InspectorDrawer } from "../src/components/InspectorDrawer";
 import { MemberFilterBar } from "../src/components/MemberFilterBar";
 import { OverviewTab } from "../src/components/admin/OverviewTab";
@@ -3005,6 +3007,75 @@ describe("Smart suggestions & formal default subtitle", () => {
 
     expect(screen.getAllByText("MySQL").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/mysqldump --single-transaction/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["采纳建议", "accept"],
+    ["维持原安排", "reject"],
+    ["取消任务", "cancel_task"],
+  ])("submits the current negotiation reply for %s and refreshes the result", async (label, decision) => {
+    const task = makeTask({ task_id: "t_1", title: "Review release" });
+    const list = vi.spyOn(api, "listTaskNegotiations")
+      .mockResolvedValueOnce({
+        items: [{
+          negotiation_id: "neg_1",
+          task_id: task.task_id,
+          scope_id: task.scope_id,
+          initiator_id: "u_zhou",
+          recipient_id: "u_me",
+          kind: "counter_proposal",
+          status: "OPEN",
+          stance: "COUNTER_TERMS",
+          raw_message: "推迟一天",
+          summary_for_recipient: "推迟一天",
+          proposed_changes: {},
+          impact_summary: {},
+          parse_source: "manual",
+          created_at: null,
+          updated_at: null,
+        }],
+      })
+      .mockResolvedValueOnce({ items: [] });
+    const resolve = vi.fn(async () => {});
+    render(
+      <TaskNegotiations
+        task={task}
+        members={[]}
+        currentUserId="u_me"
+        onResolveNegotiation={resolve}
+      />
+    );
+    const input = await screen.findByPlaceholderText("补充说明（选填）");
+    fireEvent.change(input, { target: { value: "已与团队确认" } });
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(resolve).toHaveBeenCalledWith("t_1", "neg_1", { decision, reply: "已与团队确认" });
+    await waitFor(() => expect(screen.queryByText("推迟一天")).not.toBeInTheDocument());
+    expect(list).toHaveBeenLastCalledWith("t_1");
+  });
+
+  it("keeps the latest audit entries when an older history request finishes last", async () => {
+    type History = Awaited<ReturnType<typeof api.taskHistory>>;
+    const task = makeTask({ task_id: "t_history", title: "Review history" });
+    const entry = {
+      audit_id: "audit_1",
+      action: "attachment_added",
+      actor_id: "u_me",
+      diff: {},
+      created_at: "2026-12-03T10:05:00+08:00",
+    };
+    let finishFirst!: (result: History) => void;
+    const first = new Promise<History>((resolve) => {
+      finishFirst = resolve;
+    });
+    vi.spyOn(api, "taskHistory")
+      .mockReturnValueOnce(first)
+      .mockResolvedValueOnce({ items: [entry] });
+    const { rerender } = render(<TaskHistory task={task} revision={0} />);
+    fireEvent.click(screen.getByRole("button", { name: "原始记录与操作日志" }));
+    rerender(<TaskHistory task={task} revision={1} />);
+    expect(await screen.findByText("上传附件")).toBeInTheDocument();
+    await act(async () => finishFirst({ items: [] }));
+    expect(screen.getByText("上传附件")).toBeInTheDocument();
   });
 
   it("manages task attachments inside InspectorDrawer and displays S3 blob stats in OverviewTab", async () => {

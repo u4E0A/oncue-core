@@ -9,13 +9,8 @@ import {
   Calendar,
   CalendarClock,
   CheckCircle2,
-  ChevronDown,
   Clock,
-  Download,
   FileText,
-  Loader2,
-  Paperclip,
-  Upload,
   Lock,
   MessageSquare,
   MoreHorizontal,
@@ -26,9 +21,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { api, ApiProblemError, formatFriendlyError, formatLimitBytes, resolvePublicBaseUrl } from "../lib/api";
-import { formatBytes } from "../lib/format";
-import type { Capabilities, TaskAttachmentItem } from "../lib/types";
+import { api, formatFriendlyError, resolvePublicBaseUrl } from "../lib/api";
 import {
   canAcceptTask,
   formatShortDateTime,
@@ -41,16 +34,18 @@ import { SPRING_DRAWER } from "../lib/motion";
 import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
 import {
   QUICK_DECLINE_REASONS,
+  type Capabilities,
   type RadarSnapshot,
   type RippleImpact,
   type Scope,
   type ScopeMember,
   type TaskAction,
   type TaskCard,
-  type TaskNegotiationItem,
-  type TaskNegotiationLeaderDecision,
 } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
+import { TaskAttachments } from "./inspector/TaskAttachments";
+import { TaskHistory } from "./inspector/TaskHistory";
+import { TaskNegotiations, type ResolveNegotiation } from "./inspector/TaskNegotiations";
 import { CueSegmented } from "./ui/CueSegmented";
 import { CueSelect } from "./ui/CueSelect";
 
@@ -65,15 +60,7 @@ interface InspectorDrawerProps {
   onAction: (task: TaskCard, action: TaskAction, payload?: Record<string, unknown>) => Promise<void>;
   onAckFact: (taskId: string, factId: string) => Promise<void>;
   onOpenNegotiate?: (task: TaskCard) => void;
-  onResolveNegotiation?: (
-    taskId: string,
-    negotiationId: string,
-    payload: {
-      decision: TaskNegotiationLeaderDecision;
-      reply?: string;
-      assignee_id?: string;
-    }
-  ) => Promise<void>;
+  onResolveNegotiation?: ResolveNegotiation;
 }
 
 const DIFF_FIELD_LABELS: Record<string, string> = {
@@ -85,32 +72,6 @@ const DIFF_FIELD_LABELS: Record<string, string> = {
   time_mode: "时间模式",
   depends_on: "前置依赖",
   rigidity: "时间锁定",
-};
-
-const AUDIT_ACTION_LABELS: Record<string, string> = {
-  create: "创建任务",
-  patch: "编辑详情",
-  accept: "接受安排",
-  decline: "直接拒绝",
-  request_reschedule: "申请改期",
-  complete: "标记完成",
-  undo_complete: "撤销完成",
-  handoff: "转派他人",
-  complete_and_relay: "完成并交接",
-  toggle_rigidity: "切换时间锁定",
-  cancel: "取消任务",
-  ack_cancel: "确认取消通知",
-  fill_slot: "补充待定信息",
-  request_slot_fill: "请发起人补充",
-  negotiation_submitted: "发起协商",
-  negotiation_accept: "采纳协商建议",
-  negotiation_counter: "提出替代方案",
-  negotiation_reject: "维持原安排",
-  negotiation_reassign: "协商转派他人",
-  negotiation_release_unassigned: "转为待指派",
-  negotiation_cancel_task: "同意取消任务",
-  attachment_added: "上传附件",
-  attachment_removed: "删除附件",
 };
 
 const DURATION_OPTIONS = [
@@ -134,7 +95,7 @@ export function InspectorDrawer({
   onOpenNegotiate,
   onResolveNegotiation,
 }: InspectorDrawerProps) {
-  const { inspectedTaskId, closeInspector, openSettings, pushToast } = useUIStore();
+  const { inspectedTaskId, closeInspector, pushToast } = useUIStore();
 
   const [title, setTitle] = useState("");
   const [checklist, setChecklist] = useState<string[]>([]);
@@ -157,21 +118,9 @@ export function InspectorDrawer({
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [declineOpen, setDeclineOpen] = useState(false);
   const [declineReason, setDeclineReason] = useState("");
-  const [negotiations, setNegotiations] = useState<TaskNegotiationItem[]>([]);
-  const [drawerNegReply, setDrawerNegReply] = useState<Record<string, string>>({});
-  const [drawerNegBusyId, setDrawerNegBusyId] = useState<string | null>(null);
-  const [showSource, setShowSource] = useState(false);
-  const [attachments, setAttachments] = useState<TaskAttachmentItem[]>([]);
-  const [attachmentsLoading, setAttachmentsLoading] = useState(false);
-  const [uploadingAttachment, setUploadingAttachment] = useState(false);
-  const [deletingAttachmentId, setDeletingAttachmentId] = useState<string | null>(null);
-  const [attachmentDragOver, setAttachmentDragOver] = useState(false);
-  const [audits, setAudits] = useState<
-    Array<{ audit_id: string; action: string; created_at: string }>
-  >([]);
+  const [historyRevision, setHistoryRevision] = useState(0);
 
   const ghostInputRef = useRef<HTMLInputElement | null>(null);
-  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
 
   const resetFormFromTask = (src: TaskCard) => {
     setTitle(src.title);
@@ -194,28 +143,6 @@ export function InspectorDrawer({
     setDeclineOpen(false);
     setDeclineReason("");
     setRipple(null);
-    void api
-      .taskHistory(task.task_id)
-      .then((res) => setAudits(res.items))
-      .catch(() => setAudits([]));
-    void api
-      .listTaskNegotiations(task.task_id)
-      .then((res) => setNegotiations(res.items))
-      .catch(() => setNegotiations([]));
-    setAttachments([]);
-    setUploadingAttachment(false);
-    setDeletingAttachmentId(null);
-    setAttachmentDragOver(false);
-    if (typeof api.listTaskAttachments === "function") {
-      setAttachmentsLoading(true);
-      void api
-        .listTaskAttachments(task.task_id)
-        .then((res) => setAttachments(res.items || []))
-        .catch(() => setAttachments([]))
-        .finally(() => setAttachmentsLoading(false));
-    } else {
-      setAttachmentsLoading(false);
-    }
   }, [task]);
 
   // Live ripple preview when user adjusts dueLocal or duration
@@ -275,70 +202,6 @@ export function InspectorDrawer({
       durationMin !== task.duration_minutes ||
       (timeMode === "EXACT" && dueLocal !== toDatetimeLocalValue(task.due_at)) ||
       JSON.stringify(effectiveChecklist) !== JSON.stringify(task.checklist));
-
-  const uploadFiles = async (files: File[]) => {
-    if (!files.length || !task || typeof api.uploadTaskAttachment !== "function") {
-      return;
-    }
-    const maxCount = capabilities?.max_attachments_per_task ?? 20;
-    const maxBytes = capabilities?.max_attachment_bytes ?? 20 * 1024 * 1024;
-    if (attachments.length + files.length > maxCount) {
-      pushToast({
-        message: `单个任务最多上传 ${maxCount} 个附件（当前已有 ${attachments.length} 个）。`,
-        tone: "warn",
-      });
-      return;
-    }
-    for (const f of files) {
-      if (f.size === 0) {
-        pushToast({ message: `文件「${f.name}」为空，无法上传。`, tone: "warn" });
-        return;
-      }
-      if (f.size > maxBytes) {
-        pushToast({
-          message: `附件「${f.name}」超出大小上限（最大 ${formatLimitBytes(maxBytes)}）。`,
-          tone: "warn",
-        });
-        return;
-      }
-    }
-    setUploadingAttachment(true);
-    try {
-      for (const f of files) {
-        const res = await api.uploadTaskAttachment(task.task_id, f);
-        setAttachments((prev) => [...prev, res.attachment]);
-      }
-      void api
-        .taskHistory(task.task_id)
-        .then((h) => setAudits(h.items))
-        .catch(() => undefined);
-      pushToast({
-        message:
-          files.length > 1 ? `已上传 ${files.length} 个附件` : `已上传「${files[0].name}」`,
-        tone: "info",
-      });
-    } catch (err) {
-      if (
-        err instanceof ApiProblemError &&
-        err.isPlanLimitExceeded &&
-        Boolean(capabilities?.commercial?.billing_enabled)
-      ) {
-        pushToast({
-          message: err.userMessage,
-          tone: "warn",
-          undoLabel: "查看套餐",
-          onUndo: () => openSettings("billing"),
-        });
-      } else {
-        pushToast({
-          message: formatFriendlyError(err, "上传附件失败"),
-          tone: "warn",
-        });
-      }
-    } finally {
-      setUploadingAttachment(false);
-    }
-  };
 
   const saveEdits = async () => {
     if (!task) return;
@@ -1096,151 +959,12 @@ export function InspectorDrawer({
                       </div>
                     </div>
 
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="inline-flex items-center gap-1.5 font-medium text-[#475569]">
-                          <Paperclip className="h-3.5 w-3.5 text-[#64748B]" />
-                          <span>附件</span>
-                          {attachments.length > 0 && (
-                            <span className="font-mono-num rounded-full bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-semibold text-[#475569]">
-                              {attachments.length}
-                            </span>
-                          )}
-                        </span>
-                        <div>
-                          <input
-                            ref={attachmentInputRef}
-                            type="file"
-                            multiple
-                            aria-label="上传任务附件"
-                            className="hidden"
-                            onChange={async (e) => {
-                              const picked = e.target.files ? Array.from(e.target.files) : [];
-                              e.target.value = "";
-                              await uploadFiles(picked);
-                            }}
-                          />
-                          <button
-                            type="button"
-                            disabled={uploadingAttachment}
-                            onClick={() => attachmentInputRef.current?.click()}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] transition-colors hover:border-[#0E7490] hover:text-[#0E7490] disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            {uploadingAttachment ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Upload className="h-3 w-3" />
-                            )}
-                            <span>{uploadingAttachment ? "上传中…" : "添加附件"}</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      <div
-                        onDragOver={(e) => {
-                          e.preventDefault();
-                          setAttachmentDragOver(true);
-                        }}
-                        onDragLeave={() => setAttachmentDragOver(false)}
-                        onDrop={async (e) => {
-                          e.preventDefault();
-                          setAttachmentDragOver(false);
-                          const dropped = e.dataTransfer?.files
-                            ? Array.from(e.dataTransfer.files)
-                            : [];
-                          await uploadFiles(dropped);
-                        }}
-                        className={`rounded-xl border transition-colors ${
-                          attachmentDragOver
-                            ? "border-[#0E7490] bg-[#ECFEFF]/50"
-                            : "border-[#CBD5E1] bg-white"
-                        }`}
-                      >
-                        {attachmentsLoading ? (
-                          <div className="flex items-center gap-2 px-3 py-2.5 text-[11px] text-[#64748B]">
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            <span>正在加载附件…</span>
-                          </div>
-                        ) : attachments.length === 0 ? (
-                          <div className="px-3 py-2.5 text-[11px] text-[#94A3B8]">
-                            暂无附件，可拖拽文件到此处或点击添加
-                          </div>
-                        ) : (
-                          <ul className="divide-y divide-[#F1F5F9]">
-                            {attachments.map((att) => (
-                              <li
-                                key={att.attachment_id}
-                                className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-[#F8FAFC]/80"
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <div
-                                    title={att.filename}
-                                    className="truncate text-xs font-medium text-[#0F172A]"
-                                  >
-                                    {att.filename}
-                                  </div>
-                                  <div className="font-mono-num mt-0.5 flex items-center gap-1.5 text-[10px] text-[#64748B]">
-                                    <span>{formatBytes(att.size_bytes)}</span>
-                                  </div>
-                                </div>
-                                <div className="flex shrink-0 items-center gap-1">
-                                  <button
-                                    type="button"
-                                    aria-label={`下载附件 ${att.filename}`}
-                                    title="下载附件"
-                                    onClick={async () => {
-                                      if (typeof api.downloadTaskAttachment !== "function") return;
-                                      try {
-                                        await api.downloadTaskAttachment(att);
-                                      } catch (err) {
-                                        pushToast({
-                                          message: formatFriendlyError(err, "下载附件失败"),
-                                          tone: "warn",
-                                        });
-                                      }
-                                    }}
-                                    className="rounded-md p-1 text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0E7490]"
-                                  >
-                                    <Download className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    aria-label={`删除附件 ${att.filename}`}
-                                    title="删除附件"
-                                    disabled={deletingAttachmentId === att.attachment_id}
-                                    onClick={async () => {
-                                      if (typeof api.deleteTaskAttachment !== "function") return;
-                                      setDeletingAttachmentId(att.attachment_id);
-                                      try {
-                                        await api.deleteTaskAttachment(att.attachment_id);
-                                        setAttachments((prev) =>
-                                          prev.filter((x) => x.attachment_id !== att.attachment_id)
-                                        );
-                                        void api
-                                          .taskHistory(task.task_id)
-                                          .then((h) => setAudits(h.items))
-                                          .catch(() => undefined);
-                                        pushToast({ message: `已删除「${att.filename}」`, tone: "info" });
-                                      } catch (err) {
-                                        pushToast({
-                                          message: formatFriendlyError(err, "删除附件失败"),
-                                          tone: "warn",
-                                        });
-                                      } finally {
-                                        setDeletingAttachmentId(null);
-                                      }
-                                    }}
-                                    className="rounded-md p-1 text-[#94A3B8] transition-colors hover:bg-[#FEF2F2] hover:text-[#DC2626] disabled:opacity-40"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                </div>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    </div>
+                    <TaskAttachments
+                      key={task.task_id}
+                      task={task}
+                      capabilities={capabilities}
+                      onChanged={() => setHistoryRevision((revision) => revision + 1)}
+                    />
                   </div>
 
                   {/* Time & Live Ripple Preview */}
@@ -1424,182 +1148,15 @@ export function InspectorDrawer({
                     </div>
                   )}
 
-                  {negotiations.length > 0 && (
-                    <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
-                      <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
-                        <MessageSquare className="h-3.5 w-3.5 text-[#0E7490]" />
-                        <span>协商与拒绝记录（{negotiations.length}）</span>
-                      </div>
-                      {negotiations.map((neg) => {
-                        const myMember = members.find((m) => m.user_id === currentUserId);
-                        const canDecide =
-                          neg.status === "OPEN" &&
-                          !!onResolveNegotiation &&
-                          (neg.recipient_id === currentUserId ||
-                            myMember?.role === "OWNER" ||
-                            myMember?.role === "ADMIN");
-                        return (
-                          <div
-                            key={neg.negotiation_id}
-                            className="flex flex-col gap-1.5 rounded-xl border border-[#E2E8F0] bg-white p-3"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-medium text-[#0F172A]">
-                                {neg.initiator_name || neg.initiator_id} ·{" "}
-                                {neg.kind === "direct_decline" ? "直接拒绝" : "协商调整"}
-                              </span>
-                              <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] text-[#475569]">
-                                {neg.status === "OPEN"
-                                  ? "待处理"
-                                  : neg.status === "ACCEPTED"
-                                  ? "已采纳"
-                                  : neg.status === "COUNTERED"
-                                  ? "已提出替代方案"
-                                  : neg.status === "REJECTED"
-                                  ? "已驳回"
-                                  : "已撤回"}
-                              </span>
-                            </div>
-                            <div className="text-[#334155]">{neg.summary_for_recipient}</div>
-                            {neg.leader_reply && (
-                              <div className="rounded bg-[#F8FAFC] px-2 py-1 text-[11px] text-[#475569]">
-                                发起人回复：{neg.leader_reply}
-                              </div>
-                            )}
-                            {canDecide && onResolveNegotiation && (
-                              <div className="mt-1 flex flex-col gap-1.5 border-t border-[#F1F5F9] pt-2">
-                                <input
-                                  type="text"
-                                  value={drawerNegReply[neg.negotiation_id] || ""}
-                                  onChange={(e) =>
-                                    setDrawerNegReply((p) => ({
-                                      ...p,
-                                      [neg.negotiation_id]: e.target.value,
-                                    }))
-                                  }
-                                  placeholder="补充说明（选填）"
-                                  className="cue-field rounded-lg px-2 py-1 text-[11px]"
-                                />
-                                <div className="flex flex-wrap gap-1.5">
-                                  {neg.kind !== "direct_decline" && (
-                                    <button
-                                      type="button"
-                                      disabled={drawerNegBusyId === neg.negotiation_id}
-                                      onClick={async () => {
-                                        setDrawerNegBusyId(neg.negotiation_id);
-                                        try {
-                                          await onResolveNegotiation(
-                                            neg.task_id,
-                                            neg.negotiation_id,
-                                            {
-                                              decision: "accept",
-                                              reply: drawerNegReply[neg.negotiation_id] || undefined,
-                                            }
-                                          );
-                                          const refreshed = await api.listTaskNegotiations(
-                                            task.task_id
-                                          );
-                                          setNegotiations(refreshed.items);
-                                        } finally {
-                                          setDrawerNegBusyId(null);
-                                        }
-                                      }}
-                                      className="rounded-md bg-[#0F172A] px-2.5 py-1 text-[11px] font-medium text-white"
-                                    >
-                                      采纳建议
-                                    </button>
-                                  )}
-                                  {neg.kind !== "direct_decline" && (
-                                    <button
-                                      type="button"
-                                      disabled={drawerNegBusyId === neg.negotiation_id}
-                                      onClick={async () => {
-                                        setDrawerNegBusyId(neg.negotiation_id);
-                                        try {
-                                          await onResolveNegotiation(
-                                            neg.task_id,
-                                            neg.negotiation_id,
-                                            {
-                                              decision: "reject",
-                                              reply: drawerNegReply[neg.negotiation_id] || undefined,
-                                            }
-                                          );
-                                          const refreshed = await api.listTaskNegotiations(
-                                            task.task_id
-                                          );
-                                          setNegotiations(refreshed.items);
-                                        } finally {
-                                          setDrawerNegBusyId(null);
-                                        }
-                                      }}
-                                      className="rounded-md border border-[#E2E8F0] px-2 py-1 text-[11px] text-[#475569]"
-                                    >
-                                      维持原安排
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    disabled={drawerNegBusyId === neg.negotiation_id}
-                                    onClick={async () => {
-                                      setDrawerNegBusyId(neg.negotiation_id);
-                                      try {
-                                        await onResolveNegotiation(
-                                          neg.task_id,
-                                          neg.negotiation_id,
-                                          {
-                                            decision: "cancel_task",
-                                            reply: drawerNegReply[neg.negotiation_id] || undefined,
-                                          }
-                                        );
-                                        const refreshed = await api.listTaskNegotiations(
-                                          task.task_id
-                                        );
-                                        setNegotiations(refreshed.items);
-                                      } finally {
-                                        setDrawerNegBusyId(null);
-                                      }
-                                    }}
-                                    className="rounded-md border border-[#FECACA] px-2 py-1 text-[11px] text-[#DC2626]"
-                                  >
-                                    取消任务
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <TaskNegotiations
+                    key={"negotiations-" + task.task_id}
+                    task={task}
+                    members={members}
+                    currentUserId={currentUserId}
+                    onResolveNegotiation={onResolveNegotiation}
+                  />
 
-                  {/* Collapsible Source & Audit Trail */}
-                  <div className="border-t border-[#E2E8F0] pt-3.5 pb-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setShowSource((v) => !v)}
-                      className="flex w-full items-center justify-between text-[#64748B] hover:text-[#0F172A]"
-                    >
-                      <span className="font-medium">原始记录与操作日志</span>
-                      <ChevronDown
-                        className={`h-3.5 w-3.5 transition-transform ${showSource ? "rotate-180" : ""}`}
-                      />
-                    </button>
-                    {showSource && (
-                      <div className="mt-2.5 flex flex-col gap-2">
-                        <blockquote className="m-0 rounded-lg border-l-2 border-[#0E7490] bg-[#F1F5F9] px-3 py-2 text-xs text-[#475569]">
-                          {task.source_text || "手动创建"}
-                        </blockquote>
-                        <div className="flex flex-col gap-1 text-[11px] text-[#64748B]">
-                          {audits.slice(0, 6).map((a) => (
-                            <div key={a.audit_id} className="flex justify-between">
-                              <span>{AUDIT_ACTION_LABELS[a.action] || a.action}</span>
-                              <span className="font-mono-num">{formatShortDateTime(a.created_at)}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                  <TaskHistory key={task.task_id} task={task} revision={historyRevision} />
                 </div>
 
                 {/* Sticky Contextual Save Footer (Appears only when dirty) */}
