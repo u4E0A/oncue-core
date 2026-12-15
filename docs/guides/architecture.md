@@ -131,6 +131,8 @@ Every LLM extraction passes through `reconcile_draft_proposals()` ([`core/backen
 
 ## 5. Multi-Database Persistence, Blobs & Durable Checkpoints
 
-- **Multi-Dialect SQL (`infra/sql/`)**: Shared repositories translate queries via `SQLDialect` (`SQLiteDialect`, `PostgreSQLDialect`, `MySQLDialect`) across SQLite (WAL + FTS5, migrations `0001`–`0009`), PostgreSQL (`pg_advisory_lock`, `0001`–`0002`), and MySQL 8.0+ / MariaDB 10.6+ (`GET_LOCK`, `0001`–`0002`).
+- [SQLUnitOfWork](../../core/backend/oncue/infra/sql/uow.py) binds all repositories to one connection. The first write requests a transaction. Callers commit explicitly. Leaving the context rolls back pending changes before releasing the connection.
+- Each [SQL repository](../../core/backend/oncue/infra/sql/repositories/) implements one [domain port](../../core/backend/oncue/domain/ports.py). Keep queries and row conversion with the owning repository. Shared conversions live in `repositories/mapping.py`.
+- [SQLDialect](../../core/backend/oncue/infra/sql/dialect.py) handles backend-specific statements and transaction control. SQLite uses WAL and FTS5 (migrations `0001`–`0009`). PostgreSQL and MySQL 8.0+ / MariaDB 10.6+ use connection pools and serialize migrations (`0001`–`0002`) with `pg_advisory_lock` and `GET_LOCK`, respectively.
 - **Task Attachment Blobs (`infra/blob/`)**: Pluggable `LocalBlobStorage` (default) and `S3BlobStorage` (`boto3`) store binary task attachments decoupled from SQL transaction state.
 - **Durable Graph Checkpoints**: `IngestGraph`, `PlannerGraph`, and `NegotiationGraph` persist checkpoints via `SQLCheckpointer` (using `langgraph-checkpoint-sqlite` when running on SQLite, or `lg_checkpoints` / `lg_checkpoint_writes` tables on PostgreSQL/MySQL) under thread keys `{run_id}:{graph_name}` for restart-safe `POST /api/v1/runs/{run_id}/resume`.

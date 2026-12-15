@@ -32,7 +32,7 @@
   * `PRAGMA busy_timeout = 5000;`（5 秒忙等待防止锁冲突直接报错）
 * **全文与冷库检索**：使用 SQLite 原生 **FTS5** 虚表（`tasks_fts`）支撑全局搜索与 `IngestGraph` 冷库按需检索。
 * **LangGraph 持久化**：首期使用官方 SQLite Checkpointer（`SqliteSaver`）与 SQLite Store 持久化三张图的 `thread_id` 状态、`interrupt()` 断点及长周期跨天/跨团腾挪上下文。
-* **严格封装边界**：所有 SQLite SQL 与驱动调用**严禁渗透到 `domain/` 与 `orchestrator/`**，必须完全封装在 `core/backend/oncue/infra/sqlite/` 之下，通过实现 `domain/` 定义的 `UnitOfWork` 与仓储 `Protocol` 注入运行。
+* **严格封装边界**：`domain/` 定义 `UnitOfWork` 和仓储协议。三种数据库共用的查询放在 `infra/sql/repositories/`，事务由 `infra/sql/uow.py` 统一管理。SQLite 连接与迁移留在 `infra/sqlite/`。`domain/` 和 `orchestrator/` 不直接使用 SQL 或数据库驱动。
 
 ### 1.3 严禁 Mock 铁律（No Mock in Production Code）
 
