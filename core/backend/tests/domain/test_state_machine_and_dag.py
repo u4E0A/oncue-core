@@ -9,6 +9,7 @@ from oncue.domain.errors import (
     CycleDetectedError,
     HardLockConflictError,
     InvalidStateTransitionError,
+    ValidationError,
     VersionConflictError,
 )
 from oncue.domain.models import (
@@ -19,6 +20,7 @@ from oncue.domain.models import (
     TimeMode,
 )
 from oncue.domain.services import ALL_USER_PERMISSIONS, AuthService, ScopeService, TaskService
+from oncue.domain.services.task_actions import ACTION_HANDLERS
 from tests.conftest import FixedClock
 
 
@@ -42,6 +44,32 @@ def _setup_team(sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cip
     scope_svc.accept_invite(p_li, code_l)
 
     return task_svc, scope_svc, p_chen, p_wang, p_li, scope.scope_id
+
+
+def test_every_task_action_has_a_handler() -> None:
+    assert set(ACTION_HANDLERS) == set(TaskAction)
+
+
+def test_failed_relay_and_stale_completion_leave_task_and_history_unchanged(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    svc, _, owner, recipient, _, sid = _setup_team(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    task, _ = svc.create_task(owner, sid, title="Prepare release", assignee_id=owner.user_id)
+    history = svc.list_history(owner, task.task_id)
+
+    with pytest.raises(ValidationError):
+        svc.perform_action(
+            owner,
+            task.task_id,
+            TaskAction.COMPLETE_AND_RELAY,
+            {"next_assignee_id": recipient.user_id, "next_title": "Verify release", "next_duration_minutes": 0},
+        )
+    with pytest.raises(VersionConflictError):
+        svc.perform_action(owner, task.task_id, TaskAction.COMPLETE, expected_version=task.version + 1)
+
+    stored = svc.get_task(owner, task.task_id)
+    assert (stored.state, stored.version) == (TaskState.READY, task.version)
+    assert svc.list_history(owner, task.task_id) == history
 
 
 def test_task_lifecycle_and_hard_and_convergent_unlock_with_undo_grace(
@@ -90,7 +118,11 @@ def test_task_lifecycle_and_hard_and_convergent_unlock_with_undo_grace(
     assert task_svc.get_task(p_li, t_down.task_id).state == TaskState.WAITING
 
     # Complete t2 -> downstream unlocks & queues notification with 5s undo grace window
-    t2, _, res2 = task_svc.perform_action(p_chen, t2.task_id, TaskAction.COMPLETE)
+    t2, events, res2 = task_svc.perform_action(p_chen, t2.task_id, TaskAction.COMPLETE)
+    assert [(ev.event_type, ev.payload["task_id"]) for ev in events] == [
+        ("task.unlocked", t_down.task_id),
+        ("task.completed", t2.task_id),
+    ]
     assert res2["unlocked_task_ids"] == [t_down.task_id]
     assert task_svc.get_task(p_li, t_down.task_id).state == TaskState.READY
 

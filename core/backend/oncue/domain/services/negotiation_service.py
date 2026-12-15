@@ -33,6 +33,7 @@ from oncue.domain.rules.suggestions import (
 )
 from oncue.domain.rules.time_resolver import find_overlapping_blocks, resolve_work_window, suggest_free_slots
 from oncue.domain.services.common import emit_domain_event, member_scope_ids_for_shared_links
+from oncue.domain.services.task_support import sync_time_block
 
 
 class TaskNegotiationService:
@@ -381,7 +382,7 @@ class TaskNegotiationService:
             task.updated_at = now
             validate_task_invariants(task)
             uow.tasks.update_task(task, expected_version=prev_version)
-            self._sync_time_block_for_task(uow, task)
+            sync_time_block(uow, task)
 
             neg.leader_decision = decision
             neg.leader_reply = clean_reply
@@ -579,30 +580,6 @@ class TaskNegotiationService:
             "downstream_shift_count": len(shifted),
             "downstream_titles": [item.title for item in shifted[:5]],
         }
-
-    @staticmethod
-    def _sync_time_block_for_task(uow: UnitOfWork, task: TaskCard) -> None:
-        from oncue.domain.models import TimeBlock
-
-        if (
-            task.state in {TaskState.READY, TaskState.WAITING}
-            and task.time_mode == TimeMode.EXACT
-            and task.due_at is not None
-            and task.assignee_id != "UNASSIGNED"
-        ):
-            uow.availability.upsert_task_block(
-                TimeBlock(
-                    block_id=f"blk_{task.task_id}",
-                    user_id=task.assignee_id,
-                    source_type="task",
-                    source_id=task.task_id,
-                    start_at=task.due_at,
-                    end_at=task.due_at + timedelta(minutes=task.duration_minutes),
-                    rigidity=task.rigidity,
-                )
-            )
-        else:
-            uow.availability.delete_blocks_by_source("task", task.task_id)
 
     def get_deterministic_suggestions(self, principal: Principal, task_id: str) -> dict[str, Any]:
         ensure_permission(principal, "tasks:read")

@@ -1,19 +1,16 @@
-"""Deterministic TaskService covering zero-LLM creation, edits, 11 FSM actions, and ripple preview."""
-
+"""Deterministic task creation, edits, actions and ripple previews."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any
 
 from oncue.domain.errors import (
-    ForbiddenScopeError,
     HardLockConflictError,
     InvalidStateTransitionError,
     NotFoundError,
     ValidationError,
 )
 from oncue.domain.models import (
-    UNDO_GRACE_SECONDS,
     DomainEvent,
     MemberStatus,
     MissingSlot,
@@ -24,9 +21,7 @@ from oncue.domain.models import (
     TaskAction,
     TaskAuditEntry,
     TaskCard,
-    TaskNegotiation,
     TaskState,
-    TimeBlock,
     TimeMode,
 )
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
@@ -35,12 +30,6 @@ from oncue.domain.rules.dag import (
     detect_dependency_cycle,
     simulate_ripple,
 )
-from oncue.domain.rules.governance import (
-    can_assign_to_member,
-    can_cancel_task,
-    can_direct_decline,
-)
-from oncue.domain.rules.notifications import build_notification_if_eligible
 from oncue.domain.rules.privacy import (
     ensure_permission,
     ensure_scope_access,
@@ -55,6 +44,9 @@ from oncue.domain.rules.state_machine import (
 )
 from oncue.domain.rules.time_resolver import find_overlapping_blocks, suggest_free_slots
 from oncue.domain.services.common import emit_domain_event, member_scope_ids_for_shared_links
+from oncue.domain.services.task_actions import ACTION_HANDLERS
+from oncue.domain.services.task_actions.context import ActionContext
+from oncue.domain.services.task_support import ensure_can_assign, event_targets, sync_time_block
 
 
 class TaskService:
@@ -263,7 +255,7 @@ class TaskService:
                 created_at=now,
                 updated_at=now,
             )
-            self._ensure_can_assign(
+            ensure_can_assign(
                 uow,
                 actor_id=actor_id,
                 scope_id=scope_id,
@@ -271,7 +263,7 @@ class TaskService:
             )
             validate_task_invariants(task)
             uow.tasks.create_task(task)
-            self._sync_time_block(uow, task)
+            sync_time_block(uow, task)
             uow.tasks.append_audit(
                 TaskAuditEntry(
                     audit_id=self._id_gen.new_id("aud"),
@@ -289,7 +281,7 @@ class TaskService:
                 event_type="task.created",
                 scope_id=task.scope_id,
                 actor_id=actor_id,
-                target_user_ids=self._event_targets(task),
+                target_user_ids=event_targets(task),
                 payload={
                     "task_id": task.task_id,
                     "scope_id": task.scope_id,
@@ -481,7 +473,7 @@ class TaskService:
 
             if assignee_id is not None:
                 clean_assignee = assignee_id.strip() or "UNASSIGNED"
-                self._ensure_can_assign(
+                ensure_can_assign(
                     uow,
                     actor_id=principal.user_id or task.creator_id,
                     scope_id=task.scope_id,
@@ -519,7 +511,7 @@ class TaskService:
             task.version += 1
             task.updated_at = now
             uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-            self._sync_time_block(uow, task)
+            sync_time_block(uow, task)
             if schedule_edited:
                 uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
 
@@ -544,7 +536,7 @@ class TaskService:
                 event_type="task.updated",
                 scope_id=task.scope_id,
                 actor_id=principal.user_id,
-                target_user_ids=self._event_targets(task),
+                target_user_ids=event_targets(task),
                 payload={
                     "task_id": task.task_id,
                     "scope_id": task.scope_id,
@@ -580,610 +572,18 @@ class TaskService:
             ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
             validate_action_allowed(task.state, action)
 
-            prev_version = task.version
-            prev_state = task.state
-            events: list[DomainEvent] = []
-            extra_result: dict[str, Any] = {}
-
-            if action == TaskAction.ACCEPT:
-                if task.pending_handoff_to:
-                    if principal.user_id != task.pending_handoff_to:
-                        raise ForbiddenScopeError("仅目标接手人可接受此转派任务。")
-                    task.assignee_id = task.pending_handoff_to
-                    task.pending_handoff_to = None
-                elif not is_personal_scope(task.scope_id):
-                    if task.assignee_id == "UNASSIGNED":
-                        if principal.user_id:
-                            task.assignee_id = principal.user_id
-                    else:
-                        assignee_member = uow.scopes.get_member(task.scope_id, task.assignee_id)
-                        if (
-                            (assignee_member is None or assignee_member.status != MemberStatus.SHADOW)
-                            and principal.user_id != task.assignee_id
-                        ):
-                            raise ForbiddenScopeError("仅任务负责人可确认接受该任务。")
-                all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
-                task.state = TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING
-                task.pending_diff = []
-                task.version += 1
-                task.updated_at = now
-                uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                self._sync_time_block(uow, task)
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="task.state_changed",
-                        scope_id=task.scope_id,
-                        actor_id=principal.user_id,
-                        target_user_ids=self._event_targets(task),
-                        payload={
-                            "task_id": task.task_id,
-                            "previous_state": prev_state.value,
-                            "new_state": task.state.value,
-                            "version": task.version,
-                        },
-                    )
-                )
-
-            elif action == TaskAction.REQUEST_RESCHEDULE:
-                task.state = TaskState.CONFLICT
-                task.version += 1
-                task.updated_at = now
-                uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                self._sync_time_block(uow, task)
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="task.state_changed",
-                        scope_id=task.scope_id,
-                        actor_id=principal.user_id,
-                        target_user_ids=self._event_targets(task),
-                        payload={
-                            "task_id": task.task_id,
-                            "previous_state": prev_state.value,
-                            "new_state": task.state.value,
-                            "reason": str(data.get("reason", "")),
-                            "proposed_due_at": data.get("proposed_due_at"),
-                            "version": task.version,
-                        },
-                    )
-                )
-
-            elif action == TaskAction.COMPLETE:
-                task.state = TaskState.DONE
-                task.version += 1
-                task.updated_at = now
-                uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                self._sync_time_block(uow, task)
-                uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
-
-                unlocked_ids = self._unlock_downstream_tasks(
-                    uow, task, actor_id=principal.user_id, now=now, events=events
-                )
-                extra_result["unlocked_task_ids"] = unlocked_ids
-                extra_result["undo_deadline_at"] = (now + timedelta(seconds=UNDO_GRACE_SECONDS)).isoformat()
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="task.completed",
-                        scope_id=task.scope_id,
-                        actor_id=principal.user_id,
-                        target_user_ids=self._event_targets(task),
-                        payload={
-                            "task_id": task.task_id,
-                            "unlocked_task_ids": unlocked_ids,
-                            "version": task.version,
-                        },
-                    )
-                )
-
-            elif action == TaskAction.UNDO_COMPLETE:
-                task.state = TaskState.READY
-                task.version += 1
-                task.updated_at = now
-                uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                self._sync_time_block(uow, task)
-
-                # Roll back downstream tasks that became READY from this task and cancel grace notifications
-                reverted_ids: list[str] = []
-                for child in uow.tasks.list_downstream_tasks(task.task_id, include_done=False):
-                    uow.notifications.cancel_pending_for_task(child.task_id, "UNLOCKED", now)
-                    if child.state == TaskState.READY:
-                        c_prev = child.version
-                        child.state = TaskState.WAITING
-                        child.version += 1
-                        child.updated_at = now
-                        uow.tasks.update_task(child, expected_version=c_prev)
-                        reverted_ids.append(child.task_id)
-                extra_result["reverted_task_ids"] = reverted_ids
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="task.completion_undone",
-                        scope_id=task.scope_id,
-                        actor_id=principal.user_id,
-                        target_user_ids=self._event_targets(task),
-                        payload={"task_id": task.task_id, "reverted_task_ids": reverted_ids, "version": task.version},
-                    )
-                )
-
-            elif action == TaskAction.HANDOFF:
-                to_uid = str(data.get("to_user_id", "")).strip()
-                if not to_uid:
-                    raise ValidationError("转派必须指定目标成员 to_user_id。")
-                target_member = uow.scopes.get_member(task.scope_id, to_uid)
-                if target_member is None:
-                    raise ValidationError("目标成员不在当前工作区内。")
-                if is_personal_scope(task.scope_id):
-                    raise ValidationError("个人私事不支持转派给他人。")
-                self._ensure_can_assign(
-                    uow,
-                    actor_id=principal.user_id or task.creator_id,
-                    scope_id=task.scope_id,
-                    target_user_id=to_uid,
-                )
-
-                if target_member.status == MemberStatus.SHADOW:
-                    task.assignee_id = to_uid
-                    task.pending_handoff_to = None
-                else:
-                    # Keep current assignee as fallback until new assignee accepts
-                    task.pending_handoff_to = to_uid
-                    task.state = TaskState.PENDING_CONFIRM
-
-                task.version += 1
-                task.updated_at = now
-                uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                self._sync_time_block(uow, task)
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="task.handed_off",
-                        scope_id=task.scope_id,
-                        actor_id=principal.user_id,
-                        target_user_ids=(task.assignee_id, to_uid),
-                        payload={
-                            "task_id": task.task_id,
-                            "fallback_assignee_id": task.assignee_id,
-                            "pending_handoff_to": task.pending_handoff_to,
-                            "version": task.version,
-                        },
-                    )
-                )
-
-            elif action == TaskAction.COMPLETE_AND_RELAY:
-                next_uid = str(data.get("next_assignee_id", "")).strip()
-                next_title = str(data.get("next_title", "")).strip()
-                if not next_uid or not next_title:
-                    raise ValidationError("完成并交接需指定下一位负责人和任务标题。")
-                self._ensure_can_assign(
-                    uow,
-                    actor_id=principal.user_id or task.creator_id,
-                    scope_id=task.scope_id,
-                    target_user_id=next_uid,
-                )
-                next_member = uow.scopes.get_member(task.scope_id, next_uid)
-                if next_member is None:
-                    raise ValidationError("交接对象不在当前工作区内。")
-
-                # Capture original non-done downstream tasks before completing
-                downstream_before = uow.tasks.list_downstream_tasks(task.task_id, include_done=False)
-
-                task.state = TaskState.DONE
-                task.version += 1
-                task.updated_at = now
-                uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                self._sync_time_block(uow, task)
-
-                try:
-                    next_dur = int(data.get("next_duration_minutes", 60))
-                except (TypeError, ValueError) as exc:
-                    raise ValidationError("下一步任务的预计时长需为整数（分钟）。") from exc
-                if next_dur < 1 or next_dur > 1440:
-                    raise ValidationError("下一步任务的预计时长需在 1 至 1440 分钟之间。")
-
-                next_due: datetime | None = None
-                if data.get("next_due_at"):
-                    next_due = datetime.fromisoformat(str(data["next_due_at"]))
-                    if next_due.tzinfo is None:
-                        next_due = next_due.replace(tzinfo=now.tzinfo)
-
-                relay_fact_refs = list(task.fact_refs)
-                relay_fact_acks: dict[str, int] = {}
-                for fid in relay_fact_refs:
-                    f_obj = uow.facts.get_fact(fid)
-                    if f_obj is not None:
-                        relay_fact_acks[fid] = f_obj.semantic_version
-                    elif fid in task.fact_ack_versions:
-                        relay_fact_acks[fid] = task.fact_ack_versions[fid]
-
-                relay_task = TaskCard(
-                    task_id=self._id_gen.new_id("task"),
-                    scope_id=task.scope_id,
-                    creator_id=principal.user_id or task.creator_id,
-                    assignee_id=next_uid,
-                    state=(
-                        TaskState.READY
-                        if next_uid == principal.user_id or next_member.status == MemberStatus.SHADOW
-                        else TaskState.PENDING_CONFIRM
-                    ),
-                    title=next_title,
-                    checklist=[str(c).strip() for c in data.get("next_checklist", []) if str(c).strip()],
-                    due_at=next_due,
-                    duration_minutes=next_dur,
-                    time_mode=TimeMode.EXACT if next_due else TimeMode.TBD,
-                    depends_on=[task.task_id],
-                    fact_refs=relay_fact_refs,
-                    fact_ack_versions=relay_fact_acks,
-                    version=1,
-                    created_at=now,
-                    updated_at=now,
-                )
-                validate_task_invariants(relay_task)
-                uow.tasks.create_task(relay_task)
-                self._sync_time_block(uow, relay_task)
-
-                # Re-wire existing downstream tasks from original task to relay task
-                rewired_ids: list[str] = []
-                for child in downstream_before:
-                    c_prev = child.version
-                    child.depends_on = [relay_task.task_id if d == task.task_id else d for d in child.depends_on]
-                    if child.state == TaskState.READY:
-                        child.state = TaskState.WAITING
-                    child.version += 1
-                    child.updated_at = now
-                    uow.tasks.update_task(child, expected_version=c_prev)
-                    rewired_ids.append(child.task_id)
-
-                extra_result["relay_task_id"] = relay_task.task_id
-                extra_result["rewired_downstream_ids"] = rewired_ids
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="task.relayed",
-                        scope_id=task.scope_id,
-                        actor_id=principal.user_id,
-                        target_user_ids=(task.assignee_id, next_uid),
-                        payload={
-                            "completed_task_id": task.task_id,
-                            "relay_task_id": relay_task.task_id,
-                            "rewired_downstream_ids": rewired_ids,
-                        },
-                    )
-                )
-
-            elif action == TaskAction.TOGGLE_RIGIDITY:
-                if principal.user_id != task.assignee_id and not is_personal_scope(task.scope_id):
-                    raise ValidationError("仅任务负责人可调整时间锁定状态。")
-                raw_rig = data.get("rigidity")
-                if raw_rig in {Rigidity.HARD_LOCK.value, Rigidity.NEGOTIABLE.value}:
-                    task.rigidity = Rigidity(raw_rig)
-                else:
-                    task.rigidity = Rigidity.HARD_LOCK if task.rigidity == Rigidity.NEGOTIABLE else Rigidity.NEGOTIABLE
-                task.version += 1
-                task.updated_at = now
-                uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                self._sync_time_block(uow, task)
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="task.rigidity_changed",
-                        scope_id=task.scope_id,
-                        actor_id=principal.user_id,
-                        target_user_ids=(task.assignee_id,),
-                        payload={"task_id": task.task_id, "rigidity": task.rigidity.value, "version": task.version},
-                    )
-                )
-
-            elif action == TaskAction.DECLINE:
-                if not principal.user_id:
-                    raise ForbiddenScopeError("直接拒绝任务需要明确的用户身份。")
-                reason = str(data.get("reason") or "").strip()[:300]
-                scope_obj = uow.scopes.get_scope(task.scope_id)
-                members_map = {m.user_id: m for m in uow.scopes.list_members(task.scope_id)}
-                decline_ok, decline_reason = can_direct_decline(
-                    scope=scope_obj,
-                    actor_user_id=principal.user_id,
-                    task=task,
-                    members_by_user=members_map,
-                )
-                if not decline_ok:
-                    raise ForbiddenScopeError(decline_reason or "当前权限设置不允许直接拒绝该任务。")
-
-                if task.pending_handoff_to == principal.user_id:
-                    prev_target = task.pending_handoff_to
-                    task.pending_handoff_to = None
-                    if task.assignee_id == "UNASSIGNED":
-                        task.state = TaskState.CONFLICT
-                    else:
-                        all_tasks = {
-                            t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)
-                        }
-                        task.state = TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING
-                    task.version += 1
-                    task.updated_at = now
-                    validate_task_invariants(task)
-                    uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                    self._sync_time_block(uow, task)
-                    targets = tuple(
-                        sorted({u for u in (task.assignee_id, task.creator_id, prev_target) if u and u != "UNASSIGNED"})
-                    )
-                    events.append(
-                        emit_domain_event(
-                            uow,
-                            self._id_gen,
-                            self._clock,
-                            event_type="task.declined",
-                            scope_id=task.scope_id,
-                            actor_id=principal.user_id,
-                            target_user_ids=targets,
-                            payload={
-                                "task_id": task.task_id,
-                                "scope_id": task.scope_id,
-                                "title": task.title,
-                                "previous_state": prev_state.value,
-                                "new_state": task.state.value,
-                                "handoff_declined": True,
-                                "reason": reason,
-                                "summary": reason or "转派已被对方拒绝，任务已退回给你处理。",
-                                "version": task.version,
-                            },
-                        )
-                    )
-                else:
-                    decliner_id = principal.user_id
-                    task.assignee_id = "UNASSIGNED"
-                    task.state = TaskState.CONFLICT
-                    task.pending_diff = []
-                    task.version += 1
-                    task.updated_at = now
-                    validate_task_invariants(task)
-                    uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                    self._sync_time_block(uow, task)
-                    uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
-
-                    neg_id: str | None = None
-                    summary_msg = reason or "对方已拒绝该任务，当前处于待重新分配状态，请重新指派或调整。"
-                    if task.creator_id != decliner_id:
-                        neg = TaskNegotiation(
-                            negotiation_id=self._id_gen.new_id("neg"),
-                            task_id=task.task_id,
-                            scope_id=task.scope_id,
-                            initiator_id=decliner_id,
-                            recipient_id=task.creator_id,
-                            kind="direct_decline",
-                            status="OPEN",
-                            stance="DIRECT_DECLINE",
-                            raw_message=reason,
-                            summary_for_recipient=summary_msg,
-                            proposed_changes={},
-                            impact_summary={},
-                            parse_source="direct_action",
-                            created_at=now,
-                            updated_at=now,
-                        )
-                        uow.negotiations.create(neg)
-                        neg_id = neg.negotiation_id
-                        extra_result["negotiation_id"] = neg_id
-
-                    targets = tuple(sorted({u for u in (task.creator_id, decliner_id) if u and u != "UNASSIGNED"}))
-                    events.append(
-                        emit_domain_event(
-                            uow,
-                            self._id_gen,
-                            self._clock,
-                            event_type="task.declined",
-                            scope_id=task.scope_id,
-                            actor_id=decliner_id,
-                            target_user_ids=targets,
-                            payload={
-                                "task_id": task.task_id,
-                                "scope_id": task.scope_id,
-                                "title": task.title,
-                                "previous_state": prev_state.value,
-                                "new_state": task.state.value,
-                                "declined_by": decliner_id,
-                                "reason": reason,
-                                "summary": summary_msg,
-                                "negotiation_id": neg_id,
-                                "version": task.version,
-                            },
-                        )
-                    )
-
-            elif action == TaskAction.CANCEL:
-                if principal.user_id:
-                    scope_obj = uow.scopes.get_scope(task.scope_id)
-                    members_map = {m.user_id: m for m in uow.scopes.list_members(task.scope_id)}
-                    cancel_ok, cancel_reason = can_cancel_task(
-                        scope=scope_obj,
-                        actor_user_id=principal.user_id,
-                        task=task,
-                        members_by_user=members_map,
-                    )
-                    if not cancel_ok:
-                        raise ForbiddenScopeError(cancel_reason or "当前权限设置不允许直接取消上级发起的任务。")
-                if prev_state in {TaskState.PENDING_CONFIRM, TaskState.WAITING, TaskState.CONFLICT}:
-                    # Silent archive if not yet READY
-                    task.state = TaskState.DONE
-                else:  # TaskState.READY -> CANCELLED_NOTICE high-priority alert
-                    task.state = TaskState.CANCELLED_NOTICE
-                task.version += 1
-                task.updated_at = now
-                uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                self._sync_time_block(uow, task)
-                uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
-                uow.negotiations.close_open_for_task(
-                    task.task_id,
-                    status="WITHDRAWN",
-                    decision="cancel_task",
-                    actor_id=principal.user_id,
-                    decided_at=now,
-                )
-                if task.state == TaskState.CANCELLED_NOTICE and task.assignee_id != "UNASSIGNED":
-                    prefs = uow.users.get_preferences(task.assignee_id)
-                    scope = uow.scopes.get_scope(task.scope_id)
-                    notif = build_notification_if_eligible(
-                        notif_id=self._id_gen.new_id("ntf"),
-                        task=task,
-                        trigger_kind="CANCELLED",
-                        title=f"任务已取消：{task.title}",
-                        body="发起人已取消该可执行任务，请停止推进并确认知晓。",
-                        now=now,
-                        prefs=prefs,
-                        scope=scope,
-                        bypass_cooldown=True,
-                    )
-                    if notif:
-                        uow.notifications.enqueue(notif)
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="task.cancelled",
-                        scope_id=task.scope_id,
-                        actor_id=principal.user_id,
-                        target_user_ids=self._event_targets(task),
-                        payload={
-                            "task_id": task.task_id,
-                            "state": task.state.value,
-                            "reason": str(data.get("reason", "")),
-                            "version": task.version,
-                        },
-                    )
-                )
-
-            elif action == TaskAction.ACK_CANCEL:
-                task.state = TaskState.DONE
-                task.version += 1
-                task.updated_at = now
-                uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                uow.availability.delete_blocks_by_source("task", task.task_id)
-                for child in uow.tasks.list_downstream_tasks(task.task_id, include_done=False):
-                    c_prev = child.version
-                    child.upstream_cancelled = True
-                    child.version += 1
-                    child.updated_at = now
-                    uow.tasks.update_task(child, expected_version=c_prev)
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="task.cancel_acked",
-                        scope_id=task.scope_id,
-                        actor_id=principal.user_id,
-                        target_user_ids=self._event_targets(task),
-                        payload={"task_id": task.task_id, "version": task.version},
-                    )
-                )
-
-            elif action == TaskAction.FILL_SLOT:
-                slot_id = str(data.get("slot_id", ""))
-                val = str(data.get("value", "")).strip()
-                if not slot_id or not val:
-                    raise ValidationError("补充信息需提供字段标识和内容。")
-                target_slot = next((s for s in task.missing_slots if s.slot_id == slot_id), None)
-                if target_slot is None:
-                    raise NotFoundError("未找到对应的待补充项。")
-                task.missing_slots = [s for s in task.missing_slots if s.slot_id != slot_id]
-                if bool(data.get("save_as_fact", False)):
-                    from oncue.domain.models import CanonicalFact
-
-                    fact = CanonicalFact(
-                        fact_id=self._id_gen.new_id("fact"),
-                        scope_id=task.scope_id,
-                        label=str(data.get("fact_label") or target_slot.label)[:40],
-                        definition=str(data.get("fact_definition") or f"{task.title} 关联的{target_slot.label}")[:240],
-                        value=val,
-                        version=1,
-                        semantic_version=1,
-                        updated_at=now,
-                    )
-                    uow.facts.save_fact(fact)
-                    task.fact_refs.append(fact.fact_id)
-                    task.fact_ack_versions[fact.fact_id] = fact.semantic_version
-                    extra_result["created_fact_id"] = fact.fact_id
-                else:
-                    if len(task.checklist) < 3:
-                        task.checklist.append(f"{target_slot.label}：{val}"[:25])
-                    else:
-                        task.deliverable = (
-                            f"{task.deliverable + ' | ' if task.deliverable else ''}{target_slot.label}：{val}"
-                        )
-                task.version += 1
-                task.updated_at = now
-                uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                self._sync_time_block(uow, task)
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="task.slot_filled",
-                        scope_id=task.scope_id,
-                        actor_id=principal.user_id,
-                        target_user_ids=self._event_targets(task),
-                        payload={"task_id": task.task_id, "slot_id": slot_id, "version": task.version},
-                    )
-                )
-
-            elif action == TaskAction.REQUEST_SLOT_FILL:
-                slot_id = str(data.get("slot_id", ""))
-                updated_slots: list[MissingSlot] = []
-                found = False
-                for s in task.missing_slots:
-                    if s.slot_id == slot_id:
-                        found = True
-                        updated_slots.append(
-                            MissingSlot(
-                                slot_id=s.slot_id,
-                                label=s.label,
-                                requested=True,
-                                requested_at=now,
-                            )
-                        )
-                    else:
-                        updated_slots.append(s)
-                if not found:
-                    raise NotFoundError("未找到对应的待补充项。")
-                task.missing_slots = updated_slots
-                task.version += 1
-                task.updated_at = now
-                uow.tasks.update_task(task, expected_version=expected_version or prev_version)
-                target_uid = str(data.get("target_user_id") or task.creator_id)
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="task.slot_requested",
-                        scope_id=task.scope_id,
-                        actor_id=principal.user_id,
-                        target_user_ids=(target_uid,),
-                        payload={
-                            "task_id": task.task_id,
-                            "slot_id": slot_id,
-                            "note": str(data.get("note", "")),
-                            "version": task.version,
-                        },
-                    )
-                )
+            ctx = ActionContext(
+                uow=uow,
+                task=task,
+                principal=principal,
+                data=data,
+                now=now,
+                clock=self._clock,
+                id_gen=self._id_gen,
+                previous_state=task.state,
+                expected_version=expected_version or task.version,
+            )
+            ACTION_HANDLERS[action](ctx)
 
             if action in {TaskAction.ACCEPT, TaskAction.COMPLETE} and principal.user_id:
                 uow.negotiations.close_open_for_task(
@@ -1203,7 +603,7 @@ class TaskService:
                     actor_id=principal.user_id,
                     action=action.value,
                     diff={
-                        "previous_state": prev_state.value,
+                        "previous_state": ctx.previous_state.value,
                         "new_state": task.state.value,
                         "payload": data,
                     },
@@ -1211,7 +611,7 @@ class TaskService:
                 )
             )
             uow.commit()
-            return task, events, extra_result
+            return task, ctx.events, ctx.extra_result
 
     def preview_ripple(
         self,
@@ -1256,114 +656,3 @@ class TaskService:
                 tasks_by_id=all_tasks,
                 assignee_blocks=blocks,
             )
-
-    def _unlock_downstream_tasks(
-        self,
-        uow: UnitOfWork,
-        completed_task: TaskCard,
-        *,
-        actor_id: str | None,
-        now: datetime,
-        events: list[DomainEvent],
-    ) -> list[str]:
-        all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(completed_task.scope_id, include_done=True)}
-        all_tasks[completed_task.task_id] = completed_task
-        unlocked: list[str] = []
-        for child in uow.tasks.list_downstream_tasks(completed_task.task_id, include_done=False):
-            if child.state != TaskState.WAITING:
-                continue
-            if are_all_upstream_done(child, all_tasks):
-                c_prev = child.version
-                child.state = TaskState.READY
-                child.version += 1
-                child.updated_at = now
-                uow.tasks.update_task(child, expected_version=c_prev)
-                self._sync_time_block(uow, child)
-                unlocked.append(child.task_id)
-
-                if child.assignee_id != "UNASSIGNED":
-                    prefs = uow.users.get_preferences(child.assignee_id)
-                    scope = uow.scopes.get_scope(child.scope_id)
-                    notif = build_notification_if_eligible(
-                        notif_id=self._id_gen.new_id("ntf"),
-                        task=child,
-                        trigger_kind="UNLOCKED",
-                        title=f"前置已就绪：{child.title}",
-                        body=f"前置任务「{completed_task.title}」已完成，可以开始处理。",
-                        now=now,
-                        prefs=prefs,
-                        scope=scope,
-                        use_undo_grace=True,
-                    )
-                    if notif:
-                        uow.notifications.enqueue(notif)
-
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="task.unlocked",
-                        scope_id=child.scope_id,
-                        actor_id=actor_id,
-                        target_user_ids=(child.assignee_id,),
-                        payload={
-                            "task_id": child.task_id,
-                            "previous_state": TaskState.WAITING.value,
-                            "new_state": TaskState.READY.value,
-                            "unlocked_by_task_id": completed_task.task_id,
-                            "version": child.version,
-                        },
-                    )
-                )
-        return unlocked
-
-    @staticmethod
-    def _sync_time_block(uow: UnitOfWork, task: TaskCard) -> None:
-        if (
-            task.state in {TaskState.READY, TaskState.WAITING}
-            and task.time_mode == TimeMode.EXACT
-            and task.due_at is not None
-            and task.assignee_id != "UNASSIGNED"
-        ):
-            uow.availability.upsert_task_block(
-                TimeBlock(
-                    block_id=f"blk_{task.task_id}",
-                    user_id=task.assignee_id,
-                    source_type="task",
-                    source_id=task.task_id,
-                    start_at=task.due_at,
-                    end_at=task.due_at + timedelta(minutes=task.duration_minutes),
-                    rigidity=task.rigidity,
-                )
-            )
-        else:
-            uow.availability.delete_blocks_by_source("task", task.task_id)
-
-    @staticmethod
-    def _ensure_can_assign(
-        uow: UnitOfWork,
-        *,
-        actor_id: str,
-        scope_id: str,
-        target_user_id: str,
-    ) -> None:
-        scope = uow.scopes.get_scope(scope_id)
-        members_map = {m.user_id: m for m in uow.scopes.list_members(scope_id)}
-        allowed, reason = can_assign_to_member(
-            scope=scope,
-            actor_user_id=actor_id,
-            target_user_id=target_user_id,
-            members_by_user=members_map,
-        )
-        if not allowed:
-            raise ForbiddenScopeError(reason or "当前权限设置不允许将任务指派给他人。")
-
-    @staticmethod
-    def _event_targets(task: TaskCard) -> tuple[str, ...]:
-        targets = {task.creator_id}
-        if task.assignee_id != "UNASSIGNED":
-            targets.add(task.assignee_id)
-        if task.pending_handoff_to:
-            targets.add(task.pending_handoff_to)
-        return tuple(sorted(targets))
