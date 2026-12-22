@@ -1,0 +1,203 @@
+import { useState } from "react";
+import { motion } from "motion/react";
+import * as Popover from "@radix-ui/react-popover";
+import { ChevronDown } from "lucide-react";
+import { SPRING_SNAPPY } from "../../lib/motion";
+import type { CalMode, NavTarget, Scope, ScopeMember, TaskCard } from "../../lib/types";
+import { MemberFilterBar } from "../MemberFilterBar";
+
+interface WorkspaceToolbarProps {
+  activeNav: NavTarget;
+  activeTeamScopeId: string | null;
+  calMode: CalMode;
+  onSelectCalMode: (mode: CalMode) => void;
+  scopes: Scope[];
+  scopeFilter: string;
+  onSelectScopeFilter: (scopeId: string) => void;
+  activeTeamMembers: ScopeMember[];
+  scopeScheduleItems: TaskCard[];
+  currentUserId: string;
+  teamMemberFilter: string;
+  onSelectTeamMember: (userId: string) => void;
+  onOpenInviteSettings: () => void;
+  showCompletedBoard: boolean;
+  onToggleShowCompletedBoard: () => void;
+  hideWaiting: boolean;
+  onToggleHideWaiting: () => void;
+}
+
+export function WorkspaceToolbar({
+  activeNav,
+  activeTeamScopeId,
+  calMode,
+  onSelectCalMode,
+  scopes,
+  scopeFilter,
+  onSelectScopeFilter,
+  activeTeamMembers,
+  scopeScheduleItems,
+  currentUserId,
+  teamMemberFilter,
+  onSelectTeamMember,
+  onOpenInviteSettings,
+  showCompletedBoard,
+  onToggleShowCompletedBoard,
+  hideWaiting,
+  onToggleHideWaiting,
+}: WorkspaceToolbarProps) {
+  const [overflowScopesOpen, setOverflowScopesOpen] = useState(false);
+
+  const inlineScopes =
+    scopes.length <= 6
+      ? scopes
+      : [
+          ...scopes.filter((s) => s.scope_id === scopeFilter),
+          ...scopes.filter((s) => s.scope_id !== scopeFilter),
+        ].slice(0, 5);
+  const overflowScopes =
+    scopes.length <= 6
+      ? []
+      : scopes.filter((s) => !inlineScopes.some((x) => x.scope_id === s.scope_id));
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="inline-flex rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] p-1">
+        {(
+          [
+            { id: "timeline", label: "时间轴" },
+            { id: "week", label: "周视图" },
+            { id: "board", label: "看板" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => onSelectCalMode(tab.id)}
+            className="relative rounded-lg px-3 py-1 text-xs font-medium transition-colors"
+          >
+            {calMode === tab.id && (
+              <motion.span
+                layoutId="cal-mode-pill"
+                transition={SPRING_SNAPPY}
+                className="absolute inset-0 rounded-lg bg-[#0F172A] shadow-2xs"
+              />
+            )}
+            <span
+              className={`relative z-10 ${
+                calMode === tab.id ? "text-[#F8FAFC]" : "text-[#475569] hover:text-[#0F172A]"
+              }`}
+            >
+              {tab.label}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {activeNav === "me" && scopes.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onSelectScopeFilter("ALL")}
+              className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                scopeFilter === "ALL"
+                  ? "border-[#0F172A] bg-[#0F172A] text-white"
+                  : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
+              }`}
+            >
+              全部工作区
+            </button>
+            {inlineScopes.map((s) => (
+              <button
+                key={s.scope_id}
+                type="button"
+                onClick={() => onSelectScopeFilter(s.scope_id)}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  scopeFilter === s.scope_id
+                    ? "border-[#0F172A] bg-[#0F172A] text-white"
+                    : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
+                }`}
+              >
+                {s.effective_tier === "PERSONAL" ? "私事" : s.name}
+              </button>
+            ))}
+            {overflowScopes.length > 0 && (
+              <Popover.Root open={overflowScopesOpen} onOpenChange={setOverflowScopesOpen}>
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]"
+                  >
+                    <span>更多（+{overflowScopes.length}）</span>
+                    <ChevronDown className="h-3 w-3" />
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    align="end"
+                    sideOffset={6}
+                    className="z-50 flex max-h-60 w-52 flex-col gap-0.5 overflow-y-auto rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-xl"
+                  >
+                    {overflowScopes.map((s) => (
+                      <button
+                        key={s.scope_id}
+                        type="button"
+                        onClick={() => {
+                          onSelectScopeFilter(s.scope_id);
+                          setOverflowScopesOpen(false);
+                        }}
+                        className="rounded-lg px-2.5 py-1.5 text-left text-[#0F172A] hover:bg-[#F4F7FA]"
+                      >
+                        {s.effective_tier === "PERSONAL" ? "私事" : s.name}
+                      </button>
+                    ))}
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+            )}
+          </div>
+        )}
+
+        {activeTeamScopeId && (
+          <MemberFilterBar
+            members={activeTeamMembers}
+            tasks={scopeScheduleItems}
+            currentUserId={currentUserId}
+            selectedMemberId={teamMemberFilter}
+            onSelect={onSelectTeamMember}
+            onOpenInvite={onOpenInviteSettings}
+          />
+        )}
+
+        {calMode === "board" && (
+          <button
+            type="button"
+            onClick={onToggleShowCompletedBoard}
+            className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              showCompletedBoard
+                ? "border-[#A5F3FC] bg-[#ECFEFF] text-[#0E7490]"
+                : "border-[#E2E8F0] bg-white text-[#475569]"
+            }`}
+          >
+            显示已完成
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onToggleHideWaiting}
+          className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+            hideWaiting
+              ? "border-[#A5F3FC] bg-[#ECFEFF] text-[#0E7490]"
+              : "border-[#E2E8F0] bg-white text-[#475569]"
+          }`}
+        >
+          仅看可执行
+          <kbd className="font-mono-num ml-1 rounded border border-[#CBD5E1]/80 bg-[#F8FAFC] px-1 text-[10px] text-[#64748B]">
+            E
+          </kbd>
+        </button>
+      </div>
+    </div>
+  );
+}

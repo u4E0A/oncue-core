@@ -1,0 +1,153 @@
+import type { Dispatch, RefObject, SetStateAction } from "react";
+import { FileText, Plus, X } from "lucide-react";
+import type { Capabilities, TaskCard } from "../../lib/types";
+import { TaskAttachments } from "./TaskAttachments";
+
+interface InspectorChecklistSectionProps {
+  task: TaskCard;
+  capabilities?: Capabilities;
+  checklist: string[];
+  setChecklist: Dispatch<SetStateAction<string[]>>;
+  draftStep: string;
+  setDraftStep: (v: string) => void;
+  effectiveChecklistCount: number;
+  maxChecklistItems: number;
+  maxChecklistItemChars: number;
+  ghostInputRef: RefObject<HTMLInputElement | null>;
+  onCommitDraftStep: () => void;
+  deliverable: string;
+  setDeliverable: (v: string) => void;
+  onAttachmentsChanged: () => void;
+}
+
+export function InspectorChecklistSection({
+  task,
+  capabilities,
+  checklist,
+  setChecklist,
+  draftStep,
+  setDraftStep,
+  effectiveChecklistCount,
+  maxChecklistItems,
+  maxChecklistItemChars,
+  ghostInputRef,
+  onCommitDraftStep,
+  deliverable,
+  setDeliverable,
+  onAttachmentsChanged,
+}: InspectorChecklistSectionProps) {
+  return (
+    <div className="flex flex-col gap-3 border-t border-[#E2E8F0] pt-3.5 text-xs">
+      <div className="flex items-center justify-between text-[#475569]">
+        <span className="font-medium">执行步骤</span>
+        <span className="font-mono-num text-[11px] text-[#64748B]">
+          {effectiveChecklistCount}/{maxChecklistItems}
+        </span>
+      </div>
+
+      <div className="divide-y divide-[#F1F5F9] overflow-hidden rounded-xl border border-[#CBD5E1] bg-white shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)]">
+        {checklist.map((item, idx) => (
+          <div
+            key={idx}
+            className="group/step flex items-center gap-2.5 px-3 py-2 transition-colors focus-within:bg-[#F8FAFC]/80 hover:bg-[#F8FAFC]/60"
+          >
+            <span className="font-mono-num flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-[#F1F5F9] text-[10px] font-semibold text-[#475569]">
+              {idx + 1}
+            </span>
+            <input
+              type="text"
+              aria-label={`执行步骤 ${idx + 1}`}
+              maxLength={maxChecklistItemChars}
+              value={item}
+              placeholder="输入执行步骤…"
+              onChange={(e) => {
+                const val = e.target.value;
+                setChecklist((prev) => prev.map((x, i) => (i === idx ? val : x)));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  ghostInputRef.current?.focus();
+                } else if (e.key === "Backspace" && item === "" && checklist.length > 0) {
+                  e.preventDefault();
+                  setChecklist((prev) => prev.filter((_, i) => i !== idx));
+                }
+              }}
+              className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
+            />
+            <button
+              type="button"
+              aria-label={`删除步骤 ${idx + 1}`}
+              onClick={() => setChecklist((prev) => prev.filter((_, i) => i !== idx))}
+              className="rounded p-0.5 text-[#94A3B8] opacity-60 transition-opacity hover:bg-[#F1F5F9] hover:text-[#DC2626] group-hover/step:opacity-100 sm:opacity-0 sm:focus:opacity-100"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        ))}
+
+        {checklist.length < maxChecklistItems && (
+          <div className="flex items-center gap-2.5 bg-[#F8FAFC]/60 px-3 py-2 focus-within:bg-white">
+            <span
+              aria-hidden="true"
+              className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border border-dashed border-[#94A3B8] text-[#64748B]"
+            >
+              <Plus className="h-2.5 w-2.5" />
+            </span>
+            <input
+              ref={ghostInputRef}
+              type="text"
+              aria-label="添加执行步骤"
+              maxLength={maxChecklistItemChars}
+              value={draftStep}
+              onChange={(e) => setDraftStep(e.target.value)}
+              onBlur={onCommitDraftStep}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  onCommitDraftStep();
+                }
+              }}
+              placeholder="输入新步骤，按 Enter 添加…"
+              className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="inspector-deliverable" className="font-medium text-[#475569]">
+          交付物
+        </label>
+        <div className="cue-field flex items-center gap-2 rounded-xl px-3 py-2">
+          <FileText className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+          <input
+            id="inspector-deliverable"
+            type="text"
+            value={deliverable}
+            onChange={(e) => setDeliverable(e.target.value)}
+            placeholder="填写交付物名称或文档链接…"
+            className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
+          />
+          {deliverable.trim().length > 0 && (
+            <button
+              type="button"
+              aria-label="清空交付物"
+              onClick={() => setDeliverable("")}
+              className="rounded p-0.5 text-[#94A3B8] hover:text-[#0F172A]"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <TaskAttachments
+        key={task.task_id}
+        task={task}
+        capabilities={capabilities}
+        onChanged={onAttachmentsChanged}
+      />
+    </div>
+  );
+}
