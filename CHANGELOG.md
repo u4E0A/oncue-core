@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-23
+
+Hardens LLM discovery key isolation, workspace search authorization, task conflict/cycle checks, and Web state reliability while decomposing backend and frontend monoliths for cleaner maintenance. No database schema changes; `oncue-client >= 0.1.0` remains compatible.
+
+### Security
+- **BYOK Model Discovery Isolation & Workspace Search Authorization**: Prevented user BYOK model-discovery endpoints from accessing or leaking system-configured LLM API keys, enforced workspace membership checks on scope search, and tightened rate-limit helper signatures across API routes.
+
+### Fixed
+- **Task Conflict, Cycle & Privacy Integrity**: Enforced the new assignee's locked-schedule checks when updating task due time and assignee together, preserved source spans while breaking dependency cycles during ordered draft commits, and tightened cross-team rebalance privacy and personal-scope overlap guards.
+- **Web Session Handling, Draft Preservation & Async Race Guards**: Cleared stored auth/admin tokens and invoked unauthorized handlers cleanly on `401` responses (including admin database backup downloads), guarded async panel effects against stale out-of-order writes, prevented background refreshes and filter switches from overwriting unsaved prompt, BYOK, or payment-channel drafts, and fixed `InspectorDrawer` action payload forwarding.
+- **Web Bundle Isolation & Build Hygiene**: Eliminated circular Vite vendor chunks (`vendor-state` / `vendor-react`) and kept `/api/v1/admin` and `/api/v1/billing` API clients strictly inside lazy-loaded chunks outside the initial `index` bundle.
+
+### Changed
+- **Backend & Web Modularity**: Flattened backend service mixins, consolidated dict-based SQL helpers and typed orchestrator nodes (resolving all strict `mypy` checks), co-located admin and settings tab state, narrowed Zustand selectors across views, and decomposed large Web views (`App`, `Composer`, `InspectorDrawer`, `WeekGridView`, `NotificationBell`, `TaskAttachments`) into focused hooks and subcomponents.
+
 ## [0.2.0] - 2026-12-16
 
 Enhances daily workspace usability and scale with light/dark/system themes, shareable URL deep links, self-service email password recovery, safe raster attachment previews, direct workspace member management, batched database hydration, and tighter real-time sync reliability. Database schema migrations for password reset tokens run automatically on startup, and `oncue-client >= 0.1.0` remains compatible.
