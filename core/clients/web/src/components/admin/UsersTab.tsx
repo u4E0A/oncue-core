@@ -1,35 +1,103 @@
+import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
+import { adminApi } from "../../lib/adminApi";
 import type { AdminUser } from "../../lib/types";
 import { PLAN_LABELS, formatShortDate } from "./adminShared";
 
+type UserStatusFilter = "all" | "active" | "disabled" | "unverified" | "admin";
+
 interface UsersTabProps {
-  users: AdminUser[];
+  syncTick?: number;
+  users?: AdminUser[];
   total?: number;
   page?: number;
   pageSize?: number;
   onPageChange?: (page: number) => void;
-  userQuery: string;
-  setUserQuery: (q: string) => void;
-  userStatus: "all" | "active" | "disabled" | "unverified" | "admin";
-  setUserStatus: (status: "all" | "active" | "disabled" | "unverified" | "admin") => void;
+  userQuery?: string;
+  setUserQuery?: (q: string) => void;
+  userStatus?: UserStatusFilter;
+  setUserStatus?: (status: UserStatusFilter) => void;
   quotaEnabled: boolean;
-  onSelectUser: (userId: string) => void;
+  onSelectUser: (userId: string, user?: AdminUser) => void;
+  onUsersLoaded?: (items: AdminUser[]) => void;
 }
 
 export function UsersTab({
-  users,
-  total,
-  page = 0,
+  syncTick = 0,
+  users: controlledUsers,
+  total: controlledTotal,
+  page: controlledPage,
   pageSize = 25,
-  onPageChange,
-  userQuery,
-  setUserQuery,
-  userStatus,
-  setUserStatus,
+  onPageChange: controlledOnPageChange,
+  userQuery: controlledQuery,
+  setUserQuery: controlledSetQuery,
+  userStatus: controlledStatus,
+  setUserStatus: controlledSetStatus,
   quotaEnabled,
   onSelectUser,
+  onUsersLoaded,
 }: UsersTabProps) {
-  const effectiveTotal = total ?? users.length;
+  const isControlled = controlledUsers !== undefined;
+  const [localUsers, setLocalUsers] = useState<AdminUser[]>([]);
+  const [localTotal, setLocalTotal] = useState(0);
+  const [localPage, setLocalPage] = useState(0);
+  const [localQuery, setLocalQuery] = useState("");
+  const [localStatus, setLocalStatus] = useState<UserStatusFilter>("all");
+  const loadedOnceRef = useRef(false);
+  const onUsersLoadedRef = useRef(onUsersLoaded);
+  onUsersLoadedRef.current = onUsersLoaded;
+
+  const users = controlledUsers ?? localUsers;
+  const effectiveTotal = (isControlled ? controlledTotal : localTotal) ?? users.length;
+  const page = controlledPage ?? localPage;
+  const userQuery = controlledQuery ?? localQuery;
+  const userStatus = controlledStatus ?? localStatus;
+  const setUserQuery = (q: string) => {
+    if (controlledSetQuery) {
+      controlledSetQuery(q);
+    } else {
+      setLocalPage(0);
+      setLocalQuery(q);
+    }
+  };
+  const setUserStatus = (st: UserStatusFilter) => {
+    if (controlledSetStatus) {
+      controlledSetStatus(st);
+    } else {
+      setLocalPage(0);
+      setLocalStatus(st);
+    }
+  };
+  const onPageChange = controlledOnPageChange ?? (isControlled ? undefined : setLocalPage);
+
+  useEffect(() => {
+    if (isControlled) return;
+    let cancelled = false;
+    const runFetch = () => {
+      adminApi
+        .listUsers(localQuery, localStatus, pageSize, localPage * pageSize)
+        .then((res) => {
+          if (cancelled) return;
+          loadedOnceRef.current = true;
+          setLocalUsers(res.items);
+          setLocalTotal(res.total);
+          onUsersLoadedRef.current?.(res.items);
+        })
+        .catch(() => {});
+    };
+    if (!loadedOnceRef.current) {
+      runFetch();
+      return () => {
+        cancelled = true;
+      };
+    }
+    const timer = window.setTimeout(runFetch, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isControlled, localQuery, localStatus, localPage, pageSize, syncTick]);
+
   const totalPages = Math.max(1, Math.ceil(effectiveTotal / pageSize));
   return (
     <div className="flex flex-col gap-4">
@@ -93,7 +161,7 @@ export function UsersTab({
               users.map((u) => (
                 <tr
                   key={u.user_id}
-                  onClick={() => onSelectUser(u.user_id)}
+                  onClick={() => onSelectUser(u.user_id, u)}
                   className="cursor-pointer transition-colors hover:bg-[#F9FAFB]"
                 >
                   <td className="px-4 py-3">
@@ -149,7 +217,7 @@ export function UsersTab({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onSelectUser(u.user_id);
+                        onSelectUser(u.user_id, u);
                       }}
                       className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#374151] hover:border-[#D1D5DB] hover:bg-[#F9FAFB]"
                     >

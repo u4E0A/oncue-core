@@ -68,15 +68,12 @@ export function AdminConsole({
   }
 
   const navItems = getAdminNavItems({
-    userTotal: s.userTotal,
+    userTotal: s.stats.total_users,
     quotaEnabled: s.quotaEnabled,
     billingEnabled: s.billingEnabled,
   });
   const siteBrandName = s.settings.site_name?.trim() || "OnCue";
   const activeNavMeta = navItems.find((i) => i.id === s.nav) ?? navItems[0];
-  const selectedUser = s.selectedUserId
-    ? s.users.find((u) => u.user_id === s.selectedUserId) ?? null
-    : null;
 
   return (
     <div className="flex min-h-screen flex-col bg-[#FFFFFF] text-[#111827] md:flex-row">
@@ -104,7 +101,7 @@ export function AdminConsole({
               storageBackend={s.storageBackend}
               blobBackend={s.blobBackend}
               commercial={s.commercial}
-              auditLogs={s.auditLogs}
+              auditLogs={s.overviewAuditLogs}
               onNavigate={s.setNav}
             />
           )}
@@ -112,30 +109,9 @@ export function AdminConsole({
           {s.nav === "site" && (
             <SiteSettingsTab
               stats={s.stats}
+              settings={s.settings}
               storageBackend={s.storageBackend}
-              publicBaseUrl={s.publicBaseUrl}
-              setPublicBaseUrl={s.setPublicBaseUrl}
-              siteName={s.siteName}
-              setSiteName={s.setSiteName}
-              siteSubtitle={s.siteSubtitle}
-              setSiteSubtitle={s.setSiteSubtitle}
-              announcementBanner={s.announcementBanner}
-              setAnnouncementBanner={s.setAnnouncementBanner}
-              notifyOnBanner={s.notifyOnBanner}
-              setNotifyOnBanner={s.setNotifyOnBanner}
-              footerText={s.footerText}
-              setFooterText={s.setFooterText}
-              icpNumber={s.icpNumber}
-              setIcpNumber={s.setIcpNumber}
-              icpUrl={s.icpUrl}
-              setIcpUrl={s.setIcpUrl}
-              defaultTimezone={s.defaultTimezone}
-              setDefaultTimezone={s.setDefaultTimezone}
-              siteDirty={s.siteDirty}
-              savingSite={s.savingSite}
-              onSaveSite={s.handleSaveSite}
-              downloadingBackup={s.downloadingBackup}
-              onDownloadBackup={s.handleDownloadBackup}
+              onSettingsSaved={s.handleSettingsSaved}
               onBroadcastDone={async () => {
                 await s.loadConsoleData({ preserveDirty: true });
               }}
@@ -144,36 +120,24 @@ export function AdminConsole({
 
           {s.nav === "users" && (
             <UsersTab
-              users={s.users}
-              total={s.userTotal}
-              page={s.userPage}
+              syncTick={s.syncTick}
               pageSize={USER_PAGE_SIZE}
-              onPageChange={s.setUserPage}
-              userQuery={s.userQuery}
-              setUserQuery={(q) => {
-                s.setUserPage(0);
-                s.setUserQuery(q);
-              }}
-              userStatus={s.userStatus}
-              setUserStatus={(st) => {
-                s.setUserPage(0);
-                s.setUserStatus(st);
-              }}
               quotaEnabled={s.quotaEnabled}
-              onSelectUser={s.setSelectedUserId}
+              onSelectUser={(_, u) => {
+                if (u) s.setSelectedUser(u);
+              }}
+              onUsersLoaded={(items) => {
+                s.setSelectedUser((prev) =>
+                  prev ? items.find((item) => item.user_id === prev.user_id) ?? prev : null
+                );
+              }}
             />
           )}
 
           {s.nav === "auth" && (
             <AuthPolicyTab
               settings={s.settings}
-              regMode={s.regMode}
-              setRegMode={s.setRegMode}
-              emailVerifReq={s.emailVerifReq}
-              setEmailVerifReq={s.setEmailVerifReq}
-              authDirty={s.authDirty}
-              savingAuth={s.savingAuth}
-              onSaveAuth={s.handleSaveAuthPolicy}
+              onSettingsSaved={s.handleSettingsSaved}
               onNavigate={s.setNav}
             />
           )}
@@ -182,70 +146,21 @@ export function AdminConsole({
             <AiConfigTab
               settings={s.settings}
               quotaEnabled={s.quotaEnabled}
-              llmBaseUrl={s.llmBaseUrl}
-              setLlmBaseUrl={s.setLlmBaseUrl}
-              llmModel={s.llmModel}
-              setLlmModel={s.setLlmModel}
-              llmPlanningModel={s.llmPlanningModel}
-              setLlmPlanningModel={s.setLlmPlanningModel}
-              llmNegModel={s.llmNegModel}
-              setLlmNegModel={s.setLlmNegModel}
-              llmApiKey={s.llmApiKey}
-              setLlmApiKey={s.setLlmApiKey}
-              clearLlmApiKey={s.clearLlmApiKey}
-              setClearLlmApiKey={s.setClearLlmApiKey}
-              allowUserByok={s.allowUserByok}
-              setAllowUserByok={s.setAllowUserByok}
-              freeDailyAiLimit={s.freeDailyAiLimit}
-              setFreeDailyAiLimit={s.setFreeDailyAiLimit}
-              proDailyAiLimit={s.proDailyAiLimit}
-              setProDailyAiLimit={s.setProDailyAiLimit}
-              aiDirty={s.aiDirty}
-              savingAi={s.savingAi}
-              testingAi={s.testingAi}
-              setTestingAi={s.setTestingAi}
-              aiTestResult={s.aiTestResult}
-              setAiTestResult={s.setAiTestResult}
-              onSaveAi={s.handleSaveAi}
+              onSettingsSaved={s.handleSettingsSaved}
             />
           )}
 
           {s.nav === "prompts" && (
             <PromptsTab
-              prompts={s.prompts}
-              promptsLoading={s.promptsLoading}
-              selectedPromptKey={s.selectedPromptKey}
-              onSelectPromptKey={s.setSelectedPromptKey}
-              promptDraft={s.promptDraft}
-              setPromptDraft={s.setPromptDraft}
-              promptNote={s.promptNote}
-              setPromptNote={s.setPromptNote}
-              savingPrompt={s.savingPrompt}
-              onSavePrompt={s.handleSavePrompt}
-              onRollbackPrompt={s.handleRollbackPrompt}
+              syncTick={s.syncTick}
+              onPromptMutated={() => void s.loadConsoleData({ preserveDirty: true })}
             />
           )}
 
           {s.nav === "mail" && (
             <MailTab
               settings={s.settings}
-              smtpHost={s.smtpHost}
-              setSmtpHost={s.setSmtpHost}
-              smtpPort={s.smtpPort}
-              setSmtpPort={s.setSmtpPort}
-              smtpUsername={s.smtpUsername}
-              setSmtpUsername={s.setSmtpUsername}
-              smtpPassword={s.smtpPassword}
-              setSmtpPassword={s.setSmtpPassword}
-              clearSmtpPassword={s.clearSmtpPassword}
-              setClearSmtpPassword={s.setClearSmtpPassword}
-              smtpFrom={s.smtpFrom}
-              setSmtpFrom={s.setSmtpFrom}
-              smtpUseTls={s.smtpUseTls}
-              setSmtpUseTls={s.setSmtpUseTls}
-              mailDirty={s.mailDirty}
-              savingMail={s.savingMail}
-              onSaveMail={s.handleSaveMail}
+              onSettingsSaved={s.handleSettingsSaved}
               onNavigate={s.setNav}
             />
           )}
@@ -257,45 +172,26 @@ export function AdminConsole({
               }
             >
               <LazyBillingTab
-                syncTick={s.adminSyncTick}
+                syncTick={s.syncTick}
                 onMutated={() => {
-                  void s.loadConsoleData({ preserveDirty: true });
-                  onSettingsUpdated?.();
+                  void s.handleSettingsSaved();
                 }}
               />
             </Suspense>
           )}
 
           {s.nav === "audit" && (
-            <AuditLogsTab
-              auditFilter={s.auditFilter}
-              setAuditFilter={(val) => {
-                s.setAuditPage(0);
-                s.setAuditFilter(val);
-              }}
-              auditQuery={s.auditQuery}
-              setAuditQuery={(q) => {
-                s.setAuditPage(0);
-                s.setAuditQuery(q);
-              }}
-              auditLogs={s.auditLogs}
-              total={s.auditTotal}
-              page={s.auditPage}
-              pageSize={AUDIT_PAGE_SIZE}
-              onPageChange={s.setAuditPage}
-            />
+            <AuditLogsTab syncTick={s.syncTick} pageSize={AUDIT_PAGE_SIZE} />
           )}
         </main>
       </div>
 
       <UserDrawer
-        selectedUser={selectedUser}
+        selectedUser={s.selectedUser}
         currentUserId={user.user_id}
         quotaEnabled={s.quotaEnabled}
-        onClose={() => s.setSelectedUserId(null)}
-        onMutated={async () => {
-          await s.loadConsoleData({ preserveDirty: true });
-        }}
+        onClose={() => s.setSelectedUser(null)}
+        onMutated={s.triggerMutated}
       />
 
       <AdminReAuthModal

@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { api } from "../../lib/api";
 import type { Scope } from "../../lib/types";
 import { DeveloperIntegrationsSection } from "./developer/DeveloperIntegrationsSection";
 import { DeveloperTokensSection } from "./developer/DeveloperTokensSection";
@@ -23,24 +25,49 @@ export interface DeveloperWebhookItem {
 }
 
 interface DeveloperTabProps {
-  tokens: DeveloperTokenItem[];
-  setTokens: (items: DeveloperTokenItem[]) => void;
-  webhooks: DeveloperWebhookItem[];
-  setWebhooks: (items: DeveloperWebhookItem[]) => void;
+  open?: boolean;
   scopes?: Scope[];
   publicBaseUrl: string;
   onCopyText: (txt: string, label: string) => Promise<void>;
+  initialTokens?: DeveloperTokenItem[];
+  initialWebhooks?: DeveloperWebhookItem[];
 }
 
 export function DeveloperTab({
-  tokens,
-  setTokens,
-  webhooks,
-  setWebhooks,
+  open = true,
   scopes = [],
   publicBaseUrl,
   onCopyText,
+  initialTokens,
+  initialWebhooks,
 }: DeveloperTabProps) {
+  const [tokens, setTokens] = useState<DeveloperTokenItem[]>(initialTokens ?? []);
+  const [webhooks, setWebhooks] = useState<DeveloperWebhookItem[]>(initialWebhooks ?? []);
+
+  useEffect(() => {
+    if (!open || (initialTokens !== undefined && initialWebhooks !== undefined)) return;
+    let cancelled = false;
+    if (initialTokens === undefined) {
+      api
+        .listTokens()
+        .then((r) => {
+          if (!cancelled) setTokens(r.items);
+        })
+        .catch(() => {});
+    }
+    if (initialWebhooks === undefined) {
+      api
+        .listWebhooks()
+        .then((r) => {
+          if (!cancelled) setWebhooks(r.items);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [open, initialTokens, initialWebhooks]);
+
   return (
     <div className="flex flex-col gap-5">
       <DeveloperTokensSection

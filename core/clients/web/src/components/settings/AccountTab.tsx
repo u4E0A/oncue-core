@@ -1,28 +1,27 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { LogOut, ShieldCheck } from "lucide-react";
 import { api, formatFriendlyError, setStoredToken } from "../../lib/api";
 import type { AuthSessionInfo, Capabilities, User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 
 interface AccountTabProps {
+  open?: boolean;
   user: User;
   capabilities: Capabilities | undefined;
-  sessions: AuthSessionInfo[];
-  setSessions: (items: AuthSessionInfo[]) => void;
   onChanged: () => void;
   onCloseDialog: () => void;
 }
 
 export function AccountTab({
+  open = true,
   user,
   capabilities,
-  sessions,
-  setSessions,
   onChanged,
   onCloseDialog,
 }: AccountTabProps) {
   const pushToast = useUIStore((s) => s.pushToast);
 
+  const [sessions, setSessions] = useState<AuthSessionInfo[]>([]);
   const [profileUsername, setProfileUsername] = useState(user.username);
   const [profileDisplayName, setProfileDisplayName] = useState(user.display_name);
   const [profileEmail, setProfileEmail] = useState(user.email || "");
@@ -34,6 +33,20 @@ export function AccountTab({
   const [confirmNewPw, setConfirmNewPw] = useState("");
   const [revokeOthers, setRevokeOthers] = useState(true);
   const [changingPw, setChangingPw] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    api
+      .listSessions()
+      .then((r) => {
+        if (!cancelled) setSessions(r.items);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   return (
     <div className="flex flex-col gap-5">

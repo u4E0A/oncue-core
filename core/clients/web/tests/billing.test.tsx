@@ -348,9 +348,9 @@ function makeCapabilities(billingEnabled: boolean): Capabilities {
 function mockAdminBilling() {
   const overview = vi.spyOn(adminBillingApi, "overview").mockResolvedValue(SAMPLE_ADMIN_OVERVIEW);
   const channels = vi.spyOn(adminBillingApi, "listChannels").mockResolvedValue({ items: SAMPLE_ADMIN_CHANNELS });
-  vi.spyOn(adminBillingApi, "listOrders").mockResolvedValue({ items: [], total: 0 });
+  const orders = vi.spyOn(adminBillingApi, "listOrders").mockResolvedValue({ items: [], total: 0 });
   vi.spyOn(adminBillingApi, "listSubscriptions").mockResolvedValue({ items: [], total: 0 });
-  return { overview, channels };
+  return { overview, channels, orders };
 }
 
 describe("Contract-driven commercial billing UI visibility and flows", () => {
@@ -690,5 +690,33 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
       expect((planSelect as HTMLSelectElement).value).toBe("free");
     });
     expect(overview).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves unsaved channel draft when switching order filters", async () => {
+    const { overview, channels, orders } = mockAdminBilling();
+    render(<AdminBillingTab syncTick={0} />);
+
+    const appIdInput = (await screen.findByLabelText("应用 AppID")) as HTMLInputElement;
+    expect(appIdInput.value).toBe("202100001");
+    expect(overview).toHaveBeenCalledTimes(1);
+    expect(channels).toHaveBeenCalledTimes(1);
+    expect(orders).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(appIdInput, { target: { value: "202199999" } });
+    expect(appIdInput.value).toBe("202199999");
+
+    fireEvent.click(screen.getByRole("button", { name: "订单与订阅" }));
+    const statusSelect = await screen.findByDisplayValue("全部状态");
+    fireEvent.change(statusSelect, { target: { value: "paid" } });
+
+    await waitFor(() => {
+      expect(orders).toHaveBeenCalledTimes(2);
+    });
+    expect(overview).toHaveBeenCalledTimes(1);
+    expect(channels).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "支付渠道" }));
+    const appIdAfter = (await screen.findByLabelText("应用 AppID")) as HTMLInputElement;
+    expect(appIdAfter.value).toBe("202199999");
   });
 });

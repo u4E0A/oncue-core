@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatFriendlyError } from "../../lib/api";
 import {
   adminBillingApi,
@@ -61,62 +61,104 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
   const [granting, setGranting] = useState(false);
   const [confirmDeletePlanId, setConfirmDeletePlanId] = useState<string | null>(null);
   const [confirmRevokeSub, setConfirmRevokeSub] = useState(false);
+  const prevChannelsRef = useRef<Record<string, BillingChannelAdmin>>({});
 
-  const hydrateChannelDrafts = useCallback((items: BillingChannelAdmin[]) => {
-    const drafts: Record<string, ChannelDraft> = {};
-    for (const ch of items) {
-      const pub: Record<string, string> = {};
-      for (const f of ch.schema.public_fields) {
-        const val = ch.public_config[f.key];
-        pub[f.key] = val !== undefined && val !== null ? String(val) : f.default_value || "";
-      }
-      drafts[ch.channel_id] = {
-        display_name: ch.display_name,
-        enabled: ch.enabled,
-        environment: ch.environment,
-        supported_currencies: [...ch.supported_currencies],
-        public_config: pub,
-        secrets: {},
-        clear_secrets: [],
-      };
+  const buildChannelDraft = useCallback((ch: BillingChannelAdmin): ChannelDraft => {
+    const pub: Record<string, string> = {};
+    for (const f of ch.schema.public_fields) {
+      const val = ch.public_config[f.key];
+      pub[f.key] = val !== undefined && val !== null ? String(val) : f.default_value || "";
     }
-    setChannelDrafts(drafts);
+    return {
+      display_name: ch.display_name,
+      enabled: ch.enabled,
+      environment: ch.environment,
+      supported_currencies: [...ch.supported_currencies],
+      public_config: pub,
+      secrets: {},
+      clear_secrets: [],
+    };
   }, []);
 
-  const loadBillingAdmin = useCallback(async () => {
-    try {
-      const [ov, chRes, ordRes, subRes] = await Promise.all([
-        adminBillingApi.overview(),
-        adminBillingApi.listChannels(),
-        adminBillingApi.listOrders(orderStatusFilter, orderChannelFilter),
-        adminBillingApi.listSubscriptions("all"),
-      ]);
-      setOverview(ov);
-      setPlans(ov.plans);
-      setSettingsDraft(ov.settings);
-      setChannels(chRes.items);
-      hydrateChannelDrafts(chRes.items);
-      setOrders(ordRes.items);
-      setSubscriptions(subRes.items);
-      if (ov.plans.length > 0) {
-        const paid = ov.plans.find((p) => p.monthly_price_cents > 0) || ov.plans[0];
-        setGrantPlanId((prev) =>
-          ov.plans.some((p) => p.plan_id === prev) ? prev : paid.plan_id
-        );
+  const hydrateChannelDrafts = useCallback(
+    (items: BillingChannelAdmin[], forceReset = false) => {
+      const prevChannels = prevChannelsRef.current;
+      setChannelDrafts((prev) => {
+        const next: Record<string, ChannelDraft> = {};
+        for (const ch of items) {
+          const fresh = buildChannelDraft(ch);
+          const existing = prev[ch.channel_id];
+          const prevServer = prevChannels[ch.channel_id];
+          const isDirty =
+            Boolean(existing) &&
+            (!prevServer ||
+              Object.keys(existing.secrets).length > 0 ||
+              existing.clear_secrets.length > 0 ||
+              JSON.stringify(existing) !== JSON.stringify(buildChannelDraft(prevServer)));
+          next[ch.channel_id] = !forceReset && isDirty ? existing : fresh;
+        }
+        return next;
+      });
+      prevChannelsRef.current = Object.fromEntries(items.map((c) => [c.channel_id, c]));
+    },
+    [buildChannelDraft]
+  );
+
+  const loadOverviewAndChannels = useCallback(
+    async ({ resetChannelDrafts = false }: { resetChannelDrafts?: boolean } = {}) => {
+      try {
+        const [ov, chRes, subRes] = await Promise.all([
+          adminBillingApi.overview(),
+          adminBillingApi.listChannels(),
+          adminBillingApi.listSubscriptions("all"),
+        ]);
+        setOverview(ov);
+        setPlans(ov.plans);
+        setSettingsDraft(ov.settings);
+        setChannels(chRes.items);
+        hydrateChannelDrafts(chRes.items, resetChannelDrafts);
+        setSubscriptions(subRes.items);
+        if (ov.plans.length > 0) {
+          const paid = ov.plans.find((p) => p.monthly_price_cents > 0) || ov.plans[0];
+          setGrantPlanId((prev) =>
+            ov.plans.some((p) => p.plan_id === prev) ? prev : paid.plan_id
+          );
+        }
+      } catch (err) {
+        pushToast({
+          message: formatFriendlyError(err, "加载商业计费数据失败"),
+          tone: "warn",
+        });
+      } finally {
+        setLoading(false);
       }
+    },
+    [hydrateChannelDrafts, pushToast]
+  );
+
+  const loadOrders = useCallback(async () => {
+    try {
+      const ordRes = await adminBillingApi.listOrders(orderStatusFilter, orderChannelFilter);
+      setOrders(ordRes.items);
     } catch (err) {
       pushToast({
-        message: formatFriendlyError(err, "加载商业计费数据失败"),
+        message: formatFriendlyError(err, "加载订单列表失败"),
         tone: "warn",
       });
-    } finally {
-      setLoading(false);
     }
-  }, [orderStatusFilter, orderChannelFilter, hydrateChannelDrafts, pushToast]);
+  }, [orderStatusFilter, orderChannelFilter, pushToast]);
+
+  const reloadAll = useCallback(async () => {
+    await Promise.all([loadOverviewAndChannels({ resetChannelDrafts: true }), loadOrders()]);
+  }, [loadOverviewAndChannels, loadOrders]);
 
   useEffect(() => {
-    void loadBillingAdmin();
-  }, [loadBillingAdmin, syncTick]);
+    void loadOverviewAndChannels();
+  }, [loadOverviewAndChannels, syncTick]);
+
+  useEffect(() => {
+    void loadOrders();
+  }, [loadOrders, syncTick]);
 
   const handleSaveChannel = async (ch: BillingChannelAdmin) => {
     const draft = channelDrafts[ch.channel_id];
@@ -219,7 +261,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         await adminBillingApi.updatePlan(payload.plan_id, payload);
       }
       setPlanForm(null);
-      await loadBillingAdmin();
+      await loadOverviewAndChannels();
       onMutated?.();
       pushToast({ message: "付费套餐已保存", tone: "success" });
     } catch (err) {
@@ -247,7 +289,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         invoice_note: settingsDraft.invoice_note,
       });
       setSettingsDraft(res.settings);
-      await loadBillingAdmin();
+      await loadOverviewAndChannels();
       onMutated?.();
       pushToast({ message: "币种与计费规则已保存", tone: "success" });
     } catch (err) {
@@ -333,7 +375,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
           onSavePlan={handleSavePlan}
           confirmDeletePlanId={confirmDeletePlanId}
           setConfirmDeletePlanId={setConfirmDeletePlanId}
-          onReload={loadBillingAdmin}
+          onReload={loadOverviewAndChannels}
           onMutated={onMutated}
         />
       )}
@@ -371,7 +413,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
           setGranting={setGranting}
           confirmRevokeSub={confirmRevokeSub}
           setConfirmRevokeSub={setConfirmRevokeSub}
-          onReload={loadBillingAdmin}
+          onReload={reloadAll}
           onMutated={onMutated}
         />
       )}

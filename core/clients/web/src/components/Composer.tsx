@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AnimatePresence, motion } from "motion/react";
 import { Loader2, Paperclip, Sparkles } from "lucide-react";
@@ -10,7 +10,6 @@ import { getTaskLimits, normalizeChecklistLines, validateTaskFields } from "../l
 import type {
   Capabilities,
   LiveStageInfo,
-  RadarSnapshot,
   RunRecord,
   Scope,
   ScopeMember,
@@ -26,6 +25,7 @@ import {
   StreamingStageBanner,
 } from "./composer/ComposerBanners";
 import { QuickCreatePopover } from "./composer/QuickCreatePopover";
+import { useComposerAutocomplete } from "./composer/useComposerAutocomplete";
 import {
   clipToVisualWidth,
   SLASH_COMMANDS,
@@ -93,16 +93,31 @@ export function Composer({
     }
   };
 
-  const [cursorPos, setCursorPos] = useState(0);
-  const [acDismissed, setAcDismissed] = useState(false);
+  const submitRef = useRef<() => Promise<void>>(async () => {});
+  const {
+    scopeMembers,
+    setCursorPos,
+    setAcDismissed,
+    acIndex,
+    acItems,
+    radarData,
+    composingRef,
+    applyAcItem,
+    handleKeyDown,
+  } = useComposerAutocomplete({
+    text,
+    setText,
+    targetScope,
+    setTargetScope,
+    scopes,
+    membersByScope,
+    textareaRef,
+    onSubmitShortcut: () => submitRef.current(),
+  });
+
   const [perspectiveMode, setPerspectiveMode] = useState<"to_me" | "from_me" | "group">("to_me");
   const [fromMeTarget, setFromMeTarget] = useState<string>("");
   const [draggingFile, setDraggingFile] = useState(false);
-  const [acIndex, setAcIndex] = useState(0);
-  const [radarData, setRadarData] = useState<{
-    member: ScopeMember;
-    snapshot: RadarSnapshot;
-  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -178,7 +193,6 @@ export function Composer({
     }
   };
 
-  const composingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const quickTitleRef = useRef<HTMLInputElement | null>(null);
   const ingestAbortRef = useRef<AbortController | null>(null);
@@ -259,152 +273,12 @@ export function Composer({
     }
   }, [selectableScopes, targetScope, setTargetScope]);
 
-  const scopeMembers = useMemo(() => {
-    const list = membersByScope[targetScope] || [];
-    return targetScope.startsWith("personal/") ? [] : list;
-  }, [membersByScope, targetScope]);
-
   const showPerspectiveBar = useMemo(() => {
     if (!text || text.length > 300) return false;
     if (text.includes("@")) return false;
     if (SPEAKER_HEADER_RE.test(text)) return false;
     return /(?:你|你们|您|\b(?:you|your|yours)\b|あなた|君|そちら)/i.test(text);
   }, [text]);
-
-  const effectiveCursor = Math.min(text.length, Math.max(0, cursorPos || text.length));
-  const textBeforeCursor = text.slice(0, effectiveCursor);
-  const acItems = useMemo(() => {
-    if (acDismissed) return [];
-    const slashMatch = text.match(/^\/([^\s]*)$/);
-    if (slashMatch) {
-      const q = slashMatch[1].toLowerCase();
-      return SLASH_COMMANDS.filter(
-        (c) =>
-          c.en.slice(1).includes(q) ||
-          c.zh.slice(1).includes(q) ||
-          c.label.includes(q)
-      ).map((c) => ({ kind: "slash" as const, ...c }));
-    }
-    const atMatch = textBeforeCursor.match(/@([^\s@]*)$/);
-    if (atMatch && scopeMembers.length > 0) {
-      const q = atMatch[1].toLowerCase();
-      return scopeMembers
-        .filter(
-          (m) =>
-            m.display_name.toLowerCase().includes(q) ||
-            (m.username && m.username.toLowerCase().includes(q)) ||
-            m.unique_aliases.some((a) => a.toLowerCase().includes(q))
-        )
-        .map((m) => ({
-          kind: "member" as const,
-          user_id: m.user_id,
-          name: m.display_name,
-          handle: m.username || null,
-          meta: m.status === "SHADOW" ? "未加入" : "成员",
-        }));
-    }
-    return [];
-  }, [acDismissed, text, textBeforeCursor, scopeMembers]);
-
-  useEffect(() => {
-    setAcIndex(0);
-  }, [acItems.length]);
-
-  useEffect(() => {
-    const mentionMatch = text.match(/@([^\s@，。,.:：;；!！?？]+)/);
-    if (!mentionMatch || targetScope.startsWith("personal/")) {
-      setRadarData(null);
-      return;
-    }
-    const token = mentionMatch[1].toLowerCase();
-    const matched = scopeMembers.find(
-      (m) =>
-        m.display_name.toLowerCase() === token ||
-        (m.username && m.username.toLowerCase() === token) ||
-        m.unique_aliases.some((a) => a.toLowerCase() === token)
-    );
-    if (!matched) {
-      setRadarData(null);
-      return;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      try {
-        const snap = await api.radar(targetScope, matched.user_id);
-        if (!cancelled) setRadarData({ member: matched, snapshot: snap });
-      } catch {
-        if (!cancelled) setRadarData(null);
-      }
-    }, 150);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [text, targetScope, scopeMembers]);
-
-  const applyAcItem = (idx: number) => {
-    const item = acItems[idx];
-    if (!item) return;
-    if (item.kind === "slash") {
-      let nextVal = `/${item.id} `;
-      if (item.id === "private") {
-        const personal = scopes.find((s) => s.effective_tier === "PERSONAL");
-        if (personal) setTargetScope(personal.scope_id);
-        nextVal = "/private ";
-      }
-      setText(nextVal);
-      setCursorPos(nextVal.length);
-      setAcDismissed(false);
-    } else {
-      const prefix = textBeforeCursor.replace(/@[^\s@]*$/, `@${item.name} `);
-      const suffix = text.slice(effectiveCursor);
-      const nextVal = `${prefix}${suffix}`;
-      setText(nextVal);
-      setCursorPos(prefix.length);
-      setAcDismissed(false);
-      window.setTimeout(() => {
-        const el = textareaRef.current;
-        if (el) {
-          el.focus();
-          el.setSelectionRange?.(prefix.length, prefix.length);
-        }
-      }, 0);
-      return;
-    }
-    textareaRef.current?.focus();
-  };
-
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
-      return;
-    }
-    if (acItems.length > 0) {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setAcDismissed(true);
-        return;
-      }
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setAcIndex((i) => (i + 1) % acItems.length);
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setAcIndex((i) => (i - 1 + acItems.length) % acItems.length);
-        return;
-      }
-      if (e.key === "Enter" || e.key === "Tab") {
-        e.preventDefault();
-        applyAcItem(acIndex);
-        return;
-      }
-    }
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      void handleSubmit();
-    }
-  };
 
   const handleSubmit = async () => {
     const raw = text.trim();
@@ -497,6 +371,7 @@ export function Composer({
       setRunningId(null);
     }
   };
+  submitRef.current = handleSubmit;
 
   const openQuickCreateFromDraft = () => {
     const raw = text.trim();

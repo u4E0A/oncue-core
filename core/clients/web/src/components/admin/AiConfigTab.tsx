@@ -1,76 +1,128 @@
-import { Check, ListFilter } from "lucide-react";
+import { useCallback, useState } from "react";
+import { Check } from "lucide-react";
+import { useAsyncRunner } from "../../hooks/useAsyncRunner";
 import { useLlmModelDiscovery } from "../../hooks/useLlmModelDiscovery";
+import { useSettingsForm } from "../../hooks/useSettingsForm";
 import { adminApi } from "../../lib/adminApi";
 import { formatFriendlyError } from "../../lib/api";
 import { ADMIN_PROVIDER_PRESETS } from "../../lib/constants";
 import type { AdminSettings } from "../../lib/types";
+import { useUIStore } from "../../store/uiStore";
 import { CueSwitch } from "../ui/CueSwitch";
-import { ModelCombobox } from "../ui/ModelCombobox";
+import { LlmProviderFields } from "../ui/LlmProviderFields";
+
+interface AiConfigDraft {
+  llmBaseUrl: string;
+  llmModel: string;
+  llmPlanningModel: string;
+  llmNegModel: string;
+  llmApiKey: string;
+  clearLlmApiKey: boolean;
+  allowUserByok: boolean;
+  freeDailyAiLimit: string;
+  proDailyAiLimit: string;
+}
+
+const toAiDraft = (s: AdminSettings): AiConfigDraft => ({
+  llmBaseUrl: s.llm_base_url || "",
+  llmModel: s.llm_model || "",
+  llmPlanningModel: s.llm_planning_model || "",
+  llmNegModel: s.llm_negotiation_model || "",
+  llmApiKey: "",
+  clearLlmApiKey: false,
+  allowUserByok: Boolean(s.allow_user_byok),
+  freeDailyAiLimit: String(s.free_daily_ai_limit ?? 20),
+  proDailyAiLimit: String(s.pro_daily_ai_limit ?? 200),
+});
 
 interface AiConfigTabProps {
   settings: AdminSettings;
   quotaEnabled: boolean;
-  llmBaseUrl: string;
-  setLlmBaseUrl: (v: string) => void;
-  llmModel: string;
-  setLlmModel: (v: string) => void;
-  llmPlanningModel: string;
-  setLlmPlanningModel: (v: string) => void;
-  llmNegModel: string;
-  setLlmNegModel: (v: string) => void;
-  llmApiKey: string;
-  setLlmApiKey: (v: string) => void;
-  clearLlmApiKey: boolean;
-  setClearLlmApiKey: (v: boolean) => void;
-  allowUserByok: boolean;
-  setAllowUserByok: (v: boolean | ((prev: boolean) => boolean)) => void;
-  freeDailyAiLimit: string;
-  setFreeDailyAiLimit: (v: string) => void;
-  proDailyAiLimit: string;
-  setProDailyAiLimit: (v: string) => void;
-  aiDirty: boolean;
-  savingAi: boolean;
-  testingAi: boolean;
-  setTestingAi: (v: boolean) => void;
-  aiTestResult: { ok: boolean; msg: string } | null;
-  setAiTestResult: (v: { ok: boolean; msg: string } | null) => void;
-  onSaveAi: () => Promise<void>;
+  onSettingsSaved: (nextSettings: AdminSettings) => Promise<void> | void;
 }
 
-export function AiConfigTab({
-  settings,
-  quotaEnabled,
-  llmBaseUrl,
-  setLlmBaseUrl,
-  llmModel,
-  setLlmModel,
-  llmPlanningModel,
-  setLlmPlanningModel,
-  llmNegModel,
-  setLlmNegModel,
-  llmApiKey,
-  setLlmApiKey,
-  clearLlmApiKey,
-  setClearLlmApiKey,
-  allowUserByok,
-  setAllowUserByok,
-  freeDailyAiLimit,
-  setFreeDailyAiLimit,
-  proDailyAiLimit,
-  setProDailyAiLimit,
-  aiDirty,
-  savingAi,
-  testingAi,
-  setTestingAi,
-  aiTestResult,
-  setAiTestResult,
-  onSaveAi,
-}: AiConfigTabProps) {
+export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfigTabProps) {
+  const pushToast = useUIStore((s) => s.pushToast);
+  const { busy: savingAi, run } = useAsyncRunner("保存失败");
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const isAiDirty = useCallback(
+    (d: AiConfigDraft, s: AdminSettings) =>
+      d.llmBaseUrl.trim().replace(/\/+$/, "") !== (s.llm_base_url || "") ||
+      d.llmModel.trim() !== (s.llm_model || "") ||
+      d.llmPlanningModel.trim() !== (s.llm_planning_model || "") ||
+      d.llmNegModel.trim() !== (s.llm_negotiation_model || "") ||
+      d.llmApiKey.trim().length > 0 ||
+      d.clearLlmApiKey ||
+      d.allowUserByok !== Boolean(s.allow_user_byok) ||
+      (quotaEnabled &&
+        ((Number(d.freeDailyAiLimit) || 0) !== (s.free_daily_ai_limit ?? 20) ||
+          (Number(d.proDailyAiLimit) || 0) !== (s.pro_daily_ai_limit ?? 200))),
+    [quotaEnabled]
+  );
+
+  const { draft, setDraft, dirty: aiDirty, resetFrom } = useSettingsForm(
+    settings,
+    useCallback(toAiDraft, []),
+    isAiDirty
+  );
+
   const { fetchingModels, fetchedModels, modelsHint, discoverModels } = useLlmModelDiscovery({
     fetchModels: (params) => adminApi.fetchLlmModels(params),
     modelNoun: "模型",
     successHintSuffix: "可点击输入框右侧下拉选择或手动填写。",
   });
+
+  const handleSaveAi = async () => {
+    setAiTestResult(null);
+    await run(async () => {
+      const res = await adminApi.patchSettings({
+        llm_base_url: draft.llmBaseUrl,
+        llm_model: draft.llmModel,
+        llm_planning_model: draft.llmPlanningModel,
+        llm_negotiation_model: draft.llmNegModel,
+        llm_api_key: draft.llmApiKey.trim() || undefined,
+        clear_llm_api_key: draft.clearLlmApiKey,
+        allow_user_byok: draft.allowUserByok,
+        ...(quotaEnabled
+          ? {
+              free_daily_ai_limit: Math.max(0, Number(draft.freeDailyAiLimit) || 0),
+              pro_daily_ai_limit: Math.max(0, Number(draft.proDailyAiLimit) || 0),
+            }
+          : {}),
+      });
+      resetFrom(res.settings);
+      await onSettingsSaved(res.settings);
+      pushToast({
+        message: quotaEnabled ? "站点 AI 模型与额度设置已保存" : "AI 模型配置已保存",
+        tone: "success",
+      });
+    });
+  };
+
+  const handleTestAi = async () => {
+    setTestingAi(true);
+    setAiTestResult(null);
+    try {
+      const res = await adminApi.testLlm({
+        base_url: draft.llmBaseUrl.trim() || undefined,
+        api_key: draft.llmApiKey.trim() || undefined,
+        model: draft.llmModel.trim() || undefined,
+      });
+      setAiTestResult({
+        ok: true,
+        msg: `连通正常（${res.model}，${res.latency_ms} ms）：${res.preview}`,
+      });
+    } catch (err) {
+      setAiTestResult({
+        ok: false,
+        msg: formatFriendlyError(err, "模型测试失败"),
+      });
+    } finally {
+      setTestingAi(false);
+    }
+  };
 
   return (
     <div className="flex max-w-2xl flex-col gap-6 text-xs">
@@ -84,134 +136,46 @@ export function AiConfigTab({
               由后端统一持有 API Key 并处理文本解析与协商，留空且未清除时沿用环境变量。
             </p>
           </div>
-          {settings.has_llm_api_key && !clearLlmApiKey && (
+          {settings.has_llm_api_key && !draft.clearLlmApiKey && (
             <span className="text-[11px] text-[#047857]">已加密存储服务端密钥</span>
           )}
         </div>
 
-        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-          <span className="text-[#6B7280]">常用预设：</span>
-          {ADMIN_PROVIDER_PRESETS.map((p) => (
-            <button
-              key={p.label}
-              type="button"
-              onClick={() => {
-                setLlmBaseUrl(p.baseUrl);
-                if (!llmModel.trim()) setLlmModel(p.model);
-              }}
-              className="rounded border border-[#E5E7EB] bg-[#F9FAFB] px-2 py-0.5 text-[#374151] hover:border-[#111827]"
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 rounded-lg border border-[#E5E7EB] p-4 sm:grid-cols-2">
-          <label className="text-[#374151] sm:col-span-2">
-            Base URL
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <input
-                type="url"
-                value={llmBaseUrl}
-                onChange={(e) => setLlmBaseUrl(e.target.value)}
-                placeholder="https://api.openai.com/v1"
-                className="font-mono-num min-w-[220px] flex-1 rounded-md border border-[#D1D5DB] px-3 py-1.5"
-              />
-              <button
-                type="button"
-                disabled={fetchingModels || (!llmBaseUrl.trim() && !settings.llm_base_url)}
-                onClick={() => void discoverModels(llmBaseUrl, llmApiKey)}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
-              >
-                <ListFilter className="h-3.5 w-3.5 text-[#6B7280]" />
-                {fetchingModels ? "获取中…" : "获取模型列表"}
-              </button>
-            </div>
-          </label>
-          <div className="text-[#374151]">
-            <label className="block">
-              默认模型（提取与日常解析）
-              <ModelCombobox
-                ariaLabel="默认模型（提取与日常解析）"
-                value={llmModel}
-                onChange={setLlmModel}
-                models={fetchedModels}
-                placeholder="gpt-4o-mini / deepseek-chat"
-              />
-            </label>
-          </div>
-          <label className="text-[#374151]">
-            服务端 API Key
-            <input
-              type="password"
-              value={llmApiKey}
-              onChange={(e) => {
-                setLlmApiKey(e.target.value);
-                setClearLlmApiKey(false);
-              }}
-              placeholder={settings.has_llm_api_key ? "留空保持原密钥" : "sk-..."}
-              className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
-            />
-          </label>
-          <div className="text-[#374151]">
-            <label className="block">
-              规划拆分模型（可选）
-              <ModelCombobox
-                ariaLabel="规划拆分模型（可选）"
-                value={llmPlanningModel}
-                onChange={setLlmPlanningModel}
-                models={fetchedModels}
-                placeholder="留空跟随默认模型"
-              />
-            </label>
-          </div>
-          <div className="text-[#374151]">
-            <label className="block">
-              跨组协商模型（可选）
-              <ModelCombobox
-                ariaLabel="跨组协商模型（可选）"
-                value={llmNegModel}
-                onChange={setLlmNegModel}
-                models={fetchedModels}
-                placeholder="留空跟随默认模型"
-              />
-            </label>
-          </div>
-        </div>
-
-        {modelsHint && (
-          <div
-            className={`mt-2.5 rounded-md px-3 py-2 text-[11px] ${
-              modelsHint.ok
-                ? "border border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]"
-                : "border border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]"
-            }`}
-          >
-            {modelsHint.text}
-          </div>
-        )}
-
-        {aiTestResult && (
-          <div
-            className={`mt-3 rounded-md px-3 py-2 ${
-              aiTestResult.ok
-                ? "bg-[#ECFDF5] text-[#047857]"
-                : "bg-[#FEF2F2] text-[#B91C1C]"
-            }`}
-          >
-            {aiTestResult.msg}
-          </div>
-        )}
+        <LlmProviderFields
+          variant="admin"
+          presets={ADMIN_PROVIDER_PRESETS}
+          baseUrl={draft.llmBaseUrl}
+          onBaseUrlChange={(v) => setDraft((p) => ({ ...p, llmBaseUrl: v }))}
+          model={draft.llmModel}
+          onModelChange={(v) => setDraft((p) => ({ ...p, llmModel: v }))}
+          planningModel={draft.llmPlanningModel}
+          onPlanningModelChange={(v) => setDraft((p) => ({ ...p, llmPlanningModel: v }))}
+          negotiationModel={draft.llmNegModel}
+          onNegotiationModelChange={(v) => setDraft((p) => ({ ...p, llmNegModel: v }))}
+          apiKey={draft.llmApiKey}
+          onApiKeyChange={(v) =>
+            setDraft((p) => ({ ...p, llmApiKey: v, clearLlmApiKey: false }))
+          }
+          apiKeyLabel="服务端 API Key"
+          apiKeyPlaceholder={settings.has_llm_api_key ? "留空保持原密钥" : "sk-..."}
+          fetchingModels={fetchingModels}
+          fetchModelsDisabled={
+            fetchingModels || (!draft.llmBaseUrl.trim() && !settings.llm_base_url)
+          }
+          fetchedModels={fetchedModels}
+          modelsHint={modelsHint}
+          onDiscoverModels={() => discoverModels(draft.llmBaseUrl, draft.llmApiKey)}
+          testResult={aiTestResult}
+        />
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3">
-            {settings.has_llm_api_key && !clearLlmApiKey && (
+            {settings.has_llm_api_key && !draft.clearLlmApiKey && (
               <button
                 type="button"
-                onClick={() => {
-                  setClearLlmApiKey(true);
-                  setLlmApiKey("");
-                }}
+                onClick={() =>
+                  setDraft((p) => ({ ...p, clearLlmApiKey: true, llmApiKey: "" }))
+                }
                 className="text-[#6B7280] hover:text-[#B91C1C]"
               >
                 清除已保存密钥
@@ -219,29 +183,11 @@ export function AiConfigTab({
             )}
             <button
               type="button"
-              disabled={testingAi || (!settings.llm_configured && (!llmBaseUrl.trim() || !llmModel.trim()))}
-              onClick={async () => {
-                setTestingAi(true);
-                setAiTestResult(null);
-                try {
-                  const res = await adminApi.testLlm({
-                    base_url: llmBaseUrl.trim() || undefined,
-                    api_key: llmApiKey.trim() || undefined,
-                    model: llmModel.trim() || undefined,
-                  });
-                  setAiTestResult({
-                    ok: true,
-                    msg: `连通正常（${res.model}，${res.latency_ms} ms）：${res.preview}`,
-                  });
-                } catch (err) {
-                  setAiTestResult({
-                    ok: false,
-                    msg: formatFriendlyError(err, "模型测试失败"),
-                  });
-                } finally {
-                  setTestingAi(false);
-                }
-              }}
+              disabled={
+                testingAi ||
+                (!settings.llm_configured && (!draft.llmBaseUrl.trim() || !draft.llmModel.trim()))
+              }
+              onClick={() => void handleTestAi()}
               className="rounded-md border border-[#D1D5DB] bg-white px-3 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
             >
               {testingAi ? "测试中…" : "测试模型连通"}
@@ -271,16 +217,14 @@ export function AiConfigTab({
         <div className="flex flex-col gap-4 rounded-lg border border-[#E5E7EB] p-4">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <div className="font-medium text-[#111827]">
-                允许用户自定义 API Key（BYOK）
-              </div>
+              <div className="font-medium text-[#111827]">允许用户自定义 API Key（BYOK）</div>
               <p className="mt-1 text-[11px] leading-relaxed text-[#6B7280]">
                 关闭后网页端仅可使用站点默认模型；开启后可在个人设置中填写自有接口。
               </p>
             </div>
             <CueSwitch
-              checked={allowUserByok}
-              onCheckedChange={(checked) => setAllowUserByok(checked)}
+              checked={draft.allowUserByok}
+              onCheckedChange={(checked) => setDraft((p) => ({ ...p, allowUserByok: checked }))}
               ariaLabel="允许用户自定义个人 API Key"
               tone="ink"
             />
@@ -294,8 +238,8 @@ export function AiConfigTab({
                   type="number"
                   min={0}
                   max={100000}
-                  value={freeDailyAiLimit}
-                  onChange={(e) => setFreeDailyAiLimit(e.target.value)}
+                  value={draft.freeDailyAiLimit}
+                  onChange={(e) => setDraft((p) => ({ ...p, freeDailyAiLimit: e.target.value }))}
                   className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
                 />
               </label>
@@ -305,8 +249,8 @@ export function AiConfigTab({
                   type="number"
                   min={0}
                   max={1000000}
-                  value={proDailyAiLimit}
-                  onChange={(e) => setProDailyAiLimit(e.target.value)}
+                  value={draft.proDailyAiLimit}
+                  onChange={(e) => setDraft((p) => ({ ...p, proDailyAiLimit: e.target.value }))}
                   className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
                 />
               </label>
@@ -314,7 +258,10 @@ export function AiConfigTab({
           ) : (
             <div className="border-t border-[#E5E7EB] pt-3 text-[11px] text-[#6B7280]">
               当前未启用每日调用限额；如需开启配额控制，请配置环境变量{" "}
-              <code className="font-mono-num text-[#111827]">ONCUE_QUOTA_ENFORCEMENT_ENABLED=true</code>。
+              <code className="font-mono-num text-[#111827]">
+                ONCUE_QUOTA_ENFORCEMENT_ENABLED=true
+              </code>
+              。
             </div>
           )}
         </div>
@@ -324,7 +271,7 @@ export function AiConfigTab({
         <button
           type="button"
           disabled={!aiDirty || savingAi}
-          onClick={() => void onSaveAi()}
+          onClick={() => void handleSaveAi()}
           className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-4 py-2 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
         >
           <Check className="h-3.5 w-3.5" />

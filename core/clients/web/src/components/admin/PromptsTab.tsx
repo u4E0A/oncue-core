@@ -1,41 +1,114 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, History, RotateCcw } from "lucide-react";
+import { useAsyncRunner } from "../../hooks/useAsyncRunner";
+import { adminApi } from "../../lib/adminApi";
 import type { AdminPromptItem } from "../../lib/types";
+import { useUIStore } from "../../store/uiStore";
 import { InlineConfirm } from "../ui/InlineConfirm";
 import { formatDateTime } from "./adminShared";
 
 interface PromptsTabProps {
-  prompts: AdminPromptItem[];
-  promptsLoading: boolean;
-  selectedPromptKey: string;
-  onSelectPromptKey: (key: string) => void;
-  promptDraft: string;
-  setPromptDraft: (val: string | ((prev: string) => string)) => void;
-  promptNote: string;
-  setPromptNote: (val: string) => void;
-  savingPrompt: boolean;
-  onSavePrompt: () => Promise<void>;
-  onRollbackPrompt: (version?: number) => Promise<void>;
+  syncTick?: number;
+  onPromptMutated?: () => void;
 }
 
-export function PromptsTab({
-  prompts,
-  promptsLoading,
-  selectedPromptKey,
-  onSelectPromptKey,
-  promptDraft,
-  setPromptDraft,
-  promptNote,
-  setPromptNote,
-  savingPrompt,
-  onSavePrompt,
-  onRollbackPrompt,
-}: PromptsTabProps) {
+export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
+  const pushToast = useUIStore((s) => s.pushToast);
+  const { busy: savingPrompt, run } = useAsyncRunner("操作 Prompt 失败");
+  const [prompts, setPrompts] = useState<AdminPromptItem[]>([]);
+  const [promptsLoading, setPromptsLoading] = useState(true);
+  const [selectedPromptKey, setSelectedPromptKey] = useState("ingest_extract");
+  const [promptDraft, setPromptDraft] = useState("");
+  const [promptNote, setPromptNote] = useState("");
   const [showPromptHistory, setShowPromptHistory] = useState(true);
+
   const selectedPrompt =
     prompts.find((p) => p.prompt_key === selectedPromptKey) ?? prompts[0] ?? null;
   const promptDirty =
     selectedPrompt !== null && promptDraft.trim() !== selectedPrompt.active_content.trim();
+
+  const dirtyRef = useRef(promptDirty);
+  dirtyRef.current = promptDirty;
+  const selectedKeyRef = useRef(selectedPromptKey);
+  selectedKeyRef.current = selectedPromptKey;
+  const initializedRef = useRef(false);
+
+  const cancelledRef = useRef(false);
+  useEffect(() => {
+    cancelledRef.current = false;
+    return () => {
+      cancelledRef.current = true;
+    };
+  }, []);
+
+  const loadPrompts = useCallback(async (preserveDirty: boolean) => {
+    setPromptsLoading((prev) => (initializedRef.current ? prev : true));
+    try {
+      const res = await adminApi.listPrompts();
+      if (cancelledRef.current) return;
+      setPrompts(res.items);
+      const current =
+        res.items.find((p) => p.prompt_key === selectedKeyRef.current) || res.items[0];
+      if (current) {
+        setSelectedPromptKey(current.prompt_key);
+        if (!preserveDirty || !dirtyRef.current || !initializedRef.current) {
+          setPromptDraft(current.active_content);
+        }
+      }
+      initializedRef.current = true;
+    } catch {
+      if (!cancelledRef.current && !initializedRef.current) {
+        pushToast({ message: "加载 Prompt 策略失败", tone: "warn" });
+      }
+    } finally {
+      if (!cancelledRef.current) setPromptsLoading(false);
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    void loadPrompts(initializedRef.current);
+  }, [loadPrompts, syncTick]);
+
+  const applyUpdatedPrompt = (updated: AdminPromptItem) => {
+    setPrompts((prev) => prev.map((p) => (p.prompt_key === updated.prompt_key ? updated : p)));
+    setSelectedPromptKey(updated.prompt_key);
+    setPromptDraft(updated.active_content);
+    setPromptNote("");
+    onPromptMutated?.();
+  };
+
+  const handleSavePrompt = async () => {
+    if (!selectedPrompt || !promptDraft.trim()) return;
+    await run(
+      async () => {
+        const res = await adminApi.updatePrompt(selectedPrompt.prompt_key, {
+          content: promptDraft,
+          change_note: promptNote.trim(),
+        });
+        applyUpdatedPrompt(res.prompt);
+        pushToast({
+          message: `已保存 ${selectedPrompt.prompt_key} v${res.prompt.active_version}（立即生效）`,
+          tone: "success",
+        });
+      },
+      { errorFallback: "保存 Prompt 失败" }
+    );
+  };
+
+  const handleRollbackPrompt = async (version?: number) => {
+    if (!selectedPrompt) return;
+    await run(
+      async () => {
+        const res = await adminApi.rollbackPrompt(selectedPrompt.prompt_key, version ?? 0);
+        applyUpdatedPrompt(res.prompt);
+        pushToast({
+          message: version ? `已回滚至 v${version}` : "已恢复内置多语言默认模板",
+          tone: "success",
+        });
+      },
+      { errorFallback: "回滚失败" }
+    );
+  };
 
   return (
     <div className="flex flex-col gap-4 text-xs">
@@ -60,7 +133,7 @@ export function PromptsTab({
                   key={item.prompt_key}
                   type="button"
                   onClick={() => {
-                    onSelectPromptKey(item.prompt_key);
+                    setSelectedPromptKey(item.prompt_key);
                     setPromptDraft(item.active_content);
                     setPromptNote("");
                   }}
@@ -162,13 +235,13 @@ export function PromptsTab({
                     confirmLabel="确认恢复"
                     confirmClassName="rounded bg-[#B45309] px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-40"
                     cancelClassName="rounded px-1.5 py-0.5 text-[11px] text-[#78350F] hover:bg-[#FEF3C7]"
-                    onConfirm={() => onRollbackPrompt(0)}
+                    onConfirm={() => handleRollbackPrompt(0)}
                   />
                 )}
                 <button
                   type="button"
                   disabled={savingPrompt || !promptDraft.trim() || !promptDirty}
-                  onClick={() => void onSavePrompt()}
+                  onClick={() => void handleSavePrompt()}
                   className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-4 py-1.5 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
                 >
                   <Check className="h-3.5 w-3.5" />
@@ -189,7 +262,9 @@ export function PromptsTab({
               {showPromptHistory && (
                 <div className="mt-2.5 flex flex-col gap-1.5">
                   {selectedPrompt.versions.length === 0 ? (
-                    <p className="text-[#9CA3AF]">当前使用系统内置多语言默认版本，尚无数据库覆盖历史。</p>
+                    <p className="text-[#9CA3AF]">
+                      当前使用系统内置多语言默认版本，尚无数据库覆盖历史。
+                    </p>
                   ) : (
                     selectedPrompt.versions.map((ver) => (
                       <div
@@ -205,7 +280,9 @@ export function PromptsTab({
                               当前生效
                             </span>
                           )}
-                          <span className="text-[#4B5563]">{ver.change_note || "未填写备注"}</span>
+                          <span className="text-[#4B5563]">
+                            {ver.change_note || "未填写备注"}
+                          </span>
                           <span className="font-mono-num text-[10px] text-[#9CA3AF]">
                             {ver.updated_by || "—"} · {formatDateTime(ver.created_at)}
                           </span>
@@ -218,7 +295,7 @@ export function PromptsTab({
                             busy={savingPrompt}
                             triggerLabel="回滚至此版"
                             confirmLabel={`确认回滚 v${ver.version}`}
-                            onConfirm={() => onRollbackPrompt(ver.version)}
+                            onConfirm={() => handleRollbackPrompt(ver.version)}
                           />
                         )}
                       </div>

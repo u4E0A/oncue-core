@@ -15,6 +15,7 @@ import { useAsyncRunner } from "../hooks/useAsyncRunner";
 import { useUIStore } from "../store/uiStore";
 import { GestureCoachPopover } from "./GestureCoach";
 import { CueSelect } from "./ui/CueSelect";
+import { FactCandidateList } from "./drafts/FactCandidateList";
 
 interface ReviewPanelProps {
   run: RunRecord;
@@ -419,39 +420,20 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
             })}
           </div>
 
-          {facts.length > 0 && (
-            <div className="mt-4 border-t border-[#E2E8F0] pt-3">
-              <div className="mb-2 text-[11px] font-medium text-[#64748B]">
-                识别到的项目资料（勾选同步保存）
-              </div>
-              <div className="flex flex-col gap-1.5">
-                {facts.map((f, idx) => (
-                  <label
-                    key={`${f.label}-${idx}`}
-                    className="flex cursor-pointer items-start gap-2 rounded-lg border border-[#E2E8F0] bg-white p-2 text-xs"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selectedFactIdx.has(idx)}
-                      onChange={() =>
-                        setSelectedFactIdx((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(idx)) next.delete(idx);
-                          else next.add(idx);
-                          return next;
-                        })
-                      }
-                      className="mt-0.5 accent-[#0E7490]"
-                    />
-                    <div className="min-w-0">
-                      <div className="font-medium text-[#0F172A]">{f.label}</div>
-                      <div className="font-mono-num text-[11px] text-[#475569]">{f.value}</div>
-                    </div>
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
+          <FactCandidateList
+            variant="review"
+            heading="识别到的项目资料（勾选同步保存）"
+            facts={facts}
+            selectedIndices={selectedFactIdx}
+            onToggle={(idx) =>
+              setSelectedFactIdx((prev) => {
+                const next = new Set(prev);
+                if (next.has(idx)) next.delete(idx);
+                else next.add(idx);
+                return next;
+              })
+            }
+          />
         </div>
       </div>
     </motion.section>

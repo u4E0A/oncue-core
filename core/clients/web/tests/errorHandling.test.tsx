@@ -184,10 +184,8 @@ describe("Aligned API error parsing & frontend pre-validation", () => {
 
     render(
       <DeveloperTab
-        tokens={[]}
-        setTokens={vi.fn()}
-        webhooks={[]}
-        setWebhooks={vi.fn()}
+        initialTokens={[]}
+        initialWebhooks={[]}
         publicBaseUrl="https://oncue.example.com"
         onCopyText={vi.fn(async () => {})}
       />
@@ -221,29 +219,21 @@ describe("Aligned API error parsing & frontend pre-validation", () => {
       <AiServiceTab
         user={SAMPLE_USER}
         quotaEnabled={false}
-        llmConfigured={false}
-        setLlmConfigured={vi.fn()}
-        llmSource="none"
-        setLlmSource={vi.fn()}
-        llmAllowByok={true}
-        aiQuota={null}
-        baseUrl="https://user:pw@evil.example/v1"
-        setBaseUrl={vi.fn()}
-        modelName="deepseek-chat"
-        setModelName={vi.fn()}
-        planningModel=""
-        setPlanningModel={vi.fn()}
-        negModel=""
-        setNegModel={vi.fn()}
-        apiKey="sk-test"
-        setApiKey={vi.fn()}
-        hasKey={false}
-        setHasKey={vi.fn()}
+        initialAllowByok={true}
         onChanged={vi.fn()}
         onCloseDialog={vi.fn()}
       />
     );
 
+    fireEvent.change(screen.getByPlaceholderText("https://api.openai.com/v1"), {
+      target: { value: "https://user:pw@evil.example/v1" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "默认模型（提取与日常解析）" }), {
+      target: { value: "deepseek-chat" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("sk-..."), {
+      target: { value: "sk-test" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     expect(putSpy).not.toHaveBeenCalled();
     expect(await screen.findByText(/不允许携带内嵌用户名或密码凭据/)).toBeInTheDocument();
@@ -253,28 +243,21 @@ describe("Aligned API error parsing & frontend pre-validation", () => {
       <AiServiceTab
         user={SAMPLE_USER}
         quotaEnabled={false}
-        llmConfigured={false}
-        setLlmConfigured={vi.fn()}
-        llmSource="none"
-        setLlmSource={vi.fn()}
-        llmAllowByok={true}
-        aiQuota={null}
-        baseUrl="http://127.0.0.1:11434/v1"
-        setBaseUrl={vi.fn()}
-        modelName="qwen2.5:7b"
-        setModelName={vi.fn()}
-        planningModel=""
-        setPlanningModel={vi.fn()}
-        negModel=""
-        setNegModel={vi.fn()}
-        apiKey="sk-test"
-        setApiKey={vi.fn()}
-        hasKey={false}
-        setHasKey={vi.fn()}
+        initialAllowByok={true}
         onChanged={vi.fn()}
         onCloseDialog={vi.fn()}
       />
     );
+
+    fireEvent.change(screen.getByPlaceholderText("https://api.openai.com/v1"), {
+      target: { value: "http://127.0.0.1:11434/v1" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "默认模型（提取与日常解析）" }), {
+      target: { value: "qwen2.5:7b" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("sk-..."), {
+      target: { value: "sk-test" },
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
     await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));

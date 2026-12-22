@@ -1,14 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
+import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { api } from "../lib/api";
+import { useShallow } from "zustand/react/shallow";
 import { computeDayLanes, getWeekDays, toLocalDateKey } from "../lib/dateUtils";
-import { useGestureCoach } from "../lib/gestureCoach";
-import type { RippleImpact, Scope, ScopeMember, TaskCard } from "../lib/types";
+import type { Scope, ScopeMember, TaskCard } from "../lib/types";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useMinuteClock } from "../hooks/useMinuteClock";
 import { useUIStore } from "../store/uiStore";
 import { GestureCoachPopover } from "./GestureCoach";
+import { useWeekGridDrag } from "./weekgrid/useWeekGridDrag";
 import { WeekDayHeader } from "./weekgrid/WeekDayHeader";
 import { PX_PER_HOUR, WeekDragGhost, WeekTaskBlock } from "./weekgrid/WeekTaskBlock";
 
@@ -24,21 +23,6 @@ interface WeekGridViewProps {
 
 const DEFAULT_START_HOUR = 8;
 const DEFAULT_END_HOUR = 22;
-const SNAP_MINUTES = 15;
-
-interface DragSession {
-  task: TaskCard;
-  mode: "move" | "resize";
-  originClientX: number;
-  originClientY: number;
-  initialStartMin: number;
-  initialDurationMin: number;
-  initialDayIdx: number;
-  currentStartMin: number;
-  currentDurationMin: number;
-  currentDayIdx: number;
-  moved: boolean;
-}
 
 export function WeekGridView({
   tasks,
@@ -69,63 +53,11 @@ export function WeekGridView({
     }))
   );
   const days = useMemo(() => getWeekDays(weekOffset), [weekOffset]);
-  const [drag, setDrag] = useState<DragSession | null>(null);
-  const [pendingMove, setPendingMove] = useState<{
-    taskId: string;
-    dueAt: string;
-    durationMinutes: number;
-  } | null>(null);
-  const [ripple, setRipple] = useState<RippleImpact | null>(null);
-  const [shakeTaskId, setShakeTaskId] = useState<string | null>(null);
-  const [activeCoachKind, setActiveCoachKind] = useState<"move" | "resize" | "other_locked">("move");
   const [mobileSpan, setMobileSpan] = useState<1 | 3 | 7>(3);
   const isNarrow = useMediaQuery("(max-width: 767px)");
   const nowMs = useMinuteClock();
   const nowDate = new Date(nowMs);
   const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
-
-  const gridColsRef = useRef<HTMLDivElement | null>(null);
-  const dragRef = useRef<DragSession | null>(null);
-  const rippleRef = useRef<RippleImpact | null>(null);
-  const dragMetaRef = useRef<{ downAt: number; maxDist: number }>({ downAt: 0, maxDist: 0 });
-  const dragCleanupRef = useRef<(() => void) | null>(null);
-  const suppressClickTaskRef = useRef<string | null>(null);
-  const hasDraggableTask = tasks.some(
-    (t) =>
-      Boolean(t.due_at) &&
-      t.time_mode !== "TBD" &&
-      t.state !== "DONE" &&
-      t.state !== "CANCELLED_NOTICE" &&
-      (t.assignee_id === currentUserId || t.scope_id.startsWith("personal/"))
-  );
-  const dragCoach = useGestureCoach("week_drag_reschedule", { autoShow: hasDraggableTask });
-  const resizeCoach = useGestureCoach("week_resize_duration", { autoShow: false });
-  const otherCardCoach = useGestureCoach("week_other_card_locked", { autoShow: false });
-
-  useEffect(() => {
-    rippleRef.current = ripple;
-  }, [ripple]);
-
-  useEffect(() => {
-    return () => {
-      dragCleanupRef.current?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (otherCardCoach.open) setActiveCoachKind("other_locked");
-    else if (resizeCoach.open) setActiveCoachKind("resize");
-    else if (dragCoach.open) setActiveCoachKind("move");
-  }, [dragCoach.open, resizeCoach.open, otherCardCoach.open]);
-
-  const effectiveTasks = useMemo(() => {
-    if (!pendingMove) return tasks;
-    return tasks.map((t) =>
-      t.task_id === pendingMove.taskId
-        ? { ...t, due_at: pendingMove.dueAt, duration_minutes: pendingMove.durationMinutes }
-        : t
-    );
-  }, [tasks, pendingMove]);
 
   const visibleDays = useMemo(() => {
     const indexed = days.map((day, dayIdx) => ({ day, dayIdx }));
@@ -135,6 +67,42 @@ export function WeekGridView({
     const start = Math.max(0, Math.min(7 - mobileSpan, anchor));
     return indexed.slice(start, start + mobileSpan);
   }, [days, isNarrow, mobileSpan]);
+
+  const [prelimStartHour, setPrelimStartHour] = useState(DEFAULT_START_HOUR);
+  const [prelimHours, setPrelimHours] = useState(() =>
+    Array.from({ length: DEFAULT_END_HOUR - DEFAULT_START_HOUR + 1 }, (_, i) => DEFAULT_START_HOUR + i)
+  );
+
+  const {
+    drag,
+    pendingMove,
+    ripple,
+    shakeTaskId,
+    gridColsRef,
+    suppressClickTaskRef,
+    shownCoach,
+    startDrag,
+    probeBlockedDrag,
+  } = useWeekGridDrag({
+    tasks,
+    days,
+    visibleDays,
+    startHour: prelimStartHour,
+    hours: prelimHours,
+    currentUserId,
+    openInspector,
+    pushToast,
+    onReschedule,
+  });
+
+  const effectiveTasks = useMemo(() => {
+    if (!pendingMove) return tasks;
+    return tasks.map((t) =>
+      t.task_id === pendingMove.taskId
+        ? { ...t, due_at: pendingMove.dueAt, duration_minutes: pendingMove.durationMinutes }
+        : t
+    );
+  }, [tasks, pendingMove]);
 
   const { startHour, hours } = useMemo(() => {
     const visibleDates = new Set(days.map((d) => d.isoDate));
@@ -151,209 +119,19 @@ export function WeekGridView({
     }
     const clampedMin = Math.max(0, minHour);
     const clampedMax = Math.min(23, Math.max(clampedMin, maxHour));
-    return {
-      startHour: clampedMin,
-      hours: Array.from({ length: clampedMax - clampedMin + 1 }, (_, i) => clampedMin + i),
-    };
-  }, [days, effectiveTasks]);
-
-  const visibleDaysRef = useRef(visibleDays);
-  visibleDaysRef.current = visibleDays;
-  const startHourRef = useRef(startHour);
-  startHourRef.current = startHour;
-  const hoursRef = useRef(hours);
-  hoursRef.current = hours;
-
-  const dragProposedIso = useMemo(() => {
-    if (!drag || !drag.moved) return null;
-    const dayInfo = days[drag.currentDayIdx];
-    if (!dayInfo) return null;
-    const d = new Date(dayInfo.dateObj);
-    d.setHours(Math.floor(drag.currentStartMin / 60), drag.currentStartMin % 60, 0, 0);
-    return d.toISOString();
-  }, [drag, days]);
-
-  useEffect(() => {
-    setRipple(null);
-    if (!drag || !drag.moved || !dragProposedIso) return;
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await api.ripplePreview(
-          drag.task.task_id,
-          dragProposedIso,
-          drag.currentDurationMin
-        );
-        setRipple(res);
-      } catch {
-        setRipple(null);
-      }
-    }, 200);
-    return () => window.clearTimeout(timer);
-  }, [drag?.task.task_id, drag?.moved, drag?.currentDurationMin, dragProposedIso]);
-
-  const startDrag = (
-    e: React.PointerEvent,
-    task: TaskCard,
-    mode: "move" | "resize",
-    dayIdx: number,
-    startMin: number
-  ) => {
-    if (task.state === "DONE" || task.state === "CANCELLED_NOTICE") return;
-    if (task.assignee_id !== currentUserId && !task.scope_id.startsWith("personal/")) return;
-    e.stopPropagation();
-    dragCleanupRef.current?.();
-    dragMetaRef.current = { downAt: Date.now(), maxDist: 0 };
-    const initialSession: DragSession = {
-      task,
-      mode,
-      originClientX: e.clientX,
-      originClientY: e.clientY,
-      initialStartMin: startMin,
-      initialDurationMin: task.duration_minutes,
-      initialDayIdx: dayIdx,
-      currentStartMin: startMin,
-      currentDurationMin: task.duration_minutes,
-      currentDayIdx: dayIdx,
-      moved: false,
-    };
-    dragRef.current = initialSession;
-    setDrag(initialSession);
-
-    const onPointerMove = (mv: PointerEvent) => {
-      const cur = dragRef.current;
-      if (!cur) return;
-      const dx = mv.clientX - cur.originClientX;
-      const dy = mv.clientY - cur.originClientY;
-      const dist = Math.hypot(dx, dy);
-      dragMetaRef.current.maxDist = Math.max(dragMetaRef.current.maxDist, dist);
-      const moved = cur.moved || dist > 5;
-      const deltaMinRaw = (dy / PX_PER_HOUR) * 60;
-      const deltaMinSnap = Math.round(deltaMinRaw / SNAP_MINUTES) * SNAP_MINUTES;
-
-      let nextSession: DragSession;
-      if (cur.mode === "move") {
-        const curVisible = visibleDaysRef.current;
-        const colCount = curVisible.length || 7;
-        const rectWidth = gridColsRef.current?.getBoundingClientRect().width ?? 0;
-        const colWidth = rectWidth > 0 ? rectWidth / colCount : 150;
-        const colDelta = Math.round(dx / colWidth);
-        const initialPos = curVisible.findIndex((item) => item.dayIdx === cur.initialDayIdx);
-        const basePos = initialPos >= 0 ? initialPos : 0;
-        const nextPos = Math.max(0, Math.min(colCount - 1, basePos + colDelta));
-        const nextDayIdx =
-          curVisible[nextPos]?.dayIdx ?? Math.max(0, Math.min(6, cur.initialDayIdx + colDelta));
-        const curHours = hoursRef.current;
-        const maxStart = (curHours[curHours.length - 1] + 1) * 60 - cur.initialDurationMin;
-        const nextStart = Math.max(
-          startHourRef.current * 60,
-          Math.min(maxStart, cur.initialStartMin + deltaMinSnap)
-        );
-        nextSession = {
-          ...cur,
-          moved,
-          currentDayIdx: nextDayIdx,
-          currentStartMin: nextStart,
-        };
-      } else {
-        const nextDur = Math.max(15, Math.min(8 * 60, cur.initialDurationMin + deltaMinSnap));
-        nextSession = { ...cur, moved, currentDurationMin: nextDur };
-      }
-      dragRef.current = nextSession;
-      setDrag(nextSession);
-    };
-
-    const cleanup = () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerCancel);
-      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
-    };
-
-    const onPointerCancel = () => {
-      cleanup();
-      dragRef.current = null;
-      setDrag(null);
-      rippleRef.current = null;
-      setRipple(null);
-    };
-
-    const onPointerUp = async () => {
-      cleanup();
-      const active = dragRef.current;
-      dragRef.current = null;
-      setDrag(null);
-      const activeRipple = rippleRef.current;
-      rippleRef.current = null;
-      setRipple(null);
-      if (!active) return;
-
-      const elapsed = Date.now() - dragMetaRef.current.downAt;
-      const maxDist = dragMetaRef.current.maxDist;
-
-      if (!active.moved) {
-        if (elapsed >= 320 && maxDist >= 3) {
-          if (active.mode === "resize") {
-            setActiveCoachKind("resize");
-            resizeCoach.recordFailure();
-          } else {
-            setActiveCoachKind("move");
-            dragCoach.recordFailure();
-          }
-          return;
-        }
-        openInspector(active.task.task_id);
-        return;
-      }
-
-      if (activeRipple?.has_hard_conflict) {
-        pushToast({ message: "目标时段已被锁定，已恢复原位", tone: "warn" });
-        setActiveCoachKind("move");
-        dragCoach.recordFailure();
-        return;
-      }
-
-      if (
-        active.mode === "move" &&
-        active.currentDayIdx === active.initialDayIdx &&
-        active.currentStartMin === active.initialStartMin
-      ) {
-        setActiveCoachKind("move");
-        dragCoach.recordFailure();
-        return;
-      }
-      if (
-        active.mode === "resize" &&
-        active.currentDurationMin === active.initialDurationMin
-      ) {
-        setActiveCoachKind("resize");
-        resizeCoach.recordFailure();
-        return;
-      }
-
-      const dayInfo = days[active.currentDayIdx];
-      if (!dayInfo) return;
-      const d = new Date(dayInfo.dateObj);
-      d.setHours(Math.floor(active.currentStartMin / 60), active.currentStartMin % 60, 0, 0);
-      const nextIso = d.toISOString();
-      setPendingMove({
-        taskId: active.task.task_id,
-        dueAt: nextIso,
-        durationMinutes: active.currentDurationMin,
-      });
-      try {
-        await onReschedule(active.task, nextIso, active.currentDurationMin);
-        if (active.mode === "resize") resizeCoach.recordSuccess();
-        else dragCoach.recordSuccess();
-      } finally {
-        setPendingMove(null);
-      }
-    };
-
-    dragCleanupRef.current = cleanup;
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp, { once: true });
-    window.addEventListener("pointercancel", onPointerCancel, { once: true });
-  };
+    const computedHours = Array.from(
+      { length: clampedMax - clampedMin + 1 },
+      (_, i) => clampedMin + i
+    );
+    if (clampedMin !== prelimStartHour) setPrelimStartHour(clampedMin);
+    if (
+      computedHours.length !== prelimHours.length ||
+      computedHours[0] !== prelimHours[0]
+    ) {
+      setPrelimHours(computedHours);
+    }
+    return { startHour: clampedMin, hours: computedHours };
+  }, [days, effectiveTasks, prelimStartHour, prelimHours]);
 
   const totalH = hours.length * PX_PER_HOUR;
   const weekRangeLabel = `${days[0].dateLabel} – ${days[6].dateLabel}`;
@@ -361,49 +139,6 @@ export function WeekGridView({
   const nowStamp = `${String(Math.floor(nowMinutes / 60)).padStart(2, "0")}:${String(
     nowMinutes % 60
   ).padStart(2, "0")}`;
-
-  const probeBlockedDrag = (e: React.PointerEvent, task: TaskCard) => {
-    e.stopPropagation();
-    dragCleanupRef.current?.();
-    const ox = e.clientX;
-    const oy = e.clientY;
-    let triedDrag = false;
-    const onMove = (mv: PointerEvent) => {
-      if (Math.hypot(mv.clientX - ox, mv.clientY - oy) > 8) triedDrag = true;
-    };
-    const cleanup = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      if (dragCleanupRef.current === cleanup) {
-        dragCleanupRef.current = null;
-      }
-    };
-    const onUp = () => {
-      cleanup();
-      if (triedDrag) {
-        suppressClickTaskRef.current = task.task_id;
-        window.setTimeout(() => {
-          if (suppressClickTaskRef.current === task.task_id) suppressClickTaskRef.current = null;
-        }, 250);
-        setShakeTaskId(task.task_id);
-        window.setTimeout(() => setShakeTaskId((cur) => (cur === task.task_id ? null : cur)), 380);
-        setActiveCoachKind("other_locked");
-        otherCardCoach.recordFailure();
-      }
-    };
-    dragCleanupRef.current = cleanup;
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp, { once: true });
-    window.addEventListener("pointercancel", onUp, { once: true });
-  };
-
-  const shownCoach =
-    activeCoachKind === "other_locked" && otherCardCoach.open
-      ? otherCardCoach
-      : activeCoachKind === "resize" && resizeCoach.open
-        ? resizeCoach
-        : dragCoach;
 
   return (
     <div className="relative flex flex-col gap-2.5">

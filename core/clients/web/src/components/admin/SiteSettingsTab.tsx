@@ -1,109 +1,143 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Check, Download, Send } from "lucide-react";
+import { useAsyncRunner } from "../../hooks/useAsyncRunner";
+import { useSettingsForm } from "../../hooks/useSettingsForm";
 import { adminApi } from "../../lib/adminApi";
-import { formatFriendlyError } from "../../lib/api";
 import { IANA_TIMEZONE_OPTIONS } from "../../lib/dateUtils";
-import type { AdminStats, NotificationCategory } from "../../lib/types";
+import type { AdminSettings, AdminStats, NotificationCategory } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { CueSelect } from "../ui/CueSelect";
 import { InlineConfirm } from "../ui/InlineConfirm";
 import { formatBytes } from "./adminShared";
 
+interface SiteSettingsDraft {
+  publicBaseUrl: string;
+  siteName: string;
+  siteSubtitle: string;
+  announcementBanner: string;
+  footerText: string;
+  icpNumber: string;
+  icpUrl: string;
+  defaultTimezone: string;
+}
+
+const toSiteDraft = (s: AdminSettings): SiteSettingsDraft => ({
+  publicBaseUrl: s.public_base_url || "",
+  siteName: s.site_name || "OnCue",
+  siteSubtitle: s.site_subtitle ?? "团队协作与日程协调系统",
+  announcementBanner: s.announcement_banner || "",
+  footerText: s.footer_text || "",
+  icpNumber: s.icp_number || "",
+  icpUrl: s.icp_url || "",
+  defaultTimezone: s.default_timezone || "Asia/Shanghai",
+});
+
+const isSiteDirty = (d: SiteSettingsDraft, s: AdminSettings) =>
+  d.publicBaseUrl.trim().replace(/\/+$/, "") !== (s.public_base_url || "") ||
+  (d.siteName.trim() || "OnCue") !== (s.site_name || "OnCue") ||
+  d.siteSubtitle.trim() !== (s.site_subtitle ?? "团队协作与日程协调系统") ||
+  d.announcementBanner.trim() !== (s.announcement_banner || "") ||
+  d.footerText.trim() !== (s.footer_text || "") ||
+  d.icpNumber.trim() !== (s.icp_number || "") ||
+  d.icpUrl.trim().replace(/\/+$/, "") !== (s.icp_url || "") ||
+  d.defaultTimezone !== (s.default_timezone || "Asia/Shanghai");
+
 interface SiteSettingsTabProps {
   stats: AdminStats;
+  settings: AdminSettings;
   storageBackend?: "sqlite" | "postgresql" | "mysql";
-  publicBaseUrl: string;
-  setPublicBaseUrl: (v: string) => void;
-  siteName: string;
-  setSiteName: (v: string) => void;
-  siteSubtitle: string;
-  setSiteSubtitle: (v: string) => void;
-  announcementBanner: string;
-  setAnnouncementBanner: (v: string) => void;
-  notifyOnBanner: boolean;
-  setNotifyOnBanner: (v: boolean) => void;
-  footerText: string;
-  setFooterText: (v: string) => void;
-  icpNumber: string;
-  setIcpNumber: (v: string) => void;
-  icpUrl: string;
-  setIcpUrl: (v: string) => void;
-  defaultTimezone: string;
-  setDefaultTimezone: (v: string) => void;
-  siteDirty: boolean;
-  savingSite: boolean;
-  onSaveSite: () => Promise<void>;
-  downloadingBackup: boolean;
-  onDownloadBackup: () => Promise<void>;
+  onSettingsSaved: (nextSettings: AdminSettings) => Promise<void> | void;
   onBroadcastDone: () => Promise<void>;
 }
 
 export function SiteSettingsTab({
   stats,
+  settings,
   storageBackend = "sqlite",
-  publicBaseUrl,
-  setPublicBaseUrl,
-  siteName,
-  setSiteName,
-  siteSubtitle,
-  setSiteSubtitle,
-  announcementBanner,
-  setAnnouncementBanner,
-  notifyOnBanner,
-  setNotifyOnBanner,
-  footerText,
-  setFooterText,
-  icpNumber,
-  setIcpNumber,
-  icpUrl,
-  setIcpUrl,
-  defaultTimezone,
-  setDefaultTimezone,
-  siteDirty,
-  savingSite,
-  onSaveSite,
-  downloadingBackup,
-  onDownloadBackup,
+  onSettingsSaved,
   onBroadcastDone,
 }: SiteSettingsTabProps) {
   const pushToast = useUIStore((s) => s.pushToast);
+  const { busyKey, run } = useAsyncRunner("操作失败");
+  const savingSite = busyKey === "save";
+  const sendingNotice = busyKey === "broadcast";
+  const downloadingBackup = busyKey === "backup";
+
+  const [notifyOnBanner, setNotifyOnBanner] = useState(false);
   const [noticeTitle, setNoticeTitle] = useState("");
   const [noticeBody, setNoticeBody] = useState("");
   const [noticeCategory, setNoticeCategory] = useState<NotificationCategory>("platform");
-  const [sendingNotice, setSendingNotice] = useState(false);
   const [confirmBroadcast, setConfirmBroadcast] = useState(false);
+
+  const { draft, setDraft, dirty: siteDirty, resetFrom } = useSettingsForm(
+    settings,
+    useCallback(toSiteDraft, []),
+    useCallback(isSiteDirty, [])
+  );
 
   const browserOrigin =
     typeof window !== "undefined" ? window.location.origin.replace(/\/+$/, "") : "";
-  const normalizedBaseUrl = publicBaseUrl.trim().replace(/\/+$/, "");
+  const normalizedBaseUrl = draft.publicBaseUrl.trim().replace(/\/+$/, "");
   const timezoneOptions = IANA_TIMEZONE_OPTIONS.includes(
-    defaultTimezone as (typeof IANA_TIMEZONE_OPTIONS)[number]
+    draft.defaultTimezone as (typeof IANA_TIMEZONE_OPTIONS)[number]
   )
     ? [...IANA_TIMEZONE_OPTIONS]
-    : [defaultTimezone, ...IANA_TIMEZONE_OPTIONS];
+    : [draft.defaultTimezone, ...IANA_TIMEZONE_OPTIONS];
+
+  const handleSaveSite = async () => {
+    await run(
+      async () => {
+        const res = await adminApi.patchSettings({
+          public_base_url: draft.publicBaseUrl,
+          site_name: draft.siteName,
+          site_subtitle: draft.siteSubtitle,
+          announcement_banner: draft.announcementBanner,
+          footer_text: draft.footerText,
+          icp_number: draft.icpNumber,
+          icp_url: draft.icpUrl,
+          default_timezone: draft.defaultTimezone,
+          notify_users_on_banner: notifyOnBanner,
+        });
+        resetFrom(res.settings);
+        setNotifyOnBanner(false);
+        await onSettingsSaved(res.settings);
+        pushToast({ message: "站点设置已保存", tone: "success" });
+      },
+      { key: "save", errorFallback: "保存失败" }
+    );
+  };
 
   const handleBroadcast = async () => {
     const title = noticeTitle.trim();
     if (!title) return;
-    setSendingNotice(true);
-    try {
-      const res = await adminApi.broadcastNotification({
-        title,
-        body: noticeBody.trim(),
-        category: noticeCategory,
-      });
-      setNoticeTitle("");
-      setNoticeBody("");
-      await onBroadcastDone();
-      pushToast({ message: `已向 ${res.sent_count} 位成员推送站内通知`, tone: "success" });
-    } catch (err) {
-      pushToast({
-        message: formatFriendlyError(err, "发送站内通知失败"),
-        tone: "warn",
-      });
-    } finally {
-      setSendingNotice(false);
-    }
+    await run(
+      async () => {
+        const res = await adminApi.broadcastNotification({
+          title,
+          body: noticeBody.trim(),
+          category: noticeCategory,
+        });
+        setNoticeTitle("");
+        setNoticeBody("");
+        await onBroadcastDone();
+        pushToast({ message: `已向 ${res.sent_count} 位成员推送站内通知`, tone: "success" });
+      },
+      { key: "broadcast", errorFallback: "发送站内通知失败" }
+    );
+  };
+
+  const handleDownloadBackup = async () => {
+    await run(
+      async () => {
+        const res = await adminApi.downloadBackup();
+        await onBroadcastDone();
+        pushToast({
+          message: `已下载数据库热备份 ${res.filename}（${formatBytes(res.size)}）`,
+          tone: "success",
+        });
+      },
+      { key: "backup", errorFallback: "下载备份失败" }
+    );
   };
 
   return (
@@ -122,15 +156,15 @@ export function SiteSettingsTab({
             <div className="mt-1.5 flex flex-wrap items-center gap-2">
               <input
                 type="url"
-                value={publicBaseUrl}
-                onChange={(e) => setPublicBaseUrl(e.target.value)}
+                value={draft.publicBaseUrl}
+                onChange={(e) => setDraft((p) => ({ ...p, publicBaseUrl: e.target.value }))}
                 placeholder="https://oncue.example.com（留空则跟随浏览器当前访问地址）"
                 className="font-mono-num min-w-[240px] flex-1 rounded-md border border-[#D1D5DB] px-3 py-1.5"
               />
               {browserOrigin && (
                 <button
                   type="button"
-                  onClick={() => setPublicBaseUrl(browserOrigin)}
+                  onClick={() => setDraft((p) => ({ ...p, publicBaseUrl: browserOrigin }))}
                   className="shrink-0 rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#F9FAFB]"
                 >
                   填入当前访问地址
@@ -169,8 +203,8 @@ export function SiteSettingsTab({
             <input
               type="text"
               maxLength={40}
-              value={siteName}
-              onChange={(e) => setSiteName(e.target.value)}
+              value={draft.siteName}
+              onChange={(e) => setDraft((p) => ({ ...p, siteName: e.target.value }))}
               placeholder="OnCue"
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
@@ -180,8 +214,8 @@ export function SiteSettingsTab({
             <CueSelect
               ariaLabel="新用户默认时区"
               size="sm"
-              value={defaultTimezone}
-              onValueChange={setDefaultTimezone}
+              value={draft.defaultTimezone}
+              onValueChange={(v) => setDraft((p) => ({ ...p, defaultTimezone: v }))}
               options={timezoneOptions.map((tz) => ({ value: tz, label: tz }))}
               className="mt-1 w-full"
             />
@@ -191,8 +225,8 @@ export function SiteSettingsTab({
             <input
               type="text"
               maxLength={80}
-              value={siteSubtitle}
-              onChange={(e) => setSiteSubtitle(e.target.value)}
+              value={draft.siteSubtitle}
+              onChange={(e) => setDraft((p) => ({ ...p, siteSubtitle: e.target.value }))}
               placeholder="团队协作与日程协调系统"
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
@@ -203,8 +237,8 @@ export function SiteSettingsTab({
               <input
                 type="text"
                 maxLength={240}
-                value={announcementBanner}
-                onChange={(e) => setAnnouncementBanner(e.target.value)}
+                value={draft.announcementBanner}
+                onChange={(e) => setDraft((p) => ({ ...p, announcementBanner: e.target.value }))}
                 placeholder="例如：本周五 22:00 进行例行维护升级"
                 className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
               />
@@ -224,8 +258,8 @@ export function SiteSettingsTab({
             <input
               type="text"
               maxLength={160}
-              value={footerText}
-              onChange={(e) => setFooterText(e.target.value)}
+              value={draft.footerText}
+              onChange={(e) => setDraft((p) => ({ ...p, footerText: e.target.value }))}
               placeholder="例如：内部协作排期系统 · 仅供团队成员使用"
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
@@ -235,8 +269,8 @@ export function SiteSettingsTab({
             <input
               type="text"
               maxLength={64}
-              value={icpNumber}
-              onChange={(e) => setIcpNumber(e.target.value)}
+              value={draft.icpNumber}
+              onChange={(e) => setDraft((p) => ({ ...p, icpNumber: e.target.value }))}
               placeholder="例如：京ICP备2026000001号"
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
@@ -246,8 +280,8 @@ export function SiteSettingsTab({
             <input
               type="url"
               maxLength={200}
-              value={icpUrl}
-              onChange={(e) => setIcpUrl(e.target.value)}
+              value={draft.icpUrl}
+              onChange={(e) => setDraft((p) => ({ ...p, icpUrl: e.target.value }))}
               placeholder="https://beian.miit.gov.cn/"
               className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
@@ -258,7 +292,7 @@ export function SiteSettingsTab({
           <button
             type="button"
             disabled={!siteDirty || savingSite}
-            onClick={() => void onSaveSite()}
+            onClick={() => void handleSaveSite()}
             className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-4 py-2 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
           >
             <Check className="h-3.5 w-3.5" />
@@ -370,7 +404,7 @@ export function SiteSettingsTab({
             <button
               type="button"
               disabled={downloadingBackup}
-              onClick={() => void onDownloadBackup()}
+              onClick={() => void handleDownloadBackup()}
               className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-3.5 py-2 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />

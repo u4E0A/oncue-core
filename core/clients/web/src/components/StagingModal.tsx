@@ -8,6 +8,7 @@ import type { DraftProposal, RunRecord, ScopeMember, TimeMode } from "../lib/typ
 import { useAsyncRunner } from "../hooks/useAsyncRunner";
 import { CueSelect } from "./ui/CueSelect";
 import { InlineConfirm } from "./ui/InlineConfirm";
+import { FactCandidateList } from "./drafts/FactCandidateList";
 
 interface StagingModalProps {
   run: RunRecord;
@@ -290,53 +291,22 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
               </div>
             </div>
 
-            {facts.length > 0 && (
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="font-medium text-[#64748B]">
-                    项目资料（{facts.length}）
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (allFactsSelected) {
-                        setSelectedFactIdx(new Set());
-                      } else {
-                        setSelectedFactIdx(new Set(facts.map((_, i) => i)));
-                      }
-                    }}
-                    className="text-[11px] font-medium text-[#0E7490] hover:underline"
-                  >
-                    {allFactsSelected ? "取消全选" : "全选"}
-                  </button>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  {facts.map((f, idx) => {
-                    const checked = selectedFactIdx.has(idx);
-                    return (
-                      <label
-                        key={idx}
-                        className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[#CBD5E1] bg-white p-2.5"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleFact(idx)}
-                          className="mt-0.5 accent-[#0E7490]"
-                        />
-                        <div className="min-w-0">
-                          <div className="font-medium text-[#0F172A]">{f.label}</div>
-                          {f.definition && f.definition !== f.label && (
-                            <div className="text-[11px] text-[#64748B]">{f.definition}</div>
-                          )}
-                          <div className="font-mono-num text-[11px] text-[#475569]">{f.value}</div>
-                        </div>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            <FactCandidateList
+              variant="staging"
+              heading={`项目资料（${facts.length}）`}
+              showDefinition
+              facts={facts}
+              selectedIndices={selectedFactIdx}
+              allSelected={allFactsSelected}
+              onToggle={toggleFact}
+              onToggleAll={() => {
+                if (allFactsSelected) {
+                  setSelectedFactIdx(new Set());
+                } else {
+                  setSelectedFactIdx(new Set(facts.map((_, i) => i)));
+                }
+              }}
+            />
 
             {obsolete.length > 0 && (
               <div>

@@ -609,12 +609,10 @@ describe("Batch 2 UX regression coverage", () => {
 
     render(
       <DeveloperTab
-        tokens={[]}
-        setTokens={vi.fn()}
-        webhooks={[
+        initialTokens={[]}
+        initialWebhooks={[
           { webhook_id: "wh_1", url: "https://hooks.acme.internal/cue", events: ["*"], active: true },
         ]}
-        setWebhooks={vi.fn()}
         scopes={twoScopes}
         publicBaseUrl="https://cue.acme.internal"
         onCopyText={onCopyText}

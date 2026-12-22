@@ -11,8 +11,10 @@ import { TaskHistory } from "../src/components/inspector/TaskHistory";
 import { InspectorDrawer } from "../src/components/InspectorDrawer";
 import { MemberFilterBar } from "../src/components/MemberFilterBar";
 import { OverviewTab } from "../src/components/admin/OverviewTab";
+import { PromptsTab } from "../src/components/admin/PromptsTab";
 import { SiteSettingsTab } from "../src/components/admin/SiteSettingsTab";
 import { NotificationBell } from "../src/components/NotificationBell";
+import { AiServiceTab } from "../src/components/settings/AiServiceTab";
 import { SettingsDialog } from "../src/components/SettingsDialog";
 import { ScopesTab } from "../src/components/settings/ScopesTab";
 import { TaskCardRow } from "../src/components/TaskCardRow";
@@ -21,7 +23,8 @@ import { TimelineView } from "../src/components/TimelineView";
 import { ToastStack } from "../src/components/ToastStack";
 import { CueSelect } from "../src/components/ui/CueSelect";
 import { useKeyboardShortcuts } from "../src/hooks/useKeyboardShortcuts";
-import { adminApi } from "../src/lib/adminApi";
+import { adminApi, setAdminUnauthorizedHandler } from "../src/lib/adminApi";
+import { getInMemoryAdminToken, setInMemoryAdminToken } from "../src/lib/adminToken";
 import { api, ApiProblemError } from "../src/lib/api";
 import {
   computeDayLanes,
@@ -34,7 +37,7 @@ import {
   showDesktopNotification,
 } from "../src/lib/desktopNotifications";
 import { useUIStore } from "../src/store/uiStore";
-import { QUICK_DECLINE_REASONS, type Scope, type ScopeMember, type TaskCard } from "../src/lib/types";
+import { QUICK_DECLINE_REASONS, type Capabilities, type Scope, type ScopeMember, type TaskCard, type User } from "../src/lib/types";
 
 const SCOPES: Scope[] = [
   {
@@ -2935,30 +2938,9 @@ describe("Smart suggestions & formal default subtitle", () => {
         />
         <SiteSettingsTab
           stats={sampleStats}
+          settings={sampleSettings}
           storageBackend="postgresql"
-          publicBaseUrl=""
-          setPublicBaseUrl={vi.fn()}
-          siteName="OnCue"
-          setSiteName={vi.fn()}
-          siteSubtitle="团队协作与日程协调系统"
-          setSiteSubtitle={vi.fn()}
-          announcementBanner=""
-          setAnnouncementBanner={vi.fn()}
-          notifyOnBanner={false}
-          setNotifyOnBanner={vi.fn()}
-          footerText=""
-          setFooterText={vi.fn()}
-          icpNumber=""
-          setIcpNumber={vi.fn()}
-          icpUrl=""
-          setIcpUrl={vi.fn()}
-          defaultTimezone="Asia/Shanghai"
-          setDefaultTimezone={vi.fn()}
-          siteDirty={false}
-          savingSite={false}
-          onSaveSite={vi.fn(async () => {})}
-          downloadingBackup={false}
-          onDownloadBackup={vi.fn(async () => {})}
+          onSettingsSaved={vi.fn(async () => {})}
           onBroadcastDone={vi.fn(async () => {})}
         />
       </>
@@ -2980,30 +2962,9 @@ describe("Smart suggestions & formal default subtitle", () => {
         />
         <SiteSettingsTab
           stats={sampleStats}
+          settings={sampleSettings}
           storageBackend="mysql"
-          publicBaseUrl=""
-          setPublicBaseUrl={vi.fn()}
-          siteName="OnCue"
-          setSiteName={vi.fn()}
-          siteSubtitle="团队协作与日程协调系统"
-          setSiteSubtitle={vi.fn()}
-          announcementBanner=""
-          setAnnouncementBanner={vi.fn()}
-          notifyOnBanner={false}
-          setNotifyOnBanner={vi.fn()}
-          footerText=""
-          setFooterText={vi.fn()}
-          icpNumber=""
-          setIcpNumber={vi.fn()}
-          icpUrl=""
-          setIcpUrl={vi.fn()}
-          defaultTimezone="Asia/Shanghai"
-          setDefaultTimezone={vi.fn()}
-          siteDirty={false}
-          savingSite={false}
-          onSaveSite={vi.fn(async () => {})}
-          downloadingBackup={false}
-          onDownloadBackup={vi.fn(async () => {})}
+          onSettingsSaved={vi.fn(async () => {})}
           onBroadcastDone={vi.fn(async () => {})}
         />
       </>
@@ -3282,5 +3243,142 @@ describe("Smart suggestions & formal default subtitle", () => {
     expect(
       useUIStore.getState().toasts.some((t) => t.message.includes("上传解析文件超出大小上限"))
     ).toBe(true);
+  });
+
+  it("clears inMemoryAdminToken and invokes adminUnauthorizedHandler on adminApi.downloadBackup 401", async () => {
+    setInMemoryAdminToken("adm_tok_test");
+    const onUnauthorized = vi.fn();
+    setAdminUnauthorizedHandler(onUnauthorized);
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: "UNAUTHORIZED", detail: "管理员认证已失效" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    try {
+      await expect(adminApi.downloadBackup()).rejects.toMatchObject({ status: 401 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(getInMemoryAdminToken()).toBeNull();
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    } finally {
+      setAdminUnauthorizedHandler(null);
+      setInMemoryAdminToken(null);
+    }
+  });
+
+  it("preserves dirty PromptsTab draft across syncTick refreshes", async () => {
+    const basePrompt = {
+      prompt_key: "ingest_extract",
+      title: "多语言捕捉与语义抽取",
+      description: "主提取节点提示词",
+      role: "extraction" as const,
+      variables: ["calendar_ref"],
+      default_content: "Default template",
+      active_content: "Server prompt v0",
+      active_version: 0,
+      is_override: false,
+      updated_by: null,
+      updated_at: null,
+      versions: [],
+    };
+    const listPromptsSpy = vi
+      .spyOn(adminApi, "listPrompts")
+      .mockResolvedValueOnce({ items: [basePrompt] })
+      .mockResolvedValueOnce({
+        items: [
+          {
+            ...basePrompt,
+            active_content: "Server prompt v1",
+            active_version: 1,
+            is_override: true,
+          },
+        ],
+      });
+
+    const { rerender } = render(<PromptsTab syncTick={0} />);
+    const editor = (await screen.findByLabelText("Prompt 模板正文")) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(editor.value).toBe("Server prompt v0");
+    });
+
+    fireEvent.change(editor, { target: { value: "Unsaved local prompt edit" } });
+    rerender(<PromptsTab syncTick={1} />);
+
+    await waitFor(() => {
+      expect(listPromptsSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(editor.value).toBe("Unsaved local prompt edit");
+  });
+
+  it("preserves user BYOK input in AiServiceTab when SSE capabilities refetch arrives", async () => {
+    const user: User = {
+      user_id: "u_me",
+      username: "linxi",
+      email: null,
+      display_name: "林希",
+      is_instance_admin: false,
+      plan_tier: "free",
+      personal_scope_id: "personal/u_me",
+      preferences: {
+        work_preset: "STANDARD_9_18",
+        work_start_min: 540,
+        work_end_min: 1080,
+        timezone: "Asia/Shanghai",
+        quiet_start_min: null,
+        quiet_end_min: null,
+        cooldown_minutes: 30,
+        due_soon_minutes: 120,
+      },
+    };
+    const capV1: Capabilities = {
+      api_version: "1",
+      server_version: "0.1.0",
+      initialized: true,
+      registration_open: true,
+      storage_backend: "sqlite",
+      llm_configured: false,
+      llm_roles: {},
+      allow_user_byok: true,
+    };
+    vi.spyOn(api, "getLLMConfig").mockResolvedValue({
+      configured: false,
+      source: "none",
+      allow_user_byok: true,
+      base_url: "",
+      model: "",
+      planning_model: "",
+      negotiation_model: "",
+      has_api_key: false,
+    });
+
+    const { rerender } = render(
+      <AiServiceTab
+        open={true}
+        user={user}
+        capabilities={capV1}
+        quotaEnabled={false}
+        onChanged={vi.fn()}
+        onCloseDialog={vi.fn()}
+      />
+    );
+
+    const urlInput = (await screen.findByPlaceholderText(
+      "https://api.openai.com/v1"
+    )) as HTMLInputElement;
+    fireEvent.change(urlInput, { target: { value: "https://my-byok.example/v1" } });
+
+    rerender(
+      <AiServiceTab
+        open={true}
+        user={user}
+        capabilities={{ ...capV1, llm_configured: true, llm_source: "managed_official" }}
+        quotaEnabled={false}
+        onChanged={vi.fn()}
+        onCloseDialog={vi.fn()}
+      />
+    );
+
+    expect(urlInput.value).toBe("https://my-byok.example/v1");
   });
 });

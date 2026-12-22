@@ -1,25 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
-import { Download, Loader2, Paperclip, Trash2, Upload, X } from "lucide-react";
+import { Download, Loader2, Paperclip, Trash2, Upload } from "lucide-react";
 import { api, formatLimitBytes } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import type { Capabilities, TaskAttachmentItem, TaskCard } from "../../lib/types";
 import { useAsyncRunner } from "../../hooks/useAsyncRunner";
 import { useUIStore } from "../../store/uiStore";
 import { InlineConfirm } from "../ui/InlineConfirm";
+import { AttachmentLightbox } from "./AttachmentLightbox";
+import { isSafeImagePreview, useAttachmentPreviews } from "./useAttachmentPreviews";
 import { useTaskItems } from "./useTaskItems";
-
-const SAFE_IMAGE_PREVIEW_TYPES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "image/gif",
-]);
-
-function isSafeImagePreview(att: TaskAttachmentItem): boolean {
-  const mime = (att.content_type || "").split(";")[0].trim().toLowerCase();
-  return SAFE_IMAGE_PREVIEW_TYPES.has(mime);
-}
 
 interface TaskAttachmentsProps {
   task: TaskCard;
@@ -38,75 +27,9 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
   const uploadingAttachment = busyKey === "upload";
   const deleting = busyKey === "delete";
   const [attachmentDragOver, setAttachmentDragOver] = useState(false);
-  const [previewUrls, setPreviewUrls] = useState<Record<string, string>>({});
+  const previewUrls = useAttachmentPreviews(attachments);
   const [lightboxAtt, setLightboxAtt] = useState<TaskAttachmentItem | null>(null);
-  const previewUrlsRef = useRef<Record<string, string>>({});
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    previewUrlsRef.current = previewUrls;
-  }, [previewUrls]);
-
-  useEffect(() => {
-    return () => {
-      Object.values(previewUrlsRef.current).forEach((url) => {
-        if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
-          URL.revokeObjectURL(url);
-        }
-      });
-    };
-  }, []);
-
-  useEffect(() => {
-    const activeIds = new Set(attachments.map((a) => a.attachment_id));
-    setPreviewUrls((prev) => {
-      let removed = false;
-      const next: Record<string, string> = {};
-      for (const [id, url] of Object.entries(prev)) {
-        if (activeIds.has(id)) {
-          next[id] = url;
-        } else {
-          removed = true;
-          if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
-            URL.revokeObjectURL(url);
-          }
-        }
-      }
-      return removed ? next : prev;
-    });
-
-    if (typeof api.fetchAttachmentBlobUrl !== "function") return;
-    const toFetch = attachments.filter(
-      (att) => isSafeImagePreview(att) && !previewUrlsRef.current[att.attachment_id]
-    );
-    if (toFetch.length === 0) return;
-
-    let cancelled = false;
-    void (async () => {
-      for (const att of toFetch) {
-        try {
-          const url = await api.fetchAttachmentBlobUrl(att);
-          if (cancelled) {
-            URL.revokeObjectURL?.(url);
-            continue;
-          }
-          setPreviewUrls((prev) => {
-            if (prev[att.attachment_id]) {
-              URL.revokeObjectURL?.(url);
-              return prev;
-            }
-            return { ...prev, [att.attachment_id]: url };
-          });
-        } catch {
-          // Ignore thumbnail preview errors; download remains available.
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [attachments]);
 
   async function download(att: TaskAttachmentItem) {
     await run(() => api.downloadTaskAttachment(att), {
@@ -384,56 +307,12 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
         )}
       </div>
 
-      {lightboxAtt && previewUrls[lightboxAtt.attachment_id] && (
-        <Dialog.Root
-          open={Boolean(lightboxAtt)}
-          onOpenChange={(open) => {
-            if (!open) setLightboxAtt(null);
-          }}
-        >
-          <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-[100] bg-slate-950/75 backdrop-blur-xs" />
-            <Dialog.Content className="fixed left-1/2 top-1/2 z-[101] flex max-h-[90vh] w-[92vw] max-w-3xl -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-2xl outline-none">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <Dialog.Title className="truncate text-sm font-semibold text-[#0F172A]">
-                    {lightboxAtt.filename}
-                  </Dialog.Title>
-                  <Dialog.Description className="font-mono-num text-[11px] text-[#64748B]">
-                    {formatBytes(lightboxAtt.size_bytes)}
-                  </Dialog.Description>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void download(lightboxAtt)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    下载
-                  </button>
-                  <Dialog.Close asChild>
-                    <button
-                      type="button"
-                      aria-label="关闭图片预览"
-                      className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </Dialog.Close>
-                </div>
-              </div>
-              <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto rounded-xl bg-[#F8FAFC] p-2">
-                <img
-                  src={previewUrls[lightboxAtt.attachment_id]}
-                  alt={lightboxAtt.filename}
-                  className="max-h-[70vh] max-w-full rounded-lg object-contain"
-                />
-              </div>
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
-      )}
+      <AttachmentLightbox
+        attachment={lightboxAtt}
+        previewUrl={lightboxAtt ? previewUrls[lightboxAtt.attachment_id] : undefined}
+        onClose={() => setLightboxAtt(null)}
+        onDownload={(att) => void download(att)}
+      />
     </div>
   );
 }

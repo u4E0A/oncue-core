@@ -3,30 +3,23 @@ import { AlertTriangle } from "lucide-react";
 import type { TaskAction, TaskCard } from "../../lib/types";
 import { QuickDeclineForm } from "../QuickDeclineForm";
 import { CueSelect, type CueSelectOption } from "../ui/CueSelect";
+import type { InspectorSubFormKind } from "./useInspectorForm";
 
 interface InspectorSubFormsProps {
   task: TaskCard;
   subFormsRef: RefObject<HTMLDivElement | null>;
   busyAction: string | null;
   memberOptions: CueSelectOption[];
-  declineOpen: boolean;
+  activeSubForm: InspectorSubFormKind;
+  onCloseSubForm: () => void;
   declineReason: string;
   onDeclineReasonChange: (v: string) => void;
-  onCloseDecline: () => void;
-  onClearDeclineReason: () => void;
-  relayOpen: boolean;
   relayAssignee: string;
   onRelayAssigneeChange: (v: string) => void;
   relayTitle: string;
   onRelayTitleChange: (v: string) => void;
-  onCloseRelay: () => void;
-  rescheduleOpen: boolean;
   rescheduleReason: string;
   onRescheduleReasonChange: (v: string) => void;
-  onCloseReschedule: () => void;
-  onClearRescheduleReason: () => void;
-  cancelConfirmOpen: boolean;
-  onCloseCancelConfirm: () => void;
   onRunTaskAction: (
     action: TaskAction,
     payload?: Record<string, unknown>,
@@ -40,48 +33,40 @@ export function InspectorSubForms({
   subFormsRef,
   busyAction,
   memberOptions,
-  declineOpen,
+  activeSubForm,
+  onCloseSubForm,
   declineReason,
   onDeclineReasonChange,
-  onCloseDecline,
-  onClearDeclineReason,
-  relayOpen,
   relayAssignee,
   onRelayAssigneeChange,
   relayTitle,
   onRelayTitleChange,
-  onCloseRelay,
-  rescheduleOpen,
   rescheduleReason,
   onRescheduleReasonChange,
-  onCloseReschedule,
-  onClearRescheduleReason,
-  cancelConfirmOpen,
-  onCloseCancelConfirm,
   onRunTaskAction,
   onCloseInspector,
 }: InspectorSubFormsProps) {
   return (
     <div ref={subFormsRef} className="flex flex-col gap-3">
-      {declineOpen && (
+      {activeSubForm === "decline" && (
         <QuickDeclineForm
           title="确认拒绝此任务"
           reason={declineReason}
           onReasonChange={onDeclineReasonChange}
           busy={busyAction !== null}
-          onCancel={onCloseDecline}
+          onCancel={onCloseSubForm}
           onSubmit={async () => {
             const ok = await onRunTaskAction("decline", { reason: declineReason });
             if (ok) {
-              onCloseDecline();
-              onClearDeclineReason();
+              onCloseSubForm();
+              onDeclineReasonChange("");
             }
           }}
           className="flex flex-col gap-2.5 rounded-xl border border-[#FECACA] bg-[#FFF1F2]/75 p-3.5 text-xs"
         />
       )}
 
-      {relayOpen && (
+      {activeSubForm === "relay" && (
         <div className="flex flex-col gap-2.5 rounded-xl border border-[#CBD5E1] bg-white p-3.5 text-xs shadow-2xs">
           <div className="font-semibold text-[#0F172A]">完成并交接下一步</div>
           <CueSelect
@@ -102,7 +87,7 @@ export function InspectorSubForms({
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={onCloseRelay}
+              onClick={onCloseSubForm}
               className="rounded-md px-2.5 py-1 text-[#64748B] hover:bg-[#F1F5F9]"
             >
               取消
@@ -125,7 +110,7 @@ export function InspectorSubForms({
         </div>
       )}
 
-      {rescheduleOpen && (
+      {activeSubForm === "reschedule" && (
         <div className="flex flex-col gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3.5 text-xs">
           <div className="font-semibold text-[#78350F]">提交改期申请</div>
           <input
@@ -138,7 +123,7 @@ export function InspectorSubForms({
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={onCloseReschedule}
+              onClick={onCloseSubForm}
               className="rounded-md px-2.5 py-1 text-[#78350F] hover:bg-[#FEF3C7]"
             >
               取消
@@ -151,8 +136,8 @@ export function InspectorSubForms({
                   reason: rescheduleReason.trim() || "申请调整排期",
                 });
                 if (ok) {
-                  onCloseReschedule();
-                  onClearRescheduleReason();
+                  onCloseSubForm();
+                  onRescheduleReasonChange("");
                 }
               }}
               className="rounded-lg bg-[#B45309] px-3 py-1 font-medium text-white disabled:opacity-45"
@@ -163,38 +148,40 @@ export function InspectorSubForms({
         </div>
       )}
 
-      {cancelConfirmOpen && task.state !== "DONE" && task.state !== "CANCELLED_NOTICE" && (
-        <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-xs">
-          <div className="flex items-center gap-1.5 font-semibold text-[#991B1B]">
-            <AlertTriangle className="h-3.5 w-3.5" />
-            <span>
-              {task.state === "READY"
-                ? "取消后将通知当前负责人，请确认是否继续"
-                : "确认取消此任务？"}
-            </span>
+      {activeSubForm === "cancel" &&
+        task.state !== "DONE" &&
+        task.state !== "CANCELLED_NOTICE" && (
+          <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-xs">
+            <div className="flex items-center gap-1.5 font-semibold text-[#991B1B]">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span>
+                {task.state === "READY"
+                  ? "取消后将通知当前负责人，请确认是否继续"
+                  : "确认取消此任务？"}
+              </span>
+            </div>
+            <div className="mt-2.5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={onCloseSubForm}
+                className="rounded-md px-2.5 py-1 text-[#475569] hover:bg-white/70"
+              >
+                暂不取消
+              </button>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={async () => {
+                  const ok = await onRunTaskAction("cancel");
+                  if (ok) onCloseInspector();
+                }}
+                className="rounded-lg bg-[#DC2626] px-3 py-1 font-medium text-white hover:bg-[#B91C1C] disabled:opacity-45"
+              >
+                确认取消
+              </button>
+            </div>
           </div>
-          <div className="mt-2.5 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={onCloseCancelConfirm}
-              className="rounded-md px-2.5 py-1 text-[#475569] hover:bg-white/70"
-            >
-              暂不取消
-            </button>
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={async () => {
-                const ok = await onRunTaskAction("cancel");
-                if (ok) onCloseInspector();
-              }}
-              className="rounded-lg bg-[#DC2626] px-3 py-1 font-medium text-white hover:bg-[#B91C1C] disabled:opacity-45"
-            >
-              确认取消
-            </button>
-          </div>
-        </div>
-      )}
+        )}
     </div>
   );
 }

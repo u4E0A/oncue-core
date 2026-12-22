@@ -1,56 +1,99 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { adminApi } from "../../lib/adminApi";
-import { formatFriendlyError } from "../../lib/api";
 import type { AdminSettings } from "../../lib/types";
+import { useAsyncRunner } from "../../hooks/useAsyncRunner";
+import { useSettingsForm } from "../../hooks/useSettingsForm";
 import { useUIStore } from "../../store/uiStore";
 import type { AdminNav } from "./adminShared";
 
+interface MailDraft {
+  smtpHost: string;
+  smtpPort: string;
+  smtpUsername: string;
+  smtpPassword: string;
+  clearSmtpPassword: boolean;
+  smtpFrom: string;
+  smtpUseTls: boolean;
+}
+
+const toMailDraft = (s: AdminSettings): MailDraft => ({
+  smtpHost: s.smtp_host,
+  smtpPort: String(s.smtp_port || 587),
+  smtpUsername: s.smtp_username,
+  smtpPassword: "",
+  clearSmtpPassword: false,
+  smtpFrom: s.smtp_from,
+  smtpUseTls: s.smtp_use_tls,
+});
+
+const isMailDirty = (d: MailDraft, s: AdminSettings) =>
+  d.smtpHost.trim() !== s.smtp_host ||
+  (Number(d.smtpPort) || 587) !== s.smtp_port ||
+  d.smtpUsername.trim() !== s.smtp_username ||
+  d.smtpFrom.trim() !== s.smtp_from ||
+  d.smtpUseTls !== s.smtp_use_tls ||
+  d.smtpPassword.trim().length > 0 ||
+  d.clearSmtpPassword;
+
 interface MailTabProps {
   settings: AdminSettings;
-  smtpHost: string;
-  setSmtpHost: (v: string) => void;
-  smtpPort: string;
-  setSmtpPort: (v: string) => void;
-  smtpUsername: string;
-  setSmtpUsername: (v: string) => void;
-  smtpPassword: string;
-  setSmtpPassword: (v: string) => void;
-  clearSmtpPassword: boolean;
-  setClearSmtpPassword: (v: boolean) => void;
-  smtpFrom: string;
-  setSmtpFrom: (v: string) => void;
-  smtpUseTls: boolean;
-  setSmtpUseTls: (v: boolean) => void;
-  mailDirty: boolean;
-  savingMail: boolean;
-  onSaveMail: () => Promise<void>;
+  onSettingsSaved: (nextSettings: AdminSettings) => Promise<void> | void;
   onNavigate: (nav: AdminNav) => void;
 }
 
-export function MailTab({
-  settings,
-  smtpHost,
-  setSmtpHost,
-  smtpPort,
-  setSmtpPort,
-  smtpUsername,
-  setSmtpUsername,
-  smtpPassword,
-  setSmtpPassword,
-  clearSmtpPassword,
-  setClearSmtpPassword,
-  smtpFrom,
-  setSmtpFrom,
-  smtpUseTls,
-  setSmtpUseTls,
-  mailDirty,
-  savingMail,
-  onSaveMail,
-  onNavigate,
-}: MailTabProps) {
+export function MailTab({ settings, onSettingsSaved, onNavigate }: MailTabProps) {
   const pushToast = useUIStore((s) => s.pushToast);
+  const { busyKey, run } = useAsyncRunner("操作失败");
+  const savingMail = busyKey === "save";
+  const testingSmtp = busyKey === "test";
   const [testEmailTo, setTestEmailTo] = useState("");
-  const [testingSmtp, setTestingSmtp] = useState(false);
+
+  const { draft, setDraft, dirty: mailDirty, resetFrom } = useSettingsForm(
+    settings,
+    useCallback(toMailDraft, []),
+    useCallback(isMailDirty, [])
+  );
+
+  const handleSaveMail = async () => {
+    await run(
+      async () => {
+        const res = await adminApi.patchSettings({
+          smtp_host: draft.smtpHost,
+          smtp_port: Number(draft.smtpPort) || 587,
+          smtp_username: draft.smtpUsername,
+          smtp_password: draft.smtpPassword || undefined,
+          clear_smtp_password: draft.clearSmtpPassword,
+          smtp_from: draft.smtpFrom,
+          smtp_use_tls: draft.smtpUseTls,
+        });
+        resetFrom(res.settings);
+        await onSettingsSaved(res.settings);
+        pushToast({ message: "邮件服务配置已保存", tone: "success" });
+      },
+      { key: "save", errorFallback: "保存失败" }
+    );
+  };
+
+  const handleTestSmtp = async () => {
+    await run(
+      async () => {
+        const res = await adminApi.testSmtp(testEmailTo.trim(), {
+          smtp_host: draft.smtpHost.trim(),
+          smtp_port: Number(draft.smtpPort) || 587,
+          smtp_username: draft.smtpUsername.trim(),
+          smtp_password: draft.smtpPassword || undefined,
+          clear_smtp_password: draft.clearSmtpPassword,
+          smtp_from: draft.smtpFrom.trim(),
+          smtp_use_tls: draft.smtpUseTls,
+        });
+        pushToast({
+          message: `已投递至 ${res.sent_to} (${res.latency_ms} ms)`,
+          tone: "success",
+        });
+      },
+      { key: "test", errorFallback: "发送测试失败" }
+    );
+  };
 
   return (
     <div className="flex max-w-2xl flex-col gap-6 text-xs">
@@ -60,7 +103,7 @@ export function MailTab({
             <h2 className="text-sm font-semibold text-[#111827]">SMTP 发信配置</h2>
             <p className="mt-0.5 text-[#6B7280]">用于发送注册邮箱验证链接等系统事务邮件。</p>
           </div>
-          {settings.has_smtp_password && !clearSmtpPassword && (
+          {settings.has_smtp_password && !draft.clearSmtpPassword && (
             <span className="text-[11px] text-[#047857]">已加密存储密码</span>
           )}
         </div>
@@ -70,8 +113,8 @@ export function MailTab({
             SMTP 主机
             <input
               type="text"
-              value={smtpHost}
-              onChange={(e) => setSmtpHost(e.target.value)}
+              value={draft.smtpHost}
+              onChange={(e) => setDraft((p) => ({ ...p, smtpHost: e.target.value }))}
               placeholder="smtp.example.com"
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
@@ -80,8 +123,8 @@ export function MailTab({
             端口
             <input
               type="number"
-              value={smtpPort}
-              onChange={(e) => setSmtpPort(e.target.value)}
+              value={draft.smtpPort}
+              onChange={(e) => setDraft((p) => ({ ...p, smtpPort: e.target.value }))}
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
           </label>
@@ -89,8 +132,8 @@ export function MailTab({
             发件人地址 (From)
             <input
               type="email"
-              value={smtpFrom}
-              onChange={(e) => setSmtpFrom(e.target.value)}
+              value={draft.smtpFrom}
+              onChange={(e) => setDraft((p) => ({ ...p, smtpFrom: e.target.value }))}
               placeholder="noreply@example.com"
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
@@ -114,8 +157,8 @@ export function MailTab({
             用户名
             <input
               type="text"
-              value={smtpUsername}
-              onChange={(e) => setSmtpUsername(e.target.value)}
+              value={draft.smtpUsername}
+              onChange={(e) => setDraft((p) => ({ ...p, smtpUsername: e.target.value }))}
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
           </label>
@@ -123,11 +166,14 @@ export function MailTab({
             密码 / 授权码
             <input
               type="password"
-              value={smtpPassword}
-              onChange={(e) => {
-                setSmtpPassword(e.target.value);
-                setClearSmtpPassword(false);
-              }}
+              value={draft.smtpPassword}
+              onChange={(e) =>
+                setDraft((p) => ({
+                  ...p,
+                  smtpPassword: e.target.value,
+                  clearSmtpPassword: false,
+                }))
+              }
               placeholder={settings.has_smtp_password ? "留空保持原密码" : "输入密码"}
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
@@ -135,23 +181,22 @@ export function MailTab({
           <label className="flex items-center gap-2 text-[#374151] sm:col-span-2">
             <input
               type="checkbox"
-              checked={smtpUseTls}
-              onChange={(e) => setSmtpUseTls(e.target.checked)}
+              checked={draft.smtpUseTls}
+              onChange={(e) => setDraft((p) => ({ ...p, smtpUseTls: e.target.checked }))}
             />
-            {smtpPort.trim() === "465"
+            {draft.smtpPort.trim() === "465"
               ? "端口 465 自动使用隐式 SSL/TLS 加密"
               : "启用 STARTTLS 传输加密"}
           </label>
         </div>
 
         <div className="mt-3 flex items-center justify-end gap-3">
-          {settings.has_smtp_password && !clearSmtpPassword && (
+          {settings.has_smtp_password && !draft.clearSmtpPassword && (
             <button
               type="button"
-              onClick={() => {
-                setClearSmtpPassword(true);
-                setSmtpPassword("");
-              }}
+              onClick={() =>
+                setDraft((p) => ({ ...p, clearSmtpPassword: true, smtpPassword: "" }))
+              }
               className="text-[#6B7280] hover:text-[#B91C1C]"
             >
               清除已保存密码
@@ -160,7 +205,7 @@ export function MailTab({
           <button
             type="button"
             disabled={!mailDirty || savingMail}
-            onClick={() => void onSaveMail()}
+            onClick={() => void handleSaveMail()}
             className="rounded-md bg-[#111827] px-4 py-2 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
           >
             {savingMail ? "保存中…" : "保存配置"}
@@ -186,33 +231,9 @@ export function MailTab({
             disabled={
               testingSmtp ||
               !testEmailTo.trim() ||
-              (!settings.smtp_configured && (!smtpHost.trim() || !smtpFrom.trim()))
+              (!settings.smtp_configured && (!draft.smtpHost.trim() || !draft.smtpFrom.trim()))
             }
-            onClick={async () => {
-              setTestingSmtp(true);
-              try {
-                const res = await adminApi.testSmtp(testEmailTo.trim(), {
-                  smtp_host: smtpHost.trim(),
-                  smtp_port: Number(smtpPort) || 587,
-                  smtp_username: smtpUsername.trim(),
-                  smtp_password: smtpPassword || undefined,
-                  clear_smtp_password: clearSmtpPassword,
-                  smtp_from: smtpFrom.trim(),
-                  smtp_use_tls: smtpUseTls,
-                });
-                pushToast({
-                  message: `已投递至 ${res.sent_to} (${res.latency_ms} ms)`,
-                  tone: "success",
-                });
-              } catch (err) {
-                pushToast({
-                  message: formatFriendlyError(err, "发送测试失败"),
-                  tone: "warn",
-                });
-              } finally {
-                setTestingSmtp(false);
-              }
-            }}
+            onClick={() => void handleTestSmtp()}
             className="rounded-md border border-[#D1D5DB] bg-white px-3.5 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
           >
             {testingSmtp ? "发送中…" : "发送测试邮件"}

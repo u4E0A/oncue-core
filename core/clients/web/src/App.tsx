@@ -1,24 +1,20 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, MotionConfig } from "motion/react";
+import { useShallow } from "zustand/react/shallow";
 import { clearInMemoryAdminToken } from "./lib/adminToken";
-import {
-  api,
-  ApiProblemError,
-  formatFriendlyError,
-  setStoredToken,
-  setUnauthorizedHandler,
-} from "./lib/api";
+import { api, ApiProblemError, formatFriendlyError, setStoredToken } from "./lib/api";
 import { toLocalDateKey } from "./lib/dateUtils";
 import { FADE_QUICK } from "./lib/motion";
 import { useRealtimeEvents } from "./lib/sse";
 import { initTheme } from "./lib/theme";
-import type { DraftProposal, InvitePreview, Scope, ScopeMember, TaskCard } from "./lib/types";
+import type { Capabilities, DraftProposal, InvitePreview, TaskCard, User } from "./lib/types";
+import { useInitialUrlEffects } from "./hooks/useInitialUrlEffects";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useTodayDateKey } from "./hooks/useMinuteClock";
 import { useWorkspaceActions } from "./hooks/useWorkspaceActions";
+import { useWorkspaceQueries } from "./hooks/useWorkspaceQueries";
 import { useWorkspaceUrlSync } from "./hooks/useWorkspaceUrlSync";
-import { useShallow } from "zustand/react/shallow";
 import { useUIStore } from "./store/uiStore";
 import { AppShell } from "./components/AppShell";
 import { AuthScreen } from "./components/AuthScreen";
@@ -72,7 +68,10 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 10_000,
       retry: (count, err) => {
-        if (err instanceof ApiProblemError && (err.status === 401 || err.status === 403 || err.status === 404)) {
+        if (
+          err instanceof ApiProblemError &&
+          (err.status === 401 || err.status === 403 || err.status === 404)
+        ) {
           return false;
         }
         return count < 1;
@@ -81,31 +80,30 @@ const queryClient = new QueryClient({
   },
 });
 
-function Workspace() {
+interface AuthenticatedWorkspaceProps {
+  user: User;
+  capabilities: Capabilities | undefined;
+  pathname: string;
+  onNavigate: (nextPath: string) => void;
+  pendingInvite: { code: string; preview: InvitePreview } | null;
+  acceptingInvite: boolean;
+  onClearPendingInvite: () => void;
+  onSetAcceptingInvite: (val: boolean) => void;
+}
+
+function AuthenticatedWorkspace({
+  user,
+  capabilities,
+  pathname,
+  onNavigate,
+  pendingInvite,
+  acceptingInvite,
+  onClearPendingInvite,
+  onSetAcceptingInvite,
+}: AuthenticatedWorkspaceProps) {
   const qc = useQueryClient();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [negotiateTask, setNegotiateTask] = useState<TaskCard | null>(null);
-  const [initialVerifyToken, setInitialVerifyToken] = useState<string>(() => {
-    if (typeof window === "undefined") return "";
-    const params = new URLSearchParams(window.location.search);
-    return window.location.pathname === "/verify-email"
-      ? params.get("token") || ""
-      : params.get("verify_token") || "";
-  });
-  const [initialResetToken, setInitialResetToken] = useState<string>(() => {
-    if (typeof window === "undefined") return "";
-    const params = new URLSearchParams(window.location.search);
-    return window.location.pathname === "/reset-password"
-      ? params.get("token") || ""
-      : params.get("reset_token") || "";
-  });
-  const [pendingInvite, setPendingInvite] = useState<{
-    code: string;
-    preview: InvitePreview;
-  } | null>(null);
-  const [acceptingInvite, setAcceptingInvite] = useState(false);
-  const handledInviteCodeRef = useRef<string | null>(null);
-  const lastUnauthorizedAtRef = useRef(0);
   const todayKey = useTodayDateKey();
 
   const {
@@ -168,271 +166,39 @@ function Workspace() {
     }))
   );
 
-  useEffect(() => initTheme(), []);
-
-  const capQuery = useQuery({
-    queryKey: ["capabilities"],
-    queryFn: api.capabilities,
-  });
-
-  const meQuery = useQuery({
-    queryKey: ["me"],
-    queryFn: api.me,
-  });
-
-  const authenticated = meQuery.isSuccess;
-  const user = meQuery.data?.user;
-  const capabilities = capQuery.data;
-
-  const { pathname, setPathname, navigateTo } = useWorkspaceUrlSync({
-    authenticated,
-    siteName: capabilities?.site?.site_name,
-  });
-
-  useEffect(() => {
-    setUnauthorizedHandler(() => {
-      setStoredToken(null);
-      void qc.invalidateQueries({ queryKey: ["me"] });
-      const now = Date.now();
-      if (now - lastUnauthorizedAtRef.current > 3000) {
-        lastUnauthorizedAtRef.current = now;
-        pushToast({ message: "登录状态已失效，请重新登录", tone: "warn" });
-      }
-    });
-    return () => setUnauthorizedHandler(null);
-  }, [qc, pushToast]);
-
-  useEffect(() => {
-    const cleanTok = initialVerifyToken.trim();
-    if (!authenticated || pathname !== "/verify-email" || !cleanTok) return;
-    let cancelled = false;
-    api
-      .verifyEmail(cleanTok)
-      .then(() => {
-        if (cancelled) return;
-        pushToast({ message: "绑定邮箱验证成功", tone: "success" });
-        void qc.invalidateQueries({ queryKey: ["me"] });
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        pushToast({
-          message: formatFriendlyError(err, "邮箱验证链接无效或已过期"),
-          tone: "warn",
-        });
-      })
-      .finally(() => {
-        if (cancelled) return;
-        setInitialVerifyToken("");
-        if (typeof window !== "undefined") {
-          window.history.replaceState({}, "", "/");
-        }
-        setPathname("/");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [authenticated, pathname, initialVerifyToken, qc, pushToast, setPathname]);
-
-  useEffect(() => {
-    if (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401) {
-      setStoredToken(null);
-    }
-  }, [meQuery.error]);
-
-  useEffect(() => {
-    if (!authenticated) return;
-    const params = new URLSearchParams(window.location.search);
-    const code = (params.get("invite") || "").trim();
-    if (!code || handledInviteCodeRef.current === code) return;
-    handledInviteCodeRef.current = code;
-    api
-      .previewInvite(code)
-      .then((preview) => {
-        window.history.replaceState({}, "", window.location.pathname);
-        setPendingInvite({ code, preview });
-      })
-      .catch((err) => {
-        window.history.replaceState({}, "", window.location.pathname);
-        pushToast({
-          message: formatFriendlyError(err, "邀请链接无效或已过期"),
-          tone: "warn",
-        });
-      });
-  }, [authenticated, pushToast]);
-
-  useEffect(() => {
-    if (!authenticated || !capabilities?.commercial?.billing_enabled) return;
-    const params = new URLSearchParams(window.location.search);
-    const orderId = params.get("billing_order");
-    const resultFlag = params.get("billing_result");
-    if (!orderId && !resultFlag) return;
-    window.history.replaceState({}, "", window.location.pathname);
-    if (orderId) {
-      void import("./lib/billingApi").then(({ billingApi }) =>
-        billingApi
-          .getOrder(orderId)
-          .then((res) => {
-            if (res.order.status === "paid") {
-              pushToast({ message: "支付成功，套餐已生效", tone: "success" });
-            } else if (resultFlag === "cancel") {
-              pushToast({ message: "已取消支付", tone: "info" });
-            } else {
-              pushToast({ message: "正在确认支付结果，请稍后在「套餐与账单」查看", tone: "info" });
-            }
-            void qc.invalidateQueries();
-          })
-          .catch(() => {})
-      );
-    } else if (resultFlag === "cancel") {
-      pushToast({ message: "已取消支付", tone: "info" });
-    }
-  }, [authenticated, capabilities?.commercial?.billing_enabled, qc, pushToast]);
-
   const { reconnecting, sseStatus, sseNotice, liveStage, reconnectNow } = useRealtimeEvents(
-    authenticated ? user?.user_id : undefined
+    user.user_id
   );
 
-  const scopesQuery = useQuery({
-    queryKey: ["scopes"],
-    queryFn: api.listScopes,
-    enabled: authenticated,
+  const {
+    scopes,
+    scopesById,
+    membersByScope,
+    membersMap,
+    scheduledTasks,
+    inboxData,
+    inboxCount,
+    facts,
+    allTasksById,
+    rawViewTasks,
+    visibleViewTasks,
+    visibleFlexTasks,
+    boardTasks,
+    orderedTaskIds,
+    activeTeamScopeId,
+    activeTeamMembers,
+    scopeScheduleItems,
+    activeViewQuery,
+    isMainLoading,
+    isMainError,
+  } = useWorkspaceQueries({
+    authenticated: true,
+    activeNav,
+    calMode,
+    scopeFilter,
+    hideWaiting,
+    teamMemberFilter,
   });
-  const scopes = scopesQuery.data?.items || [];
-
-  const membersByScopeQuery = useQuery({
-    queryKey: ["members-all", scopes.map((s) => s.scope_id).join(",")],
-    enabled: authenticated && scopes.length > 0,
-    queryFn: async () => {
-      const entries = await Promise.all(
-        scopes.map(async (s) => {
-          try {
-            const res = await api.listMembers(s.scope_id);
-            return [s.scope_id, res.items] as const;
-          } catch {
-            return [s.scope_id, [] as ScopeMember[]] as const;
-          }
-        })
-      );
-      return Object.fromEntries(entries) as Record<string, ScopeMember[]>;
-    },
-  });
-  const membersByScope = membersByScopeQuery.data || {};
-
-  const myScheduleQuery = useQuery({
-    queryKey: ["my-schedule"],
-    queryFn: () => api.mySchedule(true),
-    enabled: authenticated,
-  });
-
-  const myInboxQuery = useQuery({
-    queryKey: ["my-inbox"],
-    queryFn: api.myInbox,
-    enabled: authenticated,
-  });
-
-  const myFactsQuery = useQuery({
-    queryKey: ["my-facts"],
-    queryFn: api.myFacts,
-    enabled: authenticated,
-  });
-
-  const activeTeamScopeId = activeNav.startsWith("team:") ? activeNav.slice(5) : null;
-  const scopeScheduleQuery = useQuery({
-    queryKey: ["scope-schedule", activeTeamScopeId],
-    queryFn: () => api.scopeSchedule(activeTeamScopeId!, true),
-    enabled: authenticated && !!activeTeamScopeId,
-  });
-
-  const scopesById = useMemo(() => {
-    const map: Record<string, Scope> = {};
-    for (const s of scopes) map[s.scope_id] = s;
-    return map;
-  }, [scopes]);
-
-  const membersMap = useMemo(() => {
-    const map: Record<string, ScopeMember> = {};
-    for (const list of Object.values(membersByScope)) {
-      for (const m of list) {
-        map[m.user_id] = m;
-      }
-    }
-    return map;
-  }, [membersByScope]);
-
-  const scheduledTasks = myScheduleQuery.data?.scheduled_tasks || [];
-  const flexTasks = myScheduleQuery.data?.flex_tasks || [];
-  const inboxData = myInboxQuery.data;
-  const inboxCount = inboxData
-    ? inboxData.cancelled_notices.length +
-      inboxData.conflicts.length +
-      inboxData.pending_confirm.length +
-      inboxData.slot_requests.length +
-      inboxData.my_rebalances.filter((r) => r.status === "PENDING_USER").length +
-      inboxData.team_a_approvals.length +
-      (inboxData.task_negotiations?.length ?? 0)
-    : 0;
-  const facts = myFactsQuery.data?.items || [];
-
-  const allTasksById = useMemo(() => {
-    const m: Record<string, TaskCard> = {};
-    const add = (list?: TaskCard[]) => {
-      if (!list) return;
-      for (const t of list) m[t.task_id] = t;
-    };
-    add(scheduledTasks);
-    add(flexTasks);
-    add(scopeScheduleQuery.data?.items);
-    if (inboxData) {
-      add(inboxData.cancelled_notices);
-      add(inboxData.conflicts);
-      add(inboxData.pending_confirm);
-      add(inboxData.slot_requests);
-    }
-    return m;
-  }, [scheduledTasks, flexTasks, scopeScheduleQuery.data?.items, inboxData]);
-
-  const rawViewTasks = useMemo(() => {
-    if (activeTeamScopeId) {
-      return (scopeScheduleQuery.data?.items || []).filter((t) =>
-        teamMemberFilter === "ALL" ? true : t.assignee_id === teamMemberFilter
-      );
-    }
-    return scheduledTasks.filter((t) =>
-      scopeFilter === "ALL" ? true : t.scope_id === scopeFilter
-    );
-  }, [activeTeamScopeId, scopeScheduleQuery.data?.items, teamMemberFilter, scheduledTasks, scopeFilter]);
-
-  const visibleViewTasks = useMemo(() => {
-    return rawViewTasks.filter((t) => {
-      if (hideWaiting && t.state === "WAITING") return false;
-      if (calMode !== "board" && t.state === "DONE") return false;
-      if (calMode !== "board" && activeTeamScopeId && t.time_mode === "FLEXIBLE") return false;
-      if (t.state === "CANCELLED_NOTICE") return false;
-      return true;
-    });
-  }, [rawViewTasks, hideWaiting, calMode, activeTeamScopeId]);
-
-  const visibleFlexTasks = useMemo(() => {
-    const base = activeTeamScopeId
-      ? rawViewTasks.filter((t) => t.time_mode === "FLEXIBLE")
-      : flexTasks.filter((t) => (scopeFilter !== "ALL" ? t.scope_id === scopeFilter : true));
-    return base.filter((t) => {
-      if (hideWaiting && t.state === "WAITING") return false;
-      return t.state !== "DONE" && t.state !== "CANCELLED_NOTICE";
-    });
-  }, [activeTeamScopeId, rawViewTasks, flexTasks, scopeFilter, hideWaiting]);
-
-  const boardTasks = useMemo(() => {
-    if (activeTeamScopeId) return visibleViewTasks;
-    const seen = new Set(visibleViewTasks.map((t) => t.task_id));
-    const extraFlex = visibleFlexTasks.filter((t) => !seen.has(t.task_id));
-    return [...visibleViewTasks, ...extraFlex];
-  }, [activeTeamScopeId, visibleViewTasks, visibleFlexTasks]);
-
-  const orderedTaskIds = useMemo(
-    () => visibleViewTasks.map((t) => t.task_id),
-    [visibleViewTasks]
-  );
 
   const {
     invalidateAll,
@@ -453,8 +219,7 @@ function Workspace() {
     },
     orderedTaskIds,
     enabled: Boolean(
-      authenticated &&
-        pathname !== "/admin" &&
+      pathname !== "/admin" &&
         pathname !== "/verify-email" &&
         !negotiateTask &&
         !activeRun
@@ -464,7 +229,7 @@ function Workspace() {
   const inspectedTaskQuery = useQuery({
     queryKey: ["task", inspectedTaskId],
     queryFn: () => api.getTask(inspectedTaskId!),
-    enabled: authenticated && Boolean(inspectedTaskId) && !allTasksById[inspectedTaskId!],
+    enabled: Boolean(inspectedTaskId) && !allTasksById[inspectedTaskId!],
     retry: false,
   });
 
@@ -493,108 +258,16 @@ function Workspace() {
   const inspectedScopeMembersQuery = useQuery({
     queryKey: ["scope-members", inspectedTask?.scope_id],
     queryFn: () => api.listMembers(inspectedTask!.scope_id),
-    enabled:
-      authenticated &&
-      Boolean(inspectedTask?.scope_id) &&
-      !membersByScope[inspectedTask!.scope_id],
+    enabled: Boolean(inspectedTask?.scope_id) && !membersByScope[inspectedTask!.scope_id],
   });
   const inspectedMembers = inspectedTask
     ? membersByScope[inspectedTask.scope_id] || inspectedScopeMembersQuery.data?.items || []
     : [];
-  const inspectedScopeTasks = useMemo(() => {
-    if (!inspectedTask) return [];
-    return Object.values(allTasksById).filter((t) => t.scope_id === inspectedTask.scope_id);
-  }, [allTasksById, inspectedTask]);
+  const inspectedScopeTasks = inspectedTask
+    ? Object.values(allTasksById).filter((t) => t.scope_id === inspectedTask.scope_id)
+    : [];
 
-  if (pathname === "/admin") {
-    return (
-      <>
-        <Suspense
-          fallback={
-            <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-xs text-[#64748B]">
-              正在加载管理后台…
-            </div>
-          }
-        >
-          <LazyAdminConsole
-            user={user ?? null}
-            userLoading={capQuery.isLoading || (meQuery.isLoading && !meQuery.error)}
-            adminEnabled={capabilities?.admin_enabled !== false}
-            onSettingsUpdated={() => void qc.invalidateQueries({ queryKey: ["capabilities"] })}
-            onBackWorkspace={() => navigateTo("/")}
-            onGoLogin={() => navigateTo("/")}
-          />
-        </Suspense>
-        <ToastStack />
-      </>
-    );
-  }
-
-  if (capQuery.isLoading || (meQuery.isLoading && !meQuery.error)) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-xs text-[#64748B]">
-        正在加载工作台…
-      </div>
-    );
-  }
-
-  if (
-    pathname === "/reset-password" ||
-    (pathname === "/verify-email" && (!authenticated || !initialVerifyToken.trim())) ||
-    (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401)
-  ) {
-    return (
-      <>
-        <AuthScreen
-          initialized={capabilities?.initialized ?? true}
-          capabilities={capabilities}
-          initialVerifyToken={initialVerifyToken}
-          initialResetToken={initialResetToken}
-          onVerifyHandled={() => {
-            setInitialVerifyToken("");
-            if (authenticated) void qc.invalidateQueries({ queryKey: ["me"] });
-            if (typeof window !== "undefined" && window.location.pathname === "/verify-email") {
-              window.history.replaceState({}, "", "/");
-              setPathname("/");
-            }
-          }}
-          onResetHandled={() => {
-            setInitialResetToken("");
-            setStoredToken(null);
-            void qc.invalidateQueries({ queryKey: ["me"] });
-            if (typeof window !== "undefined" && window.location.pathname === "/reset-password") {
-              window.history.replaceState({}, "", "/");
-              setPathname("/");
-            }
-          }}
-          onAuthenticated={() => {
-            navigateTo("/");
-            void qc.invalidateQueries();
-          }}
-        />
-        <ToastStack />
-      </>
-    );
-  }
-
-  if (!user) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F8FAFC] text-xs text-[#64748B]">
-        <p>无法连接服务器，请检查网络后重试</p>
-        <button
-          type="button"
-          onClick={() => void qc.invalidateQueries()}
-          className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-white hover:bg-[#1E293B]"
-        >
-          重试连接
-        </button>
-      </div>
-    );
-  }
-
-  const activeTeamMembers = activeTeamScopeId ? membersByScope[activeTeamScopeId] || [] : [];
   const showCalendarToolbar = activeNav === "me" || !!activeTeamScopeId;
-
   const todayCount = visibleViewTasks.filter(
     (t) => t.due_at && t.time_mode !== "TBD" && toLocalDateKey(new Date(t.due_at)) === todayKey
   ).length;
@@ -610,20 +283,9 @@ function Workspace() {
           ? `共 ${facts.length} 条资料`
           : `${activeTeamMembers.length} 位成员 · ${visibleViewTasks.length} 项进行中`;
 
-  const activeViewQuery =
-    activeNav === "me"
-      ? myScheduleQuery
-      : activeNav === "inbox"
-        ? myInboxQuery
-        : activeNav === "facts"
-          ? myFactsQuery
-          : scopeScheduleQuery;
-
-  const isMainLoading = activeViewQuery.isLoading;
-  const isMainError = activeViewQuery.isError;
   const adminAction =
     user.is_instance_admin && capabilities?.admin_enabled !== false
-      ? () => navigateTo("/admin")
+      ? () => onNavigate("/admin")
       : undefined;
 
   return (
@@ -734,7 +396,7 @@ function Workspace() {
               scopeFilter={scopeFilter}
               onSelectScopeFilter={setScopeFilter}
               activeTeamMembers={activeTeamMembers}
-              scopeScheduleItems={scopeScheduleQuery.data?.items || []}
+              scopeScheduleItems={scopeScheduleItems}
               currentUserId={user.user_id}
               teamMemberFilter={teamMemberFilter}
               onSelectTeamMember={setTeamMemberFilter}
@@ -1069,26 +731,169 @@ function Workspace() {
       <InviteAcceptDialog
         pendingInvite={pendingInvite}
         acceptingInvite={acceptingInvite}
-        onDismiss={() => setPendingInvite(null)}
+        onDismiss={onClearPendingInvite}
         onAccept={async (code) => {
-          setAcceptingInvite(true);
+          onSetAcceptingInvite(true);
           try {
             const res = await api.acceptInvite(code);
             pushToast({
               message: `已加入工作区，认领 ${res.reclaimed_tasks} 项待办`,
               tone: "success",
             });
-            setPendingInvite(null);
+            onClearPendingInvite();
             invalidateAll();
             setActiveNav(`team:${res.scope_id}`);
           } catch (err) {
             handleApiError(err);
           } finally {
-            setAcceptingInvite(false);
+            onSetAcceptingInvite(false);
           }
         }}
       />
+    </>
+  );
+}
 
+function AppGate() {
+  const qc = useQueryClient();
+  const pushToast = useUIStore((s) => s.pushToast);
+
+  useEffect(() => initTheme(), []);
+
+  const capQuery = useQuery({
+    queryKey: ["capabilities"],
+    queryFn: api.capabilities,
+  });
+
+  const meQuery = useQuery({
+    queryKey: ["me"],
+    queryFn: api.me,
+  });
+
+  const authenticated = meQuery.isSuccess;
+  const user = meQuery.data?.user;
+  const capabilities = capQuery.data;
+
+  const { pathname, setPathname, navigateTo } = useWorkspaceUrlSync({
+    authenticated,
+    siteName: capabilities?.site?.site_name,
+  });
+
+  const {
+    initialVerifyToken,
+    setInitialVerifyToken,
+    initialResetToken,
+    setInitialResetToken,
+    pendingInvite,
+    setPendingInvite,
+    acceptingInvite,
+    setAcceptingInvite,
+  } = useInitialUrlEffects({
+    qc,
+    authenticated,
+    pathname,
+    setPathname,
+    billingEnabled: Boolean(capabilities?.commercial?.billing_enabled),
+    pushToast,
+  });
+
+  useEffect(() => {
+    if (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401) {
+      setStoredToken(null);
+    }
+  }, [meQuery.error]);
+
+  let content: ReactNode;
+  if (pathname === "/admin") {
+    content = (
+      <Suspense
+        fallback={
+          <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-xs text-[#64748B]">
+            正在加载管理后台…
+          </div>
+        }
+      >
+        <LazyAdminConsole
+          user={user ?? null}
+          userLoading={capQuery.isLoading || (meQuery.isLoading && !meQuery.error)}
+          adminEnabled={capabilities?.admin_enabled !== false}
+          onSettingsUpdated={() => void qc.invalidateQueries({ queryKey: ["capabilities"] })}
+          onBackWorkspace={() => navigateTo("/")}
+          onGoLogin={() => navigateTo("/")}
+        />
+      </Suspense>
+    );
+  } else if (capQuery.isLoading || (meQuery.isLoading && !meQuery.error)) {
+    content = (
+      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-xs text-[#64748B]">
+        正在加载工作台…
+      </div>
+    );
+  } else if (
+    pathname === "/reset-password" ||
+    (pathname === "/verify-email" && (!authenticated || !initialVerifyToken.trim())) ||
+    (meQuery.error instanceof ApiProblemError && meQuery.error.status === 401)
+  ) {
+    content = (
+      <AuthScreen
+        initialized={capabilities?.initialized ?? true}
+        capabilities={capabilities}
+        initialVerifyToken={initialVerifyToken}
+        initialResetToken={initialResetToken}
+        onVerifyHandled={() => {
+          setInitialVerifyToken("");
+          if (authenticated) void qc.invalidateQueries({ queryKey: ["me"] });
+          if (typeof window !== "undefined" && window.location.pathname === "/verify-email") {
+            window.history.replaceState({}, "", "/");
+            setPathname("/");
+          }
+        }}
+        onResetHandled={() => {
+          setInitialResetToken("");
+          setStoredToken(null);
+          void qc.invalidateQueries({ queryKey: ["me"] });
+          if (typeof window !== "undefined" && window.location.pathname === "/reset-password") {
+            window.history.replaceState({}, "", "/");
+            setPathname("/");
+          }
+        }}
+        onAuthenticated={() => {
+          navigateTo("/");
+          void qc.invalidateQueries();
+        }}
+      />
+    );
+  } else if (!user) {
+    content = (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F8FAFC] text-xs text-[#64748B]">
+        <p>无法连接服务器，请检查网络后重试</p>
+        <button
+          type="button"
+          onClick={() => void qc.invalidateQueries()}
+          className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-white hover:bg-[#1E293B]"
+        >
+          重试连接
+        </button>
+      </div>
+    );
+  } else {
+    content = (
+      <AuthenticatedWorkspace
+        user={user}
+        capabilities={capabilities}
+        pathname={pathname}
+        onNavigate={navigateTo}
+        pendingInvite={pendingInvite}
+        acceptingInvite={acceptingInvite}
+        onClearPendingInvite={() => setPendingInvite(null)}
+        onSetAcceptingInvite={setAcceptingInvite}
+      />
+    );
+  }
+
+  return (
+    <>
+      {content}
       <ToastStack />
     </>
   );
@@ -1099,7 +904,7 @@ export function App() {
     <MotionConfig reducedMotion="user">
       <ErrorBoundary fallbackTitle="工作台渲染出现异常">
         <QueryClientProvider client={queryClient}>
-          <Workspace />
+          <AppGate />
         </QueryClientProvider>
       </ErrorBoundary>
     </MotionConfig>

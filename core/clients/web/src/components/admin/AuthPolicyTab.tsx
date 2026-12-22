@@ -1,31 +1,55 @@
+import { useCallback } from "react";
 import { Check } from "lucide-react";
+import { adminApi } from "../../lib/adminApi";
 import type { AdminSettings } from "../../lib/types";
+import { useAsyncRunner } from "../../hooks/useAsyncRunner";
+import { useSettingsForm } from "../../hooks/useSettingsForm";
+import { useUIStore } from "../../store/uiStore";
 import { CueSwitch } from "../ui/CueSwitch";
 import type { AdminNav } from "./adminShared";
 
+interface AuthPolicyDraft {
+  regMode: AdminSettings["registration_mode"];
+  emailVerifReq: boolean;
+}
+
+const toAuthDraft = (s: AdminSettings): AuthPolicyDraft => ({
+  regMode: s.registration_mode,
+  emailVerifReq: s.email_verification_required,
+});
+
+const isAuthDirty = (d: AuthPolicyDraft, s: AdminSettings) =>
+  d.regMode !== s.registration_mode || d.emailVerifReq !== s.email_verification_required;
+
 interface AuthPolicyTabProps {
   settings: AdminSettings;
-  regMode: AdminSettings["registration_mode"];
-  setRegMode: (m: AdminSettings["registration_mode"]) => void;
-  emailVerifReq: boolean;
-  setEmailVerifReq: (v: boolean | ((prev: boolean) => boolean)) => void;
-  authDirty: boolean;
-  savingAuth: boolean;
-  onSaveAuth: () => Promise<void>;
+  onSettingsSaved: (nextSettings: AdminSettings) => Promise<void> | void;
   onNavigate: (nav: AdminNav) => void;
 }
 
-export function AuthPolicyTab({
-  settings,
-  regMode,
-  setRegMode,
-  emailVerifReq,
-  setEmailVerifReq,
-  authDirty,
-  savingAuth,
-  onSaveAuth,
-  onNavigate,
-}: AuthPolicyTabProps) {
+export function AuthPolicyTab({ settings, onSettingsSaved, onNavigate }: AuthPolicyTabProps) {
+  const pushToast = useUIStore((s) => s.pushToast);
+  const { busy: savingAuth, run } = useAsyncRunner("保存失败");
+
+  const {
+    draft: { regMode, emailVerifReq },
+    setDraft,
+    dirty: authDirty,
+    resetFrom,
+  } = useSettingsForm(settings, useCallback(toAuthDraft, []), useCallback(isAuthDirty, []));
+
+  const handleSaveAuth = async () => {
+    await run(async () => {
+      const res = await adminApi.patchSettings({
+        registration_mode: regMode,
+        email_verification_required: emailVerifReq,
+      });
+      resetFrom(res.settings);
+      await onSettingsSaved(res.settings);
+      pushToast({ message: "认证策略已更新", tone: "success" });
+    });
+  };
+
   return (
     <div className="flex max-w-2xl flex-col gap-6 text-xs">
       <section>
@@ -60,7 +84,7 @@ export function AuthPolicyTab({
                 name="registration_mode"
                 value={opt.value}
                 checked={regMode === opt.value}
-                onChange={() => setRegMode(opt.value)}
+                onChange={() => setDraft((p) => ({ ...p, regMode: opt.value }))}
                 className="mt-0.5"
               />
               <div>
@@ -94,7 +118,7 @@ export function AuthPolicyTab({
           </div>
           <CueSwitch
             checked={emailVerifReq}
-            onCheckedChange={(checked) => setEmailVerifReq(checked)}
+            onCheckedChange={(checked) => setDraft((p) => ({ ...p, emailVerifReq: checked }))}
             disabled={!settings.smtp_configured && !emailVerifReq}
             ariaLabel="开启注册邮箱验证"
             tone="ink"
@@ -106,7 +130,7 @@ export function AuthPolicyTab({
         <button
           type="button"
           disabled={!authDirty || savingAuth}
-          onClick={() => void onSaveAuth()}
+          onClick={() => void handleSaveAuth()}
           className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-4 py-2 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
         >
           <Check className="h-3.5 w-3.5" />

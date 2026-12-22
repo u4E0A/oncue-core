@@ -1,34 +1,19 @@
-import { useState } from "react";
-import { Cpu, ExternalLink, ListFilter } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Cpu, ExternalLink } from "lucide-react";
 import { useLlmModelDiscovery } from "../../hooks/useLlmModelDiscovery";
 import { api, formatFriendlyError, validateHttpUrlInput } from "../../lib/api";
 import { PLAN_TIER_LABELS, USER_PROVIDER_PRESETS } from "../../lib/constants";
-import type { AIQuotaInfo, PlanTier, User } from "../../lib/types";
+import type { AIQuotaInfo, Capabilities, PlanTier, User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
-import { ModelCombobox } from "../ui/ModelCombobox";
+import { LlmProviderFields } from "../ui/LlmProviderFields";
 
 interface AiServiceTabProps {
+  open?: boolean;
   user: User;
+  capabilities?: Capabilities;
   quotaEnabled: boolean;
   billingEnabled?: boolean;
-  llmConfigured: boolean;
-  setLlmConfigured: (v: boolean) => void;
-  llmSource: string;
-  setLlmSource: (v: string) => void;
-  llmAllowByok: boolean;
-  aiQuota: AIQuotaInfo | null;
-  baseUrl: string;
-  setBaseUrl: (v: string) => void;
-  modelName: string;
-  setModelName: (v: string) => void;
-  planningModel: string;
-  setPlanningModel: (v: string) => void;
-  negModel: string;
-  setNegModel: (v: string) => void;
-  apiKey: string;
-  setApiKey: (v: string) => void;
-  hasKey: boolean;
-  setHasKey: (v: boolean) => void;
+  initialAllowByok?: boolean;
   onChanged: () => void;
   onCloseDialog: () => void;
   onOpenAdmin?: () => void;
@@ -36,27 +21,12 @@ interface AiServiceTabProps {
 }
 
 export function AiServiceTab({
+  open = true,
   user,
+  capabilities,
   quotaEnabled,
   billingEnabled = false,
-  llmConfigured,
-  setLlmConfigured,
-  llmSource,
-  setLlmSource,
-  llmAllowByok,
-  aiQuota,
-  baseUrl,
-  setBaseUrl,
-  modelName,
-  setModelName,
-  planningModel,
-  setPlanningModel,
-  negModel,
-  setNegModel,
-  apiKey,
-  setApiKey,
-  hasKey,
-  setHasKey,
+  initialAllowByok,
   onChanged,
   onCloseDialog,
   onOpenAdmin,
@@ -64,8 +34,70 @@ export function AiServiceTab({
 }: AiServiceTabProps) {
   const pushToast = useUIStore((s) => s.pushToast);
 
+  const [llmConfigured, setLlmConfigured] = useState(Boolean(capabilities?.llm_configured));
+  const [llmSource, setLlmSource] = useState<string>(capabilities?.llm_source || "none");
+  const [llmAllowByok, setLlmAllowByok] = useState(
+    initialAllowByok ?? Boolean(capabilities?.allow_user_byok)
+  );
+  const [aiQuota, setAiQuota] = useState<AIQuotaInfo | null>(capabilities?.ai_quota ?? null);
+
+  const [baseUrl, setBaseUrl] = useState("");
+  const [modelName, setModelName] = useState("");
+  const [planningModel, setPlanningModel] = useState("");
+  const [negModel, setNegModel] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [hasKey, setHasKey] = useState(false);
+
   const [llmTestResult, setLlmTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [testingLlm, setTestingLlm] = useState(false);
+
+  const dirtyRef = useRef(false);
+  const formDirty =
+    Boolean(baseUrl || modelName || planningModel || negModel || apiKey) && dirtyRef.current;
+
+  useEffect(() => {
+    if (!open) {
+      dirtyRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    api
+      .getLLMConfig()
+      .then((cfg) => {
+        if (cancelled) return;
+        setLlmConfigured(cfg.configured);
+        setLlmSource(cfg.source);
+        if (initialAllowByok === undefined) {
+          setLlmAllowByok(Boolean(cfg.allow_user_byok ?? capabilities?.allow_user_byok));
+        }
+        setAiQuota(cfg.ai_quota ?? capabilities?.ai_quota ?? null);
+        if (!dirtyRef.current) {
+          setBaseUrl(cfg.base_url);
+          setModelName(cfg.model);
+          setPlanningModel(cfg.planning_model);
+          setNegModel(cfg.negotiation_model);
+          setHasKey(cfg.has_api_key);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync non-form metadata from SSE capabilities without clobbering user BYOK edits
+  useEffect(() => {
+    if (!open || !capabilities) return;
+    if (initialAllowByok === undefined) {
+      setLlmAllowByok(Boolean(capabilities.allow_user_byok));
+    }
+    setAiQuota(capabilities.ai_quota ?? null);
+    if (!dirtyRef.current && llmSource !== "user_byok") {
+      setLlmConfigured(Boolean(capabilities.llm_configured));
+      setLlmSource(capabilities.llm_source || "none");
+    }
+  }, [open, capabilities, initialAllowByok, llmSource]);
+
   const { fetchingModels, fetchedModels, modelsHint, discoverModels } = useLlmModelDiscovery({
     fetchModels: (params) => api.fetchLLMModels(params),
     pushToast,
@@ -90,8 +122,8 @@ export function AiServiceTab({
         : "已就绪"
       : "未配置";
 
-  const handleFetchModels = async () => {
-    await discoverModels(baseUrl, apiKey);
+  const markDirty = () => {
+    dirtyRef.current = true;
   };
 
   return (
@@ -125,7 +157,9 @@ export function AiServiceTab({
             <div>
               <div className="text-[11px] text-[#64748B]">当前方案</div>
               <div className="mt-1 flex items-center gap-2">
-                <span className="text-sm font-semibold text-[#0F172A]">{PLAN_TIER_LABELS[tier]}</span>
+                <span className="text-sm font-semibold text-[#0F172A]">
+                  {PLAN_TIER_LABELS[tier]}
+                </span>
                 {aiQuota?.unlimited_reason === "admin" && (
                   <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
                     管理员无限制
@@ -212,12 +246,13 @@ export function AiServiceTab({
       </div>
 
       {llmAllowByok && (
-        <div className="flex flex-col gap-3 rounded-xl border border-[#E2E8F0] bg-white p-4">
+        <div
+          data-dirty={formDirty ? "true" : "false"}
+          className="flex flex-col gap-3 rounded-xl border border-[#E2E8F0] bg-white p-4"
+        >
           <div className="flex items-center justify-between gap-2">
             <div>
-              <div className="font-semibold text-[#0F172A]">
-                自定义模型接口
-              </div>
+              <div className="font-semibold text-[#0F172A]">自定义模型接口</div>
               <div className="mt-0.5 text-[11px] text-[#64748B]">
                 当前站点允许使用个人模型接口，清除后将恢复使用站点默认模型
               </div>
@@ -228,6 +263,7 @@ export function AiServiceTab({
                 onClick={async () => {
                   try {
                     await api.deleteLLMConfig();
+                    dirtyRef.current = false;
                     setBaseUrl("");
                     setModelName("");
                     setPlanningModel("");
@@ -259,113 +295,44 @@ export function AiServiceTab({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-[#64748B]">常用预设：</span>
-            {USER_PROVIDER_PRESETS.map((p) => (
-              <button
-                key={p.label}
-                type="button"
-                onClick={() => {
-                  setBaseUrl(p.baseUrl);
-                  if (!modelName.trim()) setModelName(p.model);
-                }}
-                className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[#334155] hover:border-[#0E7490] hover:bg-[#ECFEFF]"
-              >
-                {p.label}
-              </button>
-            ))}
-            <span className="text-[#94A3B8]">· 本机 localhost/Ollama 请在管理员后台配置</span>
-          </div>
-
-          <label className="text-[#475569]">
-            Base URL
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <input
-                type="url"
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://api.openai.com/v1"
-                className="cue-field font-mono-num min-w-[200px] flex-1 rounded-lg px-3 py-2"
-              />
-              <button
-                type="button"
-                disabled={fetchingModels || (!baseUrl.trim() && llmSource !== "user_byok")}
-                onClick={() => void handleFetchModels()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-[11px] font-medium text-[#0F172A] hover:border-[#0E7490] disabled:opacity-40"
-              >
-                <ListFilter className="h-3.5 w-3.5 text-[#64748B]" />
-                {fetchingModels ? "获取中…" : "获取模型列表"}
-              </button>
-            </div>
-          </label>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="text-[#475569]">
-              默认模型（提取与日常解析）
-              <ModelCombobox
-                ariaLabel="默认模型（提取与日常解析）"
-                value={modelName}
-                onChange={setModelName}
-                models={fetchedModels}
-                placeholder="gpt-4o-mini / deepseek-chat"
-                inputClassName="cue-field font-mono-num w-full rounded-lg px-3 py-2"
-              />
-            </label>
-            <label className="text-[#475569]">
-              API Key
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={hasKey ? "已保存密钥（如需更换请重新输入）" : "sk-..."}
-                className="cue-field font-mono-num mt-1 w-full rounded-lg px-3 py-2"
-              />
-            </label>
-            <label className="text-[#475569]">
-              规划拆分模型（可选）
-              <ModelCombobox
-                ariaLabel="规划拆分模型（可选）"
-                value={planningModel}
-                onChange={setPlanningModel}
-                models={fetchedModels}
-                placeholder="留空则跟随默认模型"
-                inputClassName="cue-field font-mono-num w-full rounded-lg px-3 py-2"
-              />
-            </label>
-            <label className="text-[#475569]">
-              跨组协商模型（可选）
-              <ModelCombobox
-                ariaLabel="跨组协商模型（可选）"
-                value={negModel}
-                onChange={setNegModel}
-                models={fetchedModels}
-                placeholder="留空则跟随默认模型"
-                inputClassName="cue-field font-mono-num w-full rounded-lg px-3 py-2"
-              />
-            </label>
-          </div>
-
-          {modelsHint && (
-            <div
-              className={`rounded-lg px-3 py-2 text-[11px] ${
-                modelsHint.ok
-                  ? "border border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]"
-                  : "border border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]"
-              }`}
-            >
-              {modelsHint.text}
-            </div>
-          )}
-
-          {llmTestResult && (
-            <div
-              className={`rounded-lg px-3 py-2 ${
-                llmTestResult.ok ? "bg-[#ECFDF5] text-[#047857]" : "bg-[#FEF2F2] text-[#DC2626]"
-              }`}
-            >
-              {llmTestResult.msg}
-            </div>
-          )}
+          <LlmProviderFields
+            variant="settings"
+            presets={USER_PROVIDER_PRESETS}
+            presetTrailingNote="· 本机 localhost/Ollama 请在管理员后台配置"
+            baseUrl={baseUrl}
+            onBaseUrlChange={(v) => {
+              markDirty();
+              setBaseUrl(v);
+            }}
+            model={modelName}
+            onModelChange={(v) => {
+              markDirty();
+              setModelName(v);
+            }}
+            planningModel={planningModel}
+            onPlanningModelChange={(v) => {
+              markDirty();
+              setPlanningModel(v);
+            }}
+            negotiationModel={negModel}
+            onNegotiationModelChange={(v) => {
+              markDirty();
+              setNegModel(v);
+            }}
+            apiKey={apiKey}
+            onApiKeyChange={(v) => {
+              markDirty();
+              setApiKey(v);
+            }}
+            apiKeyLabel="API Key"
+            apiKeyPlaceholder={hasKey ? "已保存密钥（如需更换请重新输入）" : "sk-..."}
+            fetchingModels={fetchingModels}
+            fetchModelsDisabled={fetchingModels || (!baseUrl.trim() && llmSource !== "user_byok")}
+            fetchedModels={fetchedModels}
+            modelsHint={modelsHint}
+            onDiscoverModels={() => discoverModels(baseUrl, apiKey)}
+            testResult={llmTestResult}
+          />
 
           <div className="mt-1 flex items-center justify-end gap-2">
             <button
@@ -415,6 +382,7 @@ export function AiServiceTab({
                     planning_model: planningModel.trim() || undefined,
                     negotiation_model: negModel.trim() || undefined,
                   });
+                  dirtyRef.current = false;
                   setHasKey(true);
                   setApiKey("");
                   setLlmSource("user_byok");

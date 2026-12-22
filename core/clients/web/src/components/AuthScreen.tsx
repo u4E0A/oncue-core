@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { CheckCircle2, Eye, EyeOff, Link2, Sparkles, UserCheck } from "lucide-react";
+import { CheckCircle2, Link2, Sparkles, UserCheck } from "lucide-react";
 import { api, ApiProblemError, formatFriendlyError, setStoredToken } from "../lib/api";
 import type { Capabilities, InvitePreview } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
@@ -13,6 +13,7 @@ import {
   suggestHandleFromEmail,
 } from "./auth/authHelpers";
 import { PendingVerifyBanner, type PendingVerifyState } from "./auth/PendingVerifyBanner";
+import { PasswordInput } from "./ui/PasswordInput";
 
 interface AuthScreenProps {
   initialized: boolean;
@@ -53,8 +54,6 @@ export function AuthScreen({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
   const [inviteCode, setInviteCode] = useState(initialUrlInvite);
   const [invitePreview, setInvitePreview] = useState<InvitePreview | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
@@ -624,25 +623,13 @@ export function AuthScreen({
                     <span className="text-[11px] text-[#64748B]">强度：{strength.label}</span>
                   )}
                 </div>
-                <div className="relative mt-1">
-                  <input
-                    id="auth-password-input"
-                    required
-                    type={showPassword ? "text" : "password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="至少 6 位"
-                    className="w-full rounded-lg border border-[#E2E8F0] py-2 pl-3 pr-9 text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
-                  />
-                  <button
-                    type="button"
-                    aria-label={showPassword ? "隐藏密码" : "显示密码"}
-                    onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#0F172A]"
-                  >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
+                <PasswordInput
+                  id="auth-password-input"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="至少 6 位"
+                />
                 {mode === "register" && password.length > 0 && (
                   <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
                     <div
@@ -656,28 +643,15 @@ export function AuthScreen({
               {mode === "register" && (
                 <label className="text-[#475569]">
                   确认密码
-                  <div className="relative mt-1">
-                    <input
-                      required
-                      type={showConfirm ? "text" : "password"}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="再次输入密码"
-                      className={`w-full rounded-lg border py-2 pl-3 pr-9 text-sm text-[#0F172A] outline-none ${
-                        passwordMismatch
-                          ? "border-[#DC2626] focus:border-[#DC2626]"
-                          : "border-[#E2E8F0] focus:border-[#0E7490]"
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      aria-label={showConfirm ? "隐藏确认密码" : "显示确认密码"}
-                      onClick={() => setShowConfirm((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#0F172A]"
-                    >
-                      {showConfirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
+                  <PasswordInput
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="再次输入密码"
+                    showLabel="显示确认密码"
+                    hideLabel="隐藏确认密码"
+                    error={passwordMismatch}
+                  />
                   {passwordMismatch && (
                     <div className="mt-1 text-[11px] text-[#DC2626]">两次输入的密码不一致</div>
                   )}

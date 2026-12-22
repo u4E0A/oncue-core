@@ -1,13 +1,16 @@
+import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
+import { adminApi } from "../../lib/adminApi";
 import type { AdminAuditLogItem } from "../../lib/types";
 import { ACTION_LABELS, formatDateTime } from "./adminShared";
 
 interface AuditLogsTabProps {
-  auditFilter: string;
-  setAuditFilter: (val: string) => void;
+  syncTick?: number;
+  auditFilter?: string;
+  setAuditFilter?: (val: string) => void;
   auditQuery?: string;
   setAuditQuery?: (val: string) => void;
-  auditLogs: AdminAuditLogItem[];
+  auditLogs?: AdminAuditLogItem[];
   total?: number;
   page?: number;
   pageSize?: number;
@@ -15,17 +18,71 @@ interface AuditLogsTabProps {
 }
 
 export function AuditLogsTab({
-  auditFilter,
-  setAuditFilter,
-  auditQuery = "",
-  setAuditQuery,
-  auditLogs,
-  total,
-  page = 0,
+  syncTick = 0,
+  auditFilter: controlledFilter,
+  setAuditFilter: controlledSetFilter,
+  auditQuery: controlledQuery,
+  setAuditQuery: controlledSetQuery,
+  auditLogs: controlledLogs,
+  total: controlledTotal,
+  page: controlledPage,
   pageSize = 50,
-  onPageChange,
+  onPageChange: controlledOnPageChange,
 }: AuditLogsTabProps) {
-  const effectiveTotal = total ?? auditLogs.length;
+  const isControlled = controlledLogs !== undefined;
+  const [localLogs, setLocalLogs] = useState<AdminAuditLogItem[]>([]);
+  const [localTotal, setLocalTotal] = useState(0);
+  const [localPage, setLocalPage] = useState(0);
+  const [localFilter, setLocalFilter] = useState("");
+  const [localQuery, setLocalQuery] = useState("");
+  const loadedOnceRef = useRef(false);
+
+  const auditLogs = controlledLogs ?? localLogs;
+  const effectiveTotal = (isControlled ? controlledTotal : localTotal) ?? auditLogs.length;
+  const page = controlledPage ?? localPage;
+  const auditFilter = controlledFilter ?? localFilter;
+  const auditQuery = controlledQuery ?? localQuery;
+  const setAuditFilter = (val: string) => {
+    if (controlledSetFilter) {
+      controlledSetFilter(val);
+    } else {
+      setLocalPage(0);
+      setLocalFilter(val);
+    }
+  };
+  const setAuditQuery = controlledSetQuery ?? (isControlled ? undefined : (q: string) => {
+    setLocalPage(0);
+    setLocalQuery(q);
+  });
+  const onPageChange = controlledOnPageChange ?? (isControlled ? undefined : setLocalPage);
+
+  useEffect(() => {
+    if (isControlled) return;
+    let cancelled = false;
+    const runFetch = () => {
+      adminApi
+        .auditLogs(pageSize, localFilter || undefined, localQuery, localPage * pageSize)
+        .then((res) => {
+          if (cancelled) return;
+          loadedOnceRef.current = true;
+          setLocalLogs(res.items);
+          setLocalTotal(res.total ?? res.items.length);
+        })
+        .catch(() => {});
+    };
+    if (!loadedOnceRef.current) {
+      runFetch();
+      return () => {
+        cancelled = true;
+      };
+    }
+    const timer = window.setTimeout(runFetch, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isControlled, localFilter, localQuery, localPage, pageSize, syncTick]);
+
   const totalPages = Math.max(1, Math.ceil(effectiveTotal / pageSize));
 
   return (
