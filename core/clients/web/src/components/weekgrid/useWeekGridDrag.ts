@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { t } from "../../i18n";
 import { api } from "../../lib/api";
 import type { WeekDayInfo } from "../../lib/dateUtils";
 import { useGestureCoach } from "../../lib/gestureCoach";
@@ -247,7 +248,7 @@ export function useWeekGridDrag({
       }
 
       if (activeRipple?.has_hard_conflict) {
-        pushToast({ message: "目标时段已被锁定，已恢复原位", tone: "warn" });
+        pushToast({ message: t("workspace.week.hardConflictToast"), tone: "warn" });
         setActiveCoachKind("move");
         dragCoach.recordFailure();
         return;

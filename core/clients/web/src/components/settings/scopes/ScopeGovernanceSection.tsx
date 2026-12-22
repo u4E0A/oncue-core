@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Shield } from "lucide-react";
+import { useT } from "../../../i18n";
 import { api, formatFriendlyError } from "../../../lib/api";
 import type { Scope, ScopeGovernanceMode } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
@@ -17,6 +18,7 @@ export function ScopeGovernanceSection({
   canManageGovernance,
   onChanged,
 }: ScopeGovernanceSectionProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
   const [savingGov, setSavingGov] = useState(false);
 
@@ -32,19 +34,19 @@ export function ScopeGovernanceSection({
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
           <Shield className="h-4 w-4 text-[#0E7490]" />
-          <span>成员权限设置</span>
+          <span>{t("settings.gov.heading")}</span>
         </div>
         {!canManageGovernance && (
           <span className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[10px] text-[#64748B]">
-            仅所有者 / 负责人可调整
+            {t("settings.gov.readonlyHint")}
           </span>
         )}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[#475569]">协作结构模式</span>
+        <span className="text-[#475569]">{t("settings.gov.modeLabel")}</span>
         <CueSegmented<ScopeGovernanceMode>
-          ariaLabel="团队协作结构模式"
+          ariaLabel={t("settings.gov.modeAria")}
           size="sm"
           disabled={!canManageGovernance || savingGov}
           value={governance.mode}
@@ -55,20 +57,23 @@ export function ScopeGovernanceSection({
               pushToast({
                 message:
                   mode === "HIERARCHICAL"
-                    ? "已切换为「上下级权责」默认策略"
-                    : "已切换为「平级协作」默认策略",
+                    ? t("settings.gov.switchedHierarchical")
+                    : t("settings.gov.switchedFlat"),
                 tone: "success",
               });
               onChanged();
             } catch (err) {
-              pushToast({ message: formatFriendlyError(err, "更新权限模式失败"), tone: "warn" });
+              pushToast({
+                message: formatFriendlyError(err, t("settings.gov.modeFailed")),
+                tone: "warn",
+              });
             } finally {
               setSavingGov(false);
             }
           }}
           options={[
-            { value: "FLAT", label: "平级协作" },
-            { value: "HIERARCHICAL", label: "上下级权责" },
+            { value: "FLAT", label: t("settings.gov.modeFlat") },
+            { value: "HIERARCHICAL", label: t("settings.gov.modeHierarchical") },
           ]}
         />
       </div>
@@ -78,20 +83,20 @@ export function ScopeGovernanceSection({
           [
             {
               key: "allow_subordinate_direct_decline" as const,
-              label: "允许成员直接拒绝上级指派的任务",
-              hint: "关闭后，成员不可直接拒绝，可通过「协商」说明原因或替代方案",
+              label: t("settings.gov.declineLabel"),
+              hint: t("settings.gov.declineHint"),
               checked: governance.allow_subordinate_direct_decline,
             },
             {
               key: "allow_member_assign_others" as const,
-              label: "允许普通成员将任务委派或转派给他人",
-              hint: "关闭后，普通成员仅可处理自己的任务，跨人指派需由管理员或所有者发起",
+              label: t("settings.gov.assignLabel"),
+              hint: t("settings.gov.assignHint"),
               checked: governance.allow_member_assign_others,
             },
             {
               key: "allow_subordinate_cancel_superior_task" as const,
-              label: "允许成员直接取消上级发起的任务",
-              hint: "关闭后，仅任务发起人或管理员可取消，负责人可通过协商建议取消",
+              label: t("settings.gov.cancelLabel"),
+              hint: t("settings.gov.cancelHint"),
               checked: governance.allow_subordinate_cancel_superior_task,
             },
           ] as const
@@ -110,11 +115,11 @@ export function ScopeGovernanceSection({
                 setSavingGov(true);
                 try {
                   await api.updateScope(activeScope.scope_id, { [sw.key]: checked });
-                  pushToast({ message: "权限细项开关已更新", tone: "success" });
+                  pushToast({ message: t("settings.gov.switchUpdated"), tone: "success" });
                   onChanged();
                 } catch (err) {
                   pushToast({
-                    message: formatFriendlyError(err, "更新权限失败"),
+                    message: formatFriendlyError(err, t("settings.gov.switchFailed")),
                     tone: "warn",
                   });
                 } finally {

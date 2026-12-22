@@ -1,5 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Download, X } from "lucide-react";
+import { useT } from "../../i18n";
 import { formatBytes } from "../../lib/format";
 import type { TaskAttachmentItem } from "../../lib/types";
 
@@ -16,6 +17,7 @@ export function AttachmentLightbox({
   onClose,
   onDownload,
 }: AttachmentLightboxProps) {
+  const { t } = useT();
   if (!attachment || !previewUrl) return null;
 
   return (
@@ -44,12 +46,12 @@ export function AttachmentLightbox({
                 className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
               >
                 <Download className="h-3.5 w-3.5" />
-                下载
+                {t("common.action.download")}
               </button>
               <Dialog.Close asChild>
                 <button
                   type="button"
-                  aria-label="关闭图片预览"
+                  aria-label={t("inspector.attach.lightboxCloseAria")}
                   className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
                 >
                   <X className="h-4 w-4" />

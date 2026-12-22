@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
+import { useT } from "../i18n";
 import type {
   RebalanceItem,
   Scope,
@@ -67,6 +68,7 @@ export function InboxView({
   onRebalanceTeamARespond,
   onRebalanceWithdraw,
 }: InboxViewProps) {
+  const { t } = useT();
   const [taskDeclineOpenId, setTaskDeclineOpenId] = useState<string | null>(null);
   const [taskDeclineReasons, setTaskDeclineReasons] = useState<Record<string, string>>({});
 
@@ -85,8 +87,8 @@ export function InboxView({
         <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-[#ECFDF5] text-[#047857]">
           <Check className="h-5 w-5" />
         </div>
-        <h3 className="text-sm font-semibold text-[#0F172A]">暂无待处理事项</h3>
-        <p className="mt-1 text-xs text-[#64748B]">所有待确认与协作请求均已处理</p>
+        <h3 className="text-sm font-semibold text-[#0F172A]">{t("workspace.inbox.emptyTitle")}</h3>
+        <p className="mt-1 text-xs text-[#64748B]">{t("workspace.inbox.emptyDesc")}</p>
       </div>
     );
   }

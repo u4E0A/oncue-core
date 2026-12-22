@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { Check } from "lucide-react";
+import { useT } from "../../i18n";
 import { useAsyncRunner } from "../../hooks/useAsyncRunner";
 import { useLlmModelDiscovery } from "../../hooks/useLlmModelDiscovery";
 import { useSettingsForm } from "../../hooks/useSettingsForm";
@@ -42,8 +43,9 @@ interface AiConfigTabProps {
 }
 
 export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfigTabProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
-  const { busy: savingAi, run } = useAsyncRunner("保存失败");
+  const { busy: savingAi, run } = useAsyncRunner(t("admin.err.saveFailed"));
   const [testingAi, setTestingAi] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
 
@@ -70,8 +72,8 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
 
   const { fetchingModels, fetchedModels, modelsHint, discoverModels } = useLlmModelDiscovery({
     fetchModels: (params) => adminApi.fetchLlmModels(params),
-    modelNoun: "模型",
-    successHintSuffix: "可点击输入框右侧下拉选择或手动填写。",
+    modelNoun: t("admin.ai.modelNoun"),
+    successHintSuffix: t("admin.ai.modelSuffix"),
   });
 
   const handleSaveAi = async () => {
@@ -95,7 +97,7 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
       resetFrom(res.settings);
       await onSettingsSaved(res.settings);
       pushToast({
-        message: quotaEnabled ? "站点 AI 模型与额度设置已保存" : "AI 模型配置已保存",
+        message: quotaEnabled ? t("admin.ai.savedQuota") : t("admin.ai.saved"),
         tone: "success",
       });
     });
@@ -112,12 +114,16 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
       });
       setAiTestResult({
         ok: true,
-        msg: `连通正常（${res.model}，${res.latency_ms} ms）：${res.preview}`,
+        msg: t("admin.ai.testOk", {
+          model: res.model,
+          latency: res.latency_ms,
+          preview: res.preview,
+        }),
       });
     } catch (err) {
       setAiTestResult({
         ok: false,
-        msg: formatFriendlyError(err, "模型测试失败"),
+        msg: formatFriendlyError(err, t("admin.ai.testFailed")),
       });
     } finally {
       setTestingAi(false);
@@ -130,14 +136,12 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
         <div className="mb-3 flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-[#111827]">
-              {quotaEnabled ? "站点大模型路由" : "服务端大模型路由"}
+              {quotaEnabled ? t("admin.ai.routeHeadingQuota") : t("admin.ai.routeHeading")}
             </h2>
-            <p className="mt-0.5 text-[#6B7280]">
-              由后端统一持有 API Key 并处理文本解析与协商，留空且未清除时沿用环境变量。
-            </p>
+            <p className="mt-0.5 text-[#6B7280]">{t("admin.ai.routeDesc")}</p>
           </div>
           {settings.has_llm_api_key && !draft.clearLlmApiKey && (
-            <span className="text-[11px] text-[#047857]">已加密存储服务端密钥</span>
+            <span className="text-[11px] text-[#047857]">{t("admin.ai.keyStored")}</span>
           )}
         </div>
 
@@ -156,8 +160,8 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
           onApiKeyChange={(v) =>
             setDraft((p) => ({ ...p, llmApiKey: v, clearLlmApiKey: false }))
           }
-          apiKeyLabel="服务端 API Key"
-          apiKeyPlaceholder={settings.has_llm_api_key ? "留空保持原密钥" : "sk-..."}
+          apiKeyLabel={t("admin.ai.apiKeyLabel")}
+          apiKeyPlaceholder={settings.has_llm_api_key ? t("admin.ai.apiKeyPlaceholderSaved") : "sk-..."}
           fetchingModels={fetchingModels}
           fetchModelsDisabled={
             fetchingModels || (!draft.llmBaseUrl.trim() && !settings.llm_base_url)
@@ -178,7 +182,7 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
                 }
                 className="text-[#6B7280] hover:text-[#B91C1C]"
               >
-                清除已保存密钥
+                {t("admin.ai.clearKey")}
               </button>
             )}
             <button
@@ -190,42 +194,42 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
               onClick={() => void handleTestAi()}
               className="rounded-md border border-[#D1D5DB] bg-white px-3 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
             >
-              {testingAi ? "测试中…" : "测试模型连通"}
+              {testingAi ? t("admin.ai.testing") : t("admin.ai.testBtn")}
             </button>
           </div>
           <span className="text-[11px] text-[#6B7280]">
-            当前来源：
-            {settings.llm_source === "admin_db"
-              ? "后台托管配置"
-              : settings.llm_source === "env"
-                ? "环境变量默认值"
-                : "未配置"}
+            {t("admin.ai.sourceLabel", {
+              source:
+                settings.llm_source === "admin_db"
+                  ? t("admin.ai.sourceDb")
+                  : settings.llm_source === "env"
+                    ? t("admin.ai.sourceEnv")
+                    : t("admin.ai.sourceNone"),
+            })}
           </span>
         </div>
       </section>
 
       <section className="border-t border-[#E5E7EB] pt-6">
         <h2 className="mb-1 text-sm font-semibold text-[#111827]">
-          {quotaEnabled ? "配额与客户端覆盖策略" : "客户端权限"}
+          {quotaEnabled ? t("admin.ai.policyHeadingQuota") : t("admin.ai.policyHeading")}
         </h2>
         <p className="mb-3 text-[#6B7280]">
-          {quotaEnabled
-            ? "控制网页端与桌面客户端的权限边界，以及不同套餐等级的每日 AI 调用限额（管理员账号默认无限制）。"
-            : "控制成员是否可在个人设置中配置自有模型接口。"}
+          {quotaEnabled ? t("admin.ai.policyDescQuota") : t("admin.ai.policyDesc")}
         </p>
 
         <div className="flex flex-col gap-4 rounded-lg border border-[#E5E7EB] p-4">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <div className="font-medium text-[#111827]">允许用户自定义 API Key（BYOK）</div>
+              <div className="font-medium text-[#111827]">{t("admin.ai.byokTitle")}</div>
               <p className="mt-1 text-[11px] leading-relaxed text-[#6B7280]">
-                关闭后网页端仅可使用站点默认模型；开启后可在个人设置中填写自有接口。
+                {t("admin.ai.byokDesc")}
               </p>
             </div>
             <CueSwitch
               checked={draft.allowUserByok}
               onCheckedChange={(checked) => setDraft((p) => ({ ...p, allowUserByok: checked }))}
-              ariaLabel="允许用户自定义个人 API Key"
+              ariaLabel={t("admin.ai.byokAria")}
               tone="ink"
             />
           </div>
@@ -233,7 +237,7 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
           {quotaEnabled ? (
             <div className="grid grid-cols-1 gap-4 border-t border-[#E5E7EB] pt-4 sm:grid-cols-2">
               <label className="text-[#374151]">
-                免费版每日 AI 额度（次/天）
+                {t("admin.ai.freeDailyLimit")}
                 <input
                   type="number"
                   min={0}
@@ -244,7 +248,7 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
                 />
               </label>
               <label className="text-[#374151]">
-                专业版每日 AI 额度（次/天）
+                {t("admin.ai.proDailyLimit")}
                 <input
                   type="number"
                   min={0}
@@ -257,11 +261,7 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
             </div>
           ) : (
             <div className="border-t border-[#E5E7EB] pt-3 text-[11px] text-[#6B7280]">
-              当前未启用每日调用限额；如需开启配额控制，请配置环境变量{" "}
-              <code className="font-mono-num text-[#111827]">
-                ONCUE_QUOTA_ENFORCEMENT_ENABLED=true
-              </code>
-              。
+              {t("admin.ai.quotaOffNote")}
             </div>
           )}
         </div>
@@ -275,7 +275,7 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
           className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-4 py-2 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
         >
           <Check className="h-3.5 w-3.5" />
-          {savingAi ? "保存中…" : "保存 AI 配置"}
+          {savingAi ? t("common.action.saving") : t("admin.ai.saveBtn")}
         </button>
       </div>
     </div>

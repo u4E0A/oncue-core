@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AnimatePresence, motion } from "motion/react";
 import { Loader2, Paperclip, Sparkles } from "lucide-react";
+import { useT } from "../i18n";
 import { api, ApiProblemError, formatFriendlyError, formatLimitBytes } from "../lib/api";
 import { toDatetimeLocalValue } from "../lib/dateUtils";
 import { formatModShortcut } from "../lib/platform";
@@ -57,6 +58,7 @@ export function Composer({
   onCreatedTask,
   onRunStarted,
 }: ComposerProps) {
+  const { t, tPlural, locale } = useT();
   const {
     targetScope,
     setTargetScope,
@@ -187,7 +189,7 @@ export function Composer({
         setAiTaskSuggestions(res.items);
       }
     } catch (err) {
-      pushToast({ message: formatFriendlyError(err, "AI 推荐生成失败"), tone: "warn" });
+      pushToast({ message: formatFriendlyError(err, t("workspace.composer.aiTaskSuggestFailed")), tone: "warn" });
     } finally {
       setLoadingAiTasks(false);
     }
@@ -200,7 +202,7 @@ export function Composer({
   const cancelledByUserRef = useRef(false);
 
   const trimmedInput = text.trim();
-  const isPlanInput = /^\/(plan|规划)\b/i.test(trimmedInput);
+  const isPlanInput = /^\/(plan|规划)(?=\s|$)/i.test(trimmedInput);
   const cleanComposerText = trimmedInput.replace(
     /^\/(assign|private|notes|batch|plan|安排|私事|纪要|批量|规划)\s*/i,
     ""
@@ -213,7 +215,7 @@ export function Composer({
   const maxIngestChunks = capabilities?.limits?.max_ingest_chunks ?? 10;
   const cleanCharCount = cleanComposerText.length;
   const isBatchEstimate =
-    !isPlanInput && (/^\/(batch|批量)\b/i.test(trimmedInput) || cleanCharCount > batchThreshold);
+    !isPlanInput && (/^\/(batch|批量)(?=\s|$)/i.test(trimmedInput) || cleanCharCount > batchThreshold);
   const estimatedChunks =
     isBatchEstimate && cleanCharCount > 0 ? Math.max(1, Math.ceil(cleanCharCount / chunkSize)) : 0;
 
@@ -260,10 +262,10 @@ export function Composer({
     () =>
       scopes.map((s) => ({
         id: s.scope_id,
-        label: s.effective_tier === "PERSONAL" ? "个人空间" : s.name,
+        label: s.effective_tier === "PERSONAL" ? t("common.personalSpace") : s.name,
         dotColor: s.accent_color || "#0E7490",
       })),
-    [scopes]
+    [scopes, t]
   );
 
   useEffect(() => {
@@ -285,9 +287,9 @@ export function Composer({
     if (!raw || submitting) return;
 
     let mode: "auto" | "parse" | "plan" | "batch" = "auto";
-    if (/^\/(plan|规划)\b/i.test(raw)) mode = "plan";
-    else if (/^\/(batch|批量)\b/i.test(raw) || raw.length > 2000) mode = "batch";
-    else if (/^\/(notes|纪要)\b/i.test(raw)) mode = "parse";
+    if (/^\/(plan|规划)(?=\s|$)/i.test(raw)) mode = "plan";
+    else if (/^\/(batch|批量)(?=\s|$)/i.test(raw) || raw.length > 2000) mode = "batch";
+    else if (/^\/(notes|纪要)(?=\s|$)/i.test(raw)) mode = "parse";
 
     const cleanText = raw.replace(/^\/(assign|private|notes|batch|plan|安排|私事|纪要|批量|规划)\s*/i, "");
     if (!cleanText) return;
@@ -298,14 +300,14 @@ export function Composer({
         : (capabilities?.limits?.max_ingest_chars ?? 30000);
     if (cleanText.length > maxChars) {
       pushToast({
-        message: `输入内容过长（${cleanText.length}/${maxChars} 字），请精简或拆分后再提交。`,
+        message: t("workspace.composer.inputTooLong", { count: cleanText.length, max: maxChars }),
         tone: "warn",
       });
       return;
     }
 
     let effectiveScope = targetScope;
-    if (/^\/(private|私事)\b/i.test(raw)) {
+    if (/^\/(private|私事)(?=\s|$)/i.test(raw)) {
       const p = scopes.find((s) => s.effective_tier === "PERSONAL");
       if (p) effectiveScope = p.scope_id;
     }
@@ -347,7 +349,7 @@ export function Composer({
       if (run.status === "COMPLETED") {
         setText("");
         onCreatedTask();
-        pushToast({ message: "已添加并更新排期", tone: "success" });
+        pushToast({ message: t("workspace.composer.added"), tone: "success" });
       }
     } catch (err) {
       if (cancelledByUserRef.current || (err instanceof DOMException && err.name === "AbortError")) {
@@ -357,7 +359,7 @@ export function Composer({
         setLlmPromptVisible(true);
       } else {
         notifyQuotaOrError(err, {
-          fallback: "提交失败，请稍后重试",
+          fallback: t("workspace.composer.submitFailed"),
           capabilities,
           pushToast,
           openSettings,
@@ -445,9 +447,9 @@ export function Composer({
       if (quickPrefilledFromDraftRef.current && text.trim()) setText("");
       quickPrefilledFromDraftRef.current = false;
       onCreatedTask();
-      pushToast({ message: `已创建「${title}」`, tone: "success" });
+      pushToast({ message: t("workspace.composer.createdTask", { title }), tone: "success" });
     } catch (err) {
-      pushToast({ message: formatFriendlyError(err, "创建任务失败，请稍后重试"), tone: "warn" });
+      pushToast({ message: formatFriendlyError(err, t("workspace.composer.createFailed")), tone: "warn" });
     }
   };
 
@@ -458,12 +460,15 @@ export function Composer({
     const chunks: string[] = [];
     for (const file of Array.from(files)) {
       if (file.size === 0) {
-        pushToast({ message: `文件「${file.name}」为空，无法解析。`, tone: "warn" });
+        pushToast({ message: t("workspace.composer.fileEmpty", { name: file.name }), tone: "warn" });
         continue;
       }
       if (file.size > maxBytes) {
         pushToast({
-          message: `文件「${file.name}」超出解析上限（最大 ${formatLimitBytes(maxBytes)}）。`,
+          message: t("workspace.composer.fileTooLarge", {
+            name: file.name,
+            limit: formatLimitBytes(maxBytes),
+          }),
           tone: "warn",
         });
         continue;
@@ -479,26 +484,30 @@ export function Composer({
         try {
           const fallback = await file.text();
           if (!fallback.trim()) {
-            pushToast({ message: `文件「${file.name}」内容为空`, tone: "warn" });
+            pushToast({ message: t("workspace.composer.fileEmpty", { name: file.name }), tone: "warn" });
             continue;
           }
           if (fallback.length > maxIngestChars) {
             pushToast({
-              message: `文件「${file.name}」内容过长（${fallback.length}/${maxIngestChars} 字），请拆分后再试。`,
+              message: t("workspace.composer.fileReadTooLong", {
+                name: file.name,
+                count: fallback.length,
+                max: maxIngestChars,
+              }),
               tone: "warn",
             });
             continue;
           }
           chunks.push(fallback);
         } catch {
-          pushToast({ message: `读取文件「${file.name}」失败`, tone: "warn" });
+          pushToast({ message: t("workspace.composer.fileReadFailed", { name: file.name }), tone: "warn" });
         }
       }
     }
     if (chunks.length === 0) return;
     const merged = chunks.join("\n\n---\n\n");
     setText((prev) => (prev ? `${prev}\n\n${merged}` : merged));
-    pushToast({ message: `已载入 ${chunks.length} 份文件`, tone: "info" });
+    pushToast({ message: tPlural("workspace.composer.filesLoaded", chunks.length), tone: "info" });
   };
 
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
@@ -524,7 +533,7 @@ export function Composer({
   }, [isWaitingStage]);
 
   const activeSlashCmd = useMemo(() => {
-    const m = text.trimStart().match(/^\/(assign|private|notes|plan|batch|安排|私事|纪要|规划|批量)\b/i);
+    const m = text.trimStart().match(/^\/(assign|private|notes|plan|batch|安排|私事|纪要|规划|批量)(?=\s|$)/i);
     if (!m) return null;
     const tok = `/${m[1].toLowerCase()}`;
     return SLASH_COMMANDS.find((c) => c.en === tok || c.zh === tok) || null;
@@ -589,8 +598,8 @@ export function Composer({
               onKeyDown={handleKeyDown}
               placeholder={
                 llmDisabledUpfront
-                  ? "输入安排，或直接粘贴内容（当前未启用 AI，点右侧「快速新建」）"
-                  : "输入安排，或直接粘贴聊天与纪要…"
+                  ? t("workspace.composer.placeholderNoAi")
+                  : t("workspace.composer.placeholder")
               }
               className="w-full resize-none border-none bg-transparent text-sm leading-relaxed text-[#0F172A] outline-none placeholder:text-[#94A3B8]"
             />
@@ -605,7 +614,7 @@ export function Composer({
                   className="absolute left-0 top-full z-40 mt-1 w-80 max-w-full rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-[0_12px_30px_rgba(15,23,42,0.14)]"
                 >
                   <div className="flex items-center justify-between px-2 py-1 text-[10px] font-medium text-[#94A3B8]">
-                    <span>{acItems[0].kind === "slash" ? "命令" : "成员"}</span>
+                    <span>{acItems[0].kind === "slash" ? t("workspace.composer.acCommands") : t("workspace.composer.acMembers")}</span>
                     <span className="font-mono-num">↑↓ ↵ · Esc</span>
                   </div>
                   {acItems.map((it, idx) => (
@@ -620,8 +629,15 @@ export function Composer({
                       {it.kind === "slash" ? (
                         <div>
                           <div className="font-medium">
-                            <span className="font-mono-num text-[#0E7490]">{it.en}</span>{" "}
-                            <span className="font-normal text-[#64748B]">· {it.zh}</span>
+                            <span className="font-mono-num text-[#0E7490]">
+                              {locale === "zh-CN" ? it.zh : it.en}
+                            </span>{" "}
+                            <span aria-hidden="true" className="font-normal text-[#64748B]">
+                              ·
+                            </span>{" "}
+                            <span className="font-normal text-[#64748B]">
+                              {locale === "zh-CN" ? it.en : it.zh}
+                            </span>
                           </div>
                           <div className="text-[11px] text-[#64748B]">{it.desc}</div>
                         </div>
@@ -649,7 +665,7 @@ export function Composer({
             radarData={radarData}
             onFillSlot={(label) => {
               setText((prev) => `${prev.trim()} ${label} `);
-              pushToast({ message: `已填入最近空闲时段 ${label}`, tone: "success" });
+              pushToast({ message: t("workspace.composer.radarFilled", { label }), tone: "success" });
             }}
           />
 
@@ -664,7 +680,7 @@ export function Composer({
               if (activeRunId) void api.cancelRun(activeRunId).catch(() => {});
               setSubmitting(false);
               setRunningId(null);
-              pushToast({ message: "已取消本次分析", tone: "info" });
+              pushToast({ message: t("workspace.composer.cancelled"), tone: "info" });
             }}
           />
 
@@ -680,7 +696,7 @@ export function Composer({
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#E2E8F0] pt-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <CueSelect
-                ariaLabel="目标工作区"
+                ariaLabel={t("workspace.composer.targetScopeAria")}
                 size="sm"
                 variant="subtle"
                 value={targetScope}
@@ -707,7 +723,7 @@ export function Composer({
                       : "border-[#E2E8F0] bg-[#F8FAFC] text-[#475569]"
                   }`}
                 >
-                  长文分段：约 {estimatedChunks} 段
+                  {t("workspace.composer.chunkEstimate", { count: estimatedChunks })}
                 </span>
               )}
 
@@ -728,12 +744,12 @@ export function Composer({
                 className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
               >
                 <Paperclip className="h-3.5 w-3.5" />
-                <span>导入文件</span>
+                <span>{t("workspace.composer.importFile")}</span>
               </button>
 
               <span className="hidden text-[11px] text-[#94A3B8] sm:inline">
-                <code className="font-mono-num">/</code> 命令 ·{" "}
-                <code className="font-mono-num">@</code> 成员
+                <code className="font-mono-num">/</code> {t("workspace.composer.hintSlash")} ·{" "}
+                <code className="font-mono-num">@</code> {t("workspace.composer.hintAt")}
               </span>
             </div>
 
@@ -747,7 +763,7 @@ export function Composer({
                       : "text-[#D97706]"
                   }`}
                 >
-                  {cleanCharCount}/{activeMaxChars} 字
+                  {t("workspace.composer.charCounter", { count: cleanCharCount, max: activeMaxChars })}
                 </span>
               )}
               {text.trim().length > 0 && (
@@ -759,7 +775,7 @@ export function Composer({
                   }}
                   className="px-2 py-1 text-xs text-[#94A3B8] hover:text-[#0F172A]"
                 >
-                  清空
+                  {t("common.action.clear")}
                 </button>
               )}
 
@@ -804,8 +820,8 @@ export function Composer({
                 onClick={() => void handleSubmit()}
                 title={
                   capabilities?.llm_configured
-                    ? `AI 解析并排期 (${formatModShortcut("↵")})`
-                    : `提交 (${formatModShortcut("↵")})`
+                    ? t("workspace.composer.submitTitleAi", { shortcut: formatModShortcut("↵") })
+                    : t("workspace.composer.submitTitle", { shortcut: formatModShortcut("↵") })
                 }
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-60 ${
                   llmDisabledUpfront
@@ -818,7 +834,7 @@ export function Composer({
                 ) : (
                   <Sparkles className="h-3.5 w-3.5" />
                 )}
-                <span>{submitting ? "整理中…" : "添加"}</span>
+                <span>{submitting ? t("workspace.composer.submitting") : t("workspace.composer.submit")}</span>
                 {!submitting && text.trim().length > 0 && (
                   <kbd className="font-mono-num hidden rounded bg-white/20 px-1 py-0.2 text-[10px] text-white/95 sm:inline">
                     {formatModShortcut("↵")}

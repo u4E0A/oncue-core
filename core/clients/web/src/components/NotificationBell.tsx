@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Bell, BellOff, CheckCheck } from "lucide-react";
+import { useT } from "../i18n";
 import { api } from "../lib/api";
 import {
   getDesktopNotificationEnabled,
@@ -13,12 +14,13 @@ import type { Scope, UserNotificationItem } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { NotificationItem } from "./notifications/NotificationItem";
 import {
-  FILTER_TABS,
+  getFilterTabs,
   type FilterTab,
   getNotificationActionMeta,
 } from "./notifications/notificationMeta";
 
 export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
+  const { t } = useT();
   const notifSyncTick = useUIStore((s) => s.notifSyncTick);
   const openInspector = useUIStore((s) => s.openInspector);
   const setActiveNav = useUIStore((s) => s.setActiveNav);
@@ -175,8 +177,8 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
       <Popover.Trigger asChild>
         <button
           type="button"
-          aria-label="通知中心"
-          title="通知中心"
+          aria-label={t("notifications.title")}
+          title={t("notifications.title")}
           className="relative inline-flex items-center justify-center rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs text-[#475569] transition-colors hover:border-[#CBD5E1] hover:text-[#0F172A]"
         >
           <Bell className="h-3.5 w-3.5" />
@@ -197,29 +199,29 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
           sideOffset={8}
           className="z-[70] w-[360px] max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-[0_16px_40px_rgba(15,23,42,0.12)]"
         >
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] px-4 py-3">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-[#0F172A]">通知中心</span>
+              <span className="text-xs font-semibold text-[#0F172A]">{t("notifications.title")}</span>
               {unreadCount > 0 && (
                 <span className="font-mono-num rounded-full bg-[#FEF2F2] px-2 py-0.5 text-[10px] font-medium text-[#DC2626]">
-                  {unreadCount} 未读
+                  {t("notifications.unreadBadge", { count: unreadCount })}
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               {desktopSupported && (
                 <button
                   type="button"
                   title={
                     desktopEnabled && desktopPerm === "granted"
-                      ? "点击关闭浏览器桌面提醒"
-                      : "点击开启浏览器桌面提醒"
+                      ? t("notifications.desktopDisableTitle")
+                      : t("notifications.desktopEnableTitle")
                   }
                   onClick={async () => {
                     if (desktopEnabled && desktopPerm === "granted") {
                       setDesktopNotificationEnabled(false);
                       setDesktopEnabled(false);
-                      pushToast({ message: "已关闭桌面提醒", tone: "info" });
+                      pushToast({ message: t("notifications.desktopDisabledToast"), tone: "info" });
                       return;
                     }
                     const nextPerm = await requestDesktopNotificationPermission();
@@ -227,10 +229,10 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
                     const nextEnabled = getDesktopNotificationEnabled();
                     setDesktopEnabled(nextEnabled);
                     if (nextPerm === "granted") {
-                      pushToast({ message: "已开启桌面提醒", tone: "success" });
+                      pushToast({ message: t("notifications.desktopEnabledToast"), tone: "success" });
                     } else if (nextPerm === "denied") {
                       pushToast({
-                        message: "浏览器已拦截通知权限，请在浏览器设置中允许",
+                        message: t("notifications.desktopDeniedToast"),
                         tone: "warn",
                       });
                     }
@@ -242,7 +244,11 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
                   ) : (
                     <BellOff className="h-3.5 w-3.5 text-[#64748B]" />
                   )}
-                  <span>{desktopEnabled && desktopPerm === "granted" ? "桌面已开启" : "桌面提醒"}</span>
+                  <span>
+                    {desktopEnabled && desktopPerm === "granted"
+                      ? t("notifications.desktopOn")
+                      : t("notifications.desktopOff")}
+                  </span>
                 </button>
               )}
               <button
@@ -252,14 +258,14 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
                 className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#0E7490] hover:bg-[#ECFEFF] disabled:opacity-40"
               >
                 <CheckCheck className="h-3.5 w-3.5" />
-                全部已读
+                {t("notifications.markAllRead")}
               </button>
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-1 border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
-            <div className="flex items-center gap-1">
-              {FILTER_TABS.map((ft) => (
+          <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
+            <div className="flex flex-wrap items-center gap-1">
+              {getFilterTabs().map((ft) => (
                 <button
                   key={ft.id}
                   type="button"
@@ -284,7 +290,7 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
                 onClick={() => void handleMarkAllRead(tab)}
                 className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490] hover:bg-[#ECFEFF] disabled:opacity-40"
               >
-                仅标本类已读
+                {t("notifications.markCategoryRead")}
               </button>
             )}
           </div>
@@ -292,11 +298,11 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
           <div className="max-h-[380px] overflow-y-auto divide-y divide-[#F1F5F9]">
             {loading && items.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-[#64748B]">
-                正在加载通知…
+                {t("notifications.loading")}
               </div>
             ) : filteredItems.length === 0 ? (
               <div className="px-4 py-10 text-center text-xs text-[#64748B]">
-                {tab === "unread" ? "暂无未读通知" : "暂无该分类通知"}
+                {tab === "unread" ? t("notifications.emptyUnread") : t("notifications.emptyCategory")}
               </div>
             ) : (
               filteredItems.map((item) => (

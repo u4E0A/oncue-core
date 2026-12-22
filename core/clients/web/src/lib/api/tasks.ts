@@ -13,7 +13,7 @@ import type {
   TaskNegotiationStance,
   TaskNegotiationSuggestionsResponse,
 } from "../types";
-import { getAcceptLanguage } from "../../i18n";
+import { getAcceptLanguage, t } from "../../i18n";
 import {
   getStoredToken,
   parseApiProblemResponse,
@@ -190,11 +190,11 @@ export const tasksApi = {
       { method: "DELETE" }
     ),
   fetchAttachmentBlobUrl: async (att: TaskAttachmentItem): Promise<string> => {
-    const blob = await fetchAttachmentBlob(att, "加载附件预览失败");
+    const blob = await fetchAttachmentBlob(att, t("inspector.attach.opFailed"));
     return URL.createObjectURL(blob);
   },
   downloadTaskAttachment: async (att: TaskAttachmentItem): Promise<void> => {
-    const blob = await fetchAttachmentBlob(att, "下载附件失败");
+    const blob = await fetchAttachmentBlob(att, t("inspector.attach.downloadFailed"));
     const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = objectUrl;

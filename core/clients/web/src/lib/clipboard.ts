@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type { ToastItem } from "../store/uiStore";
 
 type PushToastFn = (
@@ -14,10 +15,10 @@ export async function copyTextWithToast(
       throw new Error("clipboard unavailable");
     }
     await navigator.clipboard.writeText(text);
-    pushToast?.({ message: `已复制${label}`, tone: "success" });
+    pushToast?.({ message: t("common.action.copied", { label }), tone: "success" });
     return true;
   } catch {
-    pushToast?.({ message: "请手动复制下方内容", tone: "info" });
+    pushToast?.({ message: t("common.action.copyManual"), tone: "info" });
     return false;
   }
 }

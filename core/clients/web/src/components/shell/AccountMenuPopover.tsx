@@ -1,6 +1,7 @@
 import * as Popover from "@radix-ui/react-popover";
 import { ChevronsUpDown, CreditCard, LogOut, Settings, Shield, Users } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
+import { useT } from "../../i18n";
 import { api } from "../../lib/api";
 import type { User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
@@ -24,6 +25,7 @@ export function AccountMenuPopover({
   onOpenAdmin,
   onLogout,
 }: AccountMenuPopoverProps) {
+  const { t } = useT();
   const { openSettings, setMobileSidebarOpen, themePref, setThemePref } = useUIStore(
     useShallow((s) => ({
       openSettings: s.openSettings,
@@ -44,7 +46,7 @@ export function AccountMenuPopover({
         <Popover.Trigger asChild>
           <button
             type="button"
-            aria-label="账号菜单"
+            aria-label={t("workspace.account.menuAria")}
             className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-white/80"
           >
             <div className="flex min-w-0 items-center gap-2.5">
@@ -79,7 +81,7 @@ export function AccountMenuPopover({
                 <span className="truncate font-semibold text-[#0F172A]">{user.display_name}</span>
                 {user.is_instance_admin && (
                   <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
-                    管理员
+                    {t("workspace.account.adminBadge")}
                   </span>
                 )}
               </div>
@@ -97,7 +99,7 @@ export function AccountMenuPopover({
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#334155] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
             >
               <Settings className="h-3.5 w-3.5 text-[#64748B]" />
-              <span>账号与偏好设置</span>
+              <span>{t("workspace.account.settings")}</span>
             </button>
 
             <button
@@ -109,7 +111,7 @@ export function AccountMenuPopover({
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#334155] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
             >
               <Users className="h-3.5 w-3.5 text-[#64748B]" />
-              <span>工作区与成员</span>
+              <span>{t("workspace.account.workspaces")}</span>
             </button>
 
             {billingEnabled && (
@@ -122,7 +124,7 @@ export function AccountMenuPopover({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#334155] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
               >
                 <CreditCard className="h-3.5 w-3.5 text-[#64748B]" />
-                <span>套餐与账单</span>
+                <span>{t("workspace.account.billing")}</span>
               </button>
             )}
 
@@ -136,18 +138,18 @@ export function AccountMenuPopover({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#334155] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
               >
                 <Shield className="h-3.5 w-3.5 text-[#64748B]" />
-                <span>管理后台</span>
+                <span>{t("workspace.account.adminConsole")}</span>
               </button>
             )}
 
             <div className="my-1 border-t border-[#E2E8F0] px-2.5 pb-1 pt-2">
-              <div className="mb-1 text-[10px] font-medium text-[#64748B]">外观主题</div>
+              <div className="mb-1 text-[10px] font-medium text-[#64748B]">{t("common.theme.label")}</div>
               <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#F1F5F9] p-0.5 text-[11px]">
                 {(
                   [
-                    { id: "light", label: "浅色" },
-                    { id: "dark", label: "深色" },
-                    { id: "system", label: "系统" },
+                    { id: "light", label: t("common.theme.light") },
+                    { id: "dark", label: t("common.theme.dark") },
+                    { id: "system", label: t("common.theme.system") },
                   ] as const
                 ).map((opt) => (
                   <button
@@ -190,7 +192,7 @@ export function AccountMenuPopover({
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#64748B] transition-colors hover:bg-[#FFF1F2] hover:text-[#BE123C]"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  <span>退出登录</span>
+                  <span>{t("workspace.account.logout")}</span>
                 </button>
               </>
             )}

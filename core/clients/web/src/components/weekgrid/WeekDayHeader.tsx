@@ -1,3 +1,4 @@
+import { useT } from "../../i18n";
 import type { WeekDayInfo } from "../../lib/dateUtils";
 
 interface WeekDayHeaderProps {
@@ -6,13 +7,14 @@ interface WeekDayHeaderProps {
 }
 
 export function WeekDayHeader({ visibleDays, dragMovedDayIdx }: WeekDayHeaderProps) {
+  const { t } = useT();
   return (
     <div
       className="sticky top-14 z-20 grid border-b border-[#E2E8F0] bg-[#F1F5F9] text-xs"
       style={{ gridTemplateColumns: `52px repeat(${visibleDays.length}, minmax(0, 1fr))` }}
     >
       <div className="font-mono-num sticky left-0 z-30 bg-[#F1F5F9] px-1.5 py-2 text-right text-[10px] text-[#64748B]">
-        时间
+        {t("workspace.week.timeCol")}
       </div>
       {visibleDays.map(({ day: d, dayIdx }) => {
         const isDragTarget = dragMovedDayIdx === dayIdx;

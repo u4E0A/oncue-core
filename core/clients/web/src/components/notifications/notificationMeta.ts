@@ -1,75 +1,91 @@
+import { formatIntlDate, t } from "../../i18n";
 import type { Scope, UserNotificationItem } from "../../lib/types";
 
 export type FilterTab = "all" | "unread" | "schedule" | "platform";
 
-export const FILTER_TABS: Array<{ id: FilterTab; label: string }> = [
-  { id: "all", label: "全部" },
-  { id: "unread", label: "未读" },
-  { id: "schedule", label: "日程任务" },
-  { id: "platform", label: "系统通知" },
-];
+export function getFilterTabs(): Array<{ id: FilterTab; label: string }> {
+  return [
+    { id: "all", label: t("notifications.tab.all") },
+    { id: "unread", label: t("notifications.tab.unread") },
+    { id: "schedule", label: t("notifications.tab.schedule") },
+    { id: "platform", label: t("notifications.tab.platform") },
+  ];
+}
 
-export const KIND_LABELS: Record<string, string> = {
-  due_soon_worker: "定时提醒",
-  due_soon: "即将开始",
-  task_due_soon: "即将开始",
-  "task.created": "任务新建",
-  "task.assigned": "任务指派",
-  "task.accepted": "任务确认",
-  "task.declined": "任务拒绝",
-  "task.completed": "任务完成",
-  "task.cancelled": "任务取消",
-  "task.unlocked": "任务解锁",
-  "task.slot_requested": "待补充信息",
-  "task.negotiation_submitted": "协商调整",
-  "task.negotiation_resolved": "协商处理",
-  "fact.definition_changed": "资料说明变更",
-  "rebalance.requested": "排期协调",
-  "rebalance.resolved": "协调完成",
-  platform_notice: "系统通知",
-  task_negotiation: "协商更新",
-  task_assigned: "任务指派",
-  task_cancelled: "任务取消",
-  rebalance: "排期协调",
-  fact_updated: "项目资料更新",
-  slot_request: "待补充信息",
-  announcement: "全站公告",
+const KIND_KEY_MAP: Record<string, string> = {
+  due_soon_worker: "notifications.kind.due_soon_worker",
+  due_soon: "notifications.kind.due_soon",
+  task_due_soon: "notifications.kind.task_due_soon",
+  "task.created": "notifications.kind.task_created",
+  "task.assigned": "notifications.kind.task_assigned",
+  "task.accepted": "notifications.kind.task_accepted",
+  "task.declined": "notifications.kind.task_declined",
+  "task.completed": "notifications.kind.task_completed",
+  "task.cancelled": "notifications.kind.task_cancelled",
+  "task.unlocked": "notifications.kind.task_unlocked",
+  "task.slot_requested": "notifications.kind.task_slot_requested",
+  "task.negotiation_submitted": "notifications.kind.task_negotiation_submitted",
+  "task.negotiation_resolved": "notifications.kind.task_negotiation_resolved",
+  "fact.definition_changed": "notifications.kind.fact_definition_changed",
+  "rebalance.requested": "notifications.kind.rebalance_requested",
+  "rebalance.resolved": "notifications.kind.rebalance_resolved",
+  platform_notice: "notifications.kind.platform_notice",
+  task_negotiation: "notifications.kind.task_negotiation",
+  task_assigned: "notifications.kind.task_assigned",
+  task_cancelled: "notifications.kind.task_cancelled",
+  rebalance: "notifications.kind.rebalance",
+  fact_updated: "notifications.kind.fact_updated",
+  slot_request: "notifications.kind.slot_request",
+  announcement: "notifications.kind.announcement",
 };
 
-const SOURCE_LABELS: Record<string, string> = {
-  due_soon: "定时提醒",
-  due_soon_worker: "定时提醒",
-  scheduler: "排期调度",
-  admin: "管理员",
-  system: "系统",
+const SOURCE_KEY_MAP: Record<string, string> = {
+  due_soon: "notifications.source.due_soon",
+  due_soon_worker: "notifications.source.due_soon_worker",
+  scheduler: "notifications.source.scheduler",
+  admin: "notifications.source.admin",
+  system: "notifications.source.system",
 };
 
-const TRIGGER_KIND_LABELS: Record<string, string> = {
-  due_soon: "临近截止提醒",
-  before_start: "临近开始提醒",
+const TRIGGER_KEY_MAP: Record<string, string> = {
+  due_soon: "notifications.trigger.due_soon",
+  before_start: "notifications.trigger.before_start",
 };
 
-export const DETAIL_KEY_LABELS: Record<string, string> = {
-  sender: "发布人",
-  actor: "操作人",
-  source: "触发来源",
-  trigger_kind: "提醒类型",
-  scope_id: "工作区",
-  due_at: "开始时间",
-  label: "项目资料",
-  task_title: "关联任务",
-  reason: "原因说明",
-};
+export const DETAIL_KEYS = [
+  "sender",
+  "actor",
+  "source",
+  "trigger_kind",
+  "scope_id",
+  "due_at",
+  "label",
+  "task_title",
+  "reason",
+] as const;
+
+export function getDetailKeyLabel(key: string): string {
+  if ((DETAIL_KEYS as readonly string[]).includes(key)) {
+    return t(`notifications.detail.${key}`);
+  }
+  return key;
+}
+
+export function getKindLabel(kind: string): string | null {
+  const key = KIND_KEY_MAP[kind.toLowerCase()];
+  return key ? t(key) : null;
+}
 
 export function formatNotifTime(iso: string | null): string {
   if (!iso) return "";
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso;
-  return dt.toLocaleString("zh-CN", {
+  return formatIntlDate(dt, {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    hour12: false,
   });
 }
 
@@ -78,18 +94,49 @@ export function getNotificationActionMeta(
 ): { kind: "task" | "inbox" | "facts" | "account"; label: string } | null {
   const act = item.action_type;
   if ((act === "task" || act === "open_task") && item.action_target_id) {
-    return { kind: "task", label: "查看任务" };
+    return { kind: "task", label: t("notifications.action.task") };
   }
   if (act === "inbox" || act === "open_inbox") {
-    return { kind: "inbox", label: "前往待处理" };
+    return { kind: "inbox", label: t("notifications.action.inbox") };
   }
   if (act === "facts" || act === "open_facts") {
-    return { kind: "facts", label: "查看项目资料" };
+    return { kind: "facts", label: t("notifications.action.facts") };
   }
   if (act === "settings_account" || act === "open_settings_account") {
-    return { kind: "account", label: "查看账号安全" };
+    return { kind: "account", label: t("notifications.action.account") };
   }
   return null;
+}
+
+export function getNotificationDisplayTitle(item: UserNotificationItem): string {
+  const d = item.detail || {};
+  const taskTitle = typeof d.task_title === "string" ? d.task_title.trim() : "";
+  const factLabel = typeof d.label === "string" ? d.label.trim() : "";
+  const kind = item.kind.toLowerCase();
+  if (taskTitle) {
+    if (kind === "due_soon_worker") return t("notifications.title.due_soon_worker", { task: taskTitle });
+    if (kind === "task_due_soon") return t("notifications.title.task_due_soon", { task: taskTitle });
+    if (kind === "task.assigned" || kind === "task_assigned") {
+      return t("notifications.title.task_assigned", { task: taskTitle });
+    }
+    if (kind === "task.declined") return t("notifications.title.task_declined", { task: taskTitle });
+    if (kind === "task.cancelled" || kind === "task_cancelled") {
+      return t("notifications.title.task_cancelled", { task: taskTitle });
+    }
+    if (kind === "task.negotiation_submitted") {
+      return t("notifications.title.task_negotiation_submitted", { task: taskTitle });
+    }
+    if (kind === "task.negotiation_resolved") {
+      return t("notifications.title.task_negotiation_resolved", { task: taskTitle });
+    }
+    if (kind === "task.slot_requested") {
+      return t("notifications.title.task_slot_requested", { task: taskTitle });
+    }
+  }
+  if (factLabel && kind === "fact.definition_changed") {
+    return t("notifications.title.fact_definition_changed", { label: factLabel });
+  }
+  return item.title;
 }
 
 export function formatNotificationDetailValue(
@@ -98,12 +145,12 @@ export function formatNotificationDetailValue(
   scopesById: Record<string, Scope>
 ): string {
   const raw = String(value);
-  if (key === "source") return SOURCE_LABELS[raw] || raw;
-  if (key === "trigger_kind") return TRIGGER_KIND_LABELS[raw] || raw;
+  if (key === "source") return SOURCE_KEY_MAP[raw] ? t(SOURCE_KEY_MAP[raw]) : raw;
+  if (key === "trigger_kind") return TRIGGER_KEY_MAP[raw] ? t(TRIGGER_KEY_MAP[raw]) : raw;
   if (key === "due_at") return formatNotifTime(raw);
   if (key === "scope_id") {
-    if (raw.startsWith("personal/")) return "个人空间";
-    return scopesById[raw]?.name || "工作区";
+    if (raw.startsWith("personal/")) return t("common.personalSpace");
+    return scopesById[raw]?.name || t("common.workspace");
   }
   return raw;
 }

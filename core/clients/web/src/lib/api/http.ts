@@ -1,4 +1,4 @@
-import { getAcceptLanguage, getActiveLocale, runErrorLocalizers } from "../../i18n";
+import { getAcceptLanguage, getActiveLocale, runErrorLocalizers, t } from "../../i18n";
 
 export function parseRetryAfterSeconds(
   metaValue?: unknown,
@@ -19,11 +19,16 @@ export function parseRetryAfterSeconds(
 }
 
 export function formatRetryAfterHint(seconds: number): string {
-  if (seconds < 60) return `请约 ${seconds} 秒后再试`;
-  const mins = Math.floor(seconds / 60);
-  const rem = seconds % 60;
-  if (rem === 0) return `请约 ${mins} 分钟后再试`;
-  return `请约 ${mins} 分 ${rem} 秒后再试`;
+  const safeSec = Math.max(1, Math.ceil(seconds));
+  if (safeSec < 60) {
+    return t("common.err.waitSeconds", { seconds: safeSec });
+  }
+  const mins = Math.floor(safeSec / 60);
+  const rem = safeSec % 60;
+  if (rem === 0) {
+    return t("common.err.waitMinutes", { minutes: mins });
+  }
+  return t("common.err.waitMinutesSeconds", { minutes: mins, seconds: rem });
 }
 
 export function formatLimitBytes(bytes: number): string {
@@ -33,25 +38,28 @@ export function formatLimitBytes(bytes: number): string {
   return `${bytes % (1024 * 1024) === 0 ? Math.round(mb) : mb.toFixed(1)} MB`;
 }
 
-export function validateHttpUrlInput(raw: string, fieldLabel = "目标地址"): string | null {
+export function validateHttpUrlInput(
+  raw: string,
+  fieldLabel = t("common.err.urlLabel")
+): string | null {
   const cleaned = raw.trim();
-  if (!cleaned) return `${fieldLabel}不能为空`;
-  if (cleaned.length > 2048) return `${fieldLabel}长度不能超过 2048 个字符`;
+  if (!cleaned) return t("common.err.urlRequired", { label: fieldLabel });
+  if (cleaned.length > 2048) return t("common.err.urlTooLong", { label: fieldLabel });
   let parsed: URL;
   try {
     parsed = new URL(cleaned);
   } catch {
-    return `${fieldLabel}必须为有效的 http:// 或 https:// 地址`;
+    return t("common.err.urlInvalid", { label: fieldLabel });
   }
   const scheme = parsed.protocol.toLowerCase();
   if (scheme !== "http:" && scheme !== "https:") {
-    return `${fieldLabel}必须为有效的 http:// 或 https:// 地址`;
+    return t("common.err.urlInvalid", { label: fieldLabel });
   }
   if (!parsed.hostname) {
-    return `${fieldLabel}缺少有效主机名`;
+    return t("common.err.urlMissingHost", { label: fieldLabel });
   }
   if (parsed.username || parsed.password) {
-    return `${fieldLabel}不允许携带内嵌用户名或密码凭据`;
+    return t("common.err.urlNoCreds", { label: fieldLabel });
   }
   return null;
 }
@@ -117,84 +125,67 @@ export class ApiProblemError extends Error {
 
   get userMessage(): string {
     const cleanDetail = this.detail.trim();
+    const extMessage = runErrorLocalizers(this.code, this.meta, getActiveLocale());
+    if (extMessage) return extMessage;
+
     switch (this.code) {
       case "VERSION_CONFLICT":
-        return cleanDetail || "数据已被他人更新，请刷新后重试";
+        return t("common.err.versionConflict");
       case "HARD_LOCK_CONFLICT":
-        return cleanDetail || "目标时段与已锁定日程冲突，请选择其他时间";
+        return t("common.err.hardLockConflict");
       case "IDEMPOTENCY_CONFLICT":
-        if (cleanDetail && !cleanDetail.includes("Idempotency-Key")) {
-          return cleanDetail;
-        }
-        return "防重复提交参数与此前不一致，请刷新后重试";
+        return t("common.err.idempotencyConflict");
       case "RATE_LIMITED": {
         const sec = this.effectiveRetryAfterSeconds;
-        if (cleanDetail) {
-          if (sec !== null && sec > 0 && !/\d+\s*(秒|分钟)/.test(cleanDetail)) {
-            const trimmedEnd = cleanDetail.replace(/[。．.]+$/, "");
-            return `${trimmedEnd}（${formatRetryAfterHint(sec)}）`;
-          }
-          return cleanDetail;
-        }
         if (sec !== null && sec > 0) {
-          return `操作过于频繁，${formatRetryAfterHint(sec)}`;
+          return t("common.err.rateLimitedAfter", { wait: formatRetryAfterHint(sec) });
         }
-        return "请求过于频繁，请稍后再试";
+        return t("common.err.rateLimited");
       }
       case "INPUT_TOO_LARGE": {
-        if (cleanDetail) return cleanDetail;
         const maxChunks = this.meta?.max_chunks;
         if (typeof maxChunks === "number" && maxChunks > 0) {
-          return `输入文本分段数超出单次上限（最多 ${maxChunks} 段），请拆分后再试`;
+          return t("common.err.inputTooLargeChunks", { maxChunks });
         }
         const maxChars = this.meta?.max_chars;
         if (typeof maxChars === "number" && maxChars > 0) {
-          return `输入内容超出单次上限（最多 ${maxChars} 字），请精简或拆分后再试`;
+          return t("common.err.inputTooLargeChars", { maxChars });
         }
-        return "输入内容超出单次上限，请精简或拆分后再试";
+        return t("common.err.inputTooLarge");
       }
       case "REQUEST_TOO_LARGE": {
         const maxBytes = this.meta?.max_bytes;
         if (typeof maxBytes === "number" && maxBytes > 0) {
-          return `提交内容超出单次请求大小上限（最大 ${formatLimitBytes(maxBytes)}），请精简后重试`;
+          return t("common.err.requestTooLargeBytes", { limit: formatLimitBytes(maxBytes) });
         }
-        return cleanDetail || "提交内容超出单次请求大小上限，请精简后重试";
+        return t("common.err.requestTooLarge");
       }
       case "PARSER_FILE_TOO_LARGE":
-        return cleanDetail || "上传解析的文件超出大小上限，请精简或拆分后再试";
+        return t("common.err.parserFileTooLarge");
       case "ATTACHMENT_TOO_LARGE": {
-        if (cleanDetail) return cleanDetail;
         const maxFileBytes = this.meta?.max_file_bytes;
         if (typeof maxFileBytes === "number" && maxFileBytes > 0) {
-          return `单个附件超出服务器上限（最大 ${formatLimitBytes(maxFileBytes)}），请压缩后重试`;
+          return t("common.err.attachmentTooLargeBytes", { limit: formatLimitBytes(maxFileBytes) });
         }
-        return "附件体积超出服务器允许上限";
+        return t("common.err.attachmentTooLarge");
       }
       case "LLM_NOT_CONFIGURED":
-        return cleanDetail || "服务器尚未配置 AI 服务，请使用「快速新建」或联系管理员";
+        return t("common.err.llmNotConfigured");
       case "EMAIL_NOT_VERIFIED":
-        return cleanDetail || "账号尚未完成邮箱验证，请查收验证邮件后再登录";
+        return t("common.err.emailNotVerified");
       case "PLAN_LIMIT_EXCEEDED":
-        return cleanDetail || "已达到当前额度上限";
+        return cleanDetail || t("common.err.planLimitExceeded");
       case "AI_QUOTA_EXCEEDED":
-        return cleanDetail || "今日 AI 调用额度已用完，请明日再试";
+        return t("common.err.aiQuotaExceeded");
+      case "INVALID_CREDENTIALS":
+        return t("common.err.invalidCredentials");
+      case "EMAIL_ALREADY_REGISTERED":
+        return t("common.err.emailAlreadyRegistered");
+      case "INVALID_TOKEN":
+        return t("common.err.invalidToken");
       default: {
-        const extMessage = runErrorLocalizers(this.code, this.meta, getActiveLocale());
-        if (extMessage) return cleanDetail || extMessage;
         if (cleanDetail) return cleanDetail;
-        if (this.status === 401) return "登录状态已失效，请重新登录";
-        if (this.status === 403) return "无权执行此操作";
-        if (this.status === 413) return "提交内容超出服务器大小上限，请精简或拆分后重试";
-        if (this.status === 429) {
-          const sec = this.effectiveRetryAfterSeconds;
-          return sec !== null && sec > 0
-            ? `操作过于频繁，${formatRetryAfterHint(sec)}`
-            : "请求过于频繁，请稍后再试";
-        }
-        if (this.status === 502 || this.status === 503 || this.status === 504) {
-          return "服务暂时不可用，请稍后重试";
-        }
-        return this.status > 0 ? `请求失败（${this.status}）` : "请求失败，请稍后重试";
+        return localizedFallbackDetail(this.status, "", this.effectiveRetryAfterSeconds);
       }
     }
   }
@@ -207,27 +198,32 @@ function localizedFallbackDetail(
 ): string {
   switch (status) {
     case 401:
-      return "登录状态已失效，请重新登录";
+      return t("common.err.unauthorized");
     case 403:
-      return "无权执行此操作";
+      return t("common.err.forbidden");
     case 413:
-      return "提交内容超出服务器大小上限，请精简或拆分后重试";
+      return t("common.err.requestTooLarge");
     case 429:
       return retryAfterSeconds !== null && retryAfterSeconds > 0
-        ? `操作过于频繁，${formatRetryAfterHint(retryAfterSeconds)}`
-        : "请求过于频繁，请稍后再试";
+        ? t("common.err.rateLimitedAfter", { wait: formatRetryAfterHint(retryAfterSeconds) })
+        : t("common.err.rateLimited");
     case 502:
     case 503:
     case 504:
-      return "服务暂时不可用，请稍后重试";
+      return t("common.err.serviceUnavailable");
     default:
-      return fallbackMessage || `请求失败（${status}）`;
+      return (
+        fallbackMessage ||
+        (status > 0
+          ? t("common.err.requestFailedStatus", { status })
+          : t("common.err.requestFailed"))
+      );
   }
 }
 
 export async function parseApiProblemResponse(
   resp: Response,
-  fallbackMessage = "请求失败"
+  fallbackMessage = t("common.err.requestFailed")
 ): Promise<ApiProblemError> {
   let body: Record<string, unknown> = {};
   try {
@@ -261,13 +257,13 @@ export async function parseApiProblemResponse(
 
 export function formatFriendlyError(
   err: unknown,
-  fallback = "操作失败，请稍后重试"
+  fallback = t("common.err.generic")
 ): string {
   if (err instanceof ApiProblemError) {
     return err.userMessage;
   }
   if (err instanceof TypeError) {
-    return "无法连接到服务器，请检查网络后重试";
+    return t("common.err.network");
   }
   return fallback;
 }
@@ -339,7 +335,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     if (resp.status === 401 && !AUTH_EXEMPT_401_PATHS.has(path.split("?")[0])) {
       notifyUnauthorized();
     }
-    throw await parseApiProblemResponse(resp, "请求失败");
+    throw await parseApiProblemResponse(resp, t("common.err.requestFailed"));
   }
   if (resp.status === 204) return undefined as T;
   return (await resp.json()) as T;

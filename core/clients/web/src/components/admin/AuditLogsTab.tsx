@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
+import { useT } from "../../i18n";
 import { adminApi } from "../../lib/adminApi";
 import type { AdminAuditLogItem } from "../../lib/types";
-import { ACTION_LABELS, formatDateTime } from "./adminShared";
+import { formatAuditSummary, formatDateTime, getActionLabel } from "./adminShared";
 
 interface AuditLogsTabProps {
   syncTick?: number;
@@ -29,6 +30,7 @@ export function AuditLogsTab({
   pageSize = 50,
   onPageChange: controlledOnPageChange,
 }: AuditLogsTabProps) {
+  const { t, tPlural } = useT();
   const isControlled = controlledLogs !== undefined;
   const [localLogs, setLocalLogs] = useState<AdminAuditLogItem[]>([]);
   const [localTotal, setLocalTotal] = useState(0);
@@ -90,15 +92,15 @@ export function AuditLogsTab({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex flex-wrap rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-0.5">
           {[
-            { value: "", label: "全部" },
-            { value: "admin.", label: "后台管理" },
-            { value: "settings.", label: "策略与邮件" },
-            { value: "prompt.", label: "Prompt 策略" },
-            { value: "user.", label: "账号管理" },
-            { value: "cli.", label: "CLI 操作" },
+            { value: "", label: t("admin.audit.filterAll") },
+            { value: "admin.", label: t("admin.audit.filterAdmin") },
+            { value: "settings.", label: t("admin.audit.filterSettings") },
+            { value: "prompt.", label: t("admin.audit.filterPrompt") },
+            { value: "user.", label: t("admin.audit.filterUser") },
+            { value: "cli.", label: t("admin.audit.filterCli") },
           ].map((opt) => (
             <button
-              key={opt.label}
+              key={opt.value}
               type="button"
               onClick={() => setAuditFilter(opt.value)}
               className={`rounded px-2.5 py-1 text-[11px] transition-colors ${
@@ -119,13 +121,13 @@ export function AuditLogsTab({
                 type="text"
                 value={auditQuery}
                 onChange={(e) => setAuditQuery(e.target.value)}
-                placeholder="搜索操作者、摘要或目标…"
+                placeholder={t("admin.audit.searchPlaceholder")}
                 className="w-full rounded-md border border-[#E5E7EB] py-1 pl-8 pr-2.5 text-xs outline-none focus:border-[#111827]"
               />
             </div>
           )}
           <span className="font-mono-num text-[11px] text-[#6B7280]">
-            共 {effectiveTotal} 条记录
+            {tPlural("admin.audit.count", effectiveTotal)}
           </span>
         </div>
       </div>
@@ -134,17 +136,17 @@ export function AuditLogsTab({
         <table className="w-full border-collapse text-left">
           <thead>
             <tr className="border-b border-[#E5E7EB] bg-[#F8F9FA] text-[11px] text-[#6B7280]">
-              <th className="w-40 px-4 py-2.5 font-medium">时间</th>
-              <th className="w-32 px-4 py-2.5 font-medium">操作者</th>
-              <th className="w-28 px-4 py-2.5 font-medium">事件</th>
-              <th className="px-4 py-2.5 font-medium">详情</th>
+              <th className="w-40 px-4 py-2.5 font-medium">{t("admin.audit.colTime")}</th>
+              <th className="w-32 px-4 py-2.5 font-medium">{t("admin.audit.colActor")}</th>
+              <th className="w-28 px-4 py-2.5 font-medium">{t("admin.audit.colEvent")}</th>
+              <th className="px-4 py-2.5 font-medium">{t("admin.audit.colDetails")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#E5E7EB]">
             {auditLogs.length === 0 ? (
               <tr>
                 <td colSpan={4} className="px-4 py-8 text-center text-[#9CA3AF]">
-                  暂无审计记录
+                  {t("admin.audit.empty")}
                 </td>
               </tr>
             ) : (
@@ -157,9 +159,9 @@ export function AuditLogsTab({
                     {log.actor_label}
                   </td>
                   <td className="px-4 py-2.5 text-[#4B5563]">
-                    {ACTION_LABELS[log.action] || log.action}
+                    {getActionLabel(log.action)}
                   </td>
-                  <td className="px-4 py-2.5 text-[#111827]">{log.summary}</td>
+                  <td className="px-4 py-2.5 text-[#111827]">{formatAuditSummary(log)}</td>
                 </tr>
               ))
             )}
@@ -170,7 +172,11 @@ export function AuditLogsTab({
       {effectiveTotal > 0 && onPageChange && (
         <div className="flex items-center justify-between text-xs text-[#6B7280]">
           <span className="font-mono-num">
-            共 {effectiveTotal} 条记录 · 第 {page + 1} / {totalPages} 页
+            {tPlural("admin.audit.pagination", effectiveTotal, {
+              total: effectiveTotal,
+              page: page + 1,
+              pages: totalPages,
+            })}
           </span>
           <div className="flex items-center gap-1.5">
             <button
@@ -179,7 +185,7 @@ export function AuditLogsTab({
               onClick={() => onPageChange(Math.max(0, page - 1))}
               className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-45"
             >
-              上一页
+              {t("admin.users.prevPage")}
             </button>
             <button
               type="button"
@@ -187,7 +193,7 @@ export function AuditLogsTab({
               onClick={() => onPageChange(page + 1)}
               className="rounded border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-45"
             >
-              下一页
+              {t("admin.users.nextPage")}
             </button>
           </div>
         </div>

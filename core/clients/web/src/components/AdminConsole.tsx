@@ -18,7 +18,7 @@ import {
   useAdminConsoleState,
 } from "./admin/useAdminConsoleState";
 
-import { ensureOptionalNamespace } from "../i18n";
+import { ensureOptionalNamespace, useT } from "../i18n";
 
 const LazyBillingTab = lazy(() =>
   Promise.all([
@@ -44,6 +44,7 @@ export function AdminConsole({
   onBackWorkspace,
   onGoLogin,
 }: AdminConsoleProps) {
+  const { t } = useT();
   const s = useAdminConsoleState({ user, adminEnabled, onSettingsUpdated });
 
   if (
@@ -95,7 +96,7 @@ export function AdminConsole({
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-10 flex h-13 items-center justify-between border-b border-[#E5E7EB] bg-white/95 px-6 backdrop-blur-xs">
           <h1 className="m-0 text-sm font-semibold text-[#111827]">{activeNavMeta.label}</h1>
-          <span className="text-[11px] text-[#9CA3AF]">实时事件同步</span>
+          <span className="text-[11px] text-[#9CA3AF]">{t("admin.console.liveSync")}</span>
         </header>
 
         <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-6">
@@ -173,7 +174,9 @@ export function AdminConsole({
           {s.nav === "billing" && s.billingEnabled && (
             <Suspense
               fallback={
-                <div className="py-10 text-center text-xs text-[#6B7280]">加载商业计费面板…</div>
+                <div className="py-10 text-center text-xs text-[#6B7280]">
+                  {t("admin.console.loadingBilling")}
+                </div>
               }
             >
               <LazyBillingTab

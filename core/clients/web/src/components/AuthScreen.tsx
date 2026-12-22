@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2, Link2, Sparkles, UserCheck } from "lucide-react";
+import { useT } from "../i18n";
 import { api, ApiProblemError, formatFriendlyError, setStoredToken } from "../lib/api";
 import type { Capabilities, InvitePreview } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
@@ -35,6 +36,7 @@ export function AuthScreen({
   onResetHandled,
   onAuthenticated,
 }: AuthScreenProps) {
+  const { t, tPlural } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
   const initialUrlInvite =
     typeof window !== "undefined"
@@ -103,13 +105,13 @@ export function AuthScreen({
         setMode("login");
         setUsername(res.username);
         setPendingVerify(null);
-        setVerifyBanner(`账号 @${res.username} 的邮箱已完成验证，请输入密码登录。`);
-        pushToast({ message: "绑定邮箱验证成功", tone: "success" });
+        setVerifyBanner(t("auth.verifiedBanner", { username: res.username }));
+        pushToast({ message: t("auth.verifiedToast"), tone: "success" });
         onVerifyHandled?.();
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(formatFriendlyError(err, "邮箱验证链接无效或已过期"));
+        setError(formatFriendlyError(err, t("auth.verifyInvalid")));
       })
       .finally(() => {
         if (!cancelled) setVerifyingUrlToken(false);
@@ -117,7 +119,7 @@ export function AuthScreen({
     return () => {
       cancelled = true;
     };
-  }, [initialVerifyToken, onVerifyHandled, pushToast]);
+  }, [initialVerifyToken, onVerifyHandled, pushToast, t]);
 
   useEffect(() => {
     const code = inviteCode.trim();
@@ -139,14 +141,14 @@ export function AuthScreen({
       } catch (err) {
         if (cancelled) return;
         setInvitePreview(null);
-        setInviteError(formatFriendlyError(err, "邀请码无效或已过期"));
+        setInviteError(formatFriendlyError(err, t("auth.inviteInvalid")));
       }
     }, 200);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [inviteCode]);
+  }, [inviteCode, t]);
 
   const regMode = capabilities?.registration_mode || "open";
   const emailVerifOn = Boolean(capabilities?.email_verification_required);
@@ -162,7 +164,7 @@ export function AuthScreen({
   const submitManualVerifyToken = async () => {
     const cleanTok = manualVerifyToken.trim();
     if (!cleanTok) {
-      setError("请输入邮箱中的验证令牌");
+      setError(t("auth.verifyTokenRequired"));
       return;
     }
     setVerifyingManualToken(true);
@@ -175,11 +177,11 @@ export function AuthScreen({
       setUsername(res.username);
       setPendingVerify(null);
       setManualVerifyToken("");
-      setVerifyBanner(`账号 @${res.username} 的邮箱已完成验证，请输入密码登录。`);
-      pushToast({ message: "绑定邮箱验证成功", tone: "success" });
+      setVerifyBanner(t("auth.verifiedBanner", { username: res.username }));
+      pushToast({ message: t("auth.verifiedToast"), tone: "success" });
       onVerifyHandled?.();
     } catch (err) {
-      setError(formatFriendlyError(err, "验证令牌无效或已过期"));
+      setError(formatFriendlyError(err, t("auth.verifyTokenInvalid")));
     } finally {
       setVerifyingManualToken(false);
     }
@@ -192,7 +194,7 @@ export function AuthScreen({
       const res = await api.resendVerification(pendingVerify.ident);
       setPendingVerify((cur) => (cur ? { ...cur, message: res.message } : null));
     } catch (err) {
-      setError(formatFriendlyError(err, "重发失败"));
+      setError(formatFriendlyError(err, t("auth.verifyResendFailed")));
     } finally {
       setResendingVerif(false);
     }
@@ -204,7 +206,7 @@ export function AuthScreen({
     setForgotResult(null);
     const ident = forgotIdent.trim();
     if (!ident) {
-      setError("请输入用户名或绑定邮箱");
+      setError(t("auth.forgotIdentRequired"));
       return;
     }
     setSubmitting(true);
@@ -212,7 +214,7 @@ export function AuthScreen({
       const res = await api.forgotPassword(ident);
       setForgotResult(res.message);
     } catch (err) {
-      setError(formatFriendlyError(err, "发送重置邮件失败"));
+      setError(formatFriendlyError(err, t("auth.forgotSendFailed")));
     } finally {
       setSubmitting(false);
     }
@@ -223,15 +225,15 @@ export function AuthScreen({
     setError(null);
     const tok = resetTokenInput.trim();
     if (!tok) {
-      setError("请输入密码重置令牌");
+      setError(t("auth.resetTokenRequired"));
       return;
     }
     if (resetNewPassword.length < 6) {
-      setError("新密码至少需要 6 位");
+      setError(t("auth.resetPasswordMin"));
       return;
     }
     if (resetNewPassword !== resetConfirmPassword) {
-      setError("两次输入的新密码不一致");
+      setError(t("auth.resetPasswordMismatch"));
       return;
     }
     setSubmitting(true);
@@ -244,11 +246,11 @@ export function AuthScreen({
       setUserEditedMode(true);
       setMode("login");
       setUsername(res.username);
-      setVerifyBanner(`账号 @${res.username} 密码已重置，请使用新密码登录。`);
-      pushToast({ message: "密码已重置", tone: "success" });
+      setVerifyBanner(t("auth.resetBanner", { username: res.username }));
+      pushToast({ message: t("auth.resetToast"), tone: "success" });
       onResetHandled?.();
     } catch (err) {
-      setError(formatFriendlyError(err, "重设密码失败，请检查令牌是否有效"));
+      setError(formatFriendlyError(err, t("auth.resetFailed")));
     } finally {
       setSubmitting(false);
     }
@@ -261,19 +263,19 @@ export function AuthScreen({
 
     if (mode === "register") {
       if (!EMAIL_RE.test(email.trim())) {
-        setError("请输入有效的邮箱地址");
+        setError(t("auth.errEmailInvalid"));
         return;
       }
       if (username.trim() && !USERNAME_RE.test(username.trim())) {
-        setError("用户名需为 2–32 位字母、数字、下划线、点或连字符");
+        setError(t("auth.errUsernameInvalid"));
         return;
       }
       if (password.length < 6) {
-        setError("密码至少需要 6 位");
+        setError(t("auth.errPasswordMin"));
         return;
       }
       if (password !== confirmPassword) {
-        setError("两次输入的密码不一致");
+        setError(t("auth.passwordMismatch"));
         return;
       }
     }
@@ -286,7 +288,7 @@ export function AuthScreen({
         setStoredToken(res.session_token);
         if (res.invite_claimed) {
           pushToast({
-            message: `已加入工作区，认领 ${res.invite_claimed.reclaimed_tasks} 项待办`,
+            message: tPlural("auth.inviteClaimed", res.invite_claimed.reclaimed_tasks),
             tone: "success",
           });
         }
@@ -308,7 +310,7 @@ export function AuthScreen({
         });
         if (res.invite_claimed) {
           pushToast({
-            message: `已加入工作区，认领 ${res.invite_claimed.reclaimed_tasks} 项待办`,
+            message: tPlural("auth.inviteClaimed", res.invite_claimed.reclaimed_tasks),
             tone: "success",
           });
         }
@@ -316,7 +318,7 @@ export function AuthScreen({
           setPendingVerify({
             ident: res.user.username,
             email: res.user.email || email.trim(),
-            message: res.message || "账号已创建，请先验证邮箱后再登录",
+            message: res.message || t("auth.accountCreatedVerify"),
           });
           setUserEditedMode(true);
           setMode("login");
@@ -337,7 +339,7 @@ export function AuthScreen({
           message: err.userMessage,
         });
       } else {
-        setError(formatFriendlyError(err, "请求失败，请检查账号信息"));
+        setError(formatFriendlyError(err, t("auth.submitError")));
       }
     } finally {
       setSubmitting(false);
@@ -345,7 +347,13 @@ export function AuthScreen({
   };
 
   const siteName = capabilities?.site?.site_name?.trim() || "OnCue";
-  const siteSubtitle = capabilities?.site?.site_subtitle?.trim() || "团队协作与日程协调系统";
+  const rawSubtitle = capabilities?.site?.site_subtitle?.trim() || "";
+  const BUILTIN_SUBTITLES = new Set([
+    "团队协作与日程协调系统",
+    "Team scheduling and coordination",
+  ]);
+  const siteSubtitle =
+    !rawSubtitle || BUILTIN_SUBTITLES.has(rawSubtitle) ? t("auth.defaultSubtitle") : rawSubtitle;
   const announcementBanner = capabilities?.site?.announcement_banner?.trim() || "";
   const footerText = capabilities?.site?.footer_text?.trim() || "";
   const icpNumber = capabilities?.site?.icp_number?.trim() || "";
@@ -377,9 +385,9 @@ export function AuthScreen({
           <div className="mb-4 flex items-start gap-2 rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/75 p-3 text-xs text-[#164E63]">
             <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#0E7490]" />
             <div>
-              <div className="font-semibold">初始化管理员账号</div>
+              <div className="font-semibold">{t("auth.initTitle")}</div>
               <p className="mt-0.5 text-[11px] leading-relaxed text-[#155E75]">
-                首个注册账号自动成为管理员，后续可随时邀请成员加入
+                {t("auth.initDesc")}
               </p>
             </div>
           </div>
@@ -387,7 +395,7 @@ export function AuthScreen({
 
         {verifyingUrlToken && (
           <div className="mb-4 rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3 text-xs text-[#475569]">
-            正在验证绑定邮箱，请稍候…
+            {t("auth.verifyingEmail")}
           </div>
         )}
 
@@ -416,14 +424,18 @@ export function AuthScreen({
             <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
             <div>
               <div className="font-semibold">
-                {invitePreview.inviter_name} 邀请你加入「{invitePreview.scope_name}」
+                {t("auth.inviteBanner", {
+                  inviter: invitePreview.inviter_name,
+                  scope: invitePreview.scope_name,
+                })}
               </div>
               {invitePreview.shadow_display_name && (
                 <div className="mt-0.5 flex items-center gap-1 text-[11px]">
                   <UserCheck className="h-3.5 w-3.5" />
                   <span>
-                    将关联「{invitePreview.shadow_display_name}」及其{" "}
-                    {invitePreview.shadow_task_count} 项待办
+                    {tPlural("auth.inviteShadow", invitePreview.shadow_task_count, {
+                      name: invitePreview.shadow_display_name,
+                    })}
                   </span>
                 </div>
               )}
@@ -487,7 +499,7 @@ export function AuthScreen({
                   mode === "login" ? "bg-white text-[#0F172A] shadow-2xs" : "text-[#64748B]"
                 }`}
               >
-                登录
+                {t("auth.tabLogin")}
               </button>
               <button
                 type="button"
@@ -500,13 +512,13 @@ export function AuthScreen({
                   mode === "register" ? "bg-white text-[#0F172A] shadow-2xs" : "text-[#64748B]"
                 }`}
               >
-                注册
+                {t("auth.tabRegister")}
               </button>
             </div>
 
             {initialized && mode === "register" && regMode === "closed" && (
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C]">
-                <span>当前未开放注册，请联系管理员</span>
+                <span>{t("auth.regClosed")}</span>
                 {inviteCode.trim() && (
                   <button
                     type="button"
@@ -517,7 +529,7 @@ export function AuthScreen({
                     }}
                     className="font-medium text-[#0E7490] underline hover:text-[#155E75]"
                   >
-                    已有账号？切换登录并加入工作区
+                    {t("auth.regClosedSwitchLogin")}
                   </button>
                 )}
               </div>
@@ -525,35 +537,35 @@ export function AuthScreen({
 
             {initialized && mode === "register" && regMode === "invite_only" && !inviteCode.trim() && (
               <div className="mb-3 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
-                当前仅限邀请注册，请填写下方邀请码
+                {t("auth.regInviteOnly")}
               </div>
             )}
 
             {initialized && mode === "register" && emailVerifOn && regMode !== "closed" && (
               <div className="mb-3 rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/75 px-3 py-2 text-[11px] text-[#164E63]">
-                注册后需先<strong>验证邮箱</strong>才能登录
+                {t("auth.regEmailVerifyNote")}
               </div>
             )}
 
             <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3 text-xs">
               {mode === "login" ? (
                 <label className="text-[#475569]">
-                  <span>用户名或邮箱</span>
+                  <span>{t("auth.usernameOrEmail")}</span>
                   <input
                     required
                     type="text"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="linxi 或 you@company.com"
+                    placeholder={t("auth.usernameOrEmailPlaceholder")}
                     className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
                   />
                 </label>
               ) : (
                 <>
                   <label className="text-[#475569]">
-                    <div className="flex items-center justify-between">
-                      <span>邮箱</span>
-                      <span className="text-[11px] text-[#94A3B8]">用于登录和接收通知</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{t("auth.email")}</span>
+                      <span className="text-[11px] text-[#94A3B8]">{t("auth.emailHint")}</span>
                     </div>
                     <input
                       required
@@ -566,7 +578,7 @@ export function AuthScreen({
                           setUsername(suggestHandleFromEmail(nextEmail));
                         }
                       }}
-                      placeholder="you@company.com"
+                      placeholder={t("auth.emailPlaceholder")}
                       className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
                     />
                   </label>
@@ -574,7 +586,7 @@ export function AuthScreen({
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <label className="text-[#475569]">
                       <div className="flex items-center justify-between">
-                        <span>用户名（选填）</span>
+                        <span>{t("auth.usernameOptional")}</span>
                       </div>
                       <div className="relative mt-1">
                         <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono-num text-xs text-[#94A3B8]">
@@ -587,20 +599,20 @@ export function AuthScreen({
                             setUsernameEdited(true);
                             setUsername(e.target.value);
                           }}
-                          placeholder="例如 linxi"
+                          placeholder={t("auth.usernamePlaceholder")}
                           className="w-full rounded-lg border border-[#E2E8F0] py-2 pl-7 pr-3 font-mono-num text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
                         />
                       </div>
                     </label>
 
                     <label className="text-[#475569]">
-                      <span>昵称</span>
+                      <span>{t("auth.displayName")}</span>
                       <input
                         required
                         type="text"
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder="例如 林希"
+                        placeholder={t("auth.displayNamePlaceholder")}
                         className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
                       />
                     </label>
@@ -610,7 +622,7 @@ export function AuthScreen({
 
               <div className="flex flex-col text-[#475569]">
                 <div className="flex items-center justify-between">
-                  <label htmlFor="auth-password-input">密码</label>
+                  <label htmlFor="auth-password-input">{t("auth.password")}</label>
                   {mode === "login" && initialized && (
                     <button
                       type="button"
@@ -622,11 +634,13 @@ export function AuthScreen({
                       }}
                       className="text-[11px] font-medium text-[#0E7490] hover:underline"
                     >
-                      忘记密码？
+                      {t("auth.forgotLink")}
                     </button>
                   )}
                   {mode === "register" && strength.label && (
-                    <span className="text-[11px] text-[#64748B]">强度：{strength.label}</span>
+                    <span className="text-[11px] text-[#64748B]">
+                      {t("auth.strengthLabel", { level: strength.label })}
+                    </span>
                   )}
                 </div>
                 <PasswordInput
@@ -634,7 +648,7 @@ export function AuthScreen({
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="至少 6 位"
+                  placeholder={t("auth.passwordPlaceholder")}
                 />
                 {mode === "register" && password.length > 0 && (
                   <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
@@ -648,30 +662,32 @@ export function AuthScreen({
 
               {mode === "register" && (
                 <label className="text-[#475569]">
-                  确认密码
+                  {t("auth.confirmPassword")}
                   <PasswordInput
                     required
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="再次输入密码"
-                    showLabel="显示确认密码"
-                    hideLabel="隐藏确认密码"
+                    placeholder={t("auth.confirmPasswordPlaceholder")}
+                    showLabel={t("auth.showConfirmPassword")}
+                    hideLabel={t("auth.hideConfirmPassword")}
                     error={passwordMismatch}
                   />
                   {passwordMismatch && (
-                    <div className="mt-1 text-[11px] text-[#DC2626]">两次输入的密码不一致</div>
+                    <div className="mt-1 text-[11px] text-[#DC2626]">{t("auth.passwordMismatch")}</div>
                   )}
                 </label>
               )}
 
               {initialized && (
                 <label className="text-[#475569]">
-                  团队邀请码{regMode === "invite_only" && mode === "register" ? "（必填）" : "（选填）"}
+                  {regMode === "invite_only" && mode === "register"
+                    ? t("auth.inviteCodeRequired")
+                    : t("auth.inviteCodeOptional")}
                   <input
                     type="text"
                     value={inviteCode}
                     onChange={(e) => setInviteCode(e.target.value)}
-                    placeholder="填写邀请码"
+                    placeholder={t("auth.inviteCodePlaceholder")}
                     className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs text-[#0F172A] outline-none focus:border-[#0E7490]"
                   />
                 </label>
@@ -689,14 +705,14 @@ export function AuthScreen({
                 className="mt-1 rounded-lg bg-[#0F172A] py-2.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-50"
               >
                 {submitting
-                  ? "处理中…"
+                  ? t("common.action.processing")
                   : mode === "login"
                     ? invitePreview
-                      ? `登录并加入「${invitePreview.scope_name}」`
-                      : "立即登录"
+                      ? t("auth.submitLoginJoin", { scope: invitePreview.scope_name })
+                      : t("auth.submitLogin")
                     : invitePreview
-                      ? `注册并加入「${invitePreview.scope_name}」`
-                      : "创建账号"}
+                      ? t("auth.submitRegisterJoin", { scope: invitePreview.scope_name })
+                      : t("auth.submitRegister")}
               </button>
             </form>
           </>

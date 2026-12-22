@@ -1,6 +1,7 @@
 import { Lock } from "lucide-react";
 import { motion } from "motion/react";
 import { useShallow } from "zustand/react/shallow";
+import { useT } from "../i18n";
 import { canAcceptTask, formatShortDateTime } from "../lib/dateUtils";
 import { SPRING_SNAPPY } from "../lib/motion";
 import type { Scope, ScopeMember, TaskAction, TaskCard } from "../lib/types";
@@ -23,6 +24,7 @@ export function StatusBoardView({
   showAssignee,
   onAction,
 }: StatusBoardViewProps) {
+  const { t } = useT();
   const { showCompletedBoard, openInspector } = useUIStore(
     useShallow((s) => ({
       showCompletedBoard: s.showCompletedBoard,
@@ -30,14 +32,14 @@ export function StatusBoardView({
     }))
   );
 
-  const hasConflicts = tasks.some((t) => t.state === "CONFLICT");
+  const hasConflicts = tasks.some((task) => task.state === "CONFLICT");
 
   const cols = [
-    ...(hasConflicts ? [{ key: "CONFLICT", title: "排期冲突", dot: "#D97706" }] : []),
-    { key: "PENDING_CONFIRM", title: "待确认", dot: "#3B5BDB" },
-    { key: "WAITING", title: "等待前置", dot: "#94A3B8" },
-    { key: "READY", title: "可执行", dot: "#157347" },
-    ...(showCompletedBoard ? [{ key: "DONE", title: "已完成", dot: "#CBD5E1" }] : []),
+    ...(hasConflicts ? [{ key: "CONFLICT", title: t("common.state.CONFLICT"), dot: "#D97706" }] : []),
+    { key: "PENDING_CONFIRM", title: t("common.state.PENDING_CONFIRM"), dot: "#3B5BDB" },
+    { key: "WAITING", title: t("common.state.WAITING"), dot: "#94A3B8" },
+    { key: "READY", title: t("common.state.READY"), dot: "#157347" },
+    ...(showCompletedBoard ? [{ key: "DONE", title: t("common.state.DONE"), dot: "#CBD5E1" }] : []),
   ];
 
   const gridColsClass =
@@ -50,7 +52,7 @@ export function StatusBoardView({
   return (
     <div className={`grid grid-cols-1 gap-4 ${gridColsClass}`}>
       {cols.map((col) => {
-        const colTasks = tasks.filter((t) => t.state === col.key);
+        const colTasks = tasks.filter((task) => task.state === col.key);
         return (
           <div
             key={col.key}
@@ -67,73 +69,75 @@ export function StatusBoardView({
             </div>
 
             {colTasks.length === 0 ? (
-              <div className="py-8 text-center text-xs text-[#94A3B8]">暂无任务</div>
+              <div className="py-8 text-center text-xs text-[#94A3B8]">{t("workspace.board.empty")}</div>
             ) : (
-              colTasks.map((t) => {
-                const sc = scopesById[t.scope_id];
+              colTasks.map((task) => {
+                const sc = scopesById[task.scope_id];
                 const accent = sc?.accent_color || "#0E7490";
                 const showAcceptBtn =
-                  t.state === "PENDING_CONFIRM" &&
-                  (!currentUserId || canAcceptTask(t, currentUserId, membersMap));
+                  task.state === "PENDING_CONFIRM" &&
+                  (!currentUserId || canAcceptTask(task, currentUserId, membersMap));
                 return (
                   <motion.div
-                    key={t.task_id}
-                    layoutId={`board-card-${t.task_id}`}
+                    key={task.task_id}
+                    layoutId={`board-card-${task.task_id}`}
                     transition={SPRING_SNAPPY}
-                    onClick={() => openInspector(t.task_id)}
+                    onClick={() => openInspector(task.task_id)}
                     style={{ borderLeftWidth: 3, borderLeftColor: accent }}
                     className="flex cursor-pointer flex-col gap-1.5 rounded-lg border border-[#E2E8F0] bg-white p-3 shadow-2xs transition-colors hover:border-[#CBD5E1]"
                   >
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-medium" style={{ color: accent }}>
-                        {sc?.effective_tier === "PERSONAL" ? "私事" : sc?.name || t.scope_id}
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                      <span className="truncate font-medium" style={{ color: accent }}>
+                        {sc?.effective_tier === "PERSONAL"
+                          ? t("workspace.toolbar.personalShort")
+                          : sc?.name || task.scope_id}
                         {showAssignee
-                          ? ` · ${membersMap[t.assignee_id]?.display_name || t.assignee_id}`
+                          ? ` · ${membersMap[task.assignee_id]?.display_name || task.assignee_id}`
                           : ""}
                       </span>
-                      <span className="font-mono-num text-[#64748B]">
-                        {formatShortDateTime(t.due_at)}
+                      <span className="font-mono-num shrink-0 text-[#64748B]">
+                        {formatShortDateTime(task.due_at)}
                       </span>
                     </div>
-                    <div className="text-[13px] font-semibold text-[#0F172A]">{t.title}</div>
-                    <div className="flex items-center justify-between text-[11px] text-[#64748B]">
+                    <div className="text-[13px] font-semibold text-[#0F172A]">{task.title}</div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#64748B]">
                       <span className="inline-flex items-center gap-1">
-                        {t.rigidity === "HARD_LOCK" ? (
+                        {task.rigidity === "HARD_LOCK" ? (
                           <>
                             <Lock className="h-3 w-3" />
-                            <span>已锁定</span>
+                            <span>{t("common.rigidity.HARD_LOCK")}</span>
                           </>
                         ) : (
-                          "可协商"
+                          t("common.rigidity.NEGOTIABLE")
                         )}
                       </span>
-                      {t.state === "PENDING_CONFIRM" &&
+                      {task.state === "PENDING_CONFIRM" &&
                         (showAcceptBtn ? (
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              void onAction(t, "accept");
+                              void onAction(task, "accept");
                             }}
                             className="rounded bg-[#0F172A] px-2 py-0.5 text-[10px] font-medium text-white hover:bg-[#1E293B]"
                           >
-                            接受
+                            {t("workspace.task.accept")}
                           </button>
                         ) : (
                           <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] text-[#64748B]">
-                            待对方确认
+                            {t("workspace.task.awaitingPeer")}
                           </span>
                         ))}
-                      {t.state === "READY" && (
+                      {task.state === "READY" && (
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            void onAction(t, "complete");
+                            void onAction(task, "complete");
                           }}
                           className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[10px] font-medium text-[#0F172A] hover:bg-[#ECFDF5] hover:text-[#157347]"
                         >
-                          完成
+                          {t("workspace.task.complete")}
                         </button>
                       )}
                     </div>

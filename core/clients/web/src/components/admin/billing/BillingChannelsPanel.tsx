@@ -1,5 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import { Check, Copy, CreditCard } from "lucide-react";
+import { useT } from "../../../i18n";
 import { copyTextWithToast } from "../../../lib/clipboard";
 import type { BillingChannelAdmin, BillingGatewayFieldSpec } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
@@ -27,6 +28,7 @@ export function BillingChannelsPanel({
   onSaveChannel,
   onTestChannel,
 }: BillingChannelsPanelProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
 
   const renderSchemaField = (
@@ -75,7 +77,7 @@ export function BillingChannelsPanel({
           </label>
           {isSecret && isSet && !isCleared && (
             <div className="flex items-center gap-2 text-[11px]">
-              <span className="text-[#047857]">已加密保存</span>
+              <span className="text-[#047857]">{t("billing.channels.savedEncrypted")}</span>
               <button
                 type="button"
                 onClick={() => {
@@ -92,12 +94,12 @@ export function BillingChannelsPanel({
                 }}
                 className="text-[#6B7280] hover:text-[#DC2626]"
               >
-                清除
+                {t("billing.channels.clear")}
               </button>
             </div>
           )}
           {isSecret && isCleared && (
-            <span className="text-[11px] text-[#B45309]">保存后将清除</span>
+            <span className="text-[11px] text-[#B45309]">{t("billing.channels.willClear")}</span>
           )}
         </div>
 
@@ -120,7 +122,11 @@ export function BillingChannelsPanel({
             rows={3}
             value={val}
             onChange={(e) => updateVal(e.target.value)}
-            placeholder={isSet && !isCleared ? "已保存密钥（留空保持原值）" : spec.placeholder}
+            placeholder={
+              isSet && !isCleared
+                ? t("billing.channels.secretPlaceholderSaved")
+                : spec.placeholder
+            }
             className="font-mono-num w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 text-[11px]"
           />
         ) : (
@@ -129,7 +135,11 @@ export function BillingChannelsPanel({
             type={spec.input_type === "password" ? "password" : "text"}
             value={val}
             onChange={(e) => updateVal(e.target.value)}
-            placeholder={isSet && !isCleared ? "已保存密钥（留空保持原值）" : spec.placeholder}
+            placeholder={
+              isSet && !isCleared
+                ? t("billing.channels.secretPlaceholderSaved")
+                : spec.placeholder
+            }
             className="font-mono-num w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 text-xs"
           />
         )}
@@ -167,18 +177,26 @@ export function BillingChannelsPanel({
                           : "bg-[#F3F4F6] text-[#6B7280]"
                       }`}
                     >
-                      {draft.enabled ? "已启用" : "未启用"}
+                      {draft.enabled
+                        ? t("billing.channels.enabled")
+                        : t("billing.channels.disabled")}
                     </span>
                   </div>
                   <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#6B7280]">
                     <span>Webhook: {ch.webhook_url}</span>
                     <button
                       type="button"
-                      onClick={() => void copyTextWithToast(ch.webhook_url, "回调地址", pushToast)}
+                      onClick={() =>
+                        void copyTextWithToast(
+                          ch.webhook_url,
+                          t("billing.channels.callbackLabel"),
+                          pushToast
+                        )
+                      }
                       className="inline-flex items-center gap-0.5 text-[#0E7490] hover:underline"
                     >
                       <Copy className="h-3 w-3" />
-                      复制
+                      {t("common.action.copy")}
                     </button>
                   </div>
                 </div>
@@ -186,7 +204,7 @@ export function BillingChannelsPanel({
 
               <div className="flex items-center gap-3">
                 <select
-                  aria-label={`${ch.display_name} 环境`}
+                  aria-label={t("billing.channels.envAria", { name: ch.display_name })}
                   value={draft.environment}
                   onChange={(e) =>
                     setChannelDrafts((prev) => ({
@@ -199,8 +217,8 @@ export function BillingChannelsPanel({
                   }
                   className="rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs"
                 >
-                  <option value="production">正式环境 (Production)</option>
-                  <option value="sandbox">沙箱环境 (Sandbox)</option>
+                  <option value="production">{t("billing.channels.envProd")}</option>
+                  <option value="sandbox">{t("billing.channels.envSandbox")}</option>
                 </select>
                 <CueSwitch
                   checked={draft.enabled}
@@ -213,7 +231,7 @@ export function BillingChannelsPanel({
                       },
                     }))
                   }
-                  ariaLabel={`启用 ${ch.display_name}`}
+                  ariaLabel={t("billing.channels.enableAria", { name: ch.display_name })}
                   tone="ink"
                 />
               </div>
@@ -221,7 +239,9 @@ export function BillingChannelsPanel({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-[#374151]">渠道显示名称</label>
+                <label className="mb-1 block text-[#374151]">
+                  {t("billing.channels.displayName")}
+                </label>
                 <input
                   type="text"
                   value={draft.display_name}
@@ -235,7 +255,9 @@ export function BillingChannelsPanel({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[#374151]">支持结算币种（逗号分隔）</label>
+                <label className="mb-1 block text-[#374151]">
+                  {t("billing.channels.currencies")}
+                </label>
                 <input
                   type="text"
                   value={draft.supported_currencies.join(", ")}
@@ -275,7 +297,9 @@ export function BillingChannelsPanel({
                 onClick={() => void onTestChannel(ch.channel_id)}
                 className="rounded-md border border-[#D1D5DB] bg-white px-3 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
               >
-                {testingChannelId === ch.channel_id ? "校验中…" : "校验配置与密钥"}
+                {testingChannelId === ch.channel_id
+                  ? t("billing.channels.testing")
+                  : t("billing.channels.testBtn")}
               </button>
               <button
                 type="button"
@@ -284,7 +308,9 @@ export function BillingChannelsPanel({
                 className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-3.5 py-1.5 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
               >
                 <Check className="h-3.5 w-3.5" />
-                {savingChannelId === ch.channel_id ? "保存中…" : "保存渠道"}
+                {savingChannelId === ch.channel_id
+                  ? t("common.action.saving")
+                  : t("billing.channels.saveBtn")}
               </button>
             </div>
           </section>

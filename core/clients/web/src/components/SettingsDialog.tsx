@@ -12,7 +12,7 @@ import { DeveloperTab } from "./settings/DeveloperTab";
 import { PrefsTab } from "./settings/PrefsTab";
 import { ScopesTab } from "./settings/ScopesTab";
 
-import { ensureOptionalNamespace } from "../i18n";
+import { ensureOptionalNamespace, useT } from "../i18n";
 
 const LazyBillingSettingsTab = lazy(() =>
   Promise.all([
@@ -42,6 +42,7 @@ export function SettingsDialog({
   onChanged,
   onOpenAdmin,
 }: SettingsDialogProps) {
+  const { t } = useT();
   const { settingsTab, openSettings, pushToast } = useUIStore(
     useShallow((s) => ({
       settingsTab: s.settingsTab,
@@ -64,7 +65,9 @@ export function SettingsDialog({
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/20 backdrop-blur-[1px]" />
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[94vw] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl">
           <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5">
-            <Dialog.Title className="text-sm font-semibold text-[#0F172A]">设置</Dialog.Title>
+            <Dialog.Title className="text-sm font-semibold text-[#0F172A]">
+              {t("settings.title")}
+            </Dialog.Title>
             <Dialog.Close className="rounded-lg p-1 text-[#64748B] hover:bg-[#F1F5F9]">
               <X className="h-4 w-4" />
             </Dialog.Close>
@@ -73,25 +76,25 @@ export function SettingsDialog({
           <div className="flex flex-wrap border-b border-[#E2E8F0] bg-[#F4F7FA] px-4 text-xs font-medium">
             {(
               [
-                { id: "account", label: "账号与安全" },
-                { id: "prefs", label: "日程偏好" },
-                { id: "llm", label: quotaEnabled ? "AI 服务与额度" : "AI 模型服务" },
-                ...(billingEnabled ? [{ id: "billing" as const, label: "套餐与账单" }] : []),
-                { id: "scopes", label: "工作区与成员" },
-                { id: "dev", label: "开发者" },
+                { id: "account", label: t("settings.tab.account") },
+                { id: "prefs", label: t("settings.tab.prefs") },
+                { id: "llm", label: quotaEnabled ? t("settings.tab.llmQuota") : t("settings.tab.llm") },
+                ...(billingEnabled ? [{ id: "billing" as const, label: t("settings.tab.billing") }] : []),
+                { id: "scopes", label: t("settings.tab.scopes") },
+                { id: "dev", label: t("settings.tab.dev") },
               ] as const
-            ).map((t) => (
+            ).map((tab) => (
               <button
-                key={t.id}
+                key={tab.id}
                 type="button"
-                onClick={() => openSettings(t.id)}
+                onClick={() => openSettings(tab.id)}
                 className={`border-b-2 px-3 py-2.5 transition-colors ${
-                  settingsTab === t.id
+                  settingsTab === tab.id
                     ? "border-[#0E7490] text-[#0F172A]"
                     : "border-transparent text-[#64748B] hover:text-[#0F172A]"
                 }`}
               >
-                {t.label}
+                {tab.label}
               </button>
             ))}
           </div>
@@ -128,7 +131,9 @@ export function SettingsDialog({
             {settingsTab === "billing" && billingEnabled && (
               <Suspense
                 fallback={
-                  <div className="py-10 text-center text-xs text-[#64748B]">正在加载…</div>
+                  <div className="py-10 text-center text-xs text-[#64748B]">
+                    {t("common.action.loading")}
+                  </div>
                 }
               >
                 <LazyBillingSettingsTab open={open} onChanged={onChanged} />

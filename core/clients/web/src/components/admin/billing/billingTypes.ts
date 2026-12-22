@@ -1,3 +1,4 @@
+import { t } from "../../../i18n";
 import type { AdminPlanUpsertPayload } from "../../../lib/billingApi";
 import { parsePrice, toMajorString } from "../../../lib/billingPrice";
 import type { BillingCurrency, BillingPlan, PlanTier } from "../../../lib/types";
@@ -38,8 +39,14 @@ export function planPrices(form: PlanFormState, currencies: BillingCurrency[]) {
     const minor = currencies.find((c) => c.code === code)?.minor_unit ?? 2;
     const { monthly, yearly } = form.prices[code] ?? { monthly: "", yearly: "" };
     return {
-      monthly_price_cents: parsePrice(monthly, minor, `${code} 月付价格`),
-      yearly_price_cents: yearly.trim() ? parsePrice(yearly, minor, `${code} 年付价格`) : null,
+      monthly_price_cents: parsePrice(
+        monthly,
+        minor,
+        t("billing.form.monthlyPriceLabel", { currency: code })
+      ),
+      yearly_price_cents: yearly.trim()
+        ? parsePrice(yearly, minor, t("billing.form.yearlyPriceLabel", { currency: code }))
+        : null,
     };
   };
   const primary = readPrice(form.currency);

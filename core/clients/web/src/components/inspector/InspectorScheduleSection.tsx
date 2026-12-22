@@ -1,4 +1,5 @@
 import { AlertTriangle, Calendar, CheckCircle2, Clock } from "lucide-react";
+import { useT } from "../../i18n";
 import {
   fromDatetimeLocalValue,
   getNextWholeHourLocal,
@@ -8,14 +9,6 @@ import {
 import type { RippleImpact, TaskCard } from "../../lib/types";
 import { CueSegmented } from "../ui/CueSegmented";
 import { CueSelect } from "../ui/CueSelect";
-
-const DURATION_OPTIONS = [
-  { value: "30", label: "30 分钟" },
-  { value: "60", label: "1 小时" },
-  { value: "90", label: "1.5 小时" },
-  { value: "120", label: "2 小时" },
-  { value: "180", label: "3 小时" },
-];
 
 interface InspectorScheduleSectionProps {
   task: TaskCard;
@@ -38,6 +31,14 @@ export function InspectorScheduleSection({
   setDurationMin,
   ripple,
 }: InspectorScheduleSectionProps) {
+  const { t, tPlural } = useT();
+  const durationOptions = [
+    { value: "30", label: t("workspace.composer.dur30") },
+    { value: "60", label: t("workspace.composer.dur60") },
+    { value: "90", label: t("workspace.composer.dur90") },
+    { value: "120", label: t("workspace.composer.dur120") },
+    { value: "180", label: t("workspace.composer.dur180") },
+  ];
   const presets =
     timeMode === "EXACT"
       ? getQuickTimePresetDates(fromDatetimeLocalValue(dueLocal) || task.due_at)
@@ -45,10 +46,10 @@ export function InspectorScheduleSection({
 
   return (
     <div className="flex flex-col gap-2.5 border-t border-[#E2E8F0] pt-3.5 text-xs">
-      <span className="font-medium text-[#475569]">时间与排期</span>
+      <span className="font-medium text-[#475569]">{t("inspector.schedule.heading")}</span>
 
       <CueSegmented
-        ariaLabel="时间模式"
+        ariaLabel={t("inspector.schedule.timeModeAria")}
         value={timeMode}
         onValueChange={(next) => {
           const nextMode = next as "EXACT" | "FLEXIBLE" | "TBD";
@@ -58,9 +59,9 @@ export function InspectorScheduleSection({
           }
         }}
         options={[
-          { value: "EXACT", label: "指定时间" },
-          { value: "FLEXIBLE", label: "本周弹性" },
-          { value: "TBD", label: "待定" },
+          { value: "EXACT", label: t("common.timeMode.EXACT") },
+          { value: "FLEXIBLE", label: t("common.timeMode.FLEXIBLE") },
+          { value: "TBD", label: t("common.timeMode.TBD") },
         ]}
       />
 
@@ -71,31 +72,31 @@ export function InspectorScheduleSection({
               <Calendar className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
               <input
                 type="datetime-local"
-                aria-label="开始时间"
+                aria-label={t("inspector.schedule.startTimeAria")}
                 value={dueLocal}
                 onChange={(e) => setDueLocal(e.target.value)}
                 className="font-mono-num min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] outline-none"
               />
             </div>
             <CueSelect
-              ariaLabel="预计时长"
+              ariaLabel={t("inspector.schedule.durationAria")}
               leadingIcon={<Clock className="h-3.5 w-3.5" />}
               value={String(durationMin)}
               onValueChange={(v) => setDurationMin(Number(v))}
-              options={DURATION_OPTIONS}
+              options={durationOptions}
               align="end"
             />
           </div>
 
           {presets && (
             <div className="flex items-center gap-2 px-0.5 text-[11px] text-[#64748B]">
-              <span>快捷调整：</span>
+              <span>{t("inspector.schedule.quickLabel")}</span>
               <button
                 type="button"
                 onClick={() => setDueLocal(toDatetimeLocalValue(presets.plusOneHour.toISOString()))}
                 className="text-[#0E7490] hover:underline"
               >
-                推迟 1 小时
+                {t("inspector.schedule.plusOneHour")}
               </button>
               <span className="text-[#CBD5E1]">·</span>
               <button
@@ -105,7 +106,7 @@ export function InspectorScheduleSection({
                 }
                 className="text-[#0E7490] hover:underline"
               >
-                明天 10:00
+                {t("inspector.schedule.tomorrow10")}
               </button>
             </div>
           )}
@@ -127,14 +128,15 @@ export function InspectorScheduleSection({
           )}
           <span>
             {ripple.has_hard_conflict
-              ? "目标时段与已锁定日程冲突，无法保存"
+              ? t("inspector.schedule.hardConflict")
               : ripple.downstream_impacts.length === 0
-                ? "无后续关联任务"
+                ? t("inspector.schedule.noDownstream")
                 : ripple.causes_cascade
-                  ? `将带动 ${
+                  ? tPlural(
+                      "inspector.schedule.cascade",
                       ripple.downstream_impacts.filter((d) => d.requires_shift).length
-                    } 项后续任务顺延`
-                  : `余量充足，${ripple.downstream_impacts.length} 项后续任务无需顺延`}
+                    )
+                  : tPlural("inspector.schedule.slackOk", ripple.downstream_impacts.length)}
           </span>
         </div>
       )}

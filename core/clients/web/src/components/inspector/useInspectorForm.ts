@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { t } from "../../i18n";
 import { api } from "../../lib/api";
 import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../../lib/dateUtils";
 import { getTaskLimits, validateTaskFields } from "../../lib/taskValidation";
@@ -221,7 +222,7 @@ export function useInspectorForm({
     }
     const cleanTitle = title.trim();
     if (timeMode === "EXACT" && !dueLocal) {
-      pushToast({ message: "请选择指定的开始时间", tone: "warn" });
+      pushToast({ message: t("inspector.saveSelectStart"), tone: "warn" });
       return false;
     }
     const cleanDeliverable = deliverable.trim();
@@ -284,7 +285,7 @@ export function useInspectorForm({
 
   const navigateToDependency = (depId: string) => {
     if (isDirtyRef.current) {
-      pushToast({ message: "请先保存或放弃当前修改再切换任务", tone: "warn" });
+      pushToast({ message: t("inspector.saveBeforeSwitch"), tone: "warn" });
       setDiscardConfirmOpen(true);
       return;
     }

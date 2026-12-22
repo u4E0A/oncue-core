@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
+import { ensureOptionalNamespace, t } from "../i18n";
 import { api, formatFriendlyError, setStoredToken, setUnauthorizedHandler } from "../lib/api";
 import type { InvitePreview } from "../lib/types";
 import type { ToastItem } from "../store/uiStore";
@@ -55,7 +56,7 @@ export function useInitialUrlEffects({
       const now = Date.now();
       if (now - lastUnauthorizedAtRef.current > 3000) {
         lastUnauthorizedAtRef.current = now;
-        pushToast({ message: "登录状态已失效，请重新登录", tone: "warn" });
+        pushToast({ message: t("workspace.sessionExpired"), tone: "warn" });
       }
     });
     return () => setUnauthorizedHandler(null);
@@ -69,13 +70,13 @@ export function useInitialUrlEffects({
       .verifyEmail(cleanTok)
       .then(() => {
         if (cancelled) return;
-        pushToast({ message: "绑定邮箱验证成功", tone: "success" });
+        pushToast({ message: t("workspace.verifyEmailSuccess"), tone: "success" });
         void qc.invalidateQueries({ queryKey: ["me"] });
       })
       .catch((err) => {
         if (cancelled) return;
         pushToast({
-          message: formatFriendlyError(err, "邮箱验证链接无效或已过期"),
+          message: formatFriendlyError(err, t("workspace.verifyEmailInvalid")),
           tone: "warn",
         });
       })
@@ -107,7 +108,7 @@ export function useInitialUrlEffects({
       .catch((err) => {
         window.history.replaceState({}, "", window.location.pathname);
         pushToast({
-          message: formatFriendlyError(err, "邀请链接无效或已过期"),
+          message: formatFriendlyError(err, t("workspace.inviteInvalid")),
           tone: "warn",
         });
       });
@@ -121,23 +122,28 @@ export function useInitialUrlEffects({
     if (!orderId && !resultFlag) return;
     window.history.replaceState({}, "", window.location.pathname);
     if (orderId) {
-      void import("../lib/billingApi").then(({ billingApi }) =>
+      void Promise.all([
+        ensureOptionalNamespace("billing"),
+        import("../lib/billingApi"),
+      ]).then(([, { billingApi }]) =>
         billingApi
           .getOrder(orderId)
           .then((res) => {
             if (res.order.status === "paid") {
-              pushToast({ message: "支付成功，套餐已生效", tone: "success" });
+              pushToast({ message: t("billing.return.paid"), tone: "success" });
             } else if (resultFlag === "cancel") {
-              pushToast({ message: "已取消支付", tone: "info" });
+              pushToast({ message: t("billing.return.cancelled"), tone: "info" });
             } else {
-              pushToast({ message: "正在确认支付结果，请稍后在「套餐与账单」查看", tone: "info" });
+              pushToast({ message: t("billing.return.pending"), tone: "info" });
             }
             void qc.invalidateQueries();
           })
           .catch(() => {})
       );
     } else if (resultFlag === "cancel") {
-      pushToast({ message: "已取消支付", tone: "info" });
+      void ensureOptionalNamespace("billing").then(() => {
+        pushToast({ message: t("billing.return.cancelled"), tone: "info" });
+      });
     }
   }, [authenticated, billingEnabled, qc, pushToast]);
 

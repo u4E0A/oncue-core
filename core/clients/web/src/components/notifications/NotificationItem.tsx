@@ -5,13 +5,16 @@ import {
   Megaphone,
   ShieldAlert,
 } from "lucide-react";
+import { useT } from "../../i18n";
 import type { Scope, UserNotificationItem } from "../../lib/types";
 import {
-  DETAIL_KEY_LABELS,
+  DETAIL_KEYS,
   formatNotifTime,
   formatNotificationDetailValue,
+  getDetailKeyLabel,
+  getKindLabel,
   getNotificationActionMeta,
-  KIND_LABELS,
+  getNotificationDisplayTitle,
 } from "./notificationMeta";
 
 interface NotificationItemProps {
@@ -29,10 +32,13 @@ export function NotificationItem({
   onToggleExpand,
   onAction,
 }: NotificationItemProps) {
+  const { t } = useT();
   const actionMeta = getNotificationActionMeta(item);
+  const displayTitle = getNotificationDisplayTitle(item);
+  const kindLabel = getKindLabel(item.kind);
   const detailEntries = Object.entries(item.detail || {}).filter(
     ([k, v]) =>
-      Object.hasOwn(DETAIL_KEY_LABELS, k) &&
+      (DETAIL_KEYS as readonly string[]).includes(k) &&
       v !== null &&
       v !== undefined &&
       typeof v !== "object" &&
@@ -74,11 +80,11 @@ export function NotificationItem({
               <span className="flex items-center gap-1.5 truncate text-xs font-semibold text-[#0F172A]">
                 {!item.read && (
                   <span
-                    aria-label="未读标记"
+                    aria-label={t("notifications.unreadDot")}
                     className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#0E7490]"
                   />
                 )}
-                <span className="truncate">{item.title}</span>
+                <span className="truncate">{displayTitle}</span>
               </span>
               <span className="font-mono-num shrink-0 text-[10px] text-[#64748B]">
                 {formatNotifTime(item.created_at)}
@@ -99,7 +105,7 @@ export function NotificationItem({
         {actionMeta && !expanded && (
           <button
             type="button"
-            aria-label={`直达${actionMeta.label}`}
+            aria-label={t("notifications.actionAria", { label: actionMeta.label })}
             title={actionMeta.label}
             onClick={(e) => {
               e.stopPropagation();
@@ -116,23 +122,21 @@ export function NotificationItem({
         <div className="mt-2.5 ml-8.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-[11px]">
           <div className="flex items-center justify-between text-[10px] text-[#64748B]">
             <span>
-              分类：
+              {t("notifications.categoryLabel")}:{" "}
               {item.category === "security"
-                ? "安全提醒"
+                ? t("notifications.cat.security")
                 : item.category === "platform"
-                  ? "系统通知"
-                  : "日程任务"}
+                  ? t("notifications.cat.platform")
+                  : t("notifications.cat.schedule")}
             </span>
-            {KIND_LABELS[item.kind.toLowerCase()] ? (
-              <span>{KIND_LABELS[item.kind.toLowerCase()]}</span>
-            ) : null}
+            {kindLabel ? <span>{kindLabel}</span> : null}
           </div>
 
           {detailEntries.length > 0 && (
             <div className="mt-2 flex flex-col gap-1 border-t border-[#E2E8F0] pt-2">
               {detailEntries.map(([k, v]) => (
                 <div key={k} className="flex items-baseline justify-between gap-2 text-[10px]">
-                  <span className="shrink-0 text-[#64748B]">{DETAIL_KEY_LABELS[k] || k}</span>
+                  <span className="shrink-0 text-[#64748B]">{getDetailKeyLabel(k)}</span>
                   <span className="font-mono-num truncate text-[#0F172A]">
                     {formatNotificationDetailValue(k, v, scopesById)}
                   </span>

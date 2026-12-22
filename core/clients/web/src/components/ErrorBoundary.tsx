@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { t } from "../i18n";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -29,10 +30,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           className="mx-auto my-8 flex max-w-md flex-col items-center gap-3 rounded-2xl border border-[#E2E8F0] bg-white p-6 text-center shadow-xs"
         >
           <div className="text-sm font-semibold text-[#0F172A]">
-            {this.props.fallbackTitle || "页面加载出现异常"}
+            {this.props.fallbackTitle || t("common.err.boundaryTitle")}
           </div>
           <p className="text-xs leading-relaxed text-[#64748B]">
-            可能由网络波动或版本更新引起，请刷新界面或重试当前模块。
+            {t("common.err.boundaryDesc")}
           </p>
           <div className="flex items-center gap-2 pt-1">
             <button
@@ -43,14 +44,14 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               }}
               className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC]"
             >
-              重试当前视图
+              {t("common.err.boundaryRetry")}
             </button>
             <button
               type="button"
               onClick={() => window.location.reload()}
               className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
             >
-              刷新页面
+              {t("common.action.reloadPage")}
             </button>
           </div>
         </div>

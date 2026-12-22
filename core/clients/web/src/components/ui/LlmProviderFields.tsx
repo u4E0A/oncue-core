@@ -1,4 +1,5 @@
 import { ListFilter } from "lucide-react";
+import { useT } from "../../i18n";
 import { ModelCombobox } from "./ModelCombobox";
 
 export interface ProviderPreset {
@@ -54,6 +55,7 @@ export function LlmProviderFields({
   onDiscoverModels,
   testResult,
 }: LlmProviderFieldsProps) {
+  const { t } = useT();
   const isAdmin = variant === "admin";
   const labelCls = isAdmin ? "text-[#374151]" : "text-[#475569]";
   const inputCls = isAdmin
@@ -70,7 +72,7 @@ export function LlmProviderFields({
   return (
     <>
       <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-        <span className={isAdmin ? "text-[#6B7280]" : "text-[#64748B]"}>常用预设：</span>
+        <span className={isAdmin ? "text-[#6B7280]" : "text-[#64748B]"}>{t("common.llm.presetsLabel")}</span>
         {presets.map((p) => (
           <button
             key={p.label}
@@ -115,7 +117,7 @@ export function LlmProviderFields({
               className={discoverBtnCls}
             >
               <ListFilter className={`h-3.5 w-3.5 ${isAdmin ? "text-[#6B7280]" : "text-[#64748B]"}`} />
-              {fetchingModels ? "获取中…" : "获取模型列表"}
+              {fetchingModels ? t("common.llm.fetchingModels") : t("common.llm.fetchModels")}
             </button>
           </div>
         </label>
@@ -123,9 +125,9 @@ export function LlmProviderFields({
         <div className={isAdmin ? "contents" : "grid grid-cols-1 gap-3 sm:grid-cols-2"}>
           <div className={labelCls}>
             <label className="block">
-              默认模型（提取与日常解析）
+              {t("common.llm.defaultModelLabel")}
               <ModelCombobox
-                ariaLabel="默认模型（提取与日常解析）"
+                ariaLabel={t("common.llm.defaultModelLabel")}
                 value={model}
                 onChange={onModelChange}
                 models={fetchedModels}
@@ -146,26 +148,26 @@ export function LlmProviderFields({
           </label>
           <div className={labelCls}>
             <label className="block">
-              规划拆分模型（可选）
+              {t("common.llm.planningModelLabel")}
               <ModelCombobox
-                ariaLabel="规划拆分模型（可选）"
+                ariaLabel={t("common.llm.planningModelLabel")}
                 value={planningModel}
                 onChange={onPlanningModelChange}
                 models={fetchedModels}
-                placeholder={isAdmin ? "留空跟随默认模型" : "留空则跟随默认模型"}
+                placeholder={isAdmin ? t("common.llm.followDefaultAdmin") : t("common.llm.followDefaultSettings")}
                 inputClassName={inputCls}
               />
             </label>
           </div>
           <div className={labelCls}>
             <label className="block">
-              跨组协商模型（可选）
+              {t("common.llm.negotiationModelLabel")}
               <ModelCombobox
-                ariaLabel="跨组协商模型（可选）"
+                ariaLabel={t("common.llm.negotiationModelLabel")}
                 value={negotiationModel}
                 onChange={onNegotiationModelChange}
                 models={fetchedModels}
-                placeholder={isAdmin ? "留空跟随默认模型" : "留空则跟随默认模型"}
+                placeholder={isAdmin ? t("common.llm.followDefaultAdmin") : t("common.llm.followDefaultSettings")}
                 inputClassName={inputCls}
               />
             </label>

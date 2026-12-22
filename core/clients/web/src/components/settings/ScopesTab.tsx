@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Copy, Link2 } from "lucide-react";
+import { useT } from "../../i18n";
 import { api, formatFriendlyError } from "../../lib/api";
 import type { Scope, ScopeMember } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
@@ -28,6 +29,7 @@ export function ScopesTab({
   onCopyText,
   onChanged,
 }: ScopesTabProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
 
   const [selectedScopeId, setSelectedScopeId] = useState(
@@ -67,11 +69,11 @@ export function ScopesTab({
     setLeavingSelf(true);
     try {
       await api.removeScopeMember(activeScope.scope_id, currentUserId);
-      pushToast({ message: `已退出「${activeScope.name}」`, tone: "info" });
+      pushToast({ message: t("settings.scopes.leftToast", { name: activeScope.name }), tone: "info" });
       onChanged();
     } catch (err) {
       pushToast({
-        message: formatFriendlyError(err, "退出工作区失败"),
+        message: formatFriendlyError(err, t("settings.scopes.leaveFailed")),
         tone: "warn",
       });
       return false;
@@ -86,11 +88,11 @@ export function ScopesTab({
       onConfirmingChange={setConfirmLeaveSelf}
       busy={leavingSelf}
       onConfirm={handleLeaveSelf}
-      promptText={!canManageGovernance ? `确定退出「${activeScope.name}」？` : undefined}
+      promptText={!canManageGovernance ? t("settings.scopes.leavePrompt", { name: activeScope.name }) : undefined}
       promptClassName="text-[11px] text-[#64748B]"
-      triggerLabel="退出工作区"
-      confirmLabel="确认退出"
-      cancelLabel="取消"
+      triggerLabel={t("settings.scopes.leaveTrigger")}
+      confirmLabel={t("settings.scopes.leaveConfirm")}
+      cancelLabel={t("common.action.cancel")}
       triggerClassName="rounded-lg border border-[#FECACA] px-2.5 py-1 text-[11px] text-[#DC2626] hover:bg-[#FEF2F2]"
       confirmClassName="rounded-lg bg-[#DC2626] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#B91C1C]"
       cancelClassName="text-[11px] text-[#64748B] hover:text-[#0F172A]"
@@ -102,7 +104,7 @@ export function ScopesTab({
     <div className="flex flex-col gap-5">
       <div className="flex items-center justify-between gap-2">
         <CueSelect
-          ariaLabel="选择管理的工作区"
+          ariaLabel={t("settings.scopes.selectAria")}
           variant="subtle"
           value={activeScope.scope_id}
           onValueChange={(val) => {
@@ -112,7 +114,7 @@ export function ScopesTab({
           }}
           options={scopes.map((s) => ({
             value: s.scope_id,
-            label: s.effective_tier === "PERSONAL" ? "个人空间" : s.name,
+            label: s.effective_tier === "PERSONAL" ? t("common.personalSpace") : s.name,
             dotColor: s.accent_color || "#0E7490",
           }))}
           className="min-w-[180px]"
@@ -124,10 +126,10 @@ export function ScopesTab({
               try {
                 const inv = await api.createInvite(activeScope.scope_id);
                 setGeneratedInvite(`${publicBaseUrl}/?invite=${inv.invite_code}`);
-                pushToast({ message: "已生成成员邀请链接", tone: "success" });
+                pushToast({ message: t("settings.scopes.inviteCreated"), tone: "success" });
               } catch (err) {
                 pushToast({
-                  message: formatFriendlyError(err, "生成邀请链接失败"),
+                  message: formatFriendlyError(err, t("settings.scopes.inviteFailed")),
                   tone: "warn",
                 });
               }
@@ -135,17 +137,15 @@ export function ScopesTab({
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white"
           >
             <Link2 className="h-3.5 w-3.5" />
-            生成成员邀请链接
+            {t("settings.scopes.createInvite")}
           </button>
         )}
       </div>
 
       {activeScope.effective_tier === "PERSONAL" ? (
         <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-xs text-[#475569]">
-          <div className="font-semibold text-[#0F172A]">个人空间</div>
-          <p className="mt-1.5 leading-relaxed">
-            个人空间仅对你本人可见，团队成员与第三方自动化令牌均无法访问其中的任务细节。如需与同事协作或跨组共享忙闲，请切换至对应的团队工作区。
-          </p>
+          <div className="font-semibold text-[#0F172A]">{t("common.personalSpace")}</div>
+          <p className="mt-1.5 leading-relaxed">{t("settings.scopes.personalDesc")}</p>
         </div>
       ) : (
         <>
@@ -156,21 +156,23 @@ export function ScopesTab({
               </span>
               <button
                 type="button"
-                onClick={() => void onCopyText(generatedInvite, "邀请链接")}
+                onClick={() => void onCopyText(generatedInvite, t("settings.scopes.inviteLabel"))}
                 className="inline-flex shrink-0 items-center gap-1 rounded bg-white px-2 py-1 text-[11px] font-medium text-[#0F172A]"
               >
                 <Copy className="h-3 w-3" />
-                复制
+                {t("common.action.copy")}
               </button>
             </div>
           )}
 
           {canManageGovernance ? (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-              <span className="text-[11px] font-medium text-[#475569]">工作区名称</span>
+              <span className="text-[11px] font-medium text-[#475569]">
+                {t("settings.scopes.nameLabel")}
+              </span>
               <input
                 type="text"
-                aria-label="工作区名称"
+                aria-label={t("settings.scopes.nameLabel")}
                 value={renameDraft}
                 maxLength={40}
                 onChange={(e) => setRenameDraft(e.target.value)}
@@ -187,11 +189,14 @@ export function ScopesTab({
                   setSavingName(true);
                   try {
                     await api.updateScope(activeScope.scope_id, { name: cleanName });
-                    pushToast({ message: `工作区已重命名为「${cleanName}」`, tone: "success" });
+                    pushToast({
+                      message: t("settings.scopes.renamed", { name: cleanName }),
+                      tone: "success",
+                    });
                     onChanged();
                   } catch (err) {
                     pushToast({
-                      message: formatFriendlyError(err, "重命名工作区失败"),
+                      message: formatFriendlyError(err, t("settings.scopes.renameFailed")),
                       tone: "warn",
                     });
                   } finally {
@@ -200,7 +205,7 @@ export function ScopesTab({
                 }}
                 className="rounded-lg bg-[#0F172A] px-3 py-1 text-xs font-medium text-white disabled:opacity-45"
               >
-                {savingName ? "保存中…" : "保存名称"}
+                {savingName ? t("common.action.saving") : t("settings.scopes.saveName")}
               </button>
               {leaveConfirmControl}
             </div>

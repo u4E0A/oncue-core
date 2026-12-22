@@ -1,16 +1,11 @@
 import { useEffect, useState } from "react";
 import { Search, UserPlus } from "lucide-react";
+import { formatIntlList, useT } from "../../../i18n";
 import { api, formatFriendlyError } from "../../../lib/api";
 import type { DirectoryUser, Scope, ScopeMember, ScopeRole } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
 import { CueSelect } from "../../ui/CueSelect";
 import { InlineConfirm } from "../../ui/InlineConfirm";
-
-const ROLE_LABELS: Record<ScopeRole, string> = {
-  OWNER: "所有者 (OWNER)",
-  ADMIN: "负责人 (ADMIN)",
-  MEMBER: "成员 (MEMBER)",
-};
 
 interface ScopeMembersSectionProps {
   open: boolean;
@@ -33,7 +28,13 @@ export function ScopeMembersSection({
   onGeneratedInvite,
   onChanged,
 }: ScopeMembersSectionProps) {
+  const { t, tPlural } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
+  const roleBadges: Record<ScopeRole, string> = {
+    OWNER: t("settings.members.roleOwnerBadge"),
+    ADMIN: t("settings.members.roleAdminBadge"),
+    MEMBER: t("settings.members.roleMemberBadge"),
+  };
 
   const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
   const [removingUid, setRemovingUid] = useState<string | null>(null);
@@ -76,7 +77,7 @@ export function ScopeMembersSection({
   return (
     <div>
       <div className="mb-2 font-semibold text-[#0F172A]">
-        成员列表（可拉入已注册账号，或先添加待认领成员）
+        {t("settings.members.heading")}
       </div>
       <div className="flex flex-col gap-1.5">
         {activeMembers.map((m) => {
@@ -89,13 +90,13 @@ export function ScopeMembersSection({
               : actorIsAdmin && m.role === "MEMBER");
           const roleOptions: Array<{ value: ScopeRole; label: string }> = actorIsOwner
             ? [
-                { value: "OWNER", label: "所有者" },
-                { value: "ADMIN", label: "负责人" },
-                { value: "MEMBER", label: "成员" },
+                { value: "OWNER", label: t("settings.members.roleOwner") },
+                { value: "ADMIN", label: t("settings.members.roleAdmin") },
+                { value: "MEMBER", label: t("settings.members.roleMember") },
               ]
             : [
-                { value: "ADMIN", label: "负责人" },
-                { value: "MEMBER", label: "成员" },
+                { value: "ADMIN", label: t("settings.members.roleAdmin") },
+                { value: "MEMBER", label: t("settings.members.roleMember") },
               ];
           const canRemove =
             Boolean(currentUserId) &&
@@ -117,7 +118,9 @@ export function ScopeMembersSection({
                 )}
                 {m.unique_aliases.length > 0 && (
                   <span className="text-[11px] text-[#64748B]">
-                    别名：{m.unique_aliases.join("、")}
+                    {t("settings.members.aliases", {
+                      aliases: formatIntlList(m.unique_aliases),
+                    })}
                   </span>
                 )}
               </div>
@@ -125,7 +128,7 @@ export function ScopeMembersSection({
                 {activeScope.effective_tier !== "PERSONAL" &&
                   (canEditRole ? (
                     <CueSelect
-                      ariaLabel={`设置${m.display_name}团队角色`}
+                      ariaLabel={t("settings.members.roleAria", { name: m.display_name })}
                       size="sm"
                       disabled={updatingRoleUid === m.user_id}
                       value={m.role}
@@ -138,13 +141,16 @@ export function ScopeMembersSection({
                             nextRole as ScopeRole
                           );
                           pushToast({
-                            message: `已将「${m.display_name}」设为 ${ROLE_LABELS[nextRole as ScopeRole]}`,
+                            message: t("settings.members.roleUpdated", {
+                              name: m.display_name,
+                              role: roleBadges[nextRole as ScopeRole],
+                            }),
                             tone: "success",
                           });
                           onChanged();
                         } catch (err) {
                           pushToast({
-                            message: formatFriendlyError(err, "更新成员角色失败"),
+                            message: formatFriendlyError(err, t("settings.members.roleFailed")),
                             tone: "warn",
                           });
                         } finally {
@@ -155,7 +161,7 @@ export function ScopeMembersSection({
                     />
                   ) : (
                     <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
-                      {ROLE_LABELS[m.role] || m.role}
+                      {roleBadges[m.role] || m.role}
                     </span>
                   ))}
                 <span
@@ -165,7 +171,9 @@ export function ScopeMembersSection({
                       : "bg-[#ECFDF5] text-[#047857]"
                   }`}
                 >
-                  {m.status === "SHADOW" ? "待认领成员" : "已加入"}
+                  {m.status === "SHADOW"
+                    ? t("settings.members.shadowBadge")
+                    : t("settings.members.activeBadge")}
                 </span>
                 {m.status === "SHADOW" && (
                   <button
@@ -174,17 +182,20 @@ export function ScopeMembersSection({
                       try {
                         const inv = await api.createInvite(activeScope.scope_id, m.user_id);
                         onGeneratedInvite(`${publicBaseUrl}/?invite=${inv.invite_code}`);
-                        pushToast({ message: "已生成待认领邀请链接", tone: "success" });
+                        pushToast({
+                          message: t("settings.members.shadowInviteCreated"),
+                          tone: "success",
+                        });
                       } catch (err) {
                         pushToast({
-                          message: formatFriendlyError(err, "生成邀请链接失败"),
+                          message: formatFriendlyError(err, t("settings.scopes.inviteFailed")),
                           tone: "warn",
                         });
                       }
                     }}
                     className="text-[11px] text-[#0E7490] hover:underline"
                   >
-                    生成邀请链接
+                    {t("settings.members.createInvite")}
                   </button>
                 )}
                 {canRemove && (
@@ -199,14 +210,16 @@ export function ScopeMembersSection({
                         pushToast({
                           message:
                             res.unassigned_tasks > 0
-                              ? `已移除「${m.display_name}」，${res.unassigned_tasks} 项任务已转为待指派`
-                              : `已移除「${m.display_name}」`,
+                              ? tPlural("settings.members.removedUnassigned", res.unassigned_tasks, {
+                                  name: m.display_name,
+                                })
+                              : t("settings.members.removed", { name: m.display_name }),
                           tone: "info",
                         });
                         onChanged();
                       } catch (err) {
                         pushToast({
-                          message: formatFriendlyError(err, "移除成员失败"),
+                          message: formatFriendlyError(err, t("settings.members.removeFailed")),
                           tone: "warn",
                         });
                         return false;
@@ -214,9 +227,9 @@ export function ScopeMembersSection({
                         setRemovingUid(null);
                       }
                     }}
-                    triggerLabel="移除"
-                    confirmLabel="确认移除"
-                    cancelLabel="取消"
+                    triggerLabel={t("common.action.remove")}
+                    confirmLabel={t("settings.members.confirmRemove")}
+                    cancelLabel={t("common.action.cancel")}
                     triggerClassName="text-[11px] text-[#DC2626] hover:underline"
                     confirmClassName="rounded bg-[#DC2626] px-1.5 py-0.5 text-[10px] font-medium text-white"
                     cancelClassName="text-[10px] text-[#64748B]"
@@ -231,20 +244,22 @@ export function ScopeMembersSection({
 
       <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="font-semibold text-[#0F172A]">搜索已注册账号并直接拉入团队</span>
+          <span className="font-semibold text-[#0F172A]">
+            {t("settings.members.searchHeading")}
+          </span>
           {activeMembers.some((m) => m.status === "SHADOW") && (
             <CueSelect
-              ariaLabel="可选替换待认领成员"
+              ariaLabel={t("settings.members.claimAria")}
               size="sm"
               value={claimShadowId}
               onValueChange={setClaimShadowId}
               options={[
-                { value: "", label: "直接作为新成员加入" },
+                { value: "", label: t("settings.members.joinAsNew") },
                 ...activeMembers
                   .filter((m) => m.status === "SHADOW")
                   .map((sh) => ({
                     value: sh.user_id,
-                    label: `接管待认领成员「${sh.display_name}」`,
+                    label: t("settings.members.takeOverShadow", { name: sh.display_name }),
                   })),
               ]}
               align="end"
@@ -257,17 +272,19 @@ export function ScopeMembersSection({
             type="text"
             value={memberSearchQ}
             onChange={(e) => setMemberSearchQ(e.target.value)}
-            placeholder="输入用户名、昵称或绑定邮箱搜索…"
+            placeholder={t("settings.members.searchPlaceholder")}
             className="cue-field w-full rounded-lg py-1.5 pl-8 pr-3 text-xs"
           />
         </div>
         {memberSearchQ.trim() && (
           <div className="mt-2 flex flex-col gap-1.5">
             {searchingUsers ? (
-              <div className="py-2 text-center text-[11px] text-[#94A3B8]">检索中…</div>
+              <div className="py-2 text-center text-[11px] text-[#94A3B8]">
+                {t("settings.members.searching")}
+              </div>
             ) : memberSearchResults.length === 0 ? (
               <div className="py-2 text-center text-[11px] text-[#94A3B8]">
-                未找到匹配的已注册账号
+                {t("settings.members.noResults")}
               </div>
             ) : (
               memberSearchResults.map((u) => (
@@ -290,7 +307,7 @@ export function ScopeMembersSection({
                   </div>
                   {u.already_in_scope ? (
                     <span className="rounded bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-medium text-[#047857]">
-                      已在团队
+                      {t("settings.members.alreadyInScope")}
                     </span>
                   ) : (
                     <button
@@ -306,8 +323,10 @@ export function ScopeMembersSection({
                           pushToast({
                             message:
                               res.reclaimed_tasks > 0
-                                ? `已将「${u.display_name}」拉入团队并接管 ${res.reclaimed_tasks} 项任务`
-                                : `已将「${u.display_name}」拉入团队`,
+                                ? tPlural("settings.members.addedReclaimed", res.reclaimed_tasks, {
+                                    name: u.display_name,
+                                  })
+                                : t("settings.members.added", { name: u.display_name }),
                             tone: "success",
                           });
                           setMemberSearchQ("");
@@ -316,7 +335,7 @@ export function ScopeMembersSection({
                           onChanged();
                         } catch (err) {
                           pushToast({
-                            message: formatFriendlyError(err, "拉入失败"),
+                            message: formatFriendlyError(err, t("settings.members.addFailed")),
                             tone: "warn",
                           });
                         } finally {
@@ -326,7 +345,7 @@ export function ScopeMembersSection({
                       className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155E75] disabled:opacity-50"
                     >
                       <UserPlus className="h-3 w-3" />
-                      拉入团队
+                      {t("settings.members.addBtn")}
                     </button>
                   )}
                 </div>
@@ -341,14 +360,14 @@ export function ScopeMembersSection({
           type="text"
           value={shadowName}
           onChange={(e) => setShadowName(e.target.value)}
-          placeholder="新成员名称"
+          placeholder={t("settings.members.shadowNamePlaceholder")}
           className="cue-field min-w-[120px] flex-1 rounded-lg px-2.5 py-1.5"
         />
         <input
           type="text"
           value={shadowAliases}
           onChange={(e) => setShadowAliases(e.target.value)}
-          placeholder="别名（逗号分隔，选填）"
+          placeholder={t("settings.members.shadowAliasPlaceholder")}
           className="cue-field min-w-[140px] flex-1 rounded-lg px-2.5 py-1.5"
         />
         <button
@@ -357,7 +376,7 @@ export function ScopeMembersSection({
           onClick={async () => {
             const cleanName = shadowName.trim();
             if (cleanName.length > 40) {
-              pushToast({ message: "成员名称不能超过 40 个字", tone: "warn" });
+              pushToast({ message: t("settings.members.errNameLen"), tone: "warn" });
               return;
             }
             try {
@@ -370,18 +389,18 @@ export function ScopeMembersSection({
               });
               setShadowName("");
               setShadowAliases("");
-              pushToast({ message: "已添加待认领成员", tone: "success" });
+              pushToast({ message: t("settings.members.shadowAdded"), tone: "success" });
               onChanged();
             } catch (err) {
               pushToast({
-                message: formatFriendlyError(err, "添加待认领成员失败"),
+                message: formatFriendlyError(err, t("settings.members.shadowAddFailed")),
                 tone: "warn",
               });
             }
           }}
           className="rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
         >
-          添加待认领成员
+          {t("settings.members.addShadowBtn")}
         </button>
       </div>
     </div>

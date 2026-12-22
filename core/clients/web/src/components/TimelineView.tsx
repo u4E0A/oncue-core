@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AnimatePresence, LayoutGroup } from "motion/react";
 import { Plus, PlusCircle } from "lucide-react";
+import { useT } from "../i18n";
 import {
   canQuickRescheduleTask,
   formatDayHeading,
@@ -49,6 +50,7 @@ export function TimelineView({
   onMoveToFlexible,
   onBatchMigrateOverdue,
 }: TimelineViewProps) {
+  const { t, tPlural } = useT();
   const { setQuickCreateSlot, openInspector } = useUIStore(
     useShallow((s) => ({
       setQuickCreateSlot: s.setQuickCreateSlot,
@@ -104,7 +106,7 @@ export function TimelineView({
             onClick={() => todayRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" })}
             className="pointer-events-auto rounded-full border border-[#E2E8F0] bg-white/95 px-2.5 py-1 text-[11px] font-medium text-[#475569] shadow-xs backdrop-blur-xs transition-colors hover:border-[#0E7490] hover:text-[#0E7490]"
           >
-            回到今天
+            {t("workspace.timeline.jumpToday")}
           </button>
         </div>
       )}
@@ -120,15 +122,15 @@ export function TimelineView({
 
       {groups.length === 0 ? (
         <div className="cue-paper-dots flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] px-6 py-14 text-center">
-          <p className="text-sm font-medium text-[#0F172A]">暂无符合条件的排期</p>
-          <p className="mt-1 text-xs text-[#64748B]">在上方输入内容，或点击下方新建任务</p>
+          <p className="text-sm font-medium text-[#0F172A]">{t("workspace.timeline.emptyTitle")}</p>
+          <p className="mt-1 text-xs text-[#64748B]">{t("workspace.timeline.emptyDesc")}</p>
           <button
             type="button"
-            onClick={() => setQuickCreateSlot({ dueLocal: "", label: "快速新建" })}
+            onClick={() => setQuickCreateSlot({ dueLocal: "", label: t("workspace.composer.quickAdd") })}
             className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1E293B]"
           >
             <PlusCircle className="h-3.5 w-3.5" />
-            <span>新建任务</span>
+            <span>{t("workspace.timeline.newTask")}</span>
           </button>
         </div>
       ) : (
@@ -174,7 +176,7 @@ export function TimelineView({
                     {heading.title}
                   </h2>
                   <span className="font-mono-num text-[11px] text-[#64748B]">
-                    {grp.items.length} 项
+                    {tPlural("workspace.timeline.count", grp.items.length)}
                   </span>
                 </div>
                 {grp.dayKey !== "TBD" && (
@@ -189,7 +191,7 @@ export function TimelineView({
                     className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#64748B] opacity-80 transition-all hover:bg-[#F1F5F9] hover:text-[#0E7490] sm:opacity-0 sm:group-hover/day:opacity-100"
                   >
                     <Plus className="h-3 w-3" />
-                    <span>在这天添加</span>
+                    <span>{t("workspace.timeline.addOnDay")}</span>
                   </button>
                 )}
               </div>

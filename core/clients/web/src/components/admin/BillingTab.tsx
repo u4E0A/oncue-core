@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useT } from "../../i18n";
 import { formatFriendlyError } from "../../lib/api";
 import {
   adminBillingApi,
@@ -31,6 +32,7 @@ interface BillingTabProps {
 }
 
 export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
 
   const [subTab, setSubTab] = useState<BillingSubTab>("channels");
@@ -126,14 +128,14 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         }
       } catch (err) {
         pushToast({
-          message: formatFriendlyError(err, "加载商业计费数据失败"),
+          message: formatFriendlyError(err, t("billing.admin.loadFailed")),
           tone: "warn",
         });
       } finally {
         setLoading(false);
       }
     },
-    [hydrateChannelDrafts, pushToast]
+    [hydrateChannelDrafts, pushToast, t]
   );
 
   const loadOrders = useCallback(async () => {
@@ -142,11 +144,11 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
       setOrders(ordRes.items);
     } catch (err) {
       pushToast({
-        message: formatFriendlyError(err, "加载订单列表失败"),
+        message: formatFriendlyError(err, t("billing.admin.loadOrdersFailed")),
         tone: "warn",
       });
     }
-  }, [orderStatusFilter, orderChannelFilter, pushToast]);
+  }, [orderStatusFilter, orderChannelFilter, pushToast, t]);
 
   const reloadAll = useCallback(async () => {
     await Promise.all([loadOverviewAndChannels({ resetChannelDrafts: true }), loadOrders()]);
@@ -184,10 +186,13 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         },
       }));
       onMutated?.();
-      pushToast({ message: `已保存「${res.channel.display_name}」渠道配置`, tone: "success" });
+      pushToast({
+        message: t("billing.admin.channelSaved", { name: res.channel.display_name }),
+        tone: "success",
+      });
     } catch (err) {
       pushToast({
-        message: formatFriendlyError(err, "保存支付渠道失败"),
+        message: formatFriendlyError(err, t("billing.admin.channelSaveFailed")),
         tone: "warn",
       });
     } finally {
@@ -201,14 +206,14 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
       const res = await adminBillingApi.testChannel(channelId);
       setChannelTestResults((prev) => ({
         ...prev,
-        [channelId]: { ok: Boolean(res.ok), msg: res.message || "校验通过" },
+        [channelId]: { ok: Boolean(res.ok), msg: res.message || t("billing.admin.testPassed") },
       }));
     } catch (err) {
       setChannelTestResults((prev) => ({
         ...prev,
         [channelId]: {
           ok: false,
-          msg: formatFriendlyError(err, "校验失败"),
+          msg: formatFriendlyError(err, t("billing.admin.testFailed")),
         },
       }));
     } finally {
@@ -263,11 +268,13 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
       setPlanForm(null);
       await loadOverviewAndChannels();
       onMutated?.();
-      pushToast({ message: "付费套餐已保存", tone: "success" });
+      pushToast({ message: t("billing.admin.planSaved"), tone: "success" });
     } catch (err) {
       pushToast({
         message:
-          err instanceof PriceInputError ? err.message : formatFriendlyError(err, "保存套餐失败"),
+          err instanceof PriceInputError
+            ? err.message
+            : formatFriendlyError(err, t("billing.admin.planSaveFailed")),
         tone: "warn",
       });
     } finally {
@@ -291,10 +298,10 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
       setSettingsDraft(res.settings);
       await loadOverviewAndChannels();
       onMutated?.();
-      pushToast({ message: "币种与计费规则已保存", tone: "success" });
+      pushToast({ message: t("billing.admin.settingsSaved"), tone: "success" });
     } catch (err) {
       pushToast({
-        message: formatFriendlyError(err, "保存计费规则失败"),
+        message: formatFriendlyError(err, t("billing.admin.settingsSaveFailed")),
         tone: "warn",
       });
     } finally {
@@ -303,7 +310,9 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
   };
 
   if (loading && !overview) {
-    return <div className="py-10 text-center text-xs text-[#6B7280]">加载商业计费配置…</div>;
+    return (
+      <div className="py-10 text-center text-xs text-[#6B7280]">{t("billing.admin.loading")}</div>
+    );
   }
 
   const currencies = settingsDraft?.enabled_currencies || [];
@@ -315,23 +324,23 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         <div className="inline-flex rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-0.5">
           {(
             [
-              { id: "channels", label: "支付渠道" },
-              { id: "plans", label: "付费套餐" },
-              { id: "currencies", label: "币种与规则" },
-              { id: "orders", label: "订单与订阅" },
+              { id: "channels", label: t("billing.admin.tabChannels") },
+              { id: "plans", label: t("billing.admin.tabPlans") },
+              { id: "currencies", label: t("billing.admin.tabCurrencies") },
+              { id: "orders", label: t("billing.admin.tabOrders") },
             ] as const
-          ).map((t) => (
+          ).map((item) => (
             <button
-              key={t.id}
+              key={item.id}
               type="button"
-              onClick={() => setSubTab(t.id)}
+              onClick={() => setSubTab(item.id)}
               className={`rounded px-3 py-1.5 text-xs transition-colors ${
-                subTab === t.id
+                subTab === item.id
                   ? "bg-white font-medium text-[#111827] shadow-2xs"
                   : "text-[#6B7280] hover:text-[#111827]"
               }`}
             >
-              {t.label}
+              {item.label}
             </button>
           ))}
         </div>
@@ -344,8 +353,8 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
             }`}
           >
             {settingsDraft.enforcement_enabled
-              ? `权益拦截已开启 · 默认 ${settingsDraft.default_currency}`
-              : "权益拦截已暂停（仅展示计费配置）"}
+              ? t("billing.admin.enforcementOn", { currency: settingsDraft.default_currency })
+              : t("billing.admin.enforcementOff")}
           </span>
         )}
       </div>

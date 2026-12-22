@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+
 // Keep the decimal point in text. Even a safe integer can lose a cent on division.
 export function toMajorString(amount: number | null, minor: number): string {
   if (amount === null) return "";
@@ -13,10 +15,15 @@ export function parsePrice(raw: string, minor: number, label: string): number {
   const text = raw.trim();
   const [whole, fraction = ""] = text.split(".");
   if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) || fraction.length > minor) {
-    const precision = minor === 0 ? "请填写非负整数" : `请填写非负金额，最多保留 ${minor} 位小数`;
-    throw new PriceInputError(`${label}无效，${precision}`);
+    throw new PriceInputError(
+      minor === 0
+        ? t("billing.err.priceInvalidInt", { label })
+        : t("billing.err.priceInvalidDecimals", { label, minor })
+    );
   }
   const amount = Number(whole + fraction.padEnd(minor, "0"));
-  if (!Number.isSafeInteger(amount)) throw new PriceInputError(`${label}超出可保存的范围`);
+  if (!Number.isSafeInteger(amount)) {
+    throw new PriceInputError(t("billing.err.priceOutOfRange", { label }));
+  }
   return amount;
 }

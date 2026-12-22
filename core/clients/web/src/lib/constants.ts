@@ -1,3 +1,4 @@
+import { formatIntlDate, t } from "../i18n";
 import type { PlanTier } from "./types";
 
 export interface LlmProviderPreset {
@@ -12,24 +13,76 @@ export const USER_PROVIDER_PRESETS: readonly LlmProviderPreset[] = [
   { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
 ];
 
+export function getAdminProviderPresets(): readonly LlmProviderPreset[] {
+  return [
+    ...USER_PROVIDER_PRESETS,
+    { label: t("common.provider.ollamaLocal"), baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b" },
+  ];
+}
+
+export function getWeekdayShort(dayIndex: number): string {
+  const base = new Date(2024, 0, 7 + (dayIndex % 7));
+  return formatIntlDate(base, { weekday: "short" });
+}
+
+export function getPlanTierLabel(tier: PlanTier): string {
+  return t(`common.planTier.${tier}`);
+}
+
+export function getNegotiationFieldLabel(field: string): string {
+  switch (field) {
+    case "title":
+    case "due_at":
+    case "duration_minutes":
+    case "deliverable":
+    case "checklist":
+    case "assignee_id":
+      return t(`common.negField.${field}`);
+    default:
+      return field;
+  }
+}
+
 export const ADMIN_PROVIDER_PRESETS: readonly LlmProviderPreset[] = [
   ...USER_PROVIDER_PRESETS,
-  { label: "Ollama 本机", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b" },
+  {
+    get label() {
+      return t("common.provider.ollamaLocal");
+    },
+    baseUrl: "http://127.0.0.1:11434/v1",
+    model: "qwen2.5:7b",
+  },
 ];
 
-export const WEEKDAY_SHORT = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
-
 export const PLAN_TIER_LABELS: Record<PlanTier, string> = {
-  free: "免费版",
-  pro: "专业版",
-  unlimited: "无限额",
+  get free() {
+    return t("common.planTier.free");
+  },
+  get pro() {
+    return t("common.planTier.pro");
+  },
+  get unlimited() {
+    return t("common.planTier.unlimited");
+  },
 };
 
 export const NEGOTIATION_FIELD_LABELS: Record<string, string> = {
-  title: "任务名称",
-  due_at: "交付时间",
-  duration_minutes: "预计耗时",
-  deliverable: "交付物",
-  checklist: "执行步骤",
-  assignee_id: "负责人",
+  get title() {
+    return t("common.negField.title");
+  },
+  get due_at() {
+    return t("common.negField.due_at");
+  },
+  get duration_minutes() {
+    return t("common.negField.duration_minutes");
+  },
+  get deliverable() {
+    return t("common.negField.deliverable");
+  },
+  get checklist() {
+    return t("common.negField.checklist");
+  },
+  get assignee_id() {
+    return t("common.negField.assignee_id");
+  },
 };

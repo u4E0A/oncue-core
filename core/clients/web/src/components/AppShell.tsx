@@ -2,7 +2,8 @@ import { useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AnimatePresence, motion } from "motion/react";
 import { HelpCircle, Menu, Search, WifiOff, X } from "lucide-react";
-import { WEEKDAY_SHORT } from "../lib/constants";
+import { useT } from "../i18n";
+import { getWeekdayShort } from "../lib/constants";
 import { SPRING_SNAPPY } from "../lib/motion";
 import { formatModShortcut } from "../lib/platform";
 import type { SseStatus } from "../lib/sse";
@@ -52,6 +53,7 @@ export function AppShell({
   onCreateScope,
   children,
 }: AppShellProps) {
+  const { t } = useT();
   const {
     activeNav,
     setActiveNav,
@@ -83,18 +85,18 @@ export function AppShell({
 
   const pageTitle =
     activeNav === "me"
-      ? "我的排期"
+      ? t("workspace.nav.me")
       : activeNav === "inbox"
-        ? "待处理"
+        ? t("workspace.nav.inbox")
         : activeNav === "facts"
-          ? "项目资料"
-          : activeTeam?.name || "团队排期";
+          ? t("workspace.nav.facts")
+          : activeTeam?.name || t("workspace.nav.teamFallback");
 
   const isWideWeekGrid =
     calMode === "week" && (activeNav === "me" || activeNav.startsWith("team:"));
 
   const now = new Date(clockTick);
-  const todayStamp = `${String(now.getMonth() + 1).padStart(2, "0")}/${String(now.getDate()).padStart(2, "0")} ${WEEKDAY_SHORT[now.getDay()]}`;
+  const todayStamp = `${String(now.getMonth() + 1).padStart(2, "0")}/${String(now.getDate()).padStart(2, "0")} ${getWeekdayShort(now.getDay())}`;
 
   const renderSidebarBody = (side: "desktop" | "mobile") => (
     <div className="flex h-full flex-col justify-between">
@@ -145,7 +147,7 @@ export function AppShell({
             >
               <button
                 type="button"
-                aria-label="关闭侧栏"
+                aria-label={t("workspace.nav.closeSidebar")}
                 onClick={() => setMobileSidebarOpen(false)}
                 className="absolute right-2 top-3 rounded p-1 text-[#64748B] md:hidden"
               >
@@ -158,11 +160,11 @@ export function AppShell({
       </AnimatePresence>
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-[#E2E8F0] bg-[#F8FAFC]/92 px-4 backdrop-blur-sm md:px-7">
-          <div className="flex min-w-0 items-center gap-2.5">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 sm:gap-4 border-b border-[#E2E8F0] bg-[#F8FAFC]/92 px-3 sm:px-4 backdrop-blur-sm md:px-7">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
             <button
               type="button"
-              aria-label="展开导航"
+              aria-label={t("workspace.nav.openSidebar")}
               onClick={() => setMobileSidebarOpen(true)}
               className="rounded-md p-1.5 text-[#475569] hover:bg-[#F1F5F9] md:hidden"
             >
@@ -179,28 +181,32 @@ export function AppShell({
                 {headerSummary}
               </span>
             )}
-            {(sseStatus === "rate_limited" || sseStatus === "offline" || reconnecting) && (
-              <button
-                type="button"
-                onClick={() => onReconnect?.()}
-                title={
-                  sseNotice ||
-                  (sseStatus === "offline"
-                    ? "当前无网络连接，恢复网络后将自动重连"
-                    : sseStatus === "rate_limited"
-                      ? "实时同步连接数已达上限，请关闭多余页面后点击重试"
-                      : "实时同步连接中断，点击立即重连")
-                }
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-medium text-[#B45309] transition-colors hover:bg-[#FEF3C7]"
-              >
-                <WifiOff className="h-3 w-3" />
-                {sseStatus === "offline"
-                  ? "网络已断开，点击重连"
+            {(sseStatus === "rate_limited" || sseStatus === "offline" || reconnecting) && (() => {
+              const sseTitle =
+                sseNotice ||
+                (sseStatus === "offline"
+                  ? t("workspace.sse.offlineTitle")
                   : sseStatus === "rate_limited"
-                    ? "连接达上限"
-                    : "连接中断，点击重连"}
-              </button>
-            )}
+                    ? t("workspace.sse.rateLimitedTitle")
+                    : t("workspace.sse.reconnectingTitle"));
+              return (
+                <button
+                  type="button"
+                  onClick={() => onReconnect?.()}
+                  title={sseTitle}
+                  className="inline-flex max-w-[140px] sm:max-w-none shrink-0 items-center gap-1 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 text-[11px] font-medium text-[#B45309] transition-colors hover:bg-[#FEF3C7]"
+                >
+                  <WifiOff className="h-3 w-3 shrink-0" />
+                  <span title={sseTitle} className="truncate">
+                    {sseStatus === "offline"
+                      ? t("workspace.sse.offline")
+                      : sseStatus === "rate_limited"
+                        ? t("workspace.sse.rateLimited")
+                        : t("workspace.sse.reconnecting")}
+                  </span>
+                </button>
+              );
+            })()}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -210,7 +216,7 @@ export function AppShell({
               className="flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#475569] shadow-2xs transition-colors hover:border-[#CBD5E1] hover:text-[#0F172A]"
             >
               <Search className="h-3.5 w-3.5 text-[#64748B]" />
-              <span className="hidden sm:inline">搜索任务、资料或命令…</span>
+              <span className="hidden sm:inline">{t("workspace.nav.searchPlaceholder")}</span>
               <kbd className="font-mono-num rounded border border-[#E2E8F0] bg-[#F1F5F9] px-1 py-0.5 text-[10px] text-[#475569]">
                 {formatModShortcut("K")}
               </kbd>
@@ -220,8 +226,8 @@ export function AppShell({
               type="button"
               onClick={() => setShortcutsOpen(true)}
               className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs text-[#475569] transition-colors hover:border-[#CBD5E1] hover:text-[#0F172A]"
-              aria-label="操作演示与快捷键"
-              title="操作演示与快捷键 (?)"
+              aria-label={t("workspace.nav.helpAria")}
+              title={t("workspace.nav.helpTitle")}
             >
               <HelpCircle className="h-3.5 w-3.5" />
             </button>
@@ -238,7 +244,7 @@ export function AppShell({
               <span>{announcementBanner.trim()}</span>
               <button
                 type="button"
-                aria-label="关闭站点公告"
+                aria-label={t("workspace.nav.dismissBanner")}
                 onClick={() => setDismissedBanner(announcementBanner.trim())}
                 className="shrink-0 rounded p-0.5 text-[#0E7490] hover:bg-[#CFFAFE]"
               >

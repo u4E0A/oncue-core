@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { MessageSquare } from "lucide-react";
+import { useT } from "../../i18n";
 import type {
   Scope,
   ScopeMember,
@@ -31,6 +32,7 @@ export function InboxNegotiationsSection({
   membersByScope,
   onResolveNegotiation,
 }: InboxNegotiationsSectionProps) {
+  const { t } = useT();
   const openInspector = useUIStore((s) => s.openInspector);
   const [negReplies, setNegReplies] = useState<Record<string, string>>({});
   const [negReassignTargets, setNegReassignTargets] = useState<Record<string, string>>({});
@@ -44,7 +46,9 @@ export function InboxNegotiationsSection({
     <section className="flex flex-col gap-2.5">
       <div className="flex items-center gap-2 text-xs font-semibold text-[#0E7490]">
         <MessageSquare className="h-4 w-4" />
-        <span>协商与拒绝（{taskNegotiations.length}）</span>
+        <span>
+          {t("workspace.inbox.negotiationsHeading", { count: taskNegotiations.length })}
+        </span>
       </div>
       {taskNegotiations.map((neg) => {
         const scope = scopesById[neg.scope_id];
@@ -76,10 +80,15 @@ export function InboxNegotiationsSection({
                         : "bg-[#ECFEFF] text-[#0E7490]"
                     }`}
                   >
-                    {isDecline ? "已拒绝 · 待重新指派" : "协商调整"}
+                    {isDecline
+                      ? t("workspace.inbox.declinedBadge")
+                      : t("workspace.inbox.proposalBadge")}
                   </span>
                   <span className="text-[11px] text-[#64748B]">
-                    {scope?.name || "工作区"} · 来自 {neg.initiator_name || neg.initiator_id}
+                    {scope?.name || t("common.workspace")} ·{" "}
+                    {t("workspace.inbox.fromActor", {
+                      name: neg.initiator_name || neg.initiator_id,
+                    })}
                   </span>
                 </div>
                 <h4
@@ -95,7 +104,7 @@ export function InboxNegotiationsSection({
                 onClick={() => openInspector(neg.task_id)}
                 className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs text-[#475569] hover:border-[#0E7490]"
               >
-                查看任务
+                {t("workspace.inbox.openTask")}
               </button>
             </div>
 
@@ -117,7 +126,9 @@ export function InboxNegotiationsSection({
                   }
                   className="text-[11px] text-[#64748B] underline hover:text-[#0F172A]"
                 >
-                  {expandedNegRaw[neg.negotiation_id] ? "收起对方原话" : "展开对方原话"}
+                  {expandedNegRaw[neg.negotiation_id]
+                    ? t("workspace.inbox.hideRaw")
+                    : t("workspace.inbox.showRaw")}
                 </button>
                 {expandedNegRaw[neg.negotiation_id] && (
                   <blockquote className="mt-1 rounded-lg border-l-2 border-[#0E7490] bg-[#F8FAFC] px-3 py-1.5 text-[11px] text-[#475569]">
@@ -157,7 +168,7 @@ export function InboxNegotiationsSection({
                   }
                 }}
                 showReassign={scopeMembers.length > 0}
-                selectAriaLabel="选择改派成员"
+                selectAriaLabel={t("inspector.neg.reassignAria")}
               />
             )}
           </div>

@@ -1,4 +1,5 @@
 import { Check } from "lucide-react";
+import { useT } from "../../../i18n";
 import { formatBillingPrice } from "../../../lib/billingApi";
 import { resolvePriceCents } from "../../../lib/billingLabels";
 import type {
@@ -37,6 +38,7 @@ export function BillingPlanCards({
   submittingPlanId,
   onCheckout,
 }: BillingPlanCardsProps) {
+  const { t } = useT();
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -48,7 +50,7 @@ export function BillingPlanCards({
               billingCycle === "monthly" ? "bg-white text-[#0F172A] shadow-2xs" : "text-[#64748B]"
             }`}
           >
-            按月订阅
+            {t("billing.plans.monthlyTab")}
           </button>
           <button
             type="button"
@@ -57,28 +59,28 @@ export function BillingPlanCards({
               billingCycle === "yearly" ? "bg-white text-[#0F172A] shadow-2xs" : "text-[#64748B]"
             }`}
           >
-            按年订阅
+            {t("billing.plans.yearlyTab")}
           </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {currencies.length > 1 && (
             <select
-              aria-label="选择结算币种"
+              aria-label={t("billing.plans.currencyAria")}
               value={selectedCurrency}
               onChange={(e) => onCurrencyChange(e.target.value)}
               className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
             >
               {currencies.map((c) => (
                 <option key={c.code} value={c.code}>
-                  {c.code} · {c.name}（{c.symbol}）
+                  {c.code} · {c.name} ({c.symbol})
                 </option>
               ))}
             </select>
           )}
           {availableChannels.length > 0 && (
             <select
-              aria-label="选择支付方式"
+              aria-label={t("billing.plans.channelAria")}
               value={selectedChannel}
               onChange={(e) => setSelectedChannel(e.target.value)}
               className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
@@ -86,7 +88,7 @@ export function BillingPlanCards({
               {availableChannels.map((ch) => (
                 <option key={ch.channel_id} value={ch.channel_id}>
                   {ch.display_name}
-                  {ch.environment === "sandbox" ? "（测试）" : ""}
+                  {ch.environment === "sandbox" ? t("billing.plans.sandboxSuffix") : ""}
                 </option>
               ))}
             </select>
@@ -113,7 +115,7 @@ export function BillingPlanCards({
                   </span>
                   {isCurrent && (
                     <span className="rounded bg-[#0E7490] px-1.5 py-0.5 text-[10px] font-medium text-white">
-                      当前方案
+                      {t("billing.plans.currentBadge")}
                     </span>
                   )}
                 </div>
@@ -122,10 +124,10 @@ export function BillingPlanCards({
                 )}
                 <div className="font-mono-num mt-3 text-lg font-semibold text-[#0F172A]">
                   {!price.supported || price.cents === null
-                    ? "该币种未开放"
+                    ? t("billing.plans.unavailable")
                     : price.cents === 0
                       ? formatBillingPrice(0, selectedCurrency, currencies)
-                      : `${formatBillingPrice(price.cents, selectedCurrency, currencies)} / ${billingCycle === "yearly" ? "年" : "月"}`}
+                      : `${formatBillingPrice(price.cents, selectedCurrency, currencies)} ${billingCycle === "yearly" ? t("billing.plans.perYear") : t("billing.plans.perMonth")}`}
                 </div>
                 <ul className="mt-3 flex flex-col gap-1.5 text-[11px] text-[#475569]">
                   {plan.features.map((feat) => (
@@ -140,7 +142,7 @@ export function BillingPlanCards({
               <div className="mt-4 pt-2">
                 {isFree ? (
                   <div className="rounded-lg bg-[#F1F5F9] py-1.5 text-center text-[11px] font-medium text-[#64748B]">
-                    {isCurrent ? "当前生效中" : "默认基础方案"}
+                    {isCurrent ? t("billing.plans.activeLabel") : t("billing.plans.baseLabel")}
                   </div>
                 ) : (
                   <button
@@ -155,12 +157,12 @@ export function BillingPlanCards({
                     className="w-full rounded-lg bg-[#0F172A] py-2 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-40"
                   >
                     {submittingPlanId === plan.plan_id
-                      ? "下单中…"
+                      ? t("billing.plans.submitting")
                       : availableChannels.length === 0
-                        ? "暂未开通在线支付"
+                        ? t("billing.plans.noPayment")
                         : isCurrent
-                          ? "续费此方案"
-                          : "立即开通"}
+                          ? t("billing.plans.renew")
+                          : t("billing.plans.subscribe")}
                   </button>
                 )}
               </div>

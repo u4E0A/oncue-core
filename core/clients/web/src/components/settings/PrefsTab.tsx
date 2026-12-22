@@ -76,9 +76,9 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="text-[#475569]">
-          默认作息节奏
+          {t("settings.prefs.workPreset")}
           <CueSelect
-            ariaLabel="默认作息节奏"
+            ariaLabel={t("settings.prefs.workPreset")}
             className="mt-1 w-full"
             value={preset}
             onValueChange={(v) => {
@@ -92,16 +92,16 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
               }
             }}
             options={[
-              { value: "STANDARD_9_18", label: "朝九晚六（09:00–18:00）" },
-              { value: "DEV_10_20", label: "弹性研发（10:00–20:00）" },
-              { value: "CUSTOM", label: "自定义起止时间" },
+              { value: "STANDARD_9_18", label: t("settings.prefs.preset9to18") },
+              { value: "DEV_10_20", label: t("settings.prefs.preset10to20") },
+              { value: "CUSTOM", label: t("settings.prefs.presetCustom") },
             ]}
           />
         </label>
         <label className="text-[#475569]">
-          本地时区
+          {t("settings.prefs.timezone")}
           <CueSelect
-            ariaLabel="本地时区"
+            ariaLabel={t("settings.prefs.timezone")}
             className="mt-1 w-full"
             value={timezone}
             onValueChange={setTimezone}
@@ -113,21 +113,19 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
           if (!browserTz || browserTz === timezone) return null;
           return (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#A5F3FC] bg-[#ECFEFF]/75 px-3 py-2 text-[11px] text-[#155E75] sm:col-span-2">
-              <span>
-                检测到浏览器时区为 <code className="font-mono-num font-medium">{browserTz}</code>，与当前账号时区不同
-              </span>
+              <span>{t("settings.prefs.tzMismatch", { tz: browserTz })}</span>
               <button
                 type="button"
                 onClick={() => setTimezone(browserTz)}
                 className="rounded bg-white px-2.5 py-0.5 font-medium text-[#0E7490] shadow-2xs hover:bg-[#F8FAFC]"
               >
-                同步为浏览器时区
+                {t("settings.prefs.syncTz")}
               </button>
             </div>
           );
         })()}
         <label className="text-[#475569]">
-          工作开始
+          {t("settings.prefs.workStart")}
           <input
             type="time"
             value={workStart}
@@ -139,7 +137,7 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
           />
         </label>
         <label className="text-[#475569]">
-          工作结束
+          {t("settings.prefs.workEnd")}
           <input
             type="time"
             value={workEnd}
@@ -151,7 +149,7 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
           />
         </label>
         <label className="text-[#475569]">
-          免打扰开始（选填）
+          {t("settings.prefs.quietStart")}
           <input
             type="time"
             value={quietStart}
@@ -160,7 +158,7 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
           />
         </label>
         <label className="text-[#475569]">
-          免打扰结束（选填）
+          {t("settings.prefs.quietEnd")}
           <input
             type="time"
             value={quietEnd}
@@ -172,7 +170,7 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="text-[#475569]">
-          连环催促冷却窗口（分钟）
+          {t("settings.prefs.cooldown")}
           <input
             type="number"
             min={0}
@@ -183,19 +181,19 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
           />
         </label>
         <label className="text-[#475569]">
-          开始前提醒时间
+          {t("settings.prefs.dueSoon")}
           <CueSelect
-            ariaLabel="开始前提醒时间"
+            ariaLabel={t("settings.prefs.dueSoon")}
             className="mt-1 w-full"
             value={String(dueSoonMinutes)}
             onValueChange={(v) => setDueSoonMinutes(Number(v))}
             options={[
-              { value: "0", label: "关闭开始前提醒" },
-              { value: "15", label: "开始前 15 分钟" },
-              { value: "30", label: "开始前 30 分钟" },
-              { value: "60", label: "开始前 1 小时" },
-              { value: "120", label: "开始前 2 小时" },
-              { value: "240", label: "开始前 4 小时" },
+              { value: "0", label: t("settings.prefs.dueSoonOff") },
+              { value: "15", label: t("settings.prefs.dueSoon15") },
+              { value: "30", label: t("settings.prefs.dueSoon30") },
+              { value: "60", label: t("settings.prefs.dueSoon60") },
+              { value: "120", label: t("settings.prefs.dueSoon120") },
+              { value: "240", label: t("settings.prefs.dueSoon240") },
             ]}
           />
         </label>
@@ -210,9 +208,9 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
               <BellOff className="h-4 w-4 text-[#64748B]" />
             )}
             <div>
-              <div className="font-semibold text-[#0F172A]">桌面通知</div>
+              <div className="font-semibold text-[#0F172A]">{t("settings.prefs.desktopTitle")}</div>
               <div className="mt-0.5 text-[11px] text-[#64748B]">
-                日程开始前或前置任务就绪时，通过浏览器发送桌面通知（遵循免打扰时段）
+                {t("settings.prefs.desktopDesc")}
               </div>
             </div>
           </div>
@@ -228,12 +226,12 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
             }`}
           >
             {desktopPerm === "unsupported"
-              ? "当前环境不支持"
+              ? t("settings.prefs.desktopUnsupported")
               : desktopPerm === "denied"
-                ? "通知权限已禁用"
+                ? t("settings.prefs.desktopDenied")
                 : desktopEnabled && desktopPerm === "granted"
-                  ? "已开启"
-                  : "未开启"}
+                  ? t("settings.prefs.desktopOn")
+                  : t("settings.prefs.desktopOff")}
           </span>
         </div>
 
@@ -245,7 +243,7 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
                 if (desktopEnabled && desktopPerm === "granted") {
                   setDesktopNotificationEnabled(false);
                   setDesktopEnabled(false);
-                  pushToast({ message: "已关闭桌面通知", tone: "info" });
+                  pushToast({ message: t("settings.prefs.desktopDisabledToast"), tone: "info" });
                   return;
                 }
                 const perm = await requestDesktopNotificationPermission();
@@ -253,10 +251,10 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
                 if (perm === "granted") {
                   setDesktopNotificationEnabled(true);
                   setDesktopEnabled(true);
-                  pushToast({ message: "已开启桌面通知", tone: "success" });
+                  pushToast({ message: t("settings.prefs.desktopEnabledToast"), tone: "success" });
                 } else if (perm === "denied") {
                   pushToast({
-                    message: "浏览器已拦截通知权限，请在浏览器站点设置中允许",
+                    message: t("settings.prefs.desktopDeniedToast"),
                     tone: "warn",
                   });
                 }
@@ -264,8 +262,8 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
               className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[11px] font-medium text-[#0F172A] hover:border-[#0E7490]"
             >
               {desktopEnabled && desktopPerm === "granted"
-                ? "关闭桌面通知"
-                : "开启桌面通知"}
+                ? t("settings.prefs.desktopDisable")
+                : t("settings.prefs.desktopEnable")}
             </button>
           )}
 
@@ -274,19 +272,19 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
               type="button"
               onClick={() => {
                 const sent = showDesktopNotification({
-                  title: "OnCue 日程提醒测试",
-                  body: "日程开始前与前置任务就绪时将通过桌面通知提醒你",
+                  title: t("settings.prefs.desktopTestTitle"),
+                  body: t("settings.prefs.desktopTestBody"),
                   onlyWhenHidden: false,
                 });
                 if (sent) {
-                  pushToast({ message: "已发送测试通知", tone: "success" });
+                  pushToast({ message: t("settings.prefs.desktopTestSent"), tone: "success" });
                 } else {
-                  pushToast({ message: "桌面通知未能弹出，请检查系统勿扰模式", tone: "warn" });
+                  pushToast({ message: t("settings.prefs.desktopTestFailed"), tone: "warn" });
                 }
               }}
               className="rounded-lg bg-[#0E7490] px-3 py-1.5 text-[11px] font-medium text-white hover:bg-[#155E75]"
             >
-              发送测试通知
+              {t("settings.prefs.desktopTest")}
             </button>
           )}
         </div>
@@ -294,20 +292,20 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
         <div>
-          <div className="font-semibold text-[#0F172A]">界面外观</div>
+          <div className="font-semibold text-[#0F172A]">{t("common.theme.label")}</div>
           <div className="mt-0.5 text-[11px] text-[#64748B]">
-            支持浅色、深色或跟随系统外观自动切换
+            {t("settings.prefs.themeDesc")}
           </div>
         </div>
         <CueSegmented<ThemePreference>
-          ariaLabel="界面外观"
+          ariaLabel={t("common.theme.label")}
           size="sm"
           value={themePref}
           onValueChange={setThemePref}
           options={[
-            { value: "light", label: "浅色" },
-            { value: "dark", label: "深色" },
-            { value: "system", label: "跟随系统" },
+            { value: "light", label: t("common.theme.light") },
+            { value: "dark", label: t("common.theme.dark") },
+            { value: "system", label: t("common.theme.system") },
           ]}
         />
       </div>
@@ -345,18 +343,18 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
                 cooldown_minutes: cooldown,
                 due_soon_minutes: dueSoonMinutes,
               });
-              pushToast({ message: "偏好设置已保存", tone: "success" });
+              pushToast({ message: t("settings.prefs.saved"), tone: "success" });
               onChanged();
             } catch (err) {
               pushToast({
-                message: formatFriendlyError(err, "保存偏好设置失败"),
+                message: formatFriendlyError(err, t("settings.prefs.saveFailed")),
                 tone: "warn",
               });
             }
           }}
           className="rounded-lg bg-[#0F172A] px-4 py-2 font-medium text-white hover:bg-[#1E293B]"
         >
-          保存偏好
+          {t("settings.prefs.save")}
         </button>
       </div>
     </div>

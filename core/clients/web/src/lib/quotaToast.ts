@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { ApiProblemError, formatFriendlyError } from "./api";
 import type { Capabilities } from "./types";
 import { useUIStore, type ToastItem } from "../store/uiStore";
@@ -19,11 +20,11 @@ export function formatQuotaProblemMessage(err: ApiProblemError): string {
       typeof limit === "number" &&
       !/\d+\s*\/\s*\d+/.test(message)
     ) {
-      const base = `${message.replace(/[。．.]+$/, "")}（今日已用 ${used} / ${limit} 次`;
-      message =
+      const usage =
         typeof reqUnits === "number" && reqUnits > 1
-          ? `${base} · 本次预计消耗 ${reqUnits} 次）`
-          : `${base}）`;
+          ? t("common.err.aiQuotaUsageWithUnits", { used, limit, units: reqUnits })
+          : t("common.err.aiQuotaUsage", { used, limit });
+      message = `${message} ${usage}`;
     }
   }
   return message;
@@ -48,7 +49,7 @@ export function notifyQuotaOrError(
       toast({
         message,
         tone: "warn",
-        actionLabel: "查看套餐",
+        actionLabel: t("common.err.viewPlans"),
         onAction: () => openTab("billing"),
       });
       return;

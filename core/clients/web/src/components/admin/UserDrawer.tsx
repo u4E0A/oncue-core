@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Copy, KeyRound, X } from "lucide-react";
+import { useT } from "../../i18n";
 import { adminApi } from "../../lib/adminApi";
 import { copyTextWithToast } from "../../lib/clipboard";
 import type { AdminUser, PlanTier } from "../../lib/types";
@@ -25,8 +26,9 @@ export function UserDrawer({
   onClose,
   onMutated,
 }: UserDrawerProps) {
+  const { t, tPlural } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
-  const { busy: busyAction, run } = useAsyncRunner("操作失败");
+  const { busy: busyAction, run } = useAsyncRunner(t("admin.err.actionFailed"));
   const [resetOpen, setResetOpen] = useState(false);
   const [resetPasswordVal, setResetPasswordVal] = useState("");
   const [confirmAdmin, setConfirmAdmin] = useState(false);
@@ -52,7 +54,7 @@ export function UserDrawer({
     <div className="fixed inset-0 z-50 flex justify-end">
       <div onClick={onClose} className="fixed inset-0 bg-black/15" aria-hidden="true" />
       <aside
-        aria-label={`用户管理抽屉：${selectedUser.display_name}`}
+        aria-label={t("admin.drawer.aria", { name: selectedUser.display_name })}
         className="relative z-10 flex h-full w-full max-w-[400px] flex-col border-l border-[#E5E7EB] bg-white shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-[#E5E7EB] px-5 py-4">
@@ -62,7 +64,7 @@ export function UserDrawer({
           </div>
           <button
             type="button"
-            aria-label="关闭用户抽屉"
+            aria-label={t("admin.drawer.closeAria")}
             onClick={onClose}
             className="rounded-md p-1 text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
           >
@@ -72,18 +74,26 @@ export function UserDrawer({
 
         <div className="flex-1 overflow-y-auto px-5 py-4 text-xs">
           <section className="pb-4">
-            <h3 className="mb-2.5 font-semibold text-[#111827]">账号信息</h3>
+            <h3 className="mb-2.5 font-semibold text-[#111827]">
+              {t("admin.drawer.accountInfo")}
+            </h3>
             <dl className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-[#6B7280]">内部 ID</dt>
+                <dt className="text-[#6B7280]">{t("admin.drawer.internalId")}</dt>
                 <dd className="flex items-center gap-1.5">
                   <code className="font-mono-num text-[11px] text-[#111827]">
                     {selectedUser.user_id}
                   </code>
                   <button
                     type="button"
-                    aria-label="复制内部 ID"
-                    onClick={() => void copyTextWithToast(selectedUser.user_id, "内部 ID", pushToast)}
+                    aria-label={t("admin.drawer.copyIdAria")}
+                    onClick={() =>
+                      void copyTextWithToast(
+                        selectedUser.user_id,
+                        t("admin.drawer.copyIdLabel"),
+                        pushToast
+                      )
+                    }
                     className="rounded p-1 text-[#9CA3AF] hover:bg-[#F3F4F6] hover:text-[#111827]"
                   >
                     <Copy className="h-3 w-3" />
@@ -91,13 +101,13 @@ export function UserDrawer({
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-[#6B7280]">绑定邮箱</dt>
+                <dt className="text-[#6B7280]">{t("admin.drawer.email")}</dt>
                 <dd className="font-mono-num text-[#111827]">
-                  {selectedUser.email || "未绑定"}
+                  {selectedUser.email || t("admin.drawer.unbound")}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-[#6B7280]">注册时间</dt>
+                <dt className="text-[#6B7280]">{t("admin.drawer.createdAt")}</dt>
                 <dd className="font-mono-num text-[#111827]">
                   {formatDateTime(selectedUser.created_at)}
                 </dd>
@@ -106,17 +116,23 @@ export function UserDrawer({
           </section>
 
           <section className="border-t border-[#E5E7EB] py-4">
-            <h3 className="mb-3 font-semibold text-[#111827]">权限与认证</h3>
+            <h3 className="mb-3 font-semibold text-[#111827]">
+              {t("admin.drawer.permsHeading")}
+            </h3>
             <div className="flex flex-col gap-3">
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <div className="font-medium text-[#111827]">系统管理员</div>
-                    <div className="text-[11px] text-[#6B7280]">允许进入 /admin 并修改实例配置</div>
+                    <div className="font-medium text-[#111827]">
+                      {t("admin.drawer.adminToggle")}
+                    </div>
+                    <div className="text-[11px] text-[#6B7280]">
+                      {t("admin.drawer.adminToggleHint")}
+                    </div>
                   </div>
                   <CueSwitch
                     checked={selectedUser.is_instance_admin}
-                    ariaLabel="系统管理员开关"
+                    ariaLabel={t("admin.drawer.adminToggleAria")}
                     tone="ink"
                     disabled={busyAction || selectedUser.user_id === currentUserId}
                     onCheckedChange={() => setConfirmAdmin((v) => !v)}
@@ -126,8 +142,8 @@ export function UserDrawer({
                   <div className="flex items-center justify-between gap-2 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1.5 text-[11px] text-[#78350F]">
                     <span>
                       {selectedUser.is_instance_admin
-                        ? "确认撤销该账号的管理员权限？"
-                        : "确认将该账号设为系统管理员？"}
+                        ? t("admin.drawer.adminRevokePrompt")
+                        : t("admin.drawer.adminGrantPrompt")}
                     </span>
                     <div className="flex items-center gap-1">
                       <button
@@ -142,22 +158,22 @@ export function UserDrawer({
                             setConfirmAdmin(false);
                             pushToast({
                               message: selectedUser.is_instance_admin
-                                ? "已撤销管理员权限"
-                                : "已设为管理员",
+                                ? t("admin.drawer.adminRevoked")
+                                : t("admin.drawer.adminGranted"),
                               tone: "success",
                             });
                           })
                         }
                         className="rounded bg-[#111827] px-2 py-0.5 font-medium text-white disabled:opacity-40"
                       >
-                        确认
+                        {t("common.action.confirm")}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmAdmin(false)}
                         className="rounded px-1.5 py-0.5 text-[#78350F] hover:bg-[#FEF3C7]"
                       >
-                        取消
+                        {t("common.action.cancel")}
                       </button>
                     </div>
                   </div>
@@ -166,14 +182,18 @@ export function UserDrawer({
 
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <div className="font-medium text-[#111827]">邮箱已验证</div>
+                  <div className="font-medium text-[#111827]">
+                    {t("admin.drawer.emailVerified")}
+                  </div>
                   <div className="text-[11px] text-[#6B7280]">
-                    {selectedUser.email ? "管理员人工核验状态覆盖" : "该账号未绑定邮箱"}
+                    {selectedUser.email
+                      ? t("admin.drawer.emailVerifiedHint")
+                      : t("admin.drawer.emailMissingHint")}
                   </div>
                 </div>
                 <CueSwitch
                   checked={selectedUser.email_verified}
-                  ariaLabel="邮箱已验证开关"
+                  ariaLabel={t("admin.drawer.emailVerifiedAria")}
                   tone="ink"
                   disabled={busyAction || !selectedUser.email}
                   onCheckedChange={(checked) =>
@@ -183,7 +203,9 @@ export function UserDrawer({
                       });
                       await onMutated();
                       pushToast({
-                        message: checked ? "已标记邮箱已验证" : "已重置为未验证",
+                        message: checked
+                          ? t("admin.drawer.markedVerified")
+                          : t("admin.drawer.markedUnverified"),
                         tone: "success",
                       });
                     })
@@ -194,11 +216,13 @@ export function UserDrawer({
               {quotaEnabled && (
                 <div className="flex items-center justify-between gap-3 border-t border-[#F3F4F6] pt-3">
                   <div>
-                    <div className="font-medium text-[#111827]">AI 服务套餐</div>
-                    <div className="text-[11px] text-[#6B7280]">调整该账号每日 AI 调用额度</div>
+                    <div className="font-medium text-[#111827]">
+                      {t("admin.drawer.planLabel")}
+                    </div>
+                    <div className="text-[11px] text-[#6B7280]">{t("admin.drawer.planHint")}</div>
                   </div>
                   <CueSelect
-                    ariaLabel="用户 AI 套餐等级"
+                    ariaLabel={t("admin.drawer.planAria")}
                     size="sm"
                     disabled={busyAction}
                     value={(selectedUser.plan_tier || "free") as PlanTier}
@@ -209,15 +233,15 @@ export function UserDrawer({
                         });
                         await onMutated();
                         pushToast({
-                          message: `已将 AI 套餐调整为「${PLAN_LABELS[nextTier]}」`,
+                          message: t("admin.drawer.planUpdated", { tier: PLAN_LABELS[nextTier] }),
                           tone: "success",
                         });
                       })
                     }
                     options={[
-                      { value: "free", label: "免费版" },
-                      { value: "pro", label: "专业版" },
-                      { value: "unlimited", label: "无限额" },
+                      { value: "free", label: PLAN_LABELS.free },
+                      { value: "pro", label: PLAN_LABELS.pro },
+                      { value: "unlimited", label: PLAN_LABELS.unlimited },
                     ]}
                     className="w-28"
                     align="end"
@@ -228,7 +252,9 @@ export function UserDrawer({
           </section>
 
           <section className="border-t border-[#E5E7EB] py-4">
-            <h3 className="mb-3 font-semibold text-[#111827]">会话与安全</h3>
+            <h3 className="mb-3 font-semibold text-[#111827]">
+              {t("admin.drawer.securityHeading")}
+            </h3>
             <div className="flex flex-wrap gap-2">
               <InlineConfirm
                 key={`${selectedUser.user_id}:sessions`}
@@ -236,17 +262,17 @@ export function UserDrawer({
                 size="xs"
                 variant="banner"
                 busy={busyAction}
-                triggerLabel="注销全部会话"
+                triggerLabel={t("admin.drawer.revokeAll")}
                 triggerClassName="rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 font-medium text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-40"
-                promptText="确认注销全部会话？"
-                confirmLabel="确认注销"
+                promptText={t("admin.drawer.revokePrompt")}
+                confirmLabel={t("common.action.confirm")}
                 onConfirm={async () => {
                   let ok = false;
                   await run(async () => {
                     const res = await adminApi.revokeUserSessions(selectedUser.user_id);
                     await onMutated();
                     pushToast({
-                      message: `已注销 ${res.revoked_sessions} 个活跃会话`,
+                      message: tPlural("admin.drawer.revokedSessions", res.revoked_sessions),
                       tone: "success",
                     });
                     ok = true;
@@ -263,7 +289,7 @@ export function UserDrawer({
                 className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 font-medium text-[#374151] hover:bg-[#F9FAFB]"
               >
                 <KeyRound className="h-3 w-3" />
-                重置密码
+                {t("admin.drawer.resetPwBtn")}
               </button>
             </div>
 
@@ -273,7 +299,7 @@ export function UserDrawer({
                   type="password"
                   value={resetPasswordVal}
                   onChange={(e) => setResetPasswordVal(e.target.value)}
-                  placeholder="新密码（至少 6 位）"
+                  placeholder={t("admin.drawer.newPwPlaceholder")}
                   className="min-w-0 flex-1 rounded border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs"
                 />
                 <button
@@ -290,23 +316,25 @@ export function UserDrawer({
                         setResetPasswordVal("");
                         await onMutated();
                         pushToast({
-                          message: `密码已重置并吊销 ${res.revoked_sessions} 个会话`,
+                          message: tPlural("admin.drawer.pwResetDone", res.revoked_sessions),
                           tone: "success",
                         });
                       },
-                      { errorFallback: "重置失败" }
+                      { errorFallback: t("admin.drawer.resetFailed") }
                     )
                   }
                   className="rounded bg-[#111827] px-3 py-1 text-[11px] font-medium text-white disabled:opacity-40"
                 >
-                  确认
+                  {t("common.action.confirm")}
                 </button>
               </div>
             )}
           </section>
 
           <section className="border-t border-[#E5E7EB] pt-4">
-            <h3 className="mb-2 font-semibold text-[#111827]">账号状态</h3>
+            <h3 className="mb-2 font-semibold text-[#111827]">
+              {t("admin.drawer.statusHeading")}
+            </h3>
             {selectedUser.is_disabled ? (
               <button
                 type="button"
@@ -317,12 +345,12 @@ export function UserDrawer({
                       is_disabled: false,
                     });
                     await onMutated();
-                    pushToast({ message: "已恢复该账号", tone: "success" });
+                    pushToast({ message: t("admin.drawer.restored"), tone: "success" });
                   })
                 }
                 className="rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
               >
-                恢复此账号
+                {t("admin.drawer.restore")}
               </button>
             ) : (
               <InlineConfirm
@@ -332,10 +360,10 @@ export function UserDrawer({
                 variant="banner"
                 disabled={selectedUser.user_id === currentUserId}
                 busy={busyAction}
-                triggerLabel="禁用此账号"
+                triggerLabel={t("admin.drawer.disable")}
                 triggerClassName="rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 font-medium text-[#B91C1C] hover:bg-[#FEE2E2] disabled:opacity-40"
-                promptText="确认禁用该账号并阻断登录？"
-                confirmLabel="确认禁用"
+                promptText={t("admin.drawer.disablePrompt")}
+                confirmLabel={t("admin.drawer.disable")}
                 onConfirm={async () => {
                   let ok = false;
                   await run(async () => {
@@ -343,7 +371,7 @@ export function UserDrawer({
                       is_disabled: true,
                     });
                     await onMutated();
-                    pushToast({ message: "已禁用该账号", tone: "success" });
+                    pushToast({ message: t("admin.drawer.disabled"), tone: "success" });
                     ok = true;
                   });
                   return ok;

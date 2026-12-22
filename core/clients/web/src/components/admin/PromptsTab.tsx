@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, History, RotateCcw } from "lucide-react";
 import { useAsyncRunner } from "../../hooks/useAsyncRunner";
+import { useT } from "../../i18n";
 import { adminApi } from "../../lib/adminApi";
 import type { AdminPromptItem } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
@@ -13,8 +14,9 @@ interface PromptsTabProps {
 }
 
 export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
-  const { busy: savingPrompt, run } = useAsyncRunner("操作 Prompt 失败");
+  const { busy: savingPrompt, run } = useAsyncRunner(t("admin.prompts.opFailed"));
   const [prompts, setPrompts] = useState<AdminPromptItem[]>([]);
   const [promptsLoading, setPromptsLoading] = useState(true);
   const [selectedPromptKey, setSelectedPromptKey] = useState("ingest_extract");
@@ -58,12 +60,12 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
       initializedRef.current = true;
     } catch {
       if (!cancelledRef.current && !initializedRef.current) {
-        pushToast({ message: "加载 Prompt 策略失败", tone: "warn" });
+        pushToast({ message: t("admin.prompts.loadFailed"), tone: "warn" });
       }
     } finally {
       if (!cancelledRef.current) setPromptsLoading(false);
     }
-  }, [pushToast]);
+  }, [pushToast, t]);
 
   useEffect(() => {
     void loadPrompts(initializedRef.current);
@@ -87,11 +89,14 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
         });
         applyUpdatedPrompt(res.prompt);
         pushToast({
-          message: `已保存 ${selectedPrompt.prompt_key} v${res.prompt.active_version}（立即生效）`,
+          message: t("admin.prompts.saved", {
+            key: selectedPrompt.prompt_key,
+            version: res.prompt.active_version,
+          }),
           tone: "success",
         });
       },
-      { errorFallback: "保存 Prompt 失败" }
+      { errorFallback: t("admin.prompts.saveFailed") }
     );
   };
 
@@ -102,28 +107,28 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
         const res = await adminApi.rollbackPrompt(selectedPrompt.prompt_key, version ?? 0);
         applyUpdatedPrompt(res.prompt);
         pushToast({
-          message: version ? `已回滚至 v${version}` : "已恢复内置多语言默认模板",
+          message: version
+            ? t("admin.prompts.rolledBack", { version })
+            : t("admin.prompts.resetDone"),
           tone: "success",
         });
       },
-      { errorFallback: "回滚失败" }
+      { errorFallback: t("admin.prompts.rollbackFailed") }
     );
   };
 
   return (
     <div className="flex flex-col gap-4 text-xs">
       <div className="rounded-lg border border-[#E5E7EB] bg-[#F8F9FA] px-4 py-3">
-        <div className="font-semibold text-[#111827]">数据库版本化 Prompt 策略</div>
-        <p className="mt-0.5 text-[#6B7280]">
-          所有 LangGraph 提取与规划节点直接读取此处生效的版本，保存或回滚后热更新生效，无需重启服务。
-        </p>
+        <div className="font-semibold text-[#111827]">{t("admin.prompts.heading")}</div>
+        <p className="mt-0.5 text-[#6B7280]">{t("admin.prompts.desc")}</p>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
         <div className="flex flex-col gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F8F9FA] p-2">
           {prompts.length === 0 ? (
             <div className="px-3 py-6 text-center text-[#9CA3AF]">
-              {promptsLoading ? "加载 Prompt 策略中…" : "暂无可配置模板"}
+              {promptsLoading ? t("admin.prompts.loading") : t("admin.prompts.empty")}
             </div>
           ) : (
             prompts.map((item) => {
@@ -152,7 +157,9 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
                           : "bg-[#E5E7EB]/70 text-[#4B5563]"
                       }`}
                     >
-                      {item.is_override ? `自定义 v${item.active_version}` : "内置默认"}
+                      {item.is_override
+                        ? t("admin.prompts.overrideBadge", { version: item.active_version })
+                        : t("admin.prompts.builtinBadge")}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-[10px] text-[#6B7280]">
@@ -174,11 +181,11 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
               </div>
               <div className="text-right text-[11px] text-[#6B7280]">
                 <div>
-                  当前生效：
+                  {t("admin.prompts.activeLabel")}
                   <span className="font-medium text-[#111827]">
                     {selectedPrompt.is_override
                       ? `v${selectedPrompt.active_version}`
-                      : "内置默认模板"}
+                      : t("admin.prompts.builtinFull")}
                   </span>
                 </div>
                 {selectedPrompt.updated_by && (
@@ -191,7 +198,7 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
 
             {selectedPrompt.variables.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-[#6B7280]">可用占位符（点击插入）：</span>
+                <span className="text-[11px] text-[#6B7280]">{t("admin.prompts.varsLabel")}</span>
                 {selectedPrompt.variables.map((v) => (
                   <button
                     key={v}
@@ -206,7 +213,7 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
             )}
 
             <textarea
-              aria-label="Prompt 模板正文"
+              aria-label={t("admin.prompts.contentAria")}
               rows={13}
               value={promptDraft}
               onChange={(e) => setPromptDraft(e.target.value)}
@@ -218,7 +225,7 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
                 type="text"
                 value={promptNote}
                 onChange={(e) => setPromptNote(e.target.value)}
-                placeholder="变更说明（可选，例如：强化日语敬语委派提示）"
+                placeholder={t("admin.prompts.notePlaceholder")}
                 className="min-w-[200px] flex-1 rounded-md border border-[#D1D5DB] px-3 py-1.5 text-xs"
               />
               <div className="flex items-center gap-2">
@@ -230,9 +237,9 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
                     variant="banner"
                     busy={savingPrompt}
                     triggerIcon={<RotateCcw className="h-3.5 w-3.5" />}
-                    triggerLabel="恢复内置默认"
-                    promptText="确认恢复默认？"
-                    confirmLabel="确认恢复"
+                    triggerLabel={t("admin.prompts.restoreTrigger")}
+                    promptText={t("admin.prompts.restorePrompt")}
+                    confirmLabel={t("admin.prompts.restoreConfirm")}
                     confirmClassName="rounded bg-[#B45309] px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-40"
                     cancelClassName="rounded px-1.5 py-0.5 text-[11px] text-[#78350F] hover:bg-[#FEF3C7]"
                     onConfirm={() => handleRollbackPrompt(0)}
@@ -245,7 +252,7 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
                   className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-4 py-1.5 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  {savingPrompt ? "保存中…" : "保存新版本"}
+                  {savingPrompt ? t("common.action.saving") : t("admin.prompts.saveNewVersion")}
                 </button>
               </div>
             </div>
@@ -257,14 +264,14 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
                 className="inline-flex items-center gap-1.5 font-medium text-[#374151] hover:text-[#111827]"
               >
                 <History className="h-3.5 w-3.5 text-[#6B7280]" />
-                <span>版本历史（{selectedPrompt.versions.length}）</span>
+                <span>
+                  {t("admin.prompts.historyHeading", { count: selectedPrompt.versions.length })}
+                </span>
               </button>
               {showPromptHistory && (
                 <div className="mt-2.5 flex flex-col gap-1.5">
                   {selectedPrompt.versions.length === 0 ? (
-                    <p className="text-[#9CA3AF]">
-                      当前使用系统内置多语言默认版本，尚无数据库覆盖历史。
-                    </p>
+                    <p className="text-[#9CA3AF]">{t("admin.prompts.historyEmpty")}</p>
                   ) : (
                     selectedPrompt.versions.map((ver) => (
                       <div
@@ -277,11 +284,11 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
                           </span>
                           {ver.is_active && (
                             <span className="rounded bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-medium text-[#047857]">
-                              当前生效
+                              {t("admin.prompts.activeLabel").replace(/[:：]\s*$/, "")}
                             </span>
                           )}
                           <span className="text-[#4B5563]">
-                            {ver.change_note || "未填写备注"}
+                            {ver.change_note || t("admin.prompts.noNote")}
                           </span>
                           <span className="font-mono-num text-[10px] text-[#9CA3AF]">
                             {ver.updated_by || "—"} · {formatDateTime(ver.created_at)}
@@ -293,8 +300,10 @@ export function PromptsTab({ syncTick = 0, onPromptMutated }: PromptsTabProps) {
                             tone="neutral"
                             size="xs"
                             busy={savingPrompt}
-                            triggerLabel="回滚至此版"
-                            confirmLabel={`确认回滚 v${ver.version}`}
+                            triggerLabel={t("admin.prompts.rollbackTrigger")}
+                            confirmLabel={t("admin.prompts.rollbackConfirm", {
+                              version: ver.version,
+                            })}
                             onConfirm={() => handleRollbackPrompt(ver.version)}
                           />
                         )}

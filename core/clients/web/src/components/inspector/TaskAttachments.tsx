@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Loader2, Paperclip, Trash2, Upload } from "lucide-react";
+import { useT } from "../../i18n";
 import { api, formatLimitBytes } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import type { Capabilities, TaskAttachmentItem, TaskCard } from "../../lib/types";
@@ -17,13 +18,14 @@ interface TaskAttachmentsProps {
 }
 
 export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmentsProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
   const {
     items: attachments,
     loading: attachmentsLoading,
     updateItems: setAttachments,
   } = useTaskItems(task, api.listTaskAttachments);
-  const { busyKey, run } = useAsyncRunner("附件操作失败");
+  const { busyKey, run } = useAsyncRunner(t("inspector.attach.opFailed"));
   const uploadingAttachment = busyKey === "upload";
   const deleting = busyKey === "delete";
   const [attachmentDragOver, setAttachmentDragOver] = useState(false);
@@ -34,7 +36,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
   async function download(att: TaskAttachmentItem) {
     await run(() => api.downloadTaskAttachment(att), {
       key: "download",
-      errorFallback: "下载附件失败",
+      errorFallback: t("inspector.attach.downloadFailed"),
     });
   }
 
@@ -47,10 +49,10 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
           prev.filter((x) => x.attachment_id !== att.attachment_id)
         );
         onChanged();
-        pushToast({ message: `已删除「${att.filename}」`, tone: "info" });
+        pushToast({ message: t("inspector.attach.deleted", { name: att.filename }), tone: "info" });
         ok = true;
       },
-      { key: "delete", errorFallback: "删除附件失败" }
+      { key: "delete", errorFallback: t("inspector.attach.deleteFailed") }
     );
     return ok;
   }
@@ -64,19 +66,25 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
       const maxBytes = capabilities?.max_attachment_bytes ?? 20 * 1024 * 1024;
       if (attachments.length + files.length > maxCount) {
         pushToast({
-          message: `单个任务最多上传 ${maxCount} 个附件（当前已有 ${attachments.length} 个）。`,
+          message: t("inspector.attach.maxCount", {
+            max: maxCount,
+            current: attachments.length,
+          }),
           tone: "warn",
         });
         return;
       }
       for (const f of files) {
         if (f.size === 0) {
-          pushToast({ message: `文件「${f.name}」为空，无法上传。`, tone: "warn" });
+          pushToast({ message: t("inspector.attach.fileEmpty", { name: f.name }), tone: "warn" });
           return;
         }
         if (f.size > maxBytes) {
           pushToast({
-            message: `附件「${f.name}」超出大小上限（最大 ${formatLimitBytes(maxBytes)}）。`,
+            message: t("inspector.attach.fileTooLarge", {
+              name: f.name,
+              limit: formatLimitBytes(maxBytes),
+            }),
             tone: "warn",
           });
           return;
@@ -97,14 +105,16 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
             }
             pushToast({
               message:
-                files.length > 1 ? `已上传 ${files.length} 个附件` : `已上传「${files[0].name}」`,
+                files.length > 1
+                  ? t("inspector.attach.uploadedMany", { count: files.length })
+                  : t("inspector.attach.uploadedOne", { name: files[0].name }),
               tone: "info",
             });
           } finally {
             if (changed) onChanged();
           }
         },
-        { key: "upload", errorFallback: "上传附件失败", capabilities }
+        { key: "upload", errorFallback: t("inspector.attach.uploadFailed"), capabilities }
       );
     },
     [
@@ -117,6 +127,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
       onChanged,
       pushToast,
       run,
+      t,
     ]
   );
 
@@ -165,7 +176,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
       <div className="flex items-center justify-between">
         <span className="inline-flex items-center gap-1.5 font-medium text-[#475569]">
           <Paperclip className="h-3.5 w-3.5 text-[#64748B]" />
-          <span>附件</span>
+          <span>{t("inspector.attach.heading")}</span>
           {attachments.length > 0 && (
             <span className="font-mono-num rounded-full bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-semibold text-[#475569]">
               {attachments.length}
@@ -177,7 +188,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
             ref={attachmentInputRef}
             type="file"
             multiple
-            aria-label="上传任务附件"
+            aria-label={t("inspector.attach.uploadAria")}
             className="hidden"
             onChange={async (e) => {
               const picked = e.target.files ? Array.from(e.target.files) : [];
@@ -196,7 +207,11 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
             ) : (
               <Upload className="h-3 w-3" />
             )}
-            <span>{uploadingAttachment ? "上传中…" : "添加附件"}</span>
+            <span>
+              {uploadingAttachment
+                ? t("inspector.attach.uploading")
+                : t("inspector.attach.add")}
+            </span>
           </button>
         </div>
       </div>
@@ -232,11 +247,11 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
         {attachmentsLoading ? (
           <div className="flex items-center gap-2 px-3 py-2.5 text-[11px] text-[#64748B]">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            <span>正在加载附件…</span>
+            <span>{t("inspector.attach.loading")}</span>
           </div>
         ) : attachments.length === 0 ? (
           <div className="px-3 py-2.5 text-[11px] text-[#64748B]">
-            暂无附件，可拖拽、粘贴截图或点击添加
+            {t("inspector.attach.empty")}
           </div>
         ) : (
           <ul className="divide-y divide-[#F1F5F9]">
@@ -253,7 +268,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
                   {thumbUrl && (
                     <button
                       type="button"
-                      aria-label={`预览图片 ${att.filename}`}
+                      aria-label={t("inspector.attach.previewAria", { name: att.filename })}
                       onClick={() => setLightboxAtt(att)}
                       className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] transition-opacity hover:opacity-90"
                     >
@@ -279,8 +294,8 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
                 <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
-                    aria-label={`下载附件 ${att.filename}`}
-                    title="下载附件"
+                    aria-label={t("inspector.attach.downloadAria", { name: att.filename })}
+                    title={t("inspector.attach.downloadTitle")}
                     onClick={() => void download(att)}
                     className="rounded-md p-1 text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0E7490]"
                   >
@@ -291,11 +306,11 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
                     size="xs"
                     disabled={deleting}
                     busy={deleting}
-                    triggerAriaLabel={`删除附件 ${att.filename}`}
-                    triggerTitle="删除附件"
+                    triggerAriaLabel={t("inspector.attach.deleteAria", { name: att.filename })}
+                    triggerTitle={t("inspector.attach.deleteTitle")}
                     triggerLabel=""
                     triggerIcon={<Trash2 className="h-3.5 w-3.5" />}
-                    confirmLabel="确认删除"
+                    confirmLabel={t("inspector.attach.confirmDelete")}
                     confirmWrapperClassName="flex items-center gap-1"
                     onConfirm={() => remove(att)}
                   />

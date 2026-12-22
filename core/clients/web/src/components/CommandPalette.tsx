@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { BookMarked, Calendar, CheckSquare, Compass, PlusCircle, Search, Settings, Users } from "lucide-react";
+import { useT } from "../i18n";
 import { api, formatFriendlyError } from "../lib/api";
 import { formatShortDateTime, STATE_META } from "../lib/dateUtils";
 import type { CalMode, CanonicalFact, NavTarget, Scope, TaskCard } from "../lib/types";
@@ -18,8 +19,11 @@ interface CommandPaletteProps {
   onSelectFact?: (factId: string) => void;
 }
 
+type PaletteGroupId = "action" | "view" | "nav" | "scope" | "settings" | "task" | "fact" | "member";
+
 interface PaletteItem {
   id: string;
+  groupId: PaletteGroupId;
   group: string;
   title: string;
   subtitle?: string;
@@ -38,6 +42,7 @@ export function CommandPalette({
   onSelectMember,
   onSelectFact,
 }: CommandPaletteProps) {
+  const { t } = useT();
   const [query, setQuery] = useState("");
   const [includeArchive, setIncludeArchive] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -80,7 +85,7 @@ export function CommandPalette({
       } catch (err) {
         if (cancelled) return;
         setSearchResults({ tasks: [], facts: [], members: [] });
-        setSearchError(formatFriendlyError(err, "搜索失败，请稍后重试"));
+        setSearchError(formatFriendlyError(err, t("workspace.cmd.searchFailed")));
       } finally {
         if (!cancelled) setSearching(false);
       }
@@ -89,15 +94,16 @@ export function CommandPalette({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, query, includeArchive]);
+  }, [open, query, includeArchive, t]);
 
   const localCommands = useMemo<PaletteItem[]>(
     () => [
       {
         id: "act:composer",
-        group: "快速动作",
-        title: "新建任务或粘贴文本",
-        subtitle: "快捷键 C",
+        groupId: "action",
+        group: t("workspace.cmd.group.action"),
+        title: t("workspace.cmd.newTask"),
+        subtitle: t("workspace.cmd.keyHint", { key: "C" }),
         run: () => {
           onOpenChange(false);
           onFocusComposer();
@@ -105,9 +111,10 @@ export function CommandPalette({
       },
       {
         id: "nav:timeline",
-        group: "视图切换",
-        title: "切换到时间轴",
-        subtitle: "快捷键 1",
+        groupId: "view",
+        group: t("workspace.cmd.group.view"),
+        title: t("workspace.cmd.toTimeline"),
+        subtitle: t("workspace.cmd.keyHint", { key: "1" }),
         run: () => {
           onSelectNav("me");
           onSelectCalMode("timeline");
@@ -116,9 +123,10 @@ export function CommandPalette({
       },
       {
         id: "nav:week",
-        group: "视图切换",
-        title: "切换到周视图",
-        subtitle: "快捷键 2",
+        groupId: "view",
+        group: t("workspace.cmd.group.view"),
+        title: t("workspace.cmd.toWeek"),
+        subtitle: t("workspace.cmd.keyHint", { key: "2" }),
         run: () => {
           onSelectNav("me");
           onSelectCalMode("week");
@@ -127,9 +135,10 @@ export function CommandPalette({
       },
       {
         id: "nav:board",
-        group: "视图切换",
-        title: "切换到看板",
-        subtitle: "快捷键 3",
+        groupId: "view",
+        group: t("workspace.cmd.group.view"),
+        title: t("workspace.cmd.toBoard"),
+        subtitle: t("workspace.cmd.keyHint", { key: "3" }),
         run: () => {
           onSelectNav("me");
           onSelectCalMode("board");
@@ -138,8 +147,9 @@ export function CommandPalette({
       },
       {
         id: "nav:inbox",
-        group: "导航",
-        title: "打开待处理",
+        groupId: "nav",
+        group: t("workspace.cmd.group.nav"),
+        title: t("workspace.cmd.openInbox"),
         run: () => {
           onSelectNav("inbox");
           onOpenChange(false);
@@ -147,8 +157,9 @@ export function CommandPalette({
       },
       {
         id: "nav:facts",
-        group: "导航",
-        title: "打开项目资料",
+        groupId: "nav",
+        group: t("workspace.cmd.group.nav"),
+        title: t("workspace.cmd.openFacts"),
         run: () => {
           onSelectNav("facts");
           onOpenChange(false);
@@ -158,8 +169,9 @@ export function CommandPalette({
         .filter((s) => s.effective_tier !== "PERSONAL")
         .map((s) => ({
           id: `scope:${s.scope_id}`,
-          group: "工作区",
-          title: `进入工作区：${s.name}`,
+          groupId: "scope" as const,
+          group: t("workspace.cmd.group.scope"),
+          title: t("workspace.cmd.enterScope", { name: s.name }),
           run: () => {
             onSelectNav(`team:${s.scope_id}`);
             onOpenChange(false);
@@ -167,8 +179,9 @@ export function CommandPalette({
         })),
       {
         id: "set:llm",
-        group: "设置与扩展",
-        title: "AI 服务设置",
+        groupId: "settings",
+        group: t("workspace.cmd.group.settings"),
+        title: t("workspace.cmd.setLlm"),
         run: () => {
           onOpenChange(false);
           onOpenSettings("llm");
@@ -176,8 +189,9 @@ export function CommandPalette({
       },
       {
         id: "set:prefs",
-        group: "设置与扩展",
-        title: "日程偏好与时区设置",
+        groupId: "settings",
+        group: t("workspace.cmd.group.settings"),
+        title: t("workspace.cmd.setPrefs"),
         run: () => {
           onOpenChange(false);
           onOpenSettings("prefs");
@@ -185,29 +199,31 @@ export function CommandPalette({
       },
       {
         id: "set:dev",
-        group: "设置与扩展",
-        title: "开发者与日历订阅设置",
+        groupId: "settings",
+        group: t("workspace.cmd.group.settings"),
+        title: t("workspace.cmd.setDev"),
         run: () => {
           onOpenChange(false);
           onOpenSettings("dev");
         },
       },
     ],
-    [scopes, onSelectNav, onSelectCalMode, onFocusComposer, onOpenSettings, onOpenChange]
+    [scopes, onSelectNav, onSelectCalMode, onFocusComposer, onOpenSettings, onOpenChange, t]
   );
 
   const items = useMemo<PaletteItem[]>(() => {
     const trimmed = query.trim().toLowerCase();
     if (trimmed) {
       const out: PaletteItem[] = [];
-      for (const t of searchResults.tasks) {
+      for (const tk of searchResults.tasks) {
         out.push({
-          id: `t:${t.task_id}`,
-          group: "任务",
-          title: t.title,
-          subtitle: `${formatShortDateTime(t.due_at)} · ${STATE_META[t.state]?.label ?? t.state}`,
+          id: `t:${tk.task_id}`,
+          groupId: "task",
+          group: t("workspace.cmd.group.task"),
+          title: tk.title,
+          subtitle: `${formatShortDateTime(tk.due_at)} · ${STATE_META[tk.state]?.label ?? tk.state}`,
           run: () => {
-            onOpenInspector(t.task_id);
+            onOpenInspector(tk.task_id);
             onOpenChange(false);
           },
         });
@@ -215,8 +231,9 @@ export function CommandPalette({
       for (const f of searchResults.facts) {
         out.push({
           id: `f:${f.fact_id}`,
-          group: "项目资料",
-          title: `${f.label}：${f.value}`,
+          groupId: "fact",
+          group: t("workspace.cmd.group.fact"),
+          title: `${f.label}: ${f.value}`,
           subtitle: f.definition,
           run: () => {
             if (onSelectFact) onSelectFact(f.fact_id);
@@ -229,7 +246,8 @@ export function CommandPalette({
         const spaceName = scopes.find((s) => s.scope_id === m.scope_id)?.name || m.scope_id;
         out.push({
           id: `m:${m.scope_id}:${m.user_id}`,
-          group: "工作区成员",
+          groupId: "member",
+          group: t("workspace.cmd.group.member"),
           title: m.username ? `${m.display_name} (@${m.username})` : m.display_name,
           subtitle: spaceName,
           run: () => {
@@ -262,6 +280,7 @@ export function CommandPalette({
     onSelectFact,
     onOpenInspector,
     onOpenChange,
+    t,
   ]);
 
   useEffect(() => {
@@ -272,13 +291,15 @@ export function CommandPalette({
     itemRefs.current[activeIdx]?.scrollIntoView?.({ block: "nearest" });
   }, [activeIdx]);
 
-  const getIcon = (group: string) => {
-    if (group === "任务") return <CheckSquare className="h-3.5 w-3.5 text-[#0E7490]" />;
-    if (group === "项目资料") return <BookMarked className="h-3.5 w-3.5 text-[#157347]" />;
-    if (group === "工作区" || group === "工作区成员") return <Users className="h-3.5 w-3.5 text-[#64748B]" />;
-    if (group === "快速动作") return <PlusCircle className="h-3.5 w-3.5 text-[#0E7490]" />;
-    if (group === "设置与扩展") return <Settings className="h-3.5 w-3.5 text-[#64748B]" />;
-    if (group === "视图切换") return <Calendar className="h-3.5 w-3.5 text-[#64748B]" />;
+  const getIcon = (groupId: PaletteGroupId) => {
+    if (groupId === "task") return <CheckSquare className="h-3.5 w-3.5 text-[#0E7490]" />;
+    if (groupId === "fact") return <BookMarked className="h-3.5 w-3.5 text-[#157347]" />;
+    if (groupId === "scope" || groupId === "member") {
+      return <Users className="h-3.5 w-3.5 text-[#64748B]" />;
+    }
+    if (groupId === "action") return <PlusCircle className="h-3.5 w-3.5 text-[#0E7490]" />;
+    if (groupId === "settings") return <Settings className="h-3.5 w-3.5 text-[#64748B]" />;
+    if (groupId === "view") return <Calendar className="h-3.5 w-3.5 text-[#64748B]" />;
     return <Compass className="h-3.5 w-3.5 text-[#64748B]" />;
   };
 
@@ -287,8 +308,8 @@ export function CommandPalette({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-[#0F172A]/20 backdrop-blur-[1px]" />
         <Dialog.Content className="fixed left-1/2 top-[16vh] z-50 w-[92vw] max-w-lg -translate-x-1/2 overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl">
-          <Dialog.Title className="sr-only">全局命令与搜索</Dialog.Title>
-          <div className="flex items-center gap-2 border-b border-[#E2E8F0] px-4 py-3">
+          <Dialog.Title className="sr-only">{t("workspace.cmd.dialogTitle")}</Dialog.Title>
+          <div className="flex flex-wrap items-center gap-2 border-b border-[#E2E8F0] px-4 py-3">
             <Search className="h-4 w-4 shrink-0 text-[#94A3B8]" />
             <input
               autoFocus
@@ -314,8 +335,8 @@ export function CommandPalette({
                   items[activeIdx].run();
                 }
               }}
-              placeholder="搜索任务、资料、成员，或输入指令…"
-              className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
+              placeholder={t("workspace.cmd.placeholder")}
+              className="min-w-[140px] flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
             />
             <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11px] text-[#64748B]">
               <input
@@ -324,9 +345,11 @@ export function CommandPalette({
                 onChange={(e) => setIncludeArchive(e.target.checked)}
                 className="accent-[#0E7490]"
               />
-              <span>包含已完成</span>
+              <span>{t("workspace.cmd.includeArchive")}</span>
             </label>
-            {searching && <span className="shrink-0 text-[11px] text-[#94A3B8]">搜索中…</span>}
+            {searching && (
+              <span className="shrink-0 text-[11px] text-[#94A3B8]">{t("workspace.cmd.searching")}</span>
+            )}
           </div>
 
           <div className="max-h-[54vh] overflow-y-auto p-2">
@@ -341,10 +364,10 @@ export function CommandPalette({
             {items.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-[#94A3B8]">
                 {searchError
-                  ? "远端搜索暂时不可用"
+                  ? t("workspace.cmd.remoteUnavailable")
                   : query.trim()
-                    ? "未找到匹配的任务、资料、成员或指令"
-                    : "暂无快捷命令"}
+                    ? t("workspace.cmd.noMatches")
+                    : t("workspace.cmd.noCommands")}
               </div>
             ) : (
               items.map((item, idx) => (
@@ -361,7 +384,7 @@ export function CommandPalette({
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
-                    {getIcon(item.group)}
+                    {getIcon(item.groupId)}
                     <div className="min-w-0">
                       <div className="truncate font-medium text-[#0F172A]">{item.title}</div>
                       {item.subtitle && (

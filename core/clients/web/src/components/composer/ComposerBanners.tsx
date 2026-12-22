@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { AlertCircle, Loader2 } from "lucide-react";
+import { useT } from "../../i18n";
 import { formatShortDateTime } from "../../lib/dateUtils";
 import { SPRING_GENTLE } from "../../lib/motion";
 import type { LiveStageInfo, RadarSnapshot, ScopeMember } from "../../lib/types";
@@ -23,6 +24,7 @@ export function PerspectiveBanner({
   fromMeTarget,
   setFromMeTarget,
 }: PerspectiveBannerProps) {
+  const { t } = useT();
   return (
     <AnimatePresence initial={false}>
       {visible && (
@@ -34,7 +36,7 @@ export function PerspectiveBanner({
           className="overflow-hidden border-b border-[#A5F3FC] bg-[#ECFEFF]/80 px-4 py-2 text-xs text-[#164E63] first:rounded-t-[15px]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium">这条消息是谁发给谁的？</span>
+            <span className="font-medium">{t("workspace.composer.perspectivePrompt")}</span>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
@@ -45,7 +47,7 @@ export function PerspectiveBanner({
                     : "border border-[#A5F3FC] bg-white text-[#0E7490]"
                 }`}
               >
-                别人发给我（「你」指我）
+                {t("workspace.composer.perspectiveToMe")}
               </button>
               <button
                 type="button"
@@ -56,15 +58,15 @@ export function PerspectiveBanner({
                     : "border border-[#A5F3FC] bg-white text-[#0E7490]"
                 }`}
               >
-                我发给他人
+                {t("workspace.composer.perspectiveFromMe")}
               </button>
               {perspectiveMode === "from_me" && scopeMembers.length > 0 && (
                 <CueSelect
-                  ariaLabel="选择接收对象"
+                  ariaLabel={t("workspace.composer.perspectiveTargetAria")}
                   size="sm"
                   value={fromMeTarget}
                   onValueChange={setFromMeTarget}
-                  placeholder="选择对象…"
+                  placeholder={t("workspace.composer.perspectiveTargetPlaceholder")}
                   options={scopeMembers.map((m) => ({
                     value: m.user_id,
                     label: m.display_name,
@@ -81,7 +83,7 @@ export function PerspectiveBanner({
                     : "border border-[#A5F3FC] bg-white text-[#0E7490]"
                 }`}
               >
-                群聊
+                {t("workspace.composer.perspectiveGroup")}
               </button>
             </div>
           </div>
@@ -97,6 +99,7 @@ interface RadarStripProps {
 }
 
 export function RadarStrip({ radarData, onFillSlot }: RadarStripProps) {
+  const { t, tPlural } = useT();
   const hardConflict = radarData?.snapshot.blocks.find((b) => b.rigidity === "HARD_LOCK");
   const nextFreeSlot = radarData?.snapshot.suggested_slots[0];
 
@@ -131,15 +134,18 @@ export function RadarStrip({ radarData, onFillSlot }: RadarStripProps) {
                 }}
               />
               <strong className="text-[#0F172A]">{radarData.member.display_name}</strong>
-              <span>进行中 {radarData.snapshot.active_task_count} 项</span>
+              <span>{tPlural("workspace.composer.radarActiveCount", radarData.snapshot.active_task_count)}</span>
               {radarData.snapshot.blocks.slice(0, 2).map((b, i) => (
                 <span key={i} className="font-mono-num text-[11px] opacity-85">
-                  · {formatShortDateTime(b.start_at)}（
-                  {b.rigidity === "HARD_LOCK" ? "已锁定" : "可协商"}）
+                  · {formatShortDateTime(b.start_at)} (
+                  {b.rigidity === "HARD_LOCK"
+                    ? t("common.rigidity.HARD_LOCK")
+                    : t("common.rigidity.NEGOTIABLE")}
+                  )
                 </span>
               ))}
               {radarData.snapshot.blocks.length === 0 && (
-                <span className="text-[#157347]">· 近期空闲</span>
+                <span className="text-[#157347]">{t("workspace.composer.radarFree")}</span>
               )}
             </div>
             {nextFreeSlot && (
@@ -148,7 +154,9 @@ export function RadarStrip({ radarData, onFillSlot }: RadarStripProps) {
                 onClick={() => onFillSlot(formatShortDateTime(nextFreeSlot.start_at))}
                 className="rounded-md bg-[#0F172A] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#1E293B]"
               >
-                排到 {formatShortDateTime(nextFreeSlot.start_at)}
+                {t("workspace.composer.radarScheduleAt", {
+                  label: formatShortDateTime(nextFreeSlot.start_at),
+                })}
               </button>
             )}
           </div>
@@ -173,6 +181,7 @@ export function StreamingStageBanner({
   canCancel,
   onCancel,
 }: StreamingStageBannerProps) {
+  const { t } = useT();
   return (
     <AnimatePresence>
       {activeStage && (
@@ -189,17 +198,20 @@ export function StreamingStageBanner({
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#0E7490]" />
               <span className="font-medium">
                 {activeStage === "extracting" && liveStage?.total_chunks && liveStage.total_chunks > 1
-                  ? `正在分段提取待办（${liveStage.completed_chunks ?? 0}/${liveStage.total_chunks} 段）…`
-                  : STAGE_LABEL[activeStage] || "正在整理…"}
+                  ? t("workspace.stage.extractingChunks", {
+                      done: liveStage.completed_chunks ?? 0,
+                      total: liveStage.total_chunks,
+                    })
+                  : STAGE_LABEL[activeStage] || t("workspace.stage.default")}
               </span>
               {elapsedSec >= 3 && (
                 <span className="font-mono-num rounded bg-white/80 px-1.5 py-0.5 text-[11px] text-[#0E7490]">
-                  已等待 {elapsedSec} 秒
+                  {t("workspace.stage.elapsed", { seconds: elapsedSec })}
                 </span>
               )}
               {elapsedSec >= 6 && (
                 <span className="text-[11px] text-[#155E75]">
-                  内容较长，正在处理请稍候
+                  {t("workspace.stage.takingLong")}
                 </span>
               )}
             </span>
@@ -209,7 +221,7 @@ export function StreamingStageBanner({
                 onClick={onCancel}
                 className="text-[11px] text-[#475569] underline hover:text-[#0F172A]"
               >
-                取消
+                {t("common.action.cancel")}
               </button>
             )}
           </div>
@@ -243,6 +255,7 @@ export function LlmPromptBanner({
   onOpenQuickCreate,
   onOpenLlmSettings,
 }: LlmPromptBannerProps) {
+  const { t } = useT();
   return (
     <AnimatePresence>
       {visible && (
@@ -256,10 +269,10 @@ export function LlmPromptBanner({
             <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
             <span>
               {isInstanceAdmin
-                ? "当前站点尚未启用 AI 模型，请前往管理后台配置，或使用「快速新建」。"
+                ? t("workspace.composer.llmAdminBanner")
                 : allowUserByok
-                  ? "尚未配置 AI 模型，可在设置中配置或使用「快速新建」。"
-                  : "当前站点尚未启用 AI 服务，可使用「快速新建」创建任务。"}
+                  ? t("workspace.composer.llmByokBanner")
+                  : t("workspace.composer.llmUserBanner")}
             </span>
           </span>
           <div className="flex items-center gap-2">
@@ -268,7 +281,7 @@ export function LlmPromptBanner({
               onClick={onOpenQuickCreate}
               className="rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] shadow-xs hover:bg-[#F4F7FA]"
             >
-              快速新建
+              {t("workspace.composer.quickAdd")}
             </button>
             {isInstanceAdmin && onOpenAdmin ? (
               <button
@@ -276,7 +289,7 @@ export function LlmPromptBanner({
                 onClick={onOpenAdmin}
                 className="rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155E75]"
               >
-                前往管理后台
+                {t("workspace.composer.openAdmin")}
               </button>
             ) : allowUserByok ? (
               <button
@@ -284,7 +297,7 @@ export function LlmPromptBanner({
                 onClick={onOpenLlmSettings}
                 className="rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155E75]"
               >
-                去设置配置
+                {t("workspace.composer.openSettings")}
               </button>
             ) : null}
           </div>

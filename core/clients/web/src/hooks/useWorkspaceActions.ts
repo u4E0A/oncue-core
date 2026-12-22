@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { QueryClient } from "@tanstack/react-query";
+import { t, tPlural } from "../i18n";
 import { api, ApiProblemError } from "../lib/api";
 import { planSlotsAfterNow } from "../lib/dateUtils";
 import { notifyQuotaOrError } from "../lib/quotaToast";
@@ -59,14 +60,16 @@ export function useWorkspaceActions({
       if (err instanceof ApiProblemError && err.status === 409) {
         pushToast({
           message:
-            err.code === "HARD_LOCK_CONFLICT" ? err.userMessage : "日程已更新，已自动同步",
+            err.code === "HARD_LOCK_CONFLICT"
+              ? err.userMessage
+              : t("workspace.action.conflictSynced"),
           tone: "warn",
         });
         invalidateAll();
         return;
       }
       notifyQuotaOrError(err, {
-        fallback: "操作未完成，请重试",
+        fallback: t("workspace.action.fallback"),
         capabilities,
         pushToast,
         openSettings,
@@ -87,9 +90,9 @@ export function useWorkspaceActions({
       if (action === "complete") {
         const updatedTask = res.task;
         pushToast({
-          message: `已完成「${task.title}」`,
+          message: t("workspace.action.completed", { title: task.title }),
           tone: "success",
-          undoLabel: "撤销",
+          undoLabel: t("common.action.undo"),
           onUndo: async () => {
             await api.taskAction(updatedTask.task_id, "undo_complete", {}, updatedTask.version);
             invalidateScheduleAndTask(updatedTask.task_id);
@@ -99,14 +102,14 @@ export function useWorkspaceActions({
         pushToast({
           message:
             res.task.rigidity === "HARD_LOCK"
-              ? `已锁定「${task.title}」`
-              : `已取消锁定「${task.title}」`,
+              ? t("workspace.action.locked", { title: task.title })
+              : t("workspace.action.unlocked", { title: task.title }),
           tone: "info",
         });
       } else if (action === "accept") {
-        pushToast({ message: `已接受「${task.title}」`, tone: "success" });
+        pushToast({ message: t("workspace.action.accepted", { title: task.title }), tone: "success" });
       } else if (action === "decline") {
-        pushToast({ message: `已拒绝「${task.title}」，已通知发起人`, tone: "info" });
+        pushToast({ message: t("workspace.action.declined", { title: task.title }), tone: "info" });
       }
       return true;
     } catch (err) {
@@ -129,14 +132,14 @@ export function useWorkspaceActions({
       invalidateScheduleAndTask(taskId);
       const label =
         payload.decision === "accept"
-          ? "已采纳协商方案并更新任务"
+          ? t("workspace.action.negAccepted")
           : payload.decision === "reassign"
-            ? "已改派任务负责人"
+            ? t("workspace.action.negReassigned")
             : payload.decision === "cancel_task"
-              ? "已取消该任务"
+              ? t("workspace.action.negCancelled")
               : payload.decision === "release_unassigned"
-                ? "已转为待指派"
-                : "协商反馈已处理";
+                ? t("workspace.action.negUnassigned")
+                : t("workspace.action.negResolved");
       pushToast({ message: label, tone: "success" });
       return true;
     } catch (err) {
@@ -153,7 +156,7 @@ export function useWorkspaceActions({
     try {
       await api.patchTask(taskId, payload, version);
       invalidateScheduleAndTask(taskId);
-      pushToast({ message: "日程详情已更新", tone: "success" });
+      pushToast({ message: t("workspace.action.taskUpdated"), tone: "success" });
       return true;
     } catch (err) {
       handleApiError(err);
@@ -181,9 +184,9 @@ export function useWorkspaceActions({
       );
       invalidateScheduleAndTask(task.task_id);
       pushToast({
-        message: `已调整「${task.title}」时段`,
+        message: t("workspace.action.rescheduled", { title: task.title }),
         tone: "success",
-        undoLabel: "撤销",
+        undoLabel: t("common.action.undo"),
         onUndo: async () => {
           await api.patchTask(
             res.task.task_id,
@@ -215,9 +218,9 @@ export function useWorkspaceActions({
       );
       invalidateScheduleAndTask(task.task_id);
       pushToast({
-        message: `已将「${task.title}」转入弹性待办`,
+        message: t("workspace.action.movedFlexible", { title: task.title }),
         tone: "info",
-        undoLabel: "撤销",
+        undoLabel: t("common.action.undo"),
         onUndo: async () => {
           await api.patchTask(
             res.task.task_id,
@@ -298,23 +301,27 @@ export function useWorkspaceActions({
 
     invalidateAll();
     if (snapshots.length === 0) {
-      pushToast({ message: "无法调整：目标时段已被锁定", tone: "warn" });
+      pushToast({ message: t("workspace.action.batchBlocked"), tone: "warn" });
       return;
     }
 
     const modeLabel =
       mode === "flexible"
-        ? "已转为本周弹性"
+        ? t("workspace.action.batchModeFlexible")
         : mode === "tomorrow"
-          ? "已顺延至明天"
-          : "已顺延至此刻后";
+          ? t("workspace.action.batchModeTomorrow")
+          : t("workspace.action.batchModeAfterNow");
     pushToast({
       message:
         blockedCount > 0
-          ? `${snapshots.length} 项${modeLabel}（${blockedCount} 项因冲突保持原位）`
-          : `${snapshots.length} 项逾期任务${modeLabel}`,
+          ? t("workspace.action.batchPartial", {
+              count: snapshots.length,
+              mode: modeLabel,
+              blocked: blockedCount,
+            })
+          : tPlural("workspace.action.batchDone", snapshots.length, { mode: modeLabel }),
       tone: blockedCount > 0 ? "warn" : "success",
-      undoLabel: "撤销",
+      undoLabel: t("common.action.undo"),
       onUndo: async () => {
         for (const s of snapshots) {
           await api

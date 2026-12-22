@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { motion } from "motion/react";
 import { ChevronDown, ChevronUp, Plus } from "lucide-react";
+import { formatIntlDate, useT } from "../i18n";
 import {
   fromDatetimeLocalValue,
   getTomorrowAtHourDate,
@@ -28,6 +29,7 @@ interface ReviewPanelProps {
 }
 
 export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelProps) {
+  const { t, tPlural } = useT();
   const payload = run.interrupt_payload;
   const pushToast = useUIStore((s) => s.pushToast);
   const [drafts, setDrafts] = useState<DraftProposal[]>(() => payload?.drafts || []);
@@ -37,7 +39,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
   );
   const [expandedDetailIds, setExpandedDetailIds] = useState<Set<string>>(() => new Set());
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const { busy: committing, run: runCommit } = useAsyncRunner("提交确认失败，请稍后重试");
+  const { busy: committing, run: runCommit } = useAsyncRunner(t("workspace.review.commitFailed"));
   const spanRefs = useRef<Record<string, HTMLSpanElement | null>>({});
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const reviewCoach = useGestureCoach("review_bidirectional_link");
@@ -79,7 +81,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
       ...prev,
       {
         draft_id: newId,
-        title: clipToVisualWidth(excerpt, MAX_TITLE_VISUAL_UNITS) || "补录任务",
+        title: clipToVisualWidth(excerpt, MAX_TITLE_VISUAL_UNITS) || t("workspace.review.manualFallbackTitle"),
         checklist: [],
         deliverable: null,
         assignee_id: "UNASSIGNED",
@@ -115,7 +117,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
   const formatMemberOption = (m: ScopeMember) => {
     const handleText = m.username ? ` (@${m.username})` : "";
     const aliasText = m.unique_aliases.length > 0 ? ` · ${m.unique_aliases[0]}` : "";
-    const shadowText = m.status === "SHADOW" ? " · 未加入" : "";
+    const shadowText = m.status === "SHADOW" ? ` · ${t("workspace.task.unclaimed")}` : "";
     return `${m.display_name}${handleText}${aliasText}${shadowText}`;
   };
 
@@ -128,7 +130,10 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
       const err = validateTaskFields({ title: d.title, checklist: d.checklist });
       if (err) {
         pushToast({
-          message: `任务「${d.title.trim() || "未命名"}」：${err}`,
+          message: t("workspace.review.invalidPrefix", {
+            title: d.title.trim() || t("workspace.review.untitled"),
+            error: err,
+          }),
           tone: "warn",
         });
         return;
@@ -153,10 +158,13 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
     >
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-[#A5F3FC] bg-[#ECFEFF]/75 px-4 py-2.5">
         <div className="flex items-center gap-2 text-xs">
-          <strong className="text-[#164E63]">核对待办事项</strong>
+          <strong className="text-[#164E63]">{t("workspace.review.heading")}</strong>
           {facts.length > 0 && (
             <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] text-[#0E7490]">
-              含 {selectedFactIdx.size}/{facts.length} 条项目资料
+              {t("workspace.review.factsChip", {
+                selected: selectedFactIdx.size,
+                total: facts.length,
+              })}
             </span>
           )}
         </div>
@@ -166,7 +174,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
             onClick={() => void onCancel()}
             className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1 text-xs text-[#475569] hover:bg-[#F1F5F9]"
           >
-            放弃
+            {t("workspace.review.discard")}
           </button>
           <button
             type="button"
@@ -174,7 +182,9 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
             onClick={() => void handleConfirmSubmit()}
             className="rounded-lg bg-[#0E7490] px-3 py-1 text-xs font-medium text-white hover:bg-[#155E75] disabled:opacity-50"
           >
-            {committing ? "添加中…" : `确认添加（${drafts.length}）`}
+            {committing
+              ? t("workspace.review.adding")
+              : t("workspace.review.confirmAdd", { count: drafts.length })}
           </button>
         </div>
       </div>
@@ -186,7 +196,9 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
 
       <div className="grid grid-cols-1 md:grid-cols-2">
         <div className="max-h-96 overflow-y-auto p-4">
-          <div className="mb-2 text-[11px] font-medium text-[#94A3B8]">原文分段</div>
+          <div className="mb-2 text-[11px] font-medium text-[#94A3B8]">
+            {t("workspace.review.sourceHeading")}
+          </div>
           <div className="flex flex-col gap-2 text-sm leading-relaxed">
             {spans.map((sp) => {
               const linked = drafts.find(
@@ -227,7 +239,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                       className="ml-2 inline-flex items-center gap-0.5 text-[11px] text-[#0E7490]"
                     >
                       <Plus className="h-3 w-3" />
-                      补录
+                      {t("workspace.review.addMissing")}
                     </button>
                   )}
                 </span>
@@ -238,7 +250,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
 
         <div className="max-h-96 overflow-y-auto border-t border-[#E2E8F0] bg-[#F4F7FA] p-4 md:border-l md:border-t-0">
           <div className="mb-2 text-[11px] font-medium text-[#94A3B8]">
-            已提取 {drafts.length} 项任务
+            {tPlural("workspace.review.extractedCount", drafts.length)}
           </div>
           <div className="flex flex-col gap-2.5">
             {drafts.map((d) => {
@@ -282,19 +294,19 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                       }
                       className="shrink-0 text-xs text-[#94A3B8] hover:text-[#0F172A]"
                     >
-                      移除
+                      {t("common.action.remove")}
                     </button>
                   </div>
 
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                     <CueSelect
-                      ariaLabel="选择负责人"
+                      ariaLabel={t("workspace.review.assigneeAria")}
                       size="sm"
                       variant={d.assignee_id === "UNASSIGNED" ? "warning" : "subtle"}
                       value={d.assignee_id}
                       onValueChange={(val) => updateDraft(d.draft_id, { assignee_id: val })}
                       options={[
-                        { value: "UNASSIGNED", label: "待指定" },
+                        { value: "UNASSIGNED", label: t("common.role.unassigned") },
                         ...members.map((m) => ({
                           value: m.user_id,
                           label: formatMemberOption(m),
@@ -304,7 +316,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                     />
 
                     <CueSelect
-                      ariaLabel="快速选定时间"
+                      ariaLabel={t("workspace.review.timeAria")}
                       size="sm"
                       variant="subtle"
                       value={d.time_mode}
@@ -319,26 +331,28 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                         {
                           value: "EXACT",
                           label: d.exact_datetime
-                            ? new Date(d.exact_datetime).toLocaleString("zh-CN", {
+                            ? formatIntlDate(new Date(d.exact_datetime), {
                                 month: "numeric",
                                 day: "numeric",
                                 hour: "2-digit",
                                 minute: "2-digit",
                               })
-                            : "明天 10:00",
+                            : t("workspace.task.tomorrow10"),
                         },
                         {
                           value: "FLEXIBLE",
-                          label: d.flex_window_end ? `本周弹性（${d.flex_window_end} 前）` : "本周弹性",
+                          label: d.flex_window_end
+                            ? t("workspace.review.flexUntil", { date: d.flex_window_end })
+                            : t("common.timeMode.FLEXIBLE"),
                         },
-                        { value: "TBD", label: "待定" },
+                        { value: "TBD", label: t("common.timeMode.TBD") },
                       ]}
                     />
 
                     {d.time_mode === "EXACT" && (
                       <input
                         type="datetime-local"
-                        aria-label={`编辑 ${d.title} 开始时间`}
+                        aria-label={t("workspace.review.editTimeAria", { title: d.title })}
                         value={toDatetimeLocalValue(d.exact_datetime)}
                         onChange={(e) =>
                           updateDraft(d.draft_id, {
@@ -352,8 +366,14 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
 
                   {!detailsExpanded && (d.checklist.length > 0 || d.deliverable) && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-[#64748B]">
-                      {d.checklist.length > 0 && <span>{d.checklist.length} 项步骤</span>}
-                      {d.deliverable && <span className="truncate">· 交付物：{d.deliverable}</span>}
+                      {d.checklist.length > 0 && (
+                        <span>{tPlural("workspace.review.stepCount", d.checklist.length)}</span>
+                      )}
+                      {d.deliverable && (
+                        <span className="truncate">
+                          {t("workspace.review.deliverablePrefix", { text: d.deliverable })}
+                        </span>
+                      )}
                     </div>
                   )}
 
@@ -368,7 +388,11 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                       ) : (
                         <ChevronDown className="h-3 w-3" />
                       )}
-                      <span>{detailsExpanded ? "收起步骤与交付物" : "编辑步骤与交付物"}</span>
+                      <span>
+                        {detailsExpanded
+                          ? t("workspace.review.hideDetails")
+                          : t("workspace.review.editDetails")}
+                      </span>
                     </button>
                   </div>
 
@@ -376,7 +400,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                     <div className="mt-2 flex flex-col gap-2 border-t border-[#F1F5F9] pt-2 text-[11px]">
                       <textarea
                         rows={2}
-                        aria-label={`执行步骤 ${d.title}`}
+                        aria-label={t("workspace.review.stepsAria", { title: d.title })}
                         value={d.checklist.join("\n")}
                         onChange={(e) =>
                           updateDraft(d.draft_id, {
@@ -386,18 +410,18 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                               .filter(Boolean),
                           })
                         }
-                        placeholder="执行步骤（每行一项，最多 3 行）"
+                        placeholder={t("workspace.review.stepsPlaceholder")}
                         className="cue-field w-full resize-none rounded px-2 py-1 text-[11px]"
                       />
                       <input
                         type="text"
                         maxLength={500}
-                        aria-label={`交付物 ${d.title}`}
+                        aria-label={t("workspace.review.deliverableAria", { title: d.title })}
                         value={d.deliverable || ""}
                         onChange={(e) =>
                           updateDraft(d.draft_id, { deliverable: e.target.value || null })
                         }
-                        placeholder="交付物说明（选填）"
+                        placeholder={t("workspace.review.deliverablePlaceholder")}
                         className="cue-field w-full rounded px-2 py-1 text-[11px]"
                       />
                     </div>
@@ -410,7 +434,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                           key={ms}
                           className="rounded border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-2 py-0.5 text-[11px] text-[#64748B]"
                         >
-                          待补充：{ms}
+                          {t("workspace.review.missingPrefix", { label: ms })}
                         </span>
                       ))}
                     </div>
@@ -422,7 +446,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
 
           <FactCandidateList
             variant="review"
-            heading="识别到的项目资料（勾选同步保存）"
+            heading={t("workspace.review.factsHeading")}
             facts={facts}
             selectedIndices={selectedFactIdx}
             onToggle={(idx) =>

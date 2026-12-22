@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { t } from "../i18n";
 import { notifyQuotaOrError } from "../lib/quotaToast";
 import type { Capabilities } from "../lib/types";
 
@@ -9,10 +10,10 @@ export interface AsyncRunOptions {
   rethrow?: boolean;
 }
 
-export function useAsyncRunner(defaultErrorFallback = "操作失败，请稍后重试") {
+export function useAsyncRunner(defaultErrorFallback?: string) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const inFlightRef = useRef(false);
-  const fallbackRef = useRef(defaultErrorFallback);
+  const fallbackRef = useRef<string | undefined>(defaultErrorFallback);
   fallbackRef.current = defaultErrorFallback;
 
   const run = useCallback(
@@ -28,7 +29,7 @@ export function useAsyncRunner(defaultErrorFallback = "操作失败，请稍后�
       } catch (err) {
         if (options.rethrow) throw err;
         notifyQuotaOrError(err, {
-          fallback: options.errorFallback ?? fallbackRef.current,
+          fallback: options.errorFallback ?? fallbackRef.current ?? t("common.err.generic"),
           capabilities: options.capabilities,
         });
         return undefined;

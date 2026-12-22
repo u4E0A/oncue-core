@@ -1,28 +1,49 @@
+import { t } from "../../i18n";
 import type { CoachId, CoachTriggerReason } from "../../lib/gestureCoach";
 
 export const COACH_META: Record<
   CoachId,
-  { caption: string; retryCaption: string }
+  { get caption(): string; get retryCaption(): string }
 > = {
   week_drag_reschedule: {
-    caption: "拖动卡片改期 · 停顿预览影响",
-    retryCaption: "按住拖到目标时段 · 停顿预览影响",
+    get caption() {
+      return t("common.coach.weekDrag.caption");
+    },
+    get retryCaption() {
+      return t("common.coach.weekDrag.retry");
+    },
   },
   week_resize_duration: {
-    caption: "拖底边调整预计时长",
-    retryCaption: "贴近卡片下边缘上下拉动",
+    get caption() {
+      return t("common.coach.weekResize.caption");
+    },
+    get retryCaption() {
+      return t("common.coach.weekResize.retry");
+    },
   },
   week_other_card_locked: {
-    caption: "他人任务点开申请改期",
-    retryCaption: "他人任务无法拖动 · 点开申请改期",
+    get caption() {
+      return t("common.coach.weekOther.caption");
+    },
+    get retryCaption() {
+      return t("common.coach.weekOther.retry");
+    },
   },
   review_bidirectional_link: {
-    caption: "悬停对照原文 · 点标签改指派",
-    retryCaption: "点右侧标签改指派，或点「+ 补录」",
+    get caption() {
+      return t("common.coach.reviewLink.caption");
+    },
+    get retryCaption() {
+      return t("common.coach.reviewLink.retry");
+    },
   },
   task_lock_guard: {
-    caption: "锁定个人重要时段",
-    retryCaption: "仅负责人可锁定时间",
+    get caption() {
+      return t("common.coach.taskLock.caption");
+    },
+    get retryCaption() {
+      return t("common.coach.taskLock.retry");
+    },
   },
 };
 

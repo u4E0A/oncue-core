@@ -1,3 +1,4 @@
+import { useT } from "../i18n";
 import type {
   ScopeMember,
   TaskNegotiationItem,
@@ -37,9 +38,10 @@ export function NegotiationLeaderActions({
   onConfirmCancelChange,
   onDecide,
   showReassign = true,
-  selectAriaLabel = "选择改派成员",
+  selectAriaLabel,
   compact = false,
 }: NegotiationLeaderActionsProps) {
+  const { t } = useT();
   const isDecline = negotiation.kind === "direct_decline";
   const btnPad = compact ? "px-2.5 py-1 text-[11px]" : "px-3 py-1.5 text-xs";
 
@@ -55,7 +57,7 @@ export function NegotiationLeaderActions({
         type="text"
         value={reply}
         onChange={(e) => onReplyChange(e.target.value)}
-        placeholder="补充说明（选填）"
+        placeholder={t("inspector.neg.replyPlaceholder")}
         className={
           compact
             ? "cue-field rounded-lg px-2 py-1 text-[11px]"
@@ -72,7 +74,7 @@ export function NegotiationLeaderActions({
               onClick={() => void onDecide("accept")}
               className={`rounded-lg bg-[#0F172A] font-medium text-white hover:bg-[#1E293B] disabled:opacity-45 ${btnPad}`}
             >
-              采纳建议
+              {t("inspector.neg.accept")}
             </button>
             <button
               type="button"
@@ -82,7 +84,7 @@ export function NegotiationLeaderActions({
                 compact ? "px-2 py-1 text-[11px]" : "px-2.5 py-1.5 text-xs"
               }`}
             >
-              维持原安排
+              {t("inspector.neg.reject")}
             </button>
           </>
         )}
@@ -90,14 +92,14 @@ export function NegotiationLeaderActions({
         {showReassign && candidateMembers.length > 0 && (
           <div className="flex items-center gap-1.5">
             <CueSelect
-              ariaLabel={selectAriaLabel}
+              ariaLabel={selectAriaLabel || t("inspector.neg.reassignAria")}
               size="sm"
               value={selectedAssignee}
               onValueChange={onSelectedAssigneeChange}
               options={candidateMembers.map((m) => ({
                 value: m.user_id,
                 label: m.display_name,
-                badge: m.status === "SHADOW" ? "待认领" : undefined,
+                badge: m.status === "SHADOW" ? t("workspace.task.unclaimed") : undefined,
                 avatarText: compact ? undefined : m.display_name.slice(0, 1),
               }))}
             />
@@ -109,7 +111,7 @@ export function NegotiationLeaderActions({
                 compact ? "px-2.5 py-1 text-[11px]" : "px-2.5 py-1.5 text-xs"
               }`}
             >
-              确认改派
+              {t("inspector.neg.confirmReassign")}
             </button>
           </div>
         )}
@@ -123,7 +125,7 @@ export function NegotiationLeaderActions({
               compact ? "px-2 py-1 text-[11px]" : "px-2.5 py-1.5 text-xs"
             }`}
           >
-            转为待指派
+            {t("inspector.neg.toUnassigned")}
           </button>
         )}
 
@@ -132,9 +134,9 @@ export function NegotiationLeaderActions({
           onConfirmingChange={onConfirmCancelChange}
           onConfirm={() => onDecide("cancel_task")}
           busy={busy}
-          triggerLabel="取消任务"
-          confirmLabel="确认取消"
-          cancelLabel="暂不"
+          triggerLabel={t("inspector.neg.cancelTask")}
+          confirmLabel={t("inspector.neg.cancelConfirm")}
+          cancelLabel={t("inspector.neg.cancelKeep")}
           wrapperClassName="ml-auto"
           confirmWrapperClassName="ml-auto flex items-center gap-1.5"
           triggerClassName={`rounded-lg border border-[#FECACA] bg-white text-[#DC2626] hover:bg-[#FEF2F2] disabled:opacity-45 ${

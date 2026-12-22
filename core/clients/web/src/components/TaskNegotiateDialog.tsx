@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, CheckCircle2, MessageSquare, Sparkles, X } from "lucide-react";
+import { formatIntlList, useT } from "../i18n";
 import { api, formatFriendlyError } from "../lib/api";
 import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../lib/dateUtils";
 import { getTaskLimits, normalizeChecklistLines } from "../lib/taskValidation";
@@ -27,11 +28,11 @@ interface TaskNegotiateDialogProps {
 
 type BargainStance = Exclude<TaskNegotiationStance, "DIRECT_DECLINE">;
 
-const STANCE_OPTIONS: Array<{ value: BargainStance; label: string }> = [
-  { value: "COUNTER_TERMS", label: "调整时间 / 时长" },
-  { value: "PROPOSE_CHANGES", label: "调整范围 / 交付物" },
-  { value: "REQUEST_REASSIGN", label: "建议转派" },
-  { value: "SUGGEST_CANCEL", label: "建议取消" },
+const STANCE_KEYS: readonly BargainStance[] = [
+  "COUNTER_TERMS",
+  "PROPOSE_CHANGES",
+  "REQUEST_REASSIGN",
+  "SUGGEST_CANCEL",
 ];
 
 export function TaskNegotiateDialog({
@@ -42,7 +43,12 @@ export function TaskNegotiateDialog({
   llmConfigured,
   onSubmitted,
 }: TaskNegotiateDialogProps) {
+  const { t, tPlural } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
+  const stanceOptions = STANCE_KEYS.map((value) => ({
+    value,
+    label: t(`inspector.dialog.stance.${value}`),
+  }));
 
   const [rawMessage, setRawMessage] = useState("");
   const [parseSource, setParseSource] = useState<"llm" | "manual">("manual");
@@ -71,11 +77,7 @@ export function TaskNegotiateDialog({
     setParseSource("manual");
     setHasParsedWithAi(false);
     setPreviewReady(!llmConfigured);
-    setParseNotice(
-      llmConfigured
-        ? null
-        : "未启用 AI 解析，请直接填写下方调整方案。"
-    );
+    setParseNotice(llmConfigured ? null : t("inspector.dialog.manualNotice"));
     setStance("COUNTER_TERMS");
     setSummaryForRecipient("");
     setDueLocal(toDatetimeLocalValue(task.due_at));
@@ -101,7 +103,7 @@ export function TaskNegotiateDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, task, llmConfigured]);
+  }, [open, task, llmConfigured, t]);
 
   const applySuggestion = (sug: NegotiationSuggestionItem) => {
     setActiveSuggestionId(sug.suggestion_id);
@@ -121,7 +123,7 @@ export function TaskNegotiateDialog({
     setSuggestedAssigneeId(ch.suggested_assignee_id ?? "");
     setImpact(sug.impact_summary ?? null);
     setPreviewReady(true);
-    setParseNotice(`已填入「${sug.label}」，可微调后发送`);
+    setParseNotice(t("inspector.dialog.appliedPreset", { label: sug.label }));
   };
 
   const handleGenerateAiSuggestions = async () => {
@@ -133,7 +135,7 @@ export function TaskNegotiateDialog({
         setAiPresets(res.items);
       }
     } catch {
-      setParseNotice("AI 生成失败，请使用推荐方案或手动填写");
+      setParseNotice(t("inspector.dialog.aiGenFailed"));
     } finally {
       setLoadingAiPresets(false);
     }
@@ -175,11 +177,11 @@ export function TaskNegotiateDialog({
   const handleParseWithAI = async () => {
     const cleanRaw = rawMessage.trim();
     if (!cleanRaw) {
-      pushToast({ message: "请先输入一段协商说明", tone: "warn" });
+      pushToast({ message: t("inspector.dialog.errEmpty"), tone: "warn" });
       return;
     }
     if (cleanRaw.length > 800) {
-      pushToast({ message: "协商说明不能超过 800 个字", tone: "warn" });
+      pushToast({ message: t("inspector.dialog.errRawLen"), tone: "warn" });
       return;
     }
     setParsing(true);
@@ -199,8 +201,8 @@ export function TaskNegotiateDialog({
       setImpact(res.impact_summary);
       setPreviewReady(true);
     } catch (err) {
-      const msg = formatFriendlyError(err, "AI 解析不可用");
-      setParseNotice(`${msg}，已展开手动调整表单`);
+      const msg = formatFriendlyError(err, t("inspector.dialog.parseUnavailable"));
+      setParseNotice(t("inspector.dialog.parseFailedFallback", { msg }));
       setParseSource("manual");
       if (!summaryForRecipient.trim()) {
         setSummaryForRecipient(cleanRaw.slice(0, 160));
@@ -215,15 +217,15 @@ export function TaskNegotiateDialog({
     const cleanRaw = rawMessage.trim();
     const cleanSummary = summaryForRecipient.trim() || cleanRaw.slice(0, 160);
     if (!cleanRaw && !cleanSummary) {
-      pushToast({ message: "请填写协商说明或摘要", tone: "warn" });
+      pushToast({ message: t("inspector.dialog.errSummaryOrRaw"), tone: "warn" });
       return;
     }
     if (cleanRaw.length > 800) {
-      pushToast({ message: "协商说明不能超过 800 个字", tone: "warn" });
+      pushToast({ message: t("inspector.dialog.errRawLen"), tone: "warn" });
       return;
     }
     if (cleanSummary.length > 240) {
-      pushToast({ message: "协商摘要不能超过 240 个字", tone: "warn" });
+      pushToast({ message: t("inspector.dialog.errSummaryLen"), tone: "warn" });
       return;
     }
 
@@ -241,7 +243,10 @@ export function TaskNegotiateDialog({
       const limits = getTaskLimits();
       const cleanDeliv = deliverable.trim();
       if (cleanDeliv.length > limits.maxDeliverableChars) {
-        pushToast({ message: `交付物说明不能超过 ${limits.maxDeliverableChars} 个字`, tone: "warn" });
+        pushToast({
+          message: t("common.validate.deliverableTooLong", { maxChars: limits.maxDeliverableChars }),
+          tone: "warn",
+        });
         return;
       }
       if (cleanDeliv && cleanDeliv !== (task.deliverable || "")) {
@@ -249,11 +254,19 @@ export function TaskNegotiateDialog({
       }
       const rawChecklistLines = normalizeChecklistLines(checklistText);
       if (rawChecklistLines.length > limits.maxChecklistItems) {
-        pushToast({ message: `执行步骤最多 ${limits.maxChecklistItems} 项`, tone: "warn" });
+        pushToast({
+          message: t("common.validate.checklistMaxItems", { maxItems: limits.maxChecklistItems }),
+          tone: "warn",
+        });
         return;
       }
       if (rawChecklistLines.some((line) => line.length > limits.maxChecklistItemChars)) {
-        pushToast({ message: `每项执行步骤不能超过 ${limits.maxChecklistItemChars} 个字`, tone: "warn" });
+        pushToast({
+          message: t("common.validate.checklistItemTooLong", {
+            maxChars: limits.maxChecklistItemChars,
+          }),
+          tone: "warn",
+        });
         return;
       }
       const cleanChecklist = rawChecklistLines;
@@ -277,12 +290,12 @@ export function TaskNegotiateDialog({
         proposed_changes: changes,
         parse_source: parseSource,
       });
-      pushToast({ message: "协商方案已发送给发起人", tone: "success" });
+      pushToast({ message: t("inspector.dialog.sent"), tone: "success" });
       onSubmitted();
       onOpenChange(false);
     } catch (err) {
       pushToast({
-        message: formatFriendlyError(err, "发送协商提案失败"),
+        message: formatFriendlyError(err, t("inspector.dialog.sendFailed")),
         tone: "warn",
       });
     } finally {
@@ -299,13 +312,13 @@ export function TaskNegotiateDialog({
             <div className="flex items-center gap-2">
               <MessageSquare className="h-4 w-4 text-[#0E7490]" />
               <Dialog.Title className="text-sm font-semibold text-[#0F172A]">
-                协商调整 · {task.title}
+                {t("inspector.dialog.title", { title: task.title })}
               </Dialog.Title>
             </div>
             <Dialog.Close asChild>
               <button
                 type="button"
-                aria-label="关闭协商弹窗"
+                aria-label={t("inspector.dialog.closeAria")}
                 className="rounded-lg p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
               >
                 <X className="h-4 w-4" />
@@ -318,7 +331,7 @@ export function TaskNegotiateDialog({
               <div className="flex flex-col gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-[#334155]">
-                    推荐方案
+                    {t("inspector.dialog.presetsHeading")}
                   </span>
                   {llmConfigured && (
                     <button
@@ -327,7 +340,9 @@ export function TaskNegotiateDialog({
                       onClick={() => void handleGenerateAiSuggestions()}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 py-0.5 text-[11px] font-medium text-[#3B5BDB] transition-colors hover:border-[#3B5BDB] hover:bg-[#EEF2FF] disabled:opacity-50"
                     >
-                      {loadingAiPresets ? "生成中…" : "AI 生成推荐"}
+                      {loadingAiPresets
+                        ? t("inspector.dialog.aiSuggesting")
+                        : t("inspector.dialog.aiSuggest")}
                     </button>
                   )}
                 </div>
@@ -362,13 +377,13 @@ export function TaskNegotiateDialog({
             )}
             <div className="flex flex-col gap-1.5">
               <label className="font-medium text-[#0F172A]">
-                说明原因或替代方案
+                {t("inspector.dialog.reasonLabel")}
               </label>
               <textarea
                 rows={3}
                 value={rawMessage}
                 onChange={(e) => setRawMessage(e.target.value)}
-                placeholder="例如：周四下午冲突，建议顺延至周五 10:00"
+                placeholder={t("inspector.dialog.reasonPlaceholder")}
                 className="cue-field w-full rounded-xl px-3 py-2 text-xs"
               />
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -388,7 +403,9 @@ export function TaskNegotiateDialog({
                     }}
                     className="text-[11px] font-medium text-[#64748B] underline hover:text-[#0F172A]"
                   >
-                    {previewReady ? "收起详细调整项" : "展开详细调整项"}
+                    {previewReady
+                      ? t("inspector.dialog.hideDetails")
+                      : t("inspector.dialog.showDetails")}
                   </button>
                 )}
                 <div className="ml-auto flex items-center gap-2">
@@ -400,7 +417,11 @@ export function TaskNegotiateDialog({
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[#0E7490] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      {parsing ? "解析中…" : hasParsedWithAi ? "重新解析" : "AI 解析方案"}
+                      {parsing
+                        ? t("inspector.dialog.parsing")
+                        : hasParsedWithAi
+                          ? t("inspector.dialog.reparse")
+                          : t("inspector.dialog.parseWithAi")}
                     </button>
                   )}
                 </div>
@@ -417,14 +438,14 @@ export function TaskNegotiateDialog({
               <div className="flex flex-col gap-3 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[#0F172A]">
-                    方案预览
+                    {t("inspector.dialog.previewTitle")}
                   </span>
                   <CueSelect
-                    ariaLabel="协商诉求类型"
+                    ariaLabel={t("inspector.dialog.stanceAria")}
                     size="sm"
                     value={stance}
                     onValueChange={(v) => setStance(v as BargainStance)}
-                    options={STANCE_OPTIONS}
+                    options={stanceOptions}
                   />
                 </div>
 
@@ -433,16 +454,20 @@ export function TaskNegotiateDialog({
                     <div className="flex items-start gap-2 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 text-[11px] text-[#991B1B]">
                       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <div>
-                        <div className="font-medium">排期影响提示</div>
-                        {impact.has_hard_conflict && <div>目标时段与已锁定日程冲突</div>}
+                        <div className="font-medium">{t("inspector.dialog.impactHeading")}</div>
+                        {impact.has_hard_conflict && <div>{t("inspector.dialog.impactHard")}</div>}
                         {impact.causes_cascade && (
                           <div>
-                            可能影响 {impact.downstream_shift_count || impact.downstream_titles?.length || 1}{" "}
-                            项后续关联任务
-                            {impact.downstream_titles && impact.downstream_titles.length > 0
-                              ? `（${impact.downstream_titles.join("、")}）`
-                              : ""}
-                            。
+                            {tPlural(
+                              "inspector.dialog.impactCascade",
+                              impact.downstream_shift_count || impact.downstream_titles?.length || 1,
+                              {
+                                targets:
+                                  impact.downstream_titles && impact.downstream_titles.length > 0
+                                    ? ` (${formatIntlList(impact.downstream_titles)})`
+                                    : "",
+                              }
+                            )}
                           </div>
                         )}
                       </div>
@@ -450,32 +475,36 @@ export function TaskNegotiateDialog({
                   ) : impact && dueLocal ? (
                     <div className="flex items-center gap-1.5 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-1.5 text-[11px] text-[#047857]">
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                      <span>目标时段无排期冲突</span>
+                      <span>{t("inspector.dialog.impactOk")}</span>
                     </div>
                   ) : null)}
 
                 <div className="flex flex-col gap-1">
-                  <span className="text-[11px] text-[#64748B]">给发起人的调整摘要</span>
+                  <span className="text-[11px] text-[#64748B]">
+                    {t("inspector.dialog.summaryLabel")}
+                  </span>
                   <input
                     type="text"
                     maxLength={240}
                     value={summaryForRecipient}
                     onChange={(e) => setSummaryForRecipient(e.target.value)}
-                    placeholder="简明概括本次调整建议"
+                    placeholder={t("inspector.dialog.summaryPlaceholder")}
                     className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
                   />
                 </div>
 
                 {stance === "REQUEST_REASSIGN" && (
                   <div className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-[#0F172A]">建议改派对象</span>
+                    <span className="text-[11px] font-medium text-[#0F172A]">
+                      {t("inspector.dialog.assigneeLabel")}
+                    </span>
                     <CueSelect
-                      ariaLabel="建议改派对象"
+                      ariaLabel={t("inspector.dialog.assigneeLabel")}
                       value={suggestedAssigneeId}
                       onValueChange={setSuggestedAssigneeId}
                       options={[
-                        { value: "", label: "维持原负责人" },
-                        { value: "UNASSIGNED", label: "转为待指派" },
+                        { value: "", label: t("inspector.dialog.keepAssignee") },
+                        { value: "UNASSIGNED", label: t("inspector.neg.unassigned") },
                         ...members.map((m) => ({
                           value: m.user_id,
                           label: m.display_name,
@@ -490,7 +519,9 @@ export function TaskNegotiateDialog({
                   <>
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       <label className="flex flex-col gap-1">
-                        <span className="text-[11px] text-[#64748B]">建议时间</span>
+                        <span className="text-[11px] text-[#64748B]">
+                          {t("inspector.dialog.timeLabel")}
+                        </span>
                         <input
                           type="datetime-local"
                           value={dueLocal}
@@ -499,7 +530,9 @@ export function TaskNegotiateDialog({
                         />
                       </label>
                       <label className="flex flex-col gap-1">
-                        <span className="text-[11px] text-[#64748B]">预计时长（分钟）</span>
+                        <span className="text-[11px] text-[#64748B]">
+                          {t("inspector.dialog.durationLabel")}
+                        </span>
                         <input
                           type="number"
                           min={15}
@@ -514,26 +547,30 @@ export function TaskNegotiateDialog({
 
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       <label className="flex flex-col gap-1">
-                        <span className="text-[11px] text-[#64748B]">建议交付物范围</span>
+                        <span className="text-[11px] text-[#64748B]">
+                          {t("inspector.dialog.deliverableLabel")}
+                        </span>
                         <input
                           type="text"
                           maxLength={500}
                           value={deliverable}
                           onChange={(e) => setDeliverable(e.target.value)}
-                          placeholder="选填：如先交核心模块"
+                          placeholder={t("inspector.dialog.deliverablePlaceholder")}
                           className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
                         />
                       </label>
                       {stance !== "REQUEST_REASSIGN" && (
                         <div className="flex flex-col gap-1">
-                          <span className="text-[11px] text-[#64748B]">建议改派对象（选填）</span>
+                          <span className="text-[11px] text-[#64748B]">
+                            {t("inspector.dialog.assigneeOptional")}
+                          </span>
                           <CueSelect
-                            ariaLabel="建议改派对象"
+                            ariaLabel={t("inspector.dialog.assigneeLabel")}
                             value={suggestedAssigneeId}
                             onValueChange={setSuggestedAssigneeId}
                             options={[
-                              { value: "", label: "维持原负责人" },
-                              { value: "UNASSIGNED", label: "转为待指派" },
+                              { value: "", label: t("inspector.dialog.keepAssignee") },
+                              { value: "UNASSIGNED", label: t("inspector.neg.unassigned") },
                               ...members.map((m) => ({
                                 value: m.user_id,
                                 label: m.display_name,
@@ -546,12 +583,14 @@ export function TaskNegotiateDialog({
                     </div>
 
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px] text-[#64748B]">建议执行步骤（每行一条，最多 3 条）</span>
+                      <span className="text-[11px] text-[#64748B]">
+                        {t("inspector.dialog.stepsLabel")}
+                      </span>
                       <textarea
                         rows={2}
                         value={checklistText}
                         onChange={(e) => setChecklistText(e.target.value)}
-                        placeholder="每行填写一条执行步骤…"
+                        placeholder={t("inspector.dialog.stepsPlaceholder")}
                         className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
                       />
                     </label>
@@ -567,7 +606,7 @@ export function TaskNegotiateDialog({
               onClick={() => onOpenChange(false)}
               className="rounded-lg px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9]"
             >
-              取消
+              {t("common.action.cancel")}
             </button>
             <button
               type="button"
@@ -575,7 +614,7 @@ export function TaskNegotiateDialog({
               onClick={() => void handleSubmit()}
               className="rounded-lg bg-[#0F172A] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
             >
-              {submitting ? "发送中…" : "发送方案"}
+              {submitting ? t("inspector.dialog.sending") : t("inspector.dialog.send")}
             </button>
           </div>
         </Dialog.Content>

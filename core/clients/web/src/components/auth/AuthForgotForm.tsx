@@ -1,4 +1,5 @@
 import type { FormEvent } from "react";
+import { useT } from "../../i18n";
 
 interface AuthForgotFormProps {
   smtpConfigured?: boolean;
@@ -23,35 +24,36 @@ export function AuthForgotForm({
   onBackLogin,
   onGoReset,
 }: AuthForgotFormProps) {
+  const { t } = useT();
   return (
     <form onSubmit={(e) => void onSubmit(e)} className="flex flex-col gap-3 text-xs">
       <div className="flex items-center justify-between">
-        <h2 className="m-0 text-sm font-semibold text-[#0F172A]">找回密码</h2>
+        <h2 className="m-0 text-sm font-semibold text-[#0F172A]">{t("auth.forgotTitle")}</h2>
         <button
           type="button"
           onClick={onBackLogin}
           className="text-xs text-[#64748B] hover:text-[#0F172A]"
         >
-          返回登录
+          {t("auth.backToLogin")}
         </button>
       </div>
       {smtpConfigured === false ? (
         <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 text-xs leading-relaxed text-[#92400E]">
-          当前站点尚未配置邮件发送服务，无法通过邮箱自助找回密码。请联系系统管理员在管理后台为您重设密码。
+          {t("auth.forgotNoSmtp")}
         </div>
       ) : (
         <>
           <p className="text-[11px] leading-relaxed text-[#64748B]">
-            输入账号 ID 或绑定邮箱，系统将发送密码重置链接（1 小时内有效）。
+            {t("auth.forgotDesc")}
           </p>
           <label className="text-[#475569]">
-            <span>用户名或绑定邮箱</span>
+            <span>{t("auth.usernameOrEmail")}</span>
             <input
               required
               type="text"
               value={forgotIdent}
               onChange={(e) => setForgotIdent(e.target.value)}
-              placeholder="linxi 或 you@company.com"
+              placeholder={t("auth.usernameOrEmailPlaceholder")}
               className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
             />
           </label>
@@ -70,14 +72,14 @@ export function AuthForgotForm({
             disabled={submitting || !forgotIdent.trim()}
             className="rounded-lg bg-[#0F172A] py-2.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-50"
           >
-            {submitting ? "发送中…" : "发送重置邮件"}
+            {submitting ? t("auth.forgotSending") : t("auth.forgotSubmit")}
           </button>
           <button
             type="button"
             onClick={onGoReset}
             className="text-center text-[11px] text-[#0E7490] hover:underline"
           >
-            已收到重置令牌？去设置新密码
+            {t("auth.forgotHaveToken")}
           </button>
         </>
       )}

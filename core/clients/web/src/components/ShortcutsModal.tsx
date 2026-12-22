@@ -1,6 +1,7 @@
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
+import { useT } from "../i18n";
 import { formatModShortcut } from "../lib/platform";
 import { GestureCoachGallery } from "./GestureCoach";
 
@@ -9,35 +10,32 @@ interface ShortcutsModalProps {
   onOpenChange: (open: boolean) => void;
 }
 
-function getShortcutGroups() {
-  return [
+export function ShortcutsModal({ open, onOpenChange }: ShortcutsModalProps) {
+  const { t } = useT();
+  const [tab, setTab] = useState<"demos" | "keys">("demos");
+  const shortcutGroups = [
     {
-      title: "全局与导航",
+      title: t("common.shortcuts.groupGlobal"),
       items: [
-        { keys: formatModShortcut("K"), desc: "命令与搜索" },
-        { keys: "C", desc: "聚焦输入框" },
-        { keys: "1 / 2 / 3", desc: "时间轴 / 周视图 / 看板" },
-        { keys: "?", desc: "打开帮助" },
-        { keys: "Esc", desc: "关闭浮层" },
+        { keys: formatModShortcut("K"), desc: t("common.shortcuts.cmdPalette") },
+        { keys: "C", desc: t("common.shortcuts.focusComposer") },
+        { keys: "1 / 2 / 3", desc: t("common.shortcuts.switchViews") },
+        { keys: "?", desc: t("common.shortcuts.openHelp") },
+        { keys: "Esc", desc: t("common.shortcuts.closeOverlay") },
       ],
     },
     {
-      title: "排期与操作",
+      title: t("common.shortcuts.groupSchedule"),
       items: [
-        { keys: "← / → / T", desc: "切换上一周 / 下一周 / 本周" },
-        { keys: "J / K", desc: "上下移动焦点" },
-        { keys: "Enter / Space", desc: "打开右侧详情" },
-        { keys: "L", desc: "锁定或解锁时间" },
-        { keys: "E", desc: "仅看可执行" },
-        { keys: formatModShortcut("Z"), desc: "5 秒内撤销" },
+        { keys: "← / → / T", desc: t("common.shortcuts.shiftWeek") },
+        { keys: "J / K", desc: t("common.shortcuts.moveFocus") },
+        { keys: "Enter / Space", desc: t("common.shortcuts.openInspector") },
+        { keys: "L", desc: t("common.shortcuts.toggleLock") },
+        { keys: "E", desc: t("common.shortcuts.readyOnly") },
+        { keys: formatModShortcut("Z"), desc: t("common.shortcuts.undo5s") },
       ],
     },
   ];
-}
-
-export function ShortcutsModal({ open, onOpenChange }: ShortcutsModalProps) {
-  const [tab, setTab] = useState<"demos" | "keys">("demos");
-  const shortcutGroups = getShortcutGroups();
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -55,7 +53,7 @@ export function ShortcutsModal({ open, onOpenChange }: ShortcutsModalProps) {
                     : "text-[#64748B] hover:text-[#0F172A]"
                 }`}
               >
-                操作演示
+                {t("common.shortcuts.tabDemos")}
               </button>
               <button
                 type="button"
@@ -66,10 +64,10 @@ export function ShortcutsModal({ open, onOpenChange }: ShortcutsModalProps) {
                     : "text-[#64748B] hover:text-[#0F172A]"
                 }`}
               >
-                键盘快捷键
+                {t("common.shortcuts.tabKeys")}
               </button>
             </div>
-            <Dialog.Title className="sr-only">操作演示与快捷键</Dialog.Title>
+            <Dialog.Title className="sr-only">{t("common.shortcuts.dialogTitle")}</Dialog.Title>
             <Dialog.Close className="rounded-lg p-1 text-[#64748B] hover:bg-[#F1F5F9]">
               <X className="h-4 w-4" />
             </Dialog.Close>

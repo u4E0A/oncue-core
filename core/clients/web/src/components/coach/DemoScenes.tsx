@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { motion } from "motion/react";
 import { Lock, Unlock } from "lucide-react";
+import { useT } from "../../i18n";
 import type { CoachId } from "../../lib/gestureCoach";
 import { DemoCursor, DemoStage } from "./DemoCursor";
 
@@ -15,10 +16,11 @@ const WEEK_DRAG_TRANSITION = {
 };
 
 function WeekDragDemo() {
+  const { t } = useT();
   return (
     <DemoStage>
       <div className="absolute inset-1 grid grid-cols-3 gap-1.5">
-        {["周三", "周四", "周五"].map((label) => (
+        {[t("common.coach.demo.wed"), t("common.coach.demo.thu"), t("common.coach.demo.fri")].map((label) => (
           <div
             key={label}
             className="relative rounded-md border border-[#E2E8F0]/85 bg-white px-1.5 py-1"
@@ -97,9 +99,9 @@ function WeekDragDemo() {
           transition={WEEK_DRAG_TRANSITION}
           className="absolute -top-[11px] right-0 rounded border border-[#FCD34D] bg-[#FFFBEB] px-1 text-[7px] font-semibold leading-[10px] text-[#B45309]"
         >
-          → 顺延预览
+          {t("common.coach.demo.shiftPreview")}
         </motion.span>
-        <span className="truncate">后续发布</span>
+        <span className="truncate">{t("common.coach.demo.followUp")}</span>
       </motion.div>
 
       <motion.div
@@ -131,7 +133,7 @@ function WeekDragDemo() {
           transition={WEEK_DRAG_TRANSITION}
           className="pointer-events-none absolute -inset-1 rounded-md border border-[#0E7490]/65"
         />
-        联调接口
+        <span className="truncate">{t("common.coach.demo.apiSync")}</span>
       </motion.div>
 
       <DemoCursor
@@ -157,6 +159,7 @@ const WEEK_RESIZE_TRANSITION = {
 };
 
 function WeekResizeDemo() {
+  const { t } = useT();
   return (
     <DemoStage>
       <div className="relative h-[88px] w-[156px] rounded-md border border-[#E2E8F0] bg-white px-2 py-1.5">
@@ -189,9 +192,9 @@ function WeekResizeDemo() {
         transition={WEEK_RESIZE_TRANSITION}
         className="absolute left-[66px] top-[18px] z-20 flex w-[114px] flex-col justify-between overflow-hidden rounded border border-[#0E7490] border-l-[3px] bg-[#ECFEFF]/85 px-2 py-1"
       >
-        <div className="flex items-center justify-between text-[9px] font-semibold text-[#0F172A]">
-          <span>评审原型</span>
-          <span className="font-mono-num relative h-3 w-7 text-right text-[8px] font-semibold text-[#0E7490]">
+        <div className="flex items-center justify-between gap-1 text-[9px] font-semibold text-[#0F172A]">
+          <span className="truncate">{t("common.coach.demo.reviewProto")}</span>
+          <span className="font-mono-num relative h-3 w-7 shrink-0 text-right text-[8px] font-semibold text-[#0E7490]">
             <motion.span
               animate={{ opacity: [1, 1, 1, 0, 0, 0, 0, 0, 0] }}
               transition={WEEK_RESIZE_TRANSITION}
@@ -214,7 +217,7 @@ function WeekResizeDemo() {
             transition={WEEK_RESIZE_TRANSITION}
             className="font-mono-num text-[7px] leading-none text-[#0E7490]/80"
           >
-            15 分钟吸附
+            {t("common.coach.demo.snap15")}
           </motion.span>
           <div className="h-[3px] w-8 rounded-full bg-[#0E7490]/55" />
         </div>
@@ -243,6 +246,7 @@ const WEEK_OTHER_TRANSITION = {
 };
 
 function WeekOtherCardDemo() {
+  const { t } = useT();
   return (
     <DemoStage>
       <div className="absolute left-[6px] top-[6px] flex h-[84px] w-[130px] items-center justify-center rounded-md border border-[#E2E8F0] bg-white p-2">
@@ -263,8 +267,8 @@ function WeekOtherCardDemo() {
           transition={WEEK_OTHER_TRANSITION}
           className="h-[46px] w-[114px] rounded border border-l-[3px] border-l-[#0EA5E9] bg-[#F8FAFC] px-2 py-1.5"
         >
-          <div className="text-[9px] text-[#0284C7]">团队 · 队友</div>
-          <div className="mt-0.5 text-[10px] font-semibold text-[#0F172A]">拍活动样片</div>
+          <div className="truncate text-[9px] text-[#0284C7]">{t("common.coach.demo.teamTeammate")}</div>
+          <div className="mt-0.5 truncate text-[10px] font-semibold text-[#0F172A]">{t("common.coach.demo.shootVideo")}</div>
         </motion.div>
       </div>
 
@@ -307,7 +311,7 @@ function WeekOtherCardDemo() {
           transition={WEEK_OTHER_TRANSITION}
           className="rounded px-1 py-1 text-center text-[8px] font-semibold"
         >
-          申请改期
+          {t("common.coach.demo.requestMove")}
         </motion.div>
       </motion.div>
 
@@ -334,6 +338,7 @@ const REVIEW_LINK_TRANSITION = {
 };
 
 function ReviewLinkDemo() {
+  const { t } = useT();
   return (
     <DemoStage>
       <div className="absolute left-[6px] top-[6px] flex h-[84px] w-[102px] flex-col justify-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white p-2">
@@ -372,7 +377,7 @@ function ReviewLinkDemo() {
           transition={REVIEW_LINK_TRANSITION}
           className="flex flex-col gap-1.5 rounded border p-1.5"
         >
-          <div className="text-[9px] font-semibold text-[#0F172A]">拍活动样片</div>
+          <div className="truncate text-[9px] font-semibold text-[#0F172A]">{t("common.coach.demo.shootVideo")}</div>
           <motion.div
             animate={{
               backgroundColor: [
@@ -402,14 +407,14 @@ function ReviewLinkDemo() {
               animate={{ opacity: [1, 1, 1, 0, 0, 0, 1] }}
               transition={REVIEW_LINK_TRANSITION}
             >
-              阿杰 ▾
+              {t("common.coach.demo.assigneeChip")} ▾
             </motion.span>
             <motion.span
               animate={{ opacity: [0, 0, 0, 1, 1, 1, 0] }}
               transition={REVIEW_LINK_TRANSITION}
               className="absolute inset-0 flex items-center justify-center"
             >
-              阿杰 ✓
+              {t("common.coach.demo.assigneeChip")} ✓
             </motion.span>
           </motion.div>
         </motion.div>
@@ -438,18 +443,19 @@ const TASK_LOCK_TRANSITION = {
 };
 
 function TaskLockDemo() {
+  const { t } = useT();
   return (
     <DemoStage>
-      <div className="absolute left-[16px] top-[20px] flex h-[56px] w-[192px] items-center justify-between rounded-lg border border-[#E2E8F0] border-l-[3px] border-l-[#0E7490] bg-white px-2.5 py-2 shadow-2xs">
-        <div>
+      <div className="absolute left-[16px] top-[20px] flex h-[56px] w-[192px] items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] border-l-[3px] border-l-[#0E7490] bg-white px-2.5 py-2 shadow-2xs">
+        <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="text-[10px] font-semibold text-[#0F172A]">医院复查</span>
+            <span className="truncate text-[10px] font-semibold text-[#0F172A]">{t("common.coach.demo.clinicCheck")}</span>
             <motion.span
               animate={{ opacity: [0, 0, 1, 1, 1, 0] }}
               transition={TASK_LOCK_TRANSITION}
-              className="rounded bg-[#FFFBEB] px-1 py-0.2 text-[7px] font-semibold text-[#B45309]"
+              className="shrink-0 rounded bg-[#FFFBEB] px-1 py-0.2 text-[7px] font-semibold text-[#B45309]"
             >
-              已锁
+              {t("common.coach.demo.locked")}
             </motion.span>
           </div>
           <div className="font-mono-num text-[9px] text-[#94A3B8]">15:00–16:30</div>

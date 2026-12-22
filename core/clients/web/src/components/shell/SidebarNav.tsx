@@ -1,14 +1,15 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { BookMarked, CalendarDays, Inbox, Plus } from "lucide-react";
+import { useT } from "../../i18n";
 import { SPRING_SNAPPY } from "../../lib/motion";
 import type { NavTarget, Scope } from "../../lib/types";
 import { CueMark } from "../CueMark";
 
-const TIER_LABEL: Record<string, { text: string; cls: string }> = {
-  SHARED: { text: "共享", cls: "bg-[#E2E8F0] text-[#475569]" },
-  SCOPED: { text: "仅忙闲", cls: "bg-[#E2E8F0] text-[#475569]" },
-  FEDERATED: { text: "外部", cls: "bg-[#FEF3C7] text-[#92400E]" },
+const TIER_CLS: Record<string, string> = {
+  SHARED: "bg-[#E2E8F0] text-[#475569]",
+  SCOPED: "bg-[#E2E8F0] text-[#475569]",
+  FEDERATED: "bg-[#FEF3C7] text-[#92400E]",
 };
 
 function NavButton({
@@ -71,6 +72,7 @@ export function SidebarNav({
   teamScopes,
   onCreateScope,
 }: SidebarNavProps) {
+  const { t } = useT();
   const [newTeamOpen, setNewTeamOpen] = useState(false);
   const [newTeamName, setNewTeamName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -99,12 +101,12 @@ export function SidebarNav({
         </div>
       </div>
 
-      <nav aria-label="主导航" className="flex flex-col gap-0.5">
+      <nav aria-label={t("workspace.nav.aria")} className="flex flex-col gap-0.5">
         <NavButton
           active={activeNav === "me"}
           onClick={() => onSelectNav("me")}
           icon={<CalendarDays className="h-[15px] w-[15px]" />}
-          label="我的排期"
+          label={t("workspace.nav.me")}
           trailing={
             <span className="font-mono-num text-[11px] text-[#64748B]">{myScheduledCount}</span>
           }
@@ -113,7 +115,7 @@ export function SidebarNav({
           active={activeNav === "inbox"}
           onClick={() => onSelectNav("inbox")}
           icon={<Inbox className="h-[15px] w-[15px]" />}
-          label="待处理"
+          label={t("workspace.nav.inbox")}
           trailing={
             inboxCount > 0 ? (
               <span className="font-mono-num rounded-full bg-[#0E7490] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
@@ -126,17 +128,17 @@ export function SidebarNav({
           active={activeNav === "facts"}
           onClick={() => onSelectNav("facts")}
           icon={<BookMarked className="h-[15px] w-[15px]" />}
-          label="项目资料"
+          label={t("workspace.nav.facts")}
           trailing={<span className="font-mono-num text-[11px] text-[#64748B]">{factsCount}</span>}
         />
       </nav>
 
       <div className="flex flex-col gap-0.5">
         <div className="flex items-center justify-between px-2.5 pb-1">
-          <span className="text-[11px] font-medium text-[#64748B]">工作区</span>
+          <span className="text-[11px] font-medium text-[#64748B]">{t("workspace.nav.workspaces")}</span>
           <button
             type="button"
-            title="新建工作区"
+            title={t("workspace.nav.newWorkspace")}
             onClick={() => setNewTeamOpen((v) => !v)}
             className="rounded p-0.5 text-[#64748B] transition-colors hover:bg-white hover:text-[#0F172A]"
           >
@@ -162,7 +164,7 @@ export function SidebarNav({
                       void submitNewTeam();
                     }
                   }}
-                  placeholder="工作区名称…"
+                  placeholder={t("workspace.nav.newWorkspacePlaceholder")}
                   className="min-w-0 flex-1 bg-transparent px-1.5 py-0.5 text-xs outline-none"
                 />
                 <button
@@ -171,7 +173,7 @@ export function SidebarNav({
                   onClick={() => void submitNewTeam()}
                   className="rounded bg-[#0F172A] px-2 py-0.5 text-[11px] font-medium text-white hover:bg-[#1E293B]"
                 >
-                  创建
+                  {t("common.action.create")}
                 </button>
               </div>
             </motion.div>
@@ -180,7 +182,12 @@ export function SidebarNav({
 
         {teamScopes.map((sc) => {
           const navKey: NavTarget = `team:${sc.scope_id}`;
-          const tag = TIER_LABEL[sc.effective_tier || "SHARED"] ?? TIER_LABEL.SHARED;
+          const tier = sc.effective_tier || "SHARED";
+          const tagCls = TIER_CLS[tier] ?? TIER_CLS.SHARED;
+          const tagText =
+            tier === "SCOPED" || tier === "FEDERATED" || tier === "SHARED"
+              ? t(`workspace.tier.${tier}`)
+              : tier;
           return (
             <NavButton
               key={sc.scope_id}
@@ -194,8 +201,8 @@ export function SidebarNav({
               }
               label={sc.name}
               trailing={
-                <span className={`shrink-0 rounded-[5px] px-1.5 py-0.5 text-[10px] ${tag.cls}`}>
-                  {tag.text}
+                <span className={`shrink-0 rounded-[5px] px-1.5 py-0.5 text-[10px] ${tagCls}`}>
+                  {tagText}
                 </span>
               }
             />

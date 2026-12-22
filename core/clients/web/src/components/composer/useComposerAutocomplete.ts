@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { t } from "../../i18n";
 import { api } from "../../lib/api";
 import type { RadarSnapshot, Scope, ScopeMember } from "../../lib/types";
 import { SLASH_COMMANDS } from "./composerUtils";
@@ -54,7 +55,7 @@ export function useComposerAutocomplete({
         (c) =>
           c.en.slice(1).includes(q) ||
           c.zh.slice(1).includes(q) ||
-          c.label.includes(q)
+          c.label.toLowerCase().includes(q)
       ).map((c) => ({ kind: "slash" as const, ...c }));
     }
     const atMatch = textBeforeCursor.match(/@([^\s@]*)$/);
@@ -72,7 +73,7 @@ export function useComposerAutocomplete({
           user_id: m.user_id,
           name: m.display_name,
           handle: m.username || null,
-          meta: m.status === "SHADOW" ? "未加入" : "成员",
+          meta: m.status === "SHADOW" ? t("workspace.composer.memberShadow") : t("workspace.composer.memberActive"),
         }));
     }
     return [];

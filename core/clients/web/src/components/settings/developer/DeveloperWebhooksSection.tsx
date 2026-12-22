@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Copy, RotateCw, Trash2, Webhook } from "lucide-react";
+import { useT } from "../../../i18n";
 import { api, formatFriendlyError, validateHttpUrlInput } from "../../../lib/api";
 import type { WebhookDeliveryItem } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
@@ -17,6 +18,7 @@ export function DeveloperWebhooksSection({
   setWebhooks,
   onCopyText,
 }: DeveloperWebhooksSectionProps) {
+  const { t, tPlural } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
 
   const [webhookUrl, setWebhookUrl] = useState("");
@@ -35,7 +37,7 @@ export function DeveloperWebhooksSection({
       const res = await api.listWebhookDeliveries(webhookId);
       setDeliveriesByWebhook((prev) => ({ ...prev, [webhookId]: res.items }));
     } catch (err) {
-      pushToast({ message: formatFriendlyError(err, "加载投递日志失败"), tone: "warn" });
+      pushToast({ message: formatFriendlyError(err, t("settings.dev.logsFailed")), tone: "warn" });
     } finally {
       setLoadingDeliveriesId(null);
     }
@@ -45,7 +47,7 @@ export function DeveloperWebhooksSection({
     <div className="border-t border-[#E2E8F0] pt-4">
       <div className="mb-2 flex items-center gap-1.5 font-semibold text-[#0F172A]">
         <Webhook className="h-3.5 w-3.5" />
-        <span>出站 Webhook 订阅（HMAC-SHA256 签名）</span>
+        <span>{t("settings.dev.webhooksHeading")}</span>
       </div>
       <div className="flex gap-2">
         <input
@@ -63,7 +65,7 @@ export function DeveloperWebhooksSection({
           disabled={!webhookUrl.trim()}
           onClick={async () => {
             const cleanedUrl = webhookUrl.trim();
-            const urlErr = validateHttpUrlInput(cleanedUrl, "Webhook 地址");
+            const urlErr = validateHttpUrlInput(cleanedUrl, t("settings.dev.webhookUrlLabel"));
             if (urlErr) {
               setWebhookError(urlErr);
               pushToast({ message: urlErr, tone: "warn" });
@@ -79,16 +81,16 @@ export function DeveloperWebhooksSection({
               setWebhookUrl("");
               const list = await api.listWebhooks();
               setWebhooks(list.items);
-              pushToast({ message: "Webhook 订阅已添加", tone: "success" });
+              pushToast({ message: t("settings.dev.webhookAdded"), tone: "success" });
             } catch (err) {
-              const msg = formatFriendlyError(err, "添加 Webhook 订阅失败");
+              const msg = formatFriendlyError(err, t("settings.dev.webhookAddFailed"));
               setWebhookError(msg);
               pushToast({ message: msg, tone: "warn" });
             }
           }}
           className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-medium hover:border-[#0E7490]"
         >
-          添加订阅
+          {t("settings.dev.webhookAdd")}
         </button>
       </div>
       {webhookError && (
@@ -98,14 +100,18 @@ export function DeveloperWebhooksSection({
       )}
       {revealedWebhookSecret && (
         <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-[#FFFBEB] px-3 py-2 font-mono-num text-[11px] text-[#92400E]">
-          <span className="truncate">签名密钥：{revealedWebhookSecret}</span>
+          <span className="truncate">
+            {t("settings.dev.webhookSecretPrefix", { secret: revealedWebhookSecret })}
+          </span>
           <button
             type="button"
-            onClick={() => void onCopyText(revealedWebhookSecret, "Webhook 签名密钥")}
+            onClick={() =>
+              void onCopyText(revealedWebhookSecret, t("settings.dev.webhookSecretLabel"))
+            }
             className="inline-flex shrink-0 items-center gap-1 rounded bg-white px-2 py-0.5 text-[11px] font-medium text-[#0F172A]"
           >
             <Copy className="h-3 w-3" />
-            复制密钥
+            {t("settings.dev.copySecret")}
           </button>
         </div>
       )}
@@ -133,7 +139,7 @@ export function DeveloperWebhooksSection({
                       }}
                       className="text-[11px] text-[#0E7490] hover:underline"
                     >
-                      {isExpanded ? "收起日志" : "投递记录"}
+                      {isExpanded ? t("settings.dev.hideLogs") : t("settings.dev.showLogs")}
                     </button>
                     <InlineConfirm
                       confirming={confirmDeleteWebhookId === w.webhook_id}
@@ -145,21 +151,21 @@ export function DeveloperWebhooksSection({
                           await api.deleteWebhook(w.webhook_id);
                           const list = await api.listWebhooks();
                           setWebhooks(list.items);
-                          pushToast({ message: "已移除 Webhook 订阅", tone: "info" });
+                          pushToast({ message: t("settings.dev.webhookDeleted"), tone: "info" });
                         } catch (err) {
                           pushToast({
-                            message: formatFriendlyError(err, "删除 Webhook 订阅失败"),
+                            message: formatFriendlyError(err, t("settings.dev.webhookDeleteFailed")),
                             tone: "warn",
                           });
                           return false;
                         }
                       }}
                       triggerLabel=""
-                      triggerAriaLabel={`删除 ${w.url}`}
+                      triggerAriaLabel={t("settings.dev.deleteWebhookAria", { url: w.url })}
                       triggerIcon={<Trash2 className="h-3.5 w-3.5" />}
                       triggerClassName="text-[#94A3B8] hover:text-[#DC2626]"
-                      confirmLabel="确认删除"
-                      cancelLabel="取消"
+                      confirmLabel={t("common.action.delete")}
+                      cancelLabel={t("common.action.cancel")}
                       confirmClassName="rounded bg-[#DC2626] px-2 py-0.5 text-[11px] font-medium text-white"
                       cancelClassName="text-[11px] text-[#64748B]"
                       confirmWrapperClassName="contents"
@@ -169,9 +175,9 @@ export function DeveloperWebhooksSection({
                 {isExpanded && (
                   <div className="mt-2 border-t border-[#F1F5F9] pt-2 text-[11px]">
                     {loadingDeliveriesId === w.webhook_id ? (
-                      <div className="text-[#94A3B8]">加载投递记录中…</div>
+                      <div className="text-[#94A3B8]">{t("settings.dev.logsLoading")}</div>
                     ) : deliveries.length === 0 ? (
-                      <div className="text-[#94A3B8]">暂无投递记录</div>
+                      <div className="text-[#94A3B8]">{t("settings.dev.logsEmpty")}</div>
                     ) : (
                       <div className="flex flex-col gap-1">
                         {deliveries.slice(0, 10).map((d) => (
@@ -192,7 +198,7 @@ export function DeveloperWebhooksSection({
                                 {d.status}
                               </span>
                               <span className="font-mono-num text-[#475569]">
-                                #{d.event_id} · 尝试 {d.attempt_count} 次
+                                #{d.event_id} · {tPlural("settings.dev.attemptCount", d.attempt_count)}
                                 {d.last_status_code ? ` · HTTP ${d.last_status_code}` : ""}
                               </span>
                               {d.last_error && (
@@ -204,11 +210,11 @@ export function DeveloperWebhooksSection({
                               onClick={async () => {
                                 try {
                                   await api.replayWebhookDelivery(w.webhook_id, d.delivery_id);
-                                  pushToast({ message: "已加入重放队列", tone: "success" });
+                                  pushToast({ message: t("settings.dev.replayed"), tone: "success" });
                                   await loadDeliveries(w.webhook_id);
                                 } catch (err) {
                                   pushToast({
-                                    message: formatFriendlyError(err, "重放失败"),
+                                    message: formatFriendlyError(err, t("settings.dev.replayFailed")),
                                     tone: "warn",
                                   });
                                 }
@@ -216,7 +222,7 @@ export function DeveloperWebhooksSection({
                               className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-[#0E7490] hover:underline"
                             >
                               <RotateCw className="h-3 w-3" />
-                              重放
+                              {t("settings.dev.replay")}
                             </button>
                           </div>
                         ))}

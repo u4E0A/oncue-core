@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { RotateCcw, X } from "lucide-react";
+import { useT } from "../i18n";
 import type { CoachId, GestureCoachHandle } from "../lib/gestureCoach";
 import { SPRING_SNAPPY } from "../lib/motion";
 import { COACH_META, getCoachCaption } from "./coach/coachMeta";
@@ -14,6 +15,7 @@ export function GestureCoachPopover({
   coach: GestureCoachHandle;
   className?: string;
 }) {
+  const { t } = useT();
   const meta = COACH_META[coach.id];
   const isStruggle = coach.reason === "struggle";
 
@@ -49,7 +51,7 @@ export function GestureCoachPopover({
             </div>
             <button
               type="button"
-              aria-label="收起操作演示"
+              aria-label={t("common.coach.dismiss")}
               onClick={coach.dismiss}
               className="rounded p-0.5 text-[#94A3B8] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A]"
             >

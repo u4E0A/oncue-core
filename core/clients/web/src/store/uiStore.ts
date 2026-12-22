@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { t } from "../i18n";
 import {
   getThemePreference,
   setThemePreference,
@@ -149,17 +150,17 @@ export const useUIStore = create<UIState>((set) => ({
   setComposerPrefill: (composerPrefill) => set({ composerPrefill }),
   setHighlightedFactId: (highlightedFactId) => set({ highlightedFactId }),
   setQuickCreateSlot: (quickCreateSlot) => set({ quickCreateSlot }),
-  pushToast: (t) => {
+  pushToast: (toast) => {
     const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const durationMs = t.durationMs ?? (t.onUndo ? 5000 : t.onAction ? 4500 : 3200);
+    const durationMs = toast.durationMs ?? (toast.onUndo ? 5000 : toast.onAction ? 4500 : 3200);
     const item: ToastItem = {
       id,
-      message: t.message,
-      tone: t.tone,
-      undoLabel: t.undoLabel ?? (t.onUndo ? "撤销" : undefined),
-      onUndo: t.onUndo,
-      actionLabel: t.actionLabel,
-      onAction: t.onAction,
+      message: toast.message,
+      tone: toast.tone,
+      undoLabel: toast.undoLabel ?? (toast.onUndo ? t("common.action.undo") : undefined),
+      onUndo: toast.onUndo,
+      actionLabel: toast.actionLabel,
+      onAction: toast.onAction,
       durationMs,
       createdAt: Date.now(),
     };

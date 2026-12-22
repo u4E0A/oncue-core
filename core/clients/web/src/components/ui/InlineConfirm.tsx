@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { useT } from "../../i18n";
 
 type ConfirmTone = "danger" | "amber" | "neutral";
 type ConfirmSize = "xs" | "sm";
@@ -95,7 +96,7 @@ export function InlineConfirm({
   onConfirm,
   triggerLabel,
   confirmLabel,
-  cancelLabel = "取消",
+  cancelLabel,
   promptText,
   disabled = false,
   busy = false,
@@ -113,6 +114,7 @@ export function InlineConfirm({
   wrapperClassName = "",
   confirmWrapperClassName,
 }: InlineConfirmProps) {
+  const { t } = useT();
   const [internalConfirming, setInternalConfirming] = useState(false);
   const [localBusy, setLocalBusy] = useState(false);
   const isConfirming = controlledConfirming ?? internalConfirming;
@@ -169,7 +171,7 @@ export function InlineConfirm({
           onClick={() => setConfirming(false)}
           className={resolvedCancelClass}
         >
-          {cancelLabel}
+          {cancelLabel ?? t("common.action.cancel")}
         </button>
       </div>
     );

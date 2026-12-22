@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { formatIntlDate, useT } from "../../i18n";
 import { formatFriendlyError } from "../../lib/api";
 import { billingApi, formatBillingPrice } from "../../lib/billingApi";
 import { resolvePriceCents } from "../../lib/billingLabels";
@@ -22,6 +23,7 @@ interface BillingSettingsTabProps {
 }
 
 export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
 
   const [loading, setLoading] = useState(true);
@@ -54,14 +56,14 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
         );
       } catch (err) {
         pushToast({
-          message: formatFriendlyError(err, "加载订阅信息失败"),
+          message: formatFriendlyError(err, t("billing.user.loadFailed")),
           tone: "warn",
         });
       } finally {
         setLoading(false);
       }
     },
-    [pushToast]
+    [pushToast, t]
   );
 
   useEffect(() => {
@@ -79,7 +81,7 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
         .then((res) => {
           if (res.order.status === "paid") {
             setActiveCheckout((prev) => (prev ? { ...prev, paid: true } : null));
-            pushToast({ message: "支付成功，订阅权益已生效", tone: "success" });
+            pushToast({ message: t("billing.user.paidToast"), tone: "success" });
             void loadData(selectedCurrency);
             onChanged();
           }
@@ -87,7 +89,7 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
         .catch(() => {});
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [activeCheckout, loadData, selectedCurrency, onChanged, pushToast]);
+  }, [activeCheckout, loadData, selectedCurrency, onChanged, pushToast, t]);
 
   const handleCurrencyChange = async (cur: string) => {
     setSelectedCurrency(cur);
@@ -108,7 +110,7 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
     if (!priceInfo.supported || priceInfo.cents === null || priceInfo.cents <= 0) return;
     if (!selectedChannel) {
       pushToast({
-        message: "当前币种暂无可用的在线支付渠道，请联系管理员配置或使用人工开通。",
+        message: t("billing.user.noChannel"),
         tone: "warn",
       });
       return;
@@ -159,7 +161,7 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
       await loadData(selectedCurrency);
     } catch (err) {
       pushToast({
-        message: formatFriendlyError(err, "创建支付订单失败"),
+        message: formatFriendlyError(err, t("billing.user.checkoutFailed")),
         tone: "warn",
       });
     } finally {
@@ -168,7 +170,9 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
   };
 
   if (loading && !summary) {
-    return <div className="py-10 text-center text-xs text-[#64748B]">加载订阅与账单…</div>;
+    return (
+      <div className="py-10 text-center text-xs text-[#64748B]">{t("billing.user.loading")}</div>
+    );
   }
 
   const currencies = catalog?.enabled_currencies || summary?.settings.enabled_currencies || [];
@@ -186,60 +190,68 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold text-[#0F172A]">
-                  {ent.plan_name || "当前方案"}
+                  {ent.plan_name || t("billing.user.currentPlanFallback")}
                 </span>
                 <span className="rounded-full bg-[#ECFEFF] px-2 py-0.5 text-[10px] font-medium text-[#0E7490]">
                   {sub.status === "active"
-                    ? "生效中"
+                    ? t("billing.subStatus.active")
                     : sub.status === "past_due"
-                      ? "宽限期"
+                      ? t("billing.subStatus.past_due")
                       : sub.status === "expired"
-                        ? "已过期（当前为免费版）"
-                        : "免费版"}
+                        ? t("billing.user.statusExpiredFree")
+                        : t("billing.subStatus.free")}
                 </span>
               </div>
               {sub.current_period_end && (
                 <div className="mt-0.5 text-[11px] text-[#64748B]">
-                  有效期至 {new Date(sub.current_period_end).toLocaleDateString("zh-CN")}
+                  {t("billing.user.validUntil", {
+                    date: formatIntlDate(new Date(sub.current_period_end), {
+                      year: "numeric",
+                      month: "2-digit",
+                      day: "2-digit",
+                    }),
+                  })}
                 </div>
               )}
             </div>
             {summary?.settings.contact_email && (
               <span className="text-[11px] text-[#64748B]">
-                账单咨询：{summary.settings.contact_email}
+                {t("billing.user.contact", { email: summary.settings.contact_email })}
               </span>
             )}
           </div>
 
           <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <div className="rounded-lg border border-[#E2E8F0] bg-white p-2.5">
-              <div className="text-[10px] text-[#64748B]">今日 AI 编排</div>
+              <div className="text-[10px] text-[#64748B]">{t("billing.user.quotaAi")}</div>
               <div className="font-mono-num mt-0.5 text-xs font-semibold text-[#0F172A]">
                 {ent.daily_ai_limit !== null
                   ? `${ent.used_ai_today} / ${ent.daily_ai_limit}`
-                  : `${ent.used_ai_today} / 不限`}
+                  : `${ent.used_ai_today} / ${t("billing.user.unlimited")}`}
               </div>
             </div>
             <div className="rounded-lg border border-[#E2E8F0] bg-white p-2.5">
-              <div className="text-[10px] text-[#64748B]">单工作区成员上限</div>
+              <div className="text-[10px] text-[#64748B]">{t("billing.user.quotaMembers")}</div>
               <div className="font-mono-num mt-0.5 text-xs font-semibold text-[#0F172A]">
-                {ent.max_team_members !== null ? `${ent.max_team_members} 人` : "不限"}
+                {ent.max_team_members !== null
+                  ? t("billing.user.quotaMembersVal", { count: ent.max_team_members })
+                  : t("billing.user.unlimited")}
               </div>
             </div>
             <div className="rounded-lg border border-[#E2E8F0] bg-white p-2.5">
-              <div className="text-[10px] text-[#64748B]">单附件上限</div>
+              <div className="text-[10px] text-[#64748B]">{t("billing.user.quotaMaxAttach")}</div>
               <div className="font-mono-num mt-0.5 text-xs font-semibold text-[#0F172A]">
                 {ent.max_attachment_bytes !== null
                   ? formatBytes(ent.max_attachment_bytes)
-                  : "不限"}
+                  : t("billing.user.unlimited")}
               </div>
             </div>
             <div className="rounded-lg border border-[#E2E8F0] bg-white p-2.5">
-              <div className="text-[10px] text-[#64748B]">已用附件空间</div>
+              <div className="text-[10px] text-[#64748B]">{t("billing.user.quotaStorage")}</div>
               <div className="font-mono-num mt-0.5 text-xs font-semibold text-[#0F172A]">
                 {ent.max_storage_bytes !== null
                   ? `${formatBytes(ent.used_storage_bytes)} / ${formatBytes(ent.max_storage_bytes)}`
-                  : `${formatBytes(ent.used_storage_bytes)} / 不限`}
+                  : `${formatBytes(ent.used_storage_bytes)} / ${t("billing.user.unlimited")}`}
               </div>
             </div>
           </div>

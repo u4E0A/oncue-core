@@ -1,5 +1,6 @@
 import { useState, type InputHTMLAttributes } from "react";
 import { Eye, EyeOff } from "lucide-react";
+import { useT } from "../../i18n";
 
 interface PasswordInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
   showLabel?: string;
@@ -8,12 +9,13 @@ interface PasswordInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>,
 }
 
 export function PasswordInput({
-  showLabel = "显示密码",
-  hideLabel = "隐藏密码",
+  showLabel,
+  hideLabel,
   error = false,
   className,
   ...inputProps
 }: PasswordInputProps) {
+  const { t } = useT();
   const [visible, setVisible] = useState(false);
 
   return (
@@ -32,7 +34,7 @@ export function PasswordInput({
       />
       <button
         type="button"
-        aria-label={visible ? hideLabel : showLabel}
+        aria-label={visible ? (hideLabel ?? t("common.password.hide")) : (showLabel ?? t("common.password.show"))}
         onClick={() => setVisible((v) => !v)}
         className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#0F172A]"
       >

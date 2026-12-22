@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react";
+import { t as translate, useT } from "../../i18n";
 import type { User } from "../../lib/types";
 import { LanguageSwitcher } from "../ui/LanguageSwitcher";
 import type { AdminNav } from "./adminShared";
@@ -32,15 +33,21 @@ export function getAdminNavItems({
   billingEnabled: boolean;
 }): AdminNavItem[] {
   return [
-    { id: "overview", label: "概览", icon: Activity },
-    { id: "site", label: "站点设置", icon: Globe },
-    { id: "users", label: "用户", icon: Users, badge: String(userTotal) },
-    { id: "auth", label: "注册与认证", icon: ShieldCheck },
-    { id: "ai", label: quotaEnabled ? "AI 模型与额度" : "AI 模型配置", icon: Cpu },
-    { id: "prompts", label: "Prompt 策略", icon: FileCode2 },
-    { id: "mail", label: "邮件服务", icon: Mail },
-    ...(billingEnabled ? [{ id: "billing" as const, label: "计费与支付", icon: CreditCard }] : []),
-    { id: "audit", label: "审计日志", icon: ScrollText },
+    { id: "overview", label: translate("admin.nav.overview"), icon: Activity },
+    { id: "site", label: translate("admin.nav.site"), icon: Globe },
+    { id: "users", label: translate("admin.nav.users"), icon: Users, badge: String(userTotal) },
+    { id: "auth", label: translate("admin.nav.auth"), icon: ShieldCheck },
+    {
+      id: "ai",
+      label: quotaEnabled ? translate("admin.nav.aiQuota") : translate("admin.nav.ai"),
+      icon: Cpu,
+    },
+    { id: "prompts", label: translate("admin.nav.prompts"), icon: FileCode2 },
+    { id: "mail", label: translate("admin.nav.mail"), icon: Mail },
+    ...(billingEnabled
+      ? [{ id: "billing" as const, label: translate("admin.nav.billing"), icon: CreditCard }]
+      : []),
+    { id: "audit", label: translate("admin.nav.audit"), icon: ScrollText },
   ];
 }
 
@@ -63,6 +70,7 @@ export function AdminSidebar({
   onBackWorkspace,
   onLogoutSession,
 }: AdminSidebarProps) {
+  const { t } = useT();
   return (
     <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#E5E7EB] bg-[#F8F9FA] md:sticky md:top-0 md:h-screen md:w-56 md:border-b-0 md:border-r">
       <div>
@@ -84,19 +92,19 @@ export function AdminSidebar({
               onClick={() => void onLogoutSession()}
               className="text-[11px] text-[#6B7280] hover:text-[#111827]"
             >
-              退出会话
+              {t("admin.nav.logoutShort")}
             </button>
             <button
               type="button"
               onClick={onBackWorkspace}
               className="text-[11px] text-[#6B7280] hover:text-[#111827]"
             >
-              返回工作台
+              {t("admin.nav.backWorkspace")}
             </button>
           </div>
         </div>
 
-        <nav aria-label="系统管理导航" className="flex gap-1 overflow-x-auto p-2.5 md:flex-col">
+        <nav aria-label={t("admin.nav.aria")} className="flex gap-1 overflow-x-auto p-2.5 md:flex-col">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = nav === item.id;
@@ -139,7 +147,7 @@ export function AdminSidebar({
             className="flex items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-[#4B5563] hover:bg-[#ECEEF2] hover:text-[#111827]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>返回工作台</span>
+            <span>{t("admin.nav.backWorkspace")}</span>
           </button>
           <button
             type="button"
@@ -147,7 +155,7 @@ export function AdminSidebar({
             className="flex items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-[#4B5563] hover:bg-[#ECEEF2] hover:text-[#111827]"
           >
             <LogOut className="h-3.5 w-3.5" />
-            <span>退出管理会话</span>
+            <span>{t("admin.nav.logoutFull")}</span>
           </button>
         </div>
       </div>

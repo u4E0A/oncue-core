@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useUIStore } from "../store/uiStore";
-import { getAcceptLanguage } from "../i18n";
+import { getAcceptLanguage, t } from "../i18n";
 import { getStoredToken, parseApiProblemResponse, setStoredToken } from "./api";
 import { showDesktopNotification } from "./desktopNotifications";
 import type { LiveStageInfo } from "./types";
@@ -56,7 +56,7 @@ export function useRealtimeEvents(userId: string | undefined) {
       if (closed) return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setSseStatus("offline");
-        setSseNotice("网络连接已断开");
+        setSseNotice(t("workspace.sse.offlineNotice"));
         return;
       }
       const tok = getStoredToken();
@@ -143,7 +143,7 @@ export function useRealtimeEvents(userId: string | undefined) {
             const isRecent = !Number.isNaN(occurredMs) && Date.now() - occurredMs < 5 * 60_000;
             if (isRecent && (!notifId || !seenNotifIds.has(notifId))) {
               if (notifId) seenNotifIds.add(notifId);
-              const title = String(parsed.payload.title || "OnCue 日程提醒");
+              const title = String(parsed.payload.title || t("workspace.sse.reminderFallback"));
               const body = String(parsed.payload.body || "");
               const taskId = String(parsed.payload.task_id || "");
               const store = useUIStore.getState();
@@ -264,7 +264,7 @@ export function useRealtimeEvents(userId: string | undefined) {
             if (resp.status === 429) {
               const problem = await parseApiProblemResponse(
                 resp,
-                "实时同步连接数已达上限，请关闭多余页面后重试"
+                t("workspace.sse.rateLimitedFallback")
               );
               if (closed) return;
               const waitSec = Math.min(
@@ -320,7 +320,7 @@ export function useRealtimeEvents(userId: string | undefined) {
       source = null;
       setLiveStage(null);
       setSseStatus("offline");
-      setSseNotice("网络连接已断开");
+      setSseNotice(t("workspace.sse.offlineNotice"));
     };
 
     const onOnline = () => {

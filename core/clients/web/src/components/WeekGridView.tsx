@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
+import { useT } from "../i18n";
 import { computeDayLanes, getWeekDays, toLocalDateKey } from "../lib/dateUtils";
 import type { Scope, ScopeMember, TaskCard } from "../lib/types";
 import { useMediaQuery } from "../hooks/useMediaQuery";
@@ -33,6 +34,7 @@ export function WeekGridView({
   llmConfigured = false,
   onReschedule,
 }: WeekGridViewProps) {
+  const { t } = useT();
   const {
     weekOffset,
     shiftWeek,
@@ -146,7 +148,7 @@ export function WeekGridView({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            aria-label="上一周"
+            aria-label={t("workspace.week.prev")}
             onClick={() => shiftWeek(-1)}
             className="rounded-lg border border-[#E2E8F0] bg-white p-1.5 text-[#475569] hover:bg-[#F1F5F9]"
           >
@@ -157,11 +159,11 @@ export function WeekGridView({
             onClick={resetWeek}
             className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#0F172A] hover:bg-[#F1F5F9]"
           >
-            本周
+            {t("workspace.week.today")}
           </button>
           <button
             type="button"
-            aria-label="下一周"
+            aria-label={t("workspace.week.next")}
             onClick={() => shiftWeek(1)}
             className="rounded-lg border border-[#E2E8F0] bg-white p-1.5 text-[#475569] hover:bg-[#F1F5F9]"
           >
@@ -182,7 +184,7 @@ export function WeekGridView({
                   : "text-[#64748B] hover:text-[#0F172A]"
               }`}
             >
-              {span}天
+              {t("workspace.week.spanDays", { count: span })}
             </button>
           ))}
         </div>
@@ -244,12 +246,12 @@ export function WeekGridView({
                         <button
                           key={h}
                           type="button"
-                          title={`在此新建任务（${slotLabel}）`}
+                          title={t("workspace.week.addSlotTitle", { label: slotLabel })}
                           onClick={() => {
                             const hasDraft = Boolean(useUIStore.getState().composerDraft.trim());
                             if (llmConfigured && !hasDraft) {
                               setComposerPrefill(`${d.shortLabel} ${hh}:00 `);
-                              pushToast({ message: `已预填 ${slotLabel}`, tone: "info" });
+                              pushToast({ message: t("workspace.week.prefilled", { label: slotLabel }), tone: "info" });
                             } else {
                               setQuickCreateSlot({ dueLocal: slotDueLocal, label: slotLabel });
                             }

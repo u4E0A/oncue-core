@@ -37,7 +37,13 @@ import {
   showDesktopNotification,
 } from "../src/lib/desktopNotifications";
 import { useUIStore } from "../src/store/uiStore";
-import { QUICK_DECLINE_REASONS, type Capabilities, type Scope, type ScopeMember, type TaskCard, type User } from "../src/lib/types";
+import type { Capabilities, Scope, ScopeMember, TaskCard, User } from "../src/lib/types";
+
+const QUICK_DECLINE_REASONS: readonly string[] = [
+  "本周已有高优先级排期冲突，暂无法承接",
+  "需先确认前置依赖与输入条件后再推进",
+  "当前并发任务较多，建议顺延排期或改派",
+];
 
 const SCOPES: Scope[] = [
   {

@@ -1,10 +1,11 @@
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
+import { useT } from "../i18n";
 import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../lib/dateUtils";
 import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
 import { validateTaskFields } from "../lib/taskValidation";
-import type { DraftProposal, RunRecord, ScopeMember, TimeMode } from "../lib/types";
+import type { DraftProposal, RunRecord, ScopeMember } from "../lib/types";
 import { useAsyncRunner } from "../hooks/useAsyncRunner";
 import { CueSelect } from "./ui/CueSelect";
 import { InlineConfirm } from "./ui/InlineConfirm";
@@ -20,13 +21,8 @@ interface StagingModalProps {
   onCancel: () => Promise<void>;
 }
 
-const TIME_MODE_LABELS: Record<TimeMode, string> = {
-  EXACT: "指定时间",
-  FLEXIBLE: "本周弹性",
-  TBD: "待定",
-};
-
 export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: StagingModalProps) {
+  const { t } = useT();
   const [draftItems, setDraftItems] = useState<DraftProposal[]>(
     () => run.interrupt_payload?.drafts || []
   );
@@ -41,10 +37,10 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
   );
   const [expandedExcerpts, setExpandedExcerpts] = useState<Set<string>>(() => new Set());
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const { busy: submitting, run: runCommit } = useAsyncRunner("提交导入失败");
+  const { busy: submitting, run: runCommit } = useAsyncRunner(t("workspace.staging.commitFailed"));
 
   const memberOptions = [
-    { value: "UNASSIGNED", label: "待指定" },
+    { value: "UNASSIGNED", label: t("common.role.unassigned") },
     ...Object.values(membersMap).map((m) => ({
       value: m.user_id,
       label: m.display_name,
@@ -111,15 +107,15 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
           <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5">
             <div>
               <Dialog.Title className="text-sm font-semibold text-[#0F172A]">
-                批量导入确认
+                {t("workspace.staging.title")}
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-xs text-[#64748B]">
-                勾选并微调需要导入的任务和项目资料
+                {t("workspace.staging.desc")}
               </Dialog.Description>
             </div>
             <button
               type="button"
-              aria-label="关闭导入确认"
+              aria-label={t("workspace.staging.closeAria")}
               onClick={() => setConfirmDiscard(true)}
               className="rounded p-1 text-[#94A3B8] hover:text-[#0F172A]"
             >
@@ -131,7 +127,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <span className="font-medium text-[#64748B]">
-                  待导入任务（{draftItems.length}）
+                  {t("workspace.staging.tasksHeading", { count: draftItems.length })}
                 </span>
                 {draftItems.length > 0 && (
                   <button
@@ -145,7 +141,9 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                     }}
                     className="text-[11px] font-medium text-[#0E7490] hover:underline"
                   >
-                    {allDraftsSelected ? "取消全选" : "全选"}
+                    {allDraftsSelected
+                      ? t("workspace.draft.deselectAll")
+                      : t("workspace.draft.selectAll")}
                   </button>
                 )}
               </div>
@@ -167,7 +165,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                       <div className="flex items-start gap-2.5">
                         <input
                           type="checkbox"
-                          aria-label={`勾选任务 ${d.title}`}
+                          aria-label={t("workspace.staging.checkTaskAria", { title: d.title })}
                           checked={checked}
                           onChange={() => toggleDraft(d.draft_id)}
                           className="mt-1.5 accent-[#0E7490]"
@@ -179,7 +177,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                               value={d.title}
                               maxLength={30}
                               onChange={(e) => updateDraftItem(d.draft_id, { title: e.target.value })}
-                              aria-label="待导入任务标题"
+                              aria-label={t("workspace.staging.titleAria")}
                               className={`min-w-0 flex-1 rounded border bg-transparent px-1.5 py-0.5 text-[13px] font-medium text-[#0F172A] outline-none ${
                                 titleOver && checked
                                   ? "border-[#E11D48] bg-[#FFF1F2]/50"
@@ -195,7 +193,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
 
                           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[#64748B]">
                             <CueSelect
-                              ariaLabel={`负责人 ${d.title}`}
+                              ariaLabel={t("workspace.staging.assigneeAria", { title: d.title })}
                               size="sm"
                               variant={d.assignee_id === "UNASSIGNED" ? "warning" : "subtle"}
                               value={d.assignee_id}
@@ -203,7 +201,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                               options={memberOptions}
                             />
                             <CueSelect
-                              ariaLabel={`时间模式 ${d.title}`}
+                              ariaLabel={t("workspace.staging.timeModeAria", { title: d.title })}
                               size="sm"
                               variant="subtle"
                               value={d.time_mode}
@@ -218,15 +216,15 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                                 updateDraftItem(d.draft_id, { time_mode: mode, exact_datetime: dt });
                               }}
                               options={[
-                                { value: "EXACT", label: TIME_MODE_LABELS.EXACT },
-                                { value: "FLEXIBLE", label: TIME_MODE_LABELS.FLEXIBLE },
-                                { value: "TBD", label: TIME_MODE_LABELS.TBD },
+                                { value: "EXACT", label: t("common.timeMode.EXACT") },
+                                { value: "FLEXIBLE", label: t("common.timeMode.FLEXIBLE") },
+                                { value: "TBD", label: t("common.timeMode.TBD") },
                               ]}
                             />
                             {d.time_mode === "EXACT" && (
                               <input
                                 type="datetime-local"
-                                aria-label={`时间 ${d.title}`}
+                                aria-label={t("workspace.staging.timeAria", { title: d.title })}
                                 value={toDatetimeLocalValue(d.exact_datetime)}
                                 onChange={(e) =>
                                   updateDraftItem(d.draft_id, {
@@ -238,7 +236,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                             )}
                             {d.time_mode === "FLEXIBLE" && d.flex_window_end && (
                               <span className="font-mono-num text-[11px] text-[#64748B]">
-                                截止 {d.flex_window_end}
+                                {t("workspace.staging.flexDue", { date: d.flex_window_end })}
                               </span>
                             )}
                           </div>
@@ -258,7 +256,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
 
                           {d.deliverable && (
                             <div className="mt-1 text-[11px] text-[#475569]">
-                              交付物：{d.deliverable}
+                              {t("workspace.task.deliverablePrefix", { text: d.deliverable })}
                             </div>
                           )}
 
@@ -274,7 +272,9 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                                 ) : (
                                   <ChevronDown className="h-3 w-3" />
                                 )}
-                                {excerptExpanded ? "收起原文片段" : "查看原文片段"}
+                                {excerptExpanded
+                                  ? t("workspace.staging.hideExcerpt")
+                                  : t("workspace.staging.showExcerpt")}
                               </button>
                               {excerptExpanded && (
                                 <div className="mt-1 rounded bg-[#F8FAFC] px-2 py-1.5 text-[11px] leading-relaxed text-[#475569]">
@@ -293,7 +293,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
 
             <FactCandidateList
               variant="staging"
-              heading={`项目资料（${facts.length}）`}
+              heading={t("workspace.staging.factsHeading", { count: facts.length })}
               showDefinition
               facts={facts}
               selectedIndices={selectedFactIdx}
@@ -310,7 +310,9 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
 
             {obsolete.length > 0 && (
               <div>
-                <div className="mb-2 font-medium text-[#64748B]">已过时或被覆盖（跳过）</div>
+                <div className="mb-2 font-medium text-[#64748B]">
+                  {t("workspace.staging.obsoleteHeading")}
+                </div>
                 <div className="flex flex-col gap-1 rounded-lg bg-[#F4F7FA] p-2.5 text-[#64748B]">
                   {obsolete.map((note, idx) => (
                     <div key={idx}>• {note}</div>
@@ -322,7 +324,10 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#F4F7FA] px-5 py-3 text-xs">
             <span className="text-[#64748B]">
-              已勾选 {selectedDraftIds.size} 项任务 · {selectedFactIdx.size} 条资料
+              {t("workspace.staging.selectedSummary", {
+                tasks: selectedDraftIds.size,
+                facts: selectedFactIdx.size,
+              })}
             </span>
             {confirmDiscard ? (
               <InlineConfirm
@@ -331,11 +336,11 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                 busy={submitting}
                 tone="danger"
                 size="xs"
-                promptText="放弃本次导入结果？"
+                promptText={t("workspace.staging.confirmDiscard")}
                 promptClassName="text-[11px] font-medium text-[#B45309]"
-                triggerLabel="取消"
-                confirmLabel="确认放弃"
-                cancelLabel="继续确认"
+                triggerLabel={t("common.action.cancel")}
+                confirmLabel={t("workspace.staging.discardBtn")}
+                cancelLabel={t("workspace.staging.keepReviewing")}
                 confirmClassName="rounded-lg bg-[#DC2626] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#B91C1C]"
                 cancelClassName="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] text-[#475569]"
                 onConfirm={onCancel}
@@ -347,7 +352,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                   onClick={() => setConfirmDiscard(true)}
                   className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[#475569]"
                 >
-                  取消
+                  {t("common.action.cancel")}
                 </button>
                 <button
                   type="button"
@@ -364,7 +369,9 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                   }
                   className="rounded-lg bg-[#0F172A] px-3.5 py-1.5 font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
                 >
-                  {submitting ? "导入中…" : "确认导入"}
+                  {submitting
+                    ? t("workspace.staging.importing")
+                    : t("workspace.staging.importBtn")}
                 </button>
               </div>
             )}

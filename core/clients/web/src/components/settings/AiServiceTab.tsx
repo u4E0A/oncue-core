@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Cpu, ExternalLink } from "lucide-react";
+import { useT } from "../../i18n";
 import { useLlmModelDiscovery } from "../../hooks/useLlmModelDiscovery";
 import { api, formatFriendlyError, validateHttpUrlInput } from "../../lib/api";
 import { PLAN_TIER_LABELS, USER_PROVIDER_PRESETS } from "../../lib/constants";
@@ -32,6 +33,7 @@ export function AiServiceTab({
   onOpenAdmin,
   onOpenBilling,
 }: AiServiceTabProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
 
   const [llmConfigured, setLlmConfigured] = useState(Boolean(capabilities?.llm_configured));
@@ -113,14 +115,14 @@ export function AiServiceTab({
   const badgeText = quotaEnabled
     ? llmConfigured
       ? llmSource === "user_byok"
-        ? "已就绪 · 自定义"
-        : "已就绪 · 站点托管"
-      : "站点尚未配置模型"
+        ? t("settings.ai.badgeByok")
+        : t("settings.ai.badgeManaged")
+      : t("settings.ai.badgeNotConfiguredServer")
     : llmConfigured
       ? llmSource === "user_byok"
-        ? "自定义接口"
-        : "已就绪"
-      : "未配置";
+        ? t("settings.ai.badgeCustom")
+        : t("settings.ai.badgeReady")
+      : t("settings.ai.badgeUnconfigured");
 
   const markDirty = () => {
     dirtyRef.current = true;
@@ -136,10 +138,10 @@ export function AiServiceTab({
             </span>
             <div>
               <div className="font-semibold text-[#0F172A]">
-                {quotaEnabled ? "站点托管 AI 服务" : "AI 模型服务"}
+                {quotaEnabled ? t("settings.ai.titleManaged") : t("settings.ai.titleDefault")}
               </div>
               <div className="text-[11px] text-[#64748B]">
-                由服务端统一接入模型，密钥保存在后端
+                {t("settings.ai.subtitle")}
               </div>
             </div>
           </div>
@@ -155,34 +157,36 @@ export function AiServiceTab({
         {quotaEnabled ? (
           <div className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-[#E2E8F0] bg-white p-3.5 sm:grid-cols-2">
             <div>
-              <div className="text-[11px] text-[#64748B]">当前方案</div>
+              <div className="text-[11px] text-[#64748B]">{t("settings.ai.currentPlan")}</div>
               <div className="mt-1 flex items-center gap-2">
                 <span className="text-sm font-semibold text-[#0F172A]">
                   {PLAN_TIER_LABELS[tier]}
                 </span>
                 {aiQuota?.unlimited_reason === "admin" && (
                   <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
-                    管理员无限制
+                    {t("settings.ai.adminUnlimited")}
                   </span>
                 )}
                 {aiQuota?.unlimited_reason === "user_byok" && (
                   <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
-                    自定义接口
+                    {t("settings.ai.badgeCustom")}
                   </span>
                 )}
               </div>
             </div>
 
             <div>
-              <div className="text-[11px] text-[#64748B]">今日 AI 拆解与协商额度</div>
+              <div className="text-[11px] text-[#64748B]">{t("settings.ai.quotaHeading")}</div>
               {dailyLimit !== null ? (
                 <div className="mt-1">
                   <div className="flex items-center justify-between font-mono-num text-[11px] font-medium text-[#0F172A]">
                     <span>
-                      已用 {usedToday} / {dailyLimit} 次
+                      {t("settings.ai.quotaUsed", { used: usedToday, limit: dailyLimit })}
                     </span>
                     <span className="text-[#0E7490]">
-                      剩余 {aiQuota?.remaining_today ?? Math.max(0, dailyLimit - usedToday)} 次
+                      {t("settings.ai.quotaRemaining", {
+                        remaining: aiQuota?.remaining_today ?? Math.max(0, dailyLimit - usedToday),
+                      })}
                     </span>
                   </div>
                   <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
@@ -193,31 +197,35 @@ export function AiServiceTab({
                   </div>
                 </div>
               ) : (
-                <div className="mt-1 text-xs font-medium text-[#047857]">不限</div>
+                <div className="mt-1 text-xs font-medium text-[#047857]">
+                  {t("settings.ai.unlimited")}
+                </div>
               )}
             </div>
           </div>
         ) : (
           <div className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-[#E2E8F0] bg-white p-3.5 sm:grid-cols-2">
             <div>
-              <div className="text-[11px] text-[#64748B]">接入方式</div>
+              <div className="text-[11px] text-[#64748B]">{t("settings.ai.connectionMode")}</div>
               <div className="mt-1 text-xs font-semibold text-[#0F172A]">
                 {llmSource === "user_byok"
-                  ? "自定义接口"
+                  ? t("settings.ai.badgeCustom")
                   : llmConfigured
-                    ? "站点默认模型"
-                    : "未配置"}
+                    ? t("settings.ai.serverDefault")
+                    : t("settings.ai.badgeUnconfigured")}
               </div>
             </div>
             <div>
-              <div className="text-[11px] text-[#64748B]">调用配额</div>
-              <div className="mt-1 text-xs font-medium text-[#047857]">不限</div>
+              <div className="text-[11px] text-[#64748B]">{t("settings.ai.quotaLabel")}</div>
+              <div className="mt-1 text-xs font-medium text-[#047857]">
+                {t("settings.ai.unlimited")}
+              </div>
             </div>
           </div>
         )}
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
-          <span>确定性日程可直接使用「快速新建」，无需调用 AI</span>
+          <span>{t("settings.ai.quickAddHint")}</span>
           <div className="flex flex-wrap items-center gap-2">
             {billingEnabled && onOpenBilling && (
               <button
@@ -225,7 +233,7 @@ export function AiServiceTab({
                 onClick={onOpenBilling}
                 className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#0E7490] px-2.5 py-1 font-medium text-white hover:bg-[#155E75]"
               >
-                套餐与账单
+                {t("settings.ai.openBilling")}
               </button>
             )}
             {user.is_instance_admin && onOpenAdmin && (
@@ -237,7 +245,11 @@ export function AiServiceTab({
                 }}
                 className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#A5F3FC] bg-white px-2.5 py-1 font-medium text-[#0E7490] hover:bg-[#ECFEFF]"
               >
-                <span>{quotaEnabled ? "前往后台配置模型与额度" : "前往后台配置模型"}</span>
+                <span>
+                  {quotaEnabled
+                    ? t("settings.ai.openAdminQuota")
+                    : t("settings.ai.openAdmin")}
+                </span>
                 <ExternalLink className="h-3 w-3" />
               </button>
             )}
@@ -252,9 +264,9 @@ export function AiServiceTab({
         >
           <div className="flex items-center justify-between gap-2">
             <div>
-              <div className="font-semibold text-[#0F172A]">自定义模型接口</div>
+              <div className="font-semibold text-[#0F172A]">{t("settings.ai.byokTitle")}</div>
               <div className="mt-0.5 text-[11px] text-[#64748B]">
-                当前站点允许使用个人模型接口，清除后将恢复使用站点默认模型
+                {t("settings.ai.byokDesc")}
               </div>
             </div>
             {llmSource === "user_byok" && (
@@ -279,18 +291,18 @@ export function AiServiceTab({
                       setLlmConfigured(false);
                       setLlmSource("none");
                     }
-                    pushToast({ message: "已清除个人配置，恢复使用站点默认模型", tone: "info" });
+                    pushToast({ message: t("settings.ai.resetDone"), tone: "info" });
                     onChanged();
                   } catch (err) {
                     pushToast({
-                      message: formatFriendlyError(err, "恢复默认配置失败"),
+                      message: formatFriendlyError(err, t("settings.ai.resetFailed")),
                       tone: "warn",
                     });
                   }
                 }}
                 className="rounded border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1 text-[11px] font-medium text-[#DC2626]"
               >
-                恢复站点默认
+                {t("settings.ai.resetDefault")}
               </button>
             )}
           </div>
@@ -298,7 +310,7 @@ export function AiServiceTab({
           <LlmProviderFields
             variant="settings"
             presets={USER_PROVIDER_PRESETS}
-            presetTrailingNote="· 本机 localhost/Ollama 请在管理员后台配置"
+            presetTrailingNote={t("settings.ai.presetLocalNote")}
             baseUrl={baseUrl}
             onBaseUrlChange={(v) => {
               markDirty();
@@ -325,7 +337,7 @@ export function AiServiceTab({
               setApiKey(v);
             }}
             apiKeyLabel="API Key"
-            apiKeyPlaceholder={hasKey ? "已保存密钥（如需更换请重新输入）" : "sk-..."}
+            apiKeyPlaceholder={hasKey ? t("settings.ai.apiKeyPlaceholderSaved") : "sk-..."}
             fetchingModels={fetchingModels}
             fetchModelsDisabled={fetchingModels || (!baseUrl.trim() && llmSource !== "user_byok")}
             fetchedModels={fetchedModels}
@@ -349,10 +361,14 @@ export function AiServiceTab({
                   });
                   setLlmTestResult({
                     ok: true,
-                    msg: `连接成功（${res.model}，${res.latency_ms} ms）：${res.preview}`,
+                    msg: t("settings.ai.testOk", {
+                      model: res.model,
+                      latency: res.latency_ms,
+                      preview: res.preview,
+                    }),
                   });
                 } catch (err) {
-                  const msg = formatFriendlyError(err, "连通性验证失败");
+                  const msg = formatFriendlyError(err, t("settings.ai.testFailed"));
                   setLlmTestResult({ ok: false, msg });
                 } finally {
                   setTestingLlm(false);
@@ -360,14 +376,14 @@ export function AiServiceTab({
               }}
               className="rounded-lg border border-[#E2E8F0] px-3.5 py-2 font-medium text-[#0F172A] hover:border-[#0E7490]"
             >
-              {testingLlm ? "验证中…" : "发送测试请求"}
+              {testingLlm ? t("settings.ai.testing") : t("settings.ai.testBtn")}
             </button>
             <button
               type="button"
               disabled={!baseUrl.trim() || !modelName.trim() || (!apiKey.trim() && !hasKey)}
               onClick={async () => {
                 const cleanedUrl = baseUrl.trim();
-                const urlErr = validateHttpUrlInput(cleanedUrl, "AI 模型接口地址");
+                const urlErr = validateHttpUrlInput(cleanedUrl, t("settings.ai.urlLabel"));
                 if (urlErr) {
                   setLlmTestResult({ ok: false, msg: urlErr });
                   pushToast({ message: urlErr, tone: "warn" });
@@ -387,17 +403,17 @@ export function AiServiceTab({
                   setApiKey("");
                   setLlmSource("user_byok");
                   setLlmConfigured(true);
-                  pushToast({ message: "自定义模型配置已保存", tone: "success" });
+                  pushToast({ message: t("settings.ai.saved"), tone: "success" });
                   onChanged();
                 } catch (err) {
-                  const msg = formatFriendlyError(err, "保存自定义模型配置失败");
+                  const msg = formatFriendlyError(err, t("settings.ai.saveFailed"));
                   setLlmTestResult({ ok: false, msg });
                   pushToast({ message: msg, tone: "warn" });
                 }
               }}
               className="rounded-lg bg-[#0F172A] px-4 py-2 font-medium text-white disabled:opacity-40"
             >
-              保存配置
+              {t("settings.ai.saveBtn")}
             </button>
           </div>
         </div>

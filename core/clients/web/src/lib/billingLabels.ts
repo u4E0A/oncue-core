@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type {
   AdminBillingSubscriptionItem,
   BillingOrderItem,
@@ -11,21 +12,45 @@ import type {
  * and `settings/BillingTab*`) so billing code stays out of the initial bundle.
  */
 export const ORDER_STATUS_LABELS: Record<BillingOrderItem["status"], string> = {
-  pending: "待支付",
-  paid: "已支付",
-  failed: "下单失败",
-  expired: "已超时",
-  refunded: "已退款",
-  canceled: "已取消",
+  get pending() {
+    return t("billing.orderStatus.pending");
+  },
+  get paid() {
+    return t("billing.orderStatus.paid");
+  },
+  get failed() {
+    return t("billing.orderStatus.failed");
+  },
+  get expired() {
+    return t("billing.orderStatus.expired");
+  },
+  get refunded() {
+    return t("billing.orderStatus.refunded");
+  },
+  get canceled() {
+    return t("billing.orderStatus.canceled");
+  },
 };
 
 export const SUB_STATUS_LABELS: Record<AdminBillingSubscriptionItem["status"], string> = {
-  free: "免费版",
-  active: "生效中",
-  trialing: "试用中",
-  past_due: "宽限期",
-  canceled: "已取消",
-  expired: "已过期",
+  get free() {
+    return t("billing.subStatus.free");
+  },
+  get active() {
+    return t("billing.subStatus.active");
+  },
+  get trialing() {
+    return t("billing.subStatus.trialing");
+  },
+  get past_due() {
+    return t("billing.subStatus.past_due");
+  },
+  get canceled() {
+    return t("billing.subStatus.canceled");
+  },
+  get expired() {
+    return t("billing.subStatus.expired");
+  },
 };
 
 export function resolvePriceCents(

@@ -1,3 +1,4 @@
+import { formatIntlList, useT } from "../i18n";
 import { formatShortDateTime } from "../lib/dateUtils";
 import type {
   TaskNegotiationImpactSummary,
@@ -8,10 +9,7 @@ interface NegotiationChangesSummaryProps {
   proposedChanges: TaskNegotiationProposedChanges;
   impactSummary?: TaskNegotiationImpactSummary | null;
   suggestedAssigneeName?: string | null;
-  assigneeChipPrefix?: string;
-  durationChipPrefix?: string;
-  fallbackAssigneeLabel?: string;
-  cascadeFallbackText?: string;
+  compact?: boolean;
   chipsClassName?: string;
   impactClassName?: string;
 }
@@ -20,17 +18,16 @@ export function NegotiationChangesSummary({
   proposedChanges: ch,
   impactSummary,
   suggestedAssigneeName,
-  assigneeChipPrefix = "建议转派：",
-  durationChipPrefix = "时长：",
-  fallbackAssigneeLabel = "协作者",
-  cascadeFallbackText = "将顺延排期",
+  compact = false,
   chipsClassName = "mt-2.5 flex flex-wrap gap-1.5 text-[11px]",
   impactClassName = "mt-2 rounded-lg bg-[#FEF2F2] px-3 py-1.5 text-[11px] text-[#991B1B]",
 }: NegotiationChangesSummaryProps) {
+  const { t } = useT();
   const suggestedAssigneeLabel = ch.suggested_assignee_id
     ? ch.suggested_assignee_id === "UNASSIGNED"
-      ? "转为待指派"
-      : suggestedAssigneeName || fallbackAssigneeLabel
+      ? t("inspector.neg.unassigned")
+      : suggestedAssigneeName ||
+        (compact ? t("inspector.neg.fallbackAssignee") : t("common.role.collaborator"))
     : null;
 
   const hasChanges = Boolean(
@@ -48,40 +45,45 @@ export function NegotiationChangesSummary({
         <div className={chipsClassName}>
           {ch.due_at && (
             <span className="font-mono-num rounded bg-[#F1F5F9] px-2 py-0.5 text-[#0F172A]">
-              建议时间：{formatShortDateTime(ch.due_at)}
+              {t("inspector.neg.chipDue", { value: formatShortDateTime(ch.due_at) })}
             </span>
           )}
           {ch.duration_minutes && (
             <span className="font-mono-num rounded bg-[#F1F5F9] px-2 py-0.5 text-[#0F172A]">
-              {durationChipPrefix}
-              {ch.duration_minutes} 分钟
+              {t(compact ? "inspector.neg.chipDurationCompact" : "inspector.neg.chipDuration", {
+                count: ch.duration_minutes,
+              })}
             </span>
           )}
           {ch.deliverable && (
             <span className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[#0F172A]">
-              交付物：{ch.deliverable}
+              {t("inspector.neg.chipDeliverable", { value: ch.deliverable })}
             </span>
           )}
           {suggestedAssigneeLabel && (
             <span className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[#0F172A]">
-              {assigneeChipPrefix}
-              {suggestedAssigneeLabel}
+              {t(compact ? "inspector.neg.chipAssigneeCompact" : "inspector.neg.chipAssignee", {
+                value: suggestedAssigneeLabel,
+              })}
             </span>
           )}
           {ch.checklist?.map((step, i) => (
             <span key={i} className="rounded bg-[#F1F5F9] px-2 py-0.5 text-[#334155]">
-              步骤 {i + 1}：{step}
+              {t("inspector.neg.chipStep", { index: i + 1, value: step })}
             </span>
           ))}
         </div>
       )}
       {hasImpact && impactSummary && (
         <div className={impactClassName}>
-          {impactSummary.has_hard_conflict && "目标时段与已锁定日程冲突。"}
+          {impactSummary.has_hard_conflict && t("inspector.neg.impactHard")}
           {impactSummary.causes_cascade &&
-            `可能影响后续任务（${
-              (impactSummary.downstream_titles || []).join("、") || cascadeFallbackText
-            }）。`}
+            t("inspector.neg.impactCascade", {
+              targets:
+                impactSummary.downstream_titles && impactSummary.downstream_titles.length > 0
+                  ? formatIntlList(impactSummary.downstream_titles)
+                  : t("inspector.neg.impactCascadeFallback"),
+            })}
         </div>
       )}
     </>

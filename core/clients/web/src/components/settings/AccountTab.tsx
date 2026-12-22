@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { LogOut, ShieldCheck } from "lucide-react";
+import { formatIntlDate, useT } from "../../i18n";
 import { api, formatFriendlyError, setStoredToken } from "../../lib/api";
 import type { AuthSessionInfo, Capabilities, User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
@@ -19,6 +20,7 @@ export function AccountTab({
   onChanged,
   onCloseDialog,
 }: AccountTabProps) {
+  const { t, tPlural } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
 
   const [sessions, setSessions] = useState<AuthSessionInfo[]>([]);
@@ -52,7 +54,9 @@ export function AccountTab({
     <div className="flex flex-col gap-5">
       <div className="rounded-xl border border-[#E2E8F0] p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <span className="font-semibold text-[#0F172A]">基本资料与账号标识</span>
+          <span className="font-semibold text-[#0F172A]">
+            {t("settings.account.profileHeading")}
+          </span>
           {user.email && (
             <div className="flex items-center gap-2">
               <span
@@ -62,7 +66,9 @@ export function AccountTab({
                     : "bg-[#F1F5F9] text-[#64748B]"
                 }`}
               >
-                {user.email_verified ? "邮箱已验证" : "邮箱未验证"}
+                {user.email_verified
+                  ? t("settings.account.emailVerified")
+                  : t("settings.account.emailUnverified")}
               </span>
               {!user.email_verified && capabilities?.smtp_configured && (
                 <button
@@ -74,14 +80,19 @@ export function AccountTab({
                       const res = await api.resendVerification(user.username);
                       pushToast({ message: res.message, tone: res.sent ? "success" : "info" });
                     } catch (err) {
-                      pushToast({ message: formatFriendlyError(err, "发送失败"), tone: "warn" });
+                      pushToast({
+                        message: formatFriendlyError(err, t("settings.account.sendFailed")),
+                        tone: "warn",
+                      });
                     } finally {
                       setResendingVerif(false);
                     }
                   }}
                   className="text-[11px] font-medium text-[#0E7490] hover:underline disabled:opacity-50"
                 >
-                  {resendingVerif ? "发送中…" : "重发验证邮件"}
+                  {resendingVerif
+                    ? t("settings.account.sending")
+                    : t("settings.account.resendVerif")}
                 </button>
               )}
             </div>
@@ -89,7 +100,7 @@ export function AccountTab({
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="text-[#475569]">
-            用户名
+            {t("settings.account.username")}
             <div className="relative mt-1">
               <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono-num text-[#94A3B8]">
                 @
@@ -103,7 +114,7 @@ export function AccountTab({
             </div>
           </label>
           <label className="text-[#475569]">
-            显示昵称
+            {t("settings.account.displayName")}
             <input
               type="text"
               value={profileDisplayName}
@@ -112,12 +123,12 @@ export function AccountTab({
             />
           </label>
           <label className="text-[#475569]">
-            绑定邮箱（可用于登录）
+            {t("settings.account.email")}
             <input
               type="email"
               value={profileEmail}
               onChange={(e) => setProfileEmail(e.target.value)}
-              placeholder="未绑定邮箱"
+              placeholder={t("settings.account.emailPlaceholder")}
               className="cue-field mt-1 w-full rounded-lg px-2.5 py-2"
             />
           </label>
@@ -135,17 +146,20 @@ export function AccountTab({
                   email: profileEmail.trim(),
                   clear_email: !profileEmail.trim(),
                 });
-                pushToast({ message: "个人资料已更新", tone: "success" });
+                pushToast({ message: t("settings.account.profileSaved"), tone: "success" });
                 onChanged();
               } catch (err) {
-                pushToast({ message: formatFriendlyError(err, "保存失败"), tone: "warn" });
+                pushToast({
+                  message: formatFriendlyError(err, t("settings.account.profileFailed")),
+                  tone: "warn",
+                });
               } finally {
                 setSavingProfile(false);
               }
             }}
             className="rounded-lg bg-[#0F172A] px-4 py-1.5 font-medium text-white disabled:opacity-40"
           >
-            保存资料
+            {t("settings.account.saveProfile")}
           </button>
         </div>
       </div>
@@ -153,11 +167,11 @@ export function AccountTab({
       <div className="rounded-xl border border-[#E2E8F0] p-4">
         <div className="mb-3 flex items-center gap-1.5 font-semibold text-[#0F172A]">
           <ShieldCheck className="h-4 w-4 text-[#0E7490]" />
-          <span>修改登录密码</span>
+          <span>{t("settings.account.passwordHeading")}</span>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="text-[#475569]">
-            当前密码
+            {t("settings.account.currentPw")}
             <input
               type="password"
               value={currentPw}
@@ -166,7 +180,7 @@ export function AccountTab({
             />
           </label>
           <label className="text-[#475569]">
-            新密码（至少 6 位）
+            {t("settings.account.newPw")}
             <input
               type="password"
               value={newPw}
@@ -175,7 +189,7 @@ export function AccountTab({
             />
           </label>
           <label className="text-[#475569]">
-            确认新密码
+            {t("settings.account.confirmNewPw")}
             <input
               type="password"
               value={confirmNewPw}
@@ -192,7 +206,7 @@ export function AccountTab({
               onChange={(e) => setRevokeOthers(e.target.checked)}
               className="accent-[#0E7490]"
             />
-            <span>改密后同时注销其他设备会话</span>
+            <span>{t("settings.account.revokeOthers")}</span>
           </label>
           <button
             type="button"
@@ -213,26 +227,31 @@ export function AccountTab({
                 pushToast({
                   message:
                     res.revoked_other_sessions > 0
-                      ? `密码已修改，并已注销 ${res.revoked_other_sessions} 个其他会话`
-                      : "登录密码已更新",
+                      ? tPlural("settings.account.pwUpdatedRevoked", res.revoked_other_sessions)
+                      : t("settings.account.pwUpdated"),
                   tone: "success",
                 });
               } catch (err) {
-                pushToast({ message: formatFriendlyError(err, "密码修改失败"), tone: "warn" });
+                pushToast({
+                  message: formatFriendlyError(err, t("settings.account.pwFailed")),
+                  tone: "warn",
+                });
               } finally {
                 setChangingPw(false);
               }
             }}
             className="rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-1.5 font-medium text-[#0F172A] hover:border-[#0E7490] disabled:opacity-40"
           >
-            更新密码
+            {t("settings.account.updatePw")}
           </button>
         </div>
       </div>
 
       <div className="rounded-xl border border-[#E2E8F0] p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <span className="font-semibold text-[#0F172A]">活跃登录会话（{sessions.length}）</span>
+          <span className="font-semibold text-[#0F172A]">
+            {t("settings.account.sessionsHeading", { count: sessions.length })}
+          </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -242,19 +261,19 @@ export function AccountTab({
                   const list = await api.listSessions();
                   setSessions(list.items);
                   pushToast({
-                    message: `已退出其他 ${res.revoked_sessions} 个设备会话`,
+                    message: tPlural("settings.account.loggedOutOthers", res.revoked_sessions),
                     tone: "info",
                   });
                 } catch (err) {
                   pushToast({
-                    message: formatFriendlyError(err, "注销其他会话失败"),
+                    message: formatFriendlyError(err, t("settings.account.logoutOthersFailed")),
                     tone: "warn",
                   });
                 }
               }}
               className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] text-[#475569] hover:border-[#0F172A]"
             >
-              退出其他设备
+              {t("settings.account.logoutOthers")}
             </button>
             <button
               type="button"
@@ -267,7 +286,7 @@ export function AccountTab({
               className="inline-flex items-center gap-1 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1 text-[11px] font-medium text-[#DC2626]"
             >
               <LogOut className="h-3 w-3" />
-              退出所有设备
+              {t("settings.account.logoutAll")}
             </button>
           </div>
         </div>
@@ -282,13 +301,26 @@ export function AccountTab({
                   <span className="font-mono-num text-[11px] text-[#0F172A]">{s.session_id}</span>
                   {s.is_current && (
                     <span className="rounded bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-medium text-[#047857]">
-                      当前设备
+                      {t("settings.account.currentDevice")}
                     </span>
                   )}
                 </div>
                 <div className="mt-0.5 text-[10px] text-[#64748B]">
-                  登录于 {new Date(s.created_at).toLocaleString("zh-CN")} · 过期{" "}
-                  {new Date(s.expires_at).toLocaleDateString("zh-CN")}
+                  {t("settings.account.sessionMeta", {
+                    created: formatIntlDate(new Date(s.created_at), {
+                      year: "numeric",
+                      month: "2-digit",
+                      day: "2-digit",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: false,
+                    }),
+                    expires: formatIntlDate(new Date(s.expires_at), {
+                      year: "numeric",
+                      month: "2-digit",
+                      day: "2-digit",
+                    }),
+                  })}
                 </div>
               </div>
               {!s.is_current && (
@@ -299,17 +331,17 @@ export function AccountTab({
                       await api.revokeSession(s.session_id);
                       const list = await api.listSessions();
                       setSessions(list.items);
-                      pushToast({ message: "已注销指定会话", tone: "info" });
+                      pushToast({ message: t("settings.account.revoked"), tone: "info" });
                     } catch (err) {
                       pushToast({
-                        message: formatFriendlyError(err, "注销会话失败"),
+                        message: formatFriendlyError(err, t("settings.account.revokeFailed")),
                         tone: "warn",
                       });
                     }
                   }}
                   className="text-[11px] text-[#DC2626] hover:underline"
                 >
-                  注销
+                  {t("settings.account.revoke")}
                 </button>
               )}
             </div>

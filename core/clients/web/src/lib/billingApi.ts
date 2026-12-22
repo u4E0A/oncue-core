@@ -1,34 +1,7 @@
-import { getAcceptLanguage, registerErrorLocalizer } from "../i18n";
+import { getAcceptLanguage, registerErrorLocalizer, t } from "../i18n";
 import { adminRequest } from "./adminApi";
 import { getStoredToken, notifyUnauthorized, parseApiProblemResponse } from "./api";
 import { toMajorString } from "./billingPrice";
-
-registerErrorLocalizer((code, _meta, locale) => {
-  switch (code) {
-    case "BILLING_CONFIG_ERROR":
-      return locale === "zh-CN"
-        ? "支付渠道或计费配置有误，请检查后台配置后重试"
-        : "Billing or payment channel configuration is invalid. Check your settings and try again.";
-    case "PAYMENT_CHANNEL_DISABLED":
-      return locale === "zh-CN"
-        ? "当前支付方式暂未开启或配置不完整，请选择其他支付方式"
-        : "This payment method is disabled or incomplete. Choose another method.";
-    case "PAYMENT_GATEWAY_ERROR":
-      return locale === "zh-CN"
-        ? "支付网关响应异常，请稍后重试"
-        : "Payment gateway request failed. Try again shortly.";
-    case "CURRENCY_MISMATCH":
-      return locale === "zh-CN"
-        ? "所选币种暂不支持或未启用，请切换币种后重试"
-        : "The selected currency is not supported or enabled.";
-    case "BILLING_NOT_FOUND":
-      return locale === "zh-CN"
-        ? "未找到对应的套餐或订单记录"
-        : "The requested plan or order was not found.";
-    default:
-      return null;
-  }
-});
 import type {
   AdminBillingOrderItem,
   AdminBillingOverview,
@@ -44,6 +17,23 @@ import type {
   BillingUserSummary,
   PlanTier,
 } from "./types";
+
+registerErrorLocalizer((code) => {
+  switch (code) {
+    case "BILLING_CONFIG_ERROR":
+      return t("billing.err.configError");
+    case "PAYMENT_CHANNEL_DISABLED":
+      return t("billing.err.channelDisabled");
+    case "PAYMENT_GATEWAY_ERROR":
+      return t("billing.err.gatewayError");
+    case "CURRENCY_MISMATCH":
+      return t("billing.err.currencyMismatch");
+    case "BILLING_NOT_FOUND":
+      return t("billing.err.notFound");
+    default:
+      return null;
+  }
+});
 
 async function billingRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -66,7 +56,7 @@ async function billingRequest<T>(path: string, init: RequestInit = {}): Promise<
     if (resp.status === 401) {
       notifyUnauthorized();
     }
-    throw await parseApiProblemResponse(resp, "计费请求失败");
+    throw await parseApiProblemResponse(resp, t("billing.err.requestFailed"));
   }
   return (await resp.json()) as T;
 }

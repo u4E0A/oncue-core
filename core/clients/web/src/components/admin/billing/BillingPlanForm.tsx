@@ -1,4 +1,5 @@
 import type { ChangeEvent, Dispatch, SetStateAction } from "react";
+import { useT } from "../../../i18n";
 import type { BillingCurrency, PlanTier } from "../../../lib/types";
 import type { PlanFormState } from "./billingTypes";
 
@@ -17,6 +18,7 @@ export function BillingPlanForm({
   savingPlan,
   onSavePlan,
 }: BillingPlanFormProps) {
+  const { t } = useT();
   const priceInput = (code: string, cycle: "monthly" | "yearly") => ({
     value: planForm.prices[code]?.[cycle] ?? "",
     inputMode: "decimal" as const,
@@ -34,20 +36,22 @@ export function BillingPlanForm({
     <section className="rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-4">
       <div className="mb-3 flex items-center justify-between">
         <h3 className="text-sm font-semibold text-[#111827]">
-          {planForm.creating ? "新建付费套餐" : `编辑套餐：${planForm.plan_id}`}
+          {planForm.creating
+            ? t("billing.form.createTitle")
+            : t("billing.form.editTitle", { id: planForm.plan_id })}
         </h3>
         <button
           type="button"
           onClick={() => setPlanForm(null)}
           className="text-xs text-[#6B7280] hover:text-[#111827]"
         >
-          取消
+          {t("common.action.cancel")}
         </button>
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <label className="text-[#374151]">
-          套餐 ID
+          {t("billing.form.planId")}
           <input
             type="text"
             disabled={!planForm.creating}
@@ -58,30 +62,30 @@ export function BillingPlanForm({
           />
         </label>
         <label className="text-[#374151]">
-          显示名称
+          {t("billing.form.displayName")}
           <input
             type="text"
             value={planForm.display_name}
             onChange={(e) => setPlanForm({ ...planForm, display_name: e.target.value })}
-            placeholder="企业版"
+            placeholder={t("billing.form.displayNamePlaceholder")}
             className="mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
           />
         </label>
         <label className="text-[#374151]">
-          映射核心等级
+          {t("billing.form.tier")}
           <select
             value={planForm.tier}
             onChange={(e) => setPlanForm({ ...planForm, tier: e.target.value as PlanTier })}
             className="mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
           >
-            <option value="free">free（免费版）</option>
-            <option value="pro">pro（专业版）</option>
-            <option value="unlimited">unlimited（无限额）</option>
+            <option value="free">{t("billing.form.tierFree")}</option>
+            <option value="pro">{t("billing.form.tierPro")}</option>
+            <option value="unlimited">{t("billing.form.tierUnlimited")}</option>
           </select>
         </label>
 
         <label className="text-[#374151]">
-          主定价币种
+          {t("billing.form.currency")}
           <select
             value={planForm.currency}
             onChange={(e) => setPlanForm({ ...planForm, currency: e.target.value })}
@@ -95,7 +99,7 @@ export function BillingPlanForm({
           </select>
         </label>
         <label className="text-[#374151]">
-          月付价格（{planForm.currency}）
+          {t("billing.form.monthlyPrice", { currency: planForm.currency })}
           <input
             type="text"
             {...priceInput(planForm.currency, "monthly")}
@@ -103,7 +107,7 @@ export function BillingPlanForm({
           />
         </label>
         <label className="text-[#374151]">
-          年付价格（留空禁用年付）
+          {t("billing.form.yearlyPrice")}
           <input
             type="text"
             {...priceInput(planForm.currency, "yearly")}
@@ -112,7 +116,7 @@ export function BillingPlanForm({
         </label>
 
         <label className="text-[#374151]">
-          每日 AI 上限（留空不限）
+          {t("billing.form.dailyAi")}
           <input
             type="number"
             min={0}
@@ -122,7 +126,7 @@ export function BillingPlanForm({
           />
         </label>
         <label className="text-[#374151]">
-          工作区成员上限（留空不限）
+          {t("billing.form.maxMembers")}
           <input
             type="number"
             min={1}
@@ -132,7 +136,7 @@ export function BillingPlanForm({
           />
         </label>
         <label className="text-[#374151]">
-          单附件上限 MB（留空不限）
+          {t("billing.form.maxAttachMb")}
           <input
             type="number"
             min={1}
@@ -142,7 +146,7 @@ export function BillingPlanForm({
           />
         </label>
         <label className="text-[#374151]">
-          附件总空间 MB（留空不限）
+          {t("billing.form.maxStorageMb")}
           <input
             type="number"
             min={1}
@@ -152,7 +156,7 @@ export function BillingPlanForm({
           />
         </label>
         <label className="text-[#374151]">
-          排序权重
+          {t("billing.form.sortOrder")}
           <input
             type="number"
             value={planForm.sort_order}
@@ -161,7 +165,7 @@ export function BillingPlanForm({
           />
         </label>
         <label className="text-[#374151]">
-          套餐简介
+          {t("billing.form.desc")}
           <input
             type="text"
             value={planForm.description}
@@ -174,7 +178,9 @@ export function BillingPlanForm({
       {/* Multi-currency price overrides */}
       {enabledCurrencies.filter((c) => c.code !== planForm.currency).length > 0 && (
         <div className="mt-4 rounded-md border border-[#E2E8F0] bg-white p-3">
-          <div className="mb-2 font-medium text-[#111827]">多币种定价覆盖（可选）</div>
+          <div className="mb-2 font-medium text-[#111827]">
+            {t("billing.form.overridesHeading")}
+          </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {enabledCurrencies
               .filter((c) => c.code !== planForm.currency)
@@ -185,15 +191,15 @@ export function BillingPlanForm({
                   </span>
                   <input
                     type="text"
-                    placeholder="月付"
-                    aria-label={`${c.code} 月付价格`}
+                    placeholder={t("billing.form.monthlyShort")}
+                    aria-label={t("billing.form.monthlyPriceLabel", { currency: c.code })}
                     {...priceInput(c.code, "monthly")}
                     className="font-mono-num w-24 rounded border border-[#D1D5DB] px-2 py-1 text-[11px]"
                   />
                   <input
                     type="text"
-                    placeholder="年付"
-                    aria-label={`${c.code} 年付价格`}
+                    placeholder={t("billing.form.yearlyShort")}
+                    aria-label={t("billing.form.yearlyPriceLabel", { currency: c.code })}
                     {...priceInput(c.code, "yearly")}
                     className="font-mono-num w-24 rounded border border-[#D1D5DB] px-2 py-1 text-[11px]"
                   />
@@ -205,7 +211,7 @@ export function BillingPlanForm({
 
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="text-[#374151]">
-          权益卖点列表（每行一条）
+          {t("billing.form.featuresLabel")}
           <textarea
             rows={3}
             value={planForm.features_text}
@@ -214,7 +220,7 @@ export function BillingPlanForm({
           />
         </label>
         <label className="text-[#374151]">
-          网关 Price ID 映射（可选，每行 `channel:cycle:CURRENCY=price_xxx`）
+          {t("billing.form.gatewayMapLabel")}
           <textarea
             rows={3}
             value={planForm.gateway_price_lines}
@@ -233,7 +239,7 @@ export function BillingPlanForm({
               checked={planForm.is_active}
               onChange={(e) => setPlanForm({ ...planForm, is_active: e.target.checked })}
             />
-            上架对外展示
+            {t("billing.form.isActive")}
           </label>
           <label className="flex items-center gap-1.5 text-[#374151]">
             <input
@@ -241,7 +247,7 @@ export function BillingPlanForm({
               checked={planForm.is_default_free}
               onChange={(e) => setPlanForm({ ...planForm, is_default_free: e.target.checked })}
             />
-            设为到期后默认回落档
+            {t("billing.form.isDefaultFree")}
           </label>
         </div>
         <button
@@ -250,7 +256,7 @@ export function BillingPlanForm({
           onClick={() => void onSavePlan()}
           className="rounded-md bg-[#111827] px-4 py-1.5 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
         >
-          {savingPlan ? "保存中…" : "保存套餐"}
+          {savingPlan ? t("common.action.saving") : t("billing.form.saveBtn")}
         </button>
       </div>
     </section>

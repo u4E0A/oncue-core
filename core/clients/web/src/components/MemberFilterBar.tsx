@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Check, ChevronDown, Search, UserPlus } from "lucide-react";
+import { useT } from "../i18n";
 import type { ScopeMember, TaskCard } from "../lib/types";
 
 interface MemberFilterBarProps {
@@ -23,6 +24,7 @@ export function MemberFilterBar({
   onSelect,
   onOpenInvite,
 }: MemberFilterBarProps) {
+  const { t, tPlural } = useT();
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [shadowOnly, setShadowOnly] = useState(false);
@@ -85,7 +87,9 @@ export function MemberFilterBar({
             : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
         }`}
       >
-        {isCompactMode ? `全部成员（${members.length}）` : "全部成员"}
+        {isCompactMode
+          ? t("workspace.members.allCount", { count: members.length })
+          : t("workspace.members.all")}
       </button>
 
       {isCompactMode && selfInTeam && (
@@ -98,7 +102,8 @@ export function MemberFilterBar({
               : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
           }`}
         >
-          只看我{taskCounts[currentUserId] ? ` · ${taskCounts[currentUserId]}` : ""}
+          {t("workspace.members.onlyMe")}
+          {taskCounts[currentUserId] ? ` · ${taskCounts[currentUserId]}` : ""}
         </button>
       )}
 
@@ -117,8 +122,8 @@ export function MemberFilterBar({
             }`}
           >
             {m.display_name}
-            {m.status === "SHADOW" ? " · 未加入" : ""}
-            {count > 0 ? `（${count}）` : ""}
+            {m.status === "SHADOW" ? ` · ${t("workspace.members.unclaimed")}` : ""}
+            {count > 0 ? ` (${count})` : ""}
           </button>
         );
       })}
@@ -137,14 +142,14 @@ export function MemberFilterBar({
           <Popover.Trigger asChild>
             <button
               type="button"
-              aria-label="展开更多团队成员筛选"
+              aria-label={t("workspace.members.expandAria")}
               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                 popoverOpen
                   ? "border-[#0E7490] bg-[#ECFEFF] text-[#0E7490]"
                   : "border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]"
               }`}
             >
-              <span>更多成员（+{hiddenCount}）</span>
+              <span>{t("workspace.members.more", { count: hiddenCount })}</span>
               <ChevronDown className="h-3 w-3" />
             </button>
           </Popover.Trigger>
@@ -161,7 +166,7 @@ export function MemberFilterBar({
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="筛选成员姓名、@账号或别名…"
+                  placeholder={t("workspace.members.searchPlaceholder")}
                   className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] py-1.5 pl-8 pr-2.5 text-xs text-[#0F172A] outline-none focus:border-[#0E7490] focus:bg-white"
                 />
               </div>
@@ -175,7 +180,7 @@ export function MemberFilterBar({
                       !shadowOnly ? "bg-[#0F172A] text-white" : "bg-[#F1F5F9] text-[#475569]"
                     }`}
                   >
-                    全部（{members.length}）
+                    {t("workspace.members.allCount", { count: members.length })}
                   </button>
                   <button
                     type="button"
@@ -184,7 +189,7 @@ export function MemberFilterBar({
                       shadowOnly ? "bg-[#B45309] text-white" : "bg-[#F1F5F9] text-[#475569]"
                     }`}
                   >
-                    待认领成员
+                    {t("workspace.members.shadowOnly")}
                   </button>
                 </div>
               )}
@@ -192,7 +197,7 @@ export function MemberFilterBar({
               <div className="mt-2 flex max-h-60 flex-col gap-0.5 overflow-y-auto pr-0.5">
                 {filteredPopoverMembers.length === 0 ? (
                   <div className="py-5 text-center text-[11px] text-[#94A3B8]">
-                    无匹配成员
+                    {t("workspace.members.empty")}
                   </div>
                 ) : (
                   filteredPopoverMembers.map((m) => {
@@ -221,7 +226,7 @@ export function MemberFilterBar({
                               <span className="truncate">{m.display_name}</span>
                               {m.status === "SHADOW" && (
                                 <span className="rounded bg-[#FEF3C7] px-1 py-0.2 text-[9px] text-[#92400E]">
-                                  未加入
+                                  {t("workspace.members.unclaimed")}
                                 </span>
                               )}
                             </div>
@@ -234,7 +239,7 @@ export function MemberFilterBar({
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
                           <span className="font-mono-num text-[10px] text-[#64748B]">
-                            {count} 项
+                            {tPlural("workspace.timeline.count", count)}
                           </span>
                           {selected && <Check className="h-3.5 w-3.5 text-[#0E7490]" />}
                         </div>
@@ -254,7 +259,7 @@ export function MemberFilterBar({
         className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] text-[#475569] hover:border-[#0E7490] hover:text-[#0E7490]"
       >
         <UserPlus className="h-3 w-3" />
-        邀请 / 成员
+        {t("workspace.members.invite")}
       </button>
     </div>
   );

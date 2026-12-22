@@ -1,6 +1,7 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Check, ChevronDown } from "lucide-react";
+import { useT } from "../../i18n";
 
 export interface CueSelectOption<T extends string = string> {
   value: T;
@@ -31,7 +32,7 @@ export function CueSelect<T extends string = string>({
   value,
   onValueChange,
   options,
-  placeholder = "请选择…",
+  placeholder,
   ariaLabel,
   leadingIcon,
   size = "md",
@@ -40,6 +41,7 @@ export function CueSelect<T extends string = string>({
   className = "",
   align = "start",
 }: CueSelectProps<T>) {
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const selectedIdx = options.findIndex((o) => o.value === value);
   const selected = selectedIdx >= 0 ? options[selectedIdx] : undefined;
@@ -131,7 +133,7 @@ export function CueSelect<T extends string = string>({
             )}
             {selected?.icon && <span className="shrink-0 text-[#475569]">{selected.icon}</span>}
             <span className={`truncate ${selected ? "text-[#0F172A]" : "text-[#94A3B8]"}`}>
-              {selected ? selected.label : placeholder}
+              {selected ? selected.label : (placeholder ?? t("common.action.selectPlaceholder"))}
             </span>
             {selected?.badge && (
               <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.2 text-[10px] text-[#64748B]">
@@ -156,7 +158,7 @@ export function CueSelect<T extends string = string>({
         >
           <div role="listbox" aria-label={ariaLabel} className="flex flex-col gap-0.5">
             {options.length === 0 ? (
-              <div className="px-2.5 py-2 text-center text-[11px] text-[#94A3B8]">暂无可选项</div>
+              <div className="px-2.5 py-2 text-center text-[11px] text-[#94A3B8]">{t("common.action.noOptions")}</div>
             ) : (
               options.map((opt, idx) => {
                 const isSelected = opt.value === value;

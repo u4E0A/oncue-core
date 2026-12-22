@@ -2,6 +2,7 @@ import { useState } from "react";
 import { motion } from "motion/react";
 import * as Popover from "@radix-ui/react-popover";
 import { ArrowRight, CalendarClock, ChevronDown, Layers } from "lucide-react";
+import { useT } from "../../i18n";
 import type { TaskCard } from "../../lib/types";
 
 const NOW_CROSS_SPRING = {
@@ -27,6 +28,7 @@ export function NowCueNeedle({
   overdueMovable,
   onBatchMigrateOverdue,
 }: NowCueNeedleProps) {
+  const { t, tPlural } = useT();
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const d = new Date(nowMs);
@@ -48,9 +50,9 @@ export function NowCueNeedle({
       layout="position"
       transition={NOW_CROSS_SPRING}
       className="flex items-center gap-1.5 sm:gap-2"
-      aria-label={`此刻 ${stamp}`}
+      aria-label={t("workspace.now.label", { time: stamp })}
     >
-      <div className="flex shrink-0 justify-end sm:w-[112px]">
+      <div className="flex shrink-0 justify-end sm:w-[128px]">
         <motion.span
           key={crossPulseKey}
           initial={crossPulseKey > 0 ? { scale: 1.08 } : false}
@@ -58,7 +60,7 @@ export function NowCueNeedle({
           transition={{ duration: 0.35 }}
           className="font-mono-num whitespace-nowrap rounded-full border border-[#A5F3FC] bg-[#ECFEFF] px-2 py-0.5 text-[10px] font-semibold text-[#0E7490]"
         >
-          此刻 {stamp}
+          {t("workspace.now.label", { time: stamp })}
         </motion.span>
       </div>
 
@@ -86,7 +88,7 @@ export function NowCueNeedle({
                 disabled={busy}
                 className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#FCD34D] bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-medium text-[#B45309] transition-colors hover:border-[#F59E0B] hover:bg-[#FEF3C7] disabled:opacity-50"
               >
-                <span>调整 {overdueMovable.length} 项逾期</span>
+                <span>{tPlural("workspace.now.adjustOverdue", overdueMovable.length)}</span>
                 <ChevronDown className="h-3 w-3" />
               </button>
             </Popover.Trigger>
@@ -94,17 +96,17 @@ export function NowCueNeedle({
               <Popover.Content
                 align="end"
                 sideOffset={6}
-                className="z-50 flex w-48 flex-col gap-1 rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-lg"
+                className="z-50 flex w-56 flex-col gap-1 rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-lg"
               >
                 <div className="px-2 py-1 text-[10px] font-medium text-[#64748B]">
-                  批量调整逾期任务
+                  {t("workspace.now.batchTitle")}
                 </div>
                 <button
                   type="button"
                   onClick={() => void runBatch("after_now")}
                   className="flex items-center justify-between rounded-lg px-2 py-1.5 text-left font-medium text-[#0E7490] transition-colors hover:bg-[#ECFEFF]"
                 >
-                  <span>顺延至此刻后</span>
+                  <span>{t("workspace.now.afterNow")}</span>
                   <ArrowRight className="h-3 w-3" />
                 </button>
                 <button
@@ -112,7 +114,7 @@ export function NowCueNeedle({
                   onClick={() => void runBatch("tomorrow")}
                   className="flex items-center justify-between rounded-lg px-2 py-1.5 text-left text-[#0F172A] transition-colors hover:bg-[#F1F5F9]"
                 >
-                  <span>顺延至明天 10:00</span>
+                  <span>{t("workspace.now.tomorrow10")}</span>
                   <CalendarClock className="h-3 w-3 text-[#64748B]" />
                 </button>
                 <button
@@ -120,7 +122,7 @@ export function NowCueNeedle({
                   onClick={() => void runBatch("flexible")}
                   className="flex items-center justify-between rounded-lg border-t border-[#E2E8F0] px-2 pb-1 pt-1.5 text-left text-[#475569] transition-colors hover:text-[#0F172A]"
                 >
-                  <span>全部转为本周弹性</span>
+                  <span>{t("workspace.now.allFlexible")}</span>
                   <Layers className="h-3 w-3 text-[#64748B]" />
                 </button>
               </Popover.Content>

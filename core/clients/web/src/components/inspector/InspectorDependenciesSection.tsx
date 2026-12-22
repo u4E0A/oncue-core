@@ -1,5 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import { GitBranch, HelpCircle, X } from "lucide-react";
+import { useT } from "../../i18n";
 import { formatShortDateTime, STATE_META } from "../../lib/dateUtils";
 import type { RadarSnapshot, ScopeMember, TaskAction, TaskCard } from "../../lib/types";
 import { CueSelect, type CueSelectOption } from "../ui/CueSelect";
@@ -53,7 +54,9 @@ export function InspectorDependenciesSection({
   onNavigateToDependency,
   onAckFact,
 }: InspectorDependenciesSectionProps) {
+  const { t, tPlural } = useT();
   const selectedHandoffMember = members.find((m) => m.user_id === handoffTarget);
+  const selectedName = selectedHandoffMember?.display_name || t("common.role.collaborator");
 
   return (
     <>
@@ -63,7 +66,7 @@ export function InspectorDependenciesSection({
           <div className="flex flex-col gap-2 rounded-xl border border-[#E2E8F0] bg-white p-3.5 text-xs">
             <div className="flex items-center gap-1.5 font-medium text-[#475569]">
               <HelpCircle className="h-3.5 w-3.5 text-[#D97706]" />
-              <span>待补充信息（{task.missing_slots.length}）</span>
+              <span>{t("inspector.deps.missingHeading", { count: task.missing_slots.length })}</span>
             </div>
             {task.missing_slots.map((ms) => {
               const draft = slotDrafts[ms.slot_id] ?? "";
@@ -77,7 +80,7 @@ export function InspectorDependenciesSection({
                     <span className="font-medium text-[#0F172A]">{ms.label}</span>
                     {ms.requested && (
                       <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] text-[#92400E]">
-                        已请求补充
+                        {t("inspector.deps.requested")}
                       </span>
                     )}
                   </div>
@@ -88,7 +91,7 @@ export function InspectorDependenciesSection({
                       onChange={(e) =>
                         setSlotDrafts((p) => ({ ...p, [ms.slot_id]: e.target.value }))
                       }
-                      placeholder={`填入「${ms.label}」…`}
+                      placeholder={t("inspector.deps.slotPlaceholder", { label: ms.label })}
                       className="cue-field min-w-0 flex-1 rounded-md px-2 py-1 text-xs"
                     />
                     <button
@@ -110,7 +113,7 @@ export function InspectorDependenciesSection({
                       }}
                       className="rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
                     >
-                      提交
+                      {t("common.action.submit")}
                     </button>
                   </div>
                   {!isPersonal && (
@@ -126,7 +129,7 @@ export function InspectorDependenciesSection({
                             }))
                           }
                         />
-                        <span>同时保存到项目资料</span>
+                        <span>{t("inspector.deps.saveAsFact")}</span>
                       </label>
                       {task.creator_id !== currentUserId && !ms.requested && (
                         <button
@@ -141,7 +144,7 @@ export function InspectorDependenciesSection({
                           }
                           className="font-medium text-[#0E7490] hover:underline disabled:opacity-45"
                         >
-                          请求发起人补充
+                          {t("inspector.deps.requestSlot")}
                         </button>
                       )}
                     </div>
@@ -159,24 +162,30 @@ export function InspectorDependenciesSection({
         task.state !== "CANCELLED_NOTICE" &&
         task.permissions?.can_assign_others !== false && (
           <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
-            <span className="font-medium text-[#475569]">负责人与转派</span>
+            <span className="font-medium text-[#475569]">
+              {t("inspector.deps.assigneeHandoff")}
+            </span>
             <CueSelect
-              ariaLabel="负责人与转派"
+              ariaLabel={t("inspector.deps.assigneeHandoff")}
               value={handoffTarget}
               onValueChange={setHandoffTarget}
               options={memberOptions}
-              placeholder="选择成员…"
+              placeholder={t("inspector.deps.selectMember")}
             />
             {handoffTarget && handoffTarget !== task.assignee_id && (
               <div className="rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/75 p-2.5 text-xs">
                 <div className="text-[#164E63]">
                   {handoffRadar
-                    ? `${selectedHandoffMember?.display_name || "对方"}当前进行中 ${handoffRadar.active_task_count} 项${
+                    ? `${tPlural("inspector.deps.radarStatus", handoffRadar.active_task_count, {
+                        name: selectedName,
+                      })}${
                         handoffRadar.suggested_slots[0]
-                          ? ` · 最近空档 ${formatShortDateTime(handoffRadar.suggested_slots[0].start_at)}`
+                          ? t("inspector.deps.radarNextFree", {
+                              time: formatShortDateTime(handoffRadar.suggested_slots[0].start_at),
+                            })
                           : ""
                       }`
-                    : `准备转派给「${selectedHandoffMember?.display_name || "对方"}」`}
+                    : t("inspector.deps.handoffReady", { name: selectedName })}
                 </div>
                 <div className="mt-2 flex justify-end gap-2">
                   <button
@@ -184,7 +193,7 @@ export function InspectorDependenciesSection({
                     onClick={() => setHandoffTarget(task.assignee_id)}
                     className="rounded-md px-2.5 py-1 text-[#475569] hover:bg-white"
                   >
-                    取消
+                    {t("common.action.cancel")}
                   </button>
                   <button
                     type="button"
@@ -194,7 +203,7 @@ export function InspectorDependenciesSection({
                     }
                     className="rounded-lg bg-[#0E7490] px-3 py-1 font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
                   >
-                    确认转派给 {selectedHandoffMember?.display_name || "对方"}
+                    {t("inspector.deps.handoffConfirm", { name: selectedName })}
                   </button>
                 </div>
               </div>
@@ -209,7 +218,7 @@ export function InspectorDependenciesSection({
         <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
           <div className="flex items-center gap-1.5 font-medium text-[#475569]">
             <GitBranch className="h-3.5 w-3.5 text-[#0E7490]" />
-            <span>前置依赖（{dependsOn.length}）</span>
+            <span>{t("inspector.deps.heading", { count: dependsOn.length })}</span>
           </div>
           {dependsOn.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
@@ -226,7 +235,7 @@ export function InspectorDependenciesSection({
                       onClick={() => onNavigateToDependency(depId)}
                       className="font-medium text-[#0F172A] hover:text-[#0E7490] hover:underline"
                     >
-                      {depTask?.title || "查看前置任务"}
+                      {depTask?.title || t("inspector.deps.openFallback")}
                     </button>
                     {depState && (
                       <span className={`text-[10px] ${depState.textClass}`}>
@@ -236,7 +245,9 @@ export function InspectorDependenciesSection({
                     {task.state !== "DONE" && task.state !== "CANCELLED_NOTICE" && (
                       <button
                         type="button"
-                        aria-label={`移除前置依赖 ${depTask?.title || depId}`}
+                        aria-label={t("inspector.deps.removeAria", {
+                          title: depTask?.title || depId,
+                        })}
                         onClick={() =>
                           setDependsOn((prev) => prev.filter((id) => id !== depId))
                         }
@@ -254,10 +265,10 @@ export function InspectorDependenciesSection({
             task.state !== "DONE" &&
             task.state !== "CANCELLED_NOTICE" && (
               <CueSelect
-                ariaLabel="添加前置依赖"
+                ariaLabel={t("inspector.deps.addPlaceholder")}
                 size="sm"
                 value=""
-                placeholder="添加前置依赖…"
+                placeholder={t("inspector.deps.addPlaceholder")}
                 onValueChange={(nextDepId) => {
                   if (!nextDepId || dependsOn.includes(nextDepId)) return;
                   setDependsOn((prev) => [...prev, nextDepId]);
@@ -270,7 +281,7 @@ export function InspectorDependenciesSection({
 
       {task.linked_facts.length > 0 && (
         <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
-          <div className="font-medium text-[#475569]">关联项目资料</div>
+          <div className="font-medium text-[#475569]">{t("inspector.deps.linkedFacts")}</div>
           {task.linked_facts.map((f) => (
             <div
               key={f.fact_id}
@@ -289,7 +300,7 @@ export function InspectorDependenciesSection({
                     onClick={() => void onAckFact(task.task_id, f.fact_id)}
                     className="rounded bg-[#D97706] px-2 py-0.5 text-[10px] font-medium text-white"
                   >
-                    确认已核对
+                    {t("inspector.deps.ackFact")}
                   </button>
                 )}
               </div>

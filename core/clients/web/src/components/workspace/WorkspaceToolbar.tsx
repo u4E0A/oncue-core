@@ -2,6 +2,7 @@ import { useState } from "react";
 import { motion } from "motion/react";
 import * as Popover from "@radix-ui/react-popover";
 import { ChevronDown } from "lucide-react";
+import { useT } from "../../i18n";
 import { SPRING_SNAPPY } from "../../lib/motion";
 import type { CalMode, NavTarget, Scope, ScopeMember, TaskCard } from "../../lib/types";
 import { MemberFilterBar } from "../MemberFilterBar";
@@ -45,6 +46,7 @@ export function WorkspaceToolbar({
   hideWaiting,
   onToggleHideWaiting,
 }: WorkspaceToolbarProps) {
+  const { t } = useT();
   const [overflowScopesOpen, setOverflowScopesOpen] = useState(false);
 
   const inlineScopes =
@@ -64,9 +66,9 @@ export function WorkspaceToolbar({
       <div className="inline-flex rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] p-1">
         {(
           [
-            { id: "timeline", label: "时间轴" },
-            { id: "week", label: "周视图" },
-            { id: "board", label: "看板" },
+            { id: "timeline", label: t("workspace.toolbar.timeline") },
+            { id: "week", label: t("workspace.toolbar.week") },
+            { id: "board", label: t("workspace.toolbar.board") },
           ] as const
         ).map((tab) => (
           <button
@@ -105,7 +107,7 @@ export function WorkspaceToolbar({
                   : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
               }`}
             >
-              全部工作区
+              {t("workspace.toolbar.allScopes")}
             </button>
             {inlineScopes.map((s) => (
               <button
@@ -118,7 +120,7 @@ export function WorkspaceToolbar({
                     : "border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
-                {s.effective_tier === "PERSONAL" ? "私事" : s.name}
+                {s.effective_tier === "PERSONAL" ? t("workspace.toolbar.personalShort") : s.name}
               </button>
             ))}
             {overflowScopes.length > 0 && (
@@ -128,7 +130,7 @@ export function WorkspaceToolbar({
                     type="button"
                     className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]"
                   >
-                    <span>更多（+{overflowScopes.length}）</span>
+                    <span>{t("workspace.toolbar.moreScopes", { count: overflowScopes.length })}</span>
                     <ChevronDown className="h-3 w-3" />
                   </button>
                 </Popover.Trigger>
@@ -148,7 +150,7 @@ export function WorkspaceToolbar({
                         }}
                         className="rounded-lg px-2.5 py-1.5 text-left text-[#0F172A] hover:bg-[#F4F7FA]"
                       >
-                        {s.effective_tier === "PERSONAL" ? "私事" : s.name}
+                        {s.effective_tier === "PERSONAL" ? t("workspace.toolbar.personalShort") : s.name}
                       </button>
                     ))}
                   </Popover.Content>
@@ -179,7 +181,7 @@ export function WorkspaceToolbar({
                 : "border-[#E2E8F0] bg-white text-[#475569]"
             }`}
           >
-            显示已完成
+            {t("workspace.toolbar.showDone")}
           </button>
         )}
 
@@ -192,7 +194,7 @@ export function WorkspaceToolbar({
               : "border-[#E2E8F0] bg-white text-[#475569]"
           }`}
         >
-          仅看可执行
+          {t("workspace.toolbar.readyOnly")}
           <kbd className="font-mono-num ml-1 rounded border border-[#CBD5E1]/80 bg-[#F8FAFC] px-1 text-[10px] text-[#64748B]">
             E
           </kbd>

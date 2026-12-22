@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
-import { ApiProblemError, formatFriendlyError, validateHttpUrlInput } from "../lib/api";
+import { t } from "../i18n";
+import { formatFriendlyError, validateHttpUrlInput } from "../lib/api";
 import type { LLMModelsResponse } from "../lib/types";
 import type { ToastItem } from "../store/uiStore";
 
@@ -19,8 +20,8 @@ export function useLlmModelDiscovery({
   fetchModels,
   pushToast,
   validateUrl = false,
-  modelNoun = "可用模型",
-  successHintSuffix = "可下拉选择或直接手动输入。",
+  modelNoun,
+  successHintSuffix,
 }: UseLlmModelDiscoveryOptions) {
   const [fetchingModels, setFetchingModels] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
@@ -34,7 +35,7 @@ export function useLlmModelDiscovery({
     async (baseUrl: string, apiKey: string) => {
       const cleanedUrl = baseUrl.trim();
       if (validateUrl && cleanedUrl) {
-        const urlErr = validateHttpUrlInput(cleanedUrl, "AI 模型接口地址");
+        const urlErr = validateHttpUrlInput(cleanedUrl, t("common.llm.modelApiUrlLabel"));
         if (urlErr) {
           setModelsHint({ ok: false, text: urlErr });
           pushToastRef.current?.({ message: urlErr, tone: "warn" });
@@ -52,22 +53,24 @@ export function useLlmModelDiscovery({
           setFetchedModels(res.models);
           setModelsHint({
             ok: true,
-            text: `已获取 ${res.models.length} 个${modelNoun}（${res.latency_ms} ms），${successHintSuffix}`,
+            text: t("common.llm.modelsLoaded", {
+              count: res.models.length,
+              noun: modelNoun ?? t("common.llm.modelNoun"),
+              latency: res.latency_ms,
+              suffix: successHintSuffix ?? t("common.llm.modelFetchHintSuffix"),
+            }),
           });
         } else {
           setModelsHint({
             ok: false,
-            text: res.error || "未能获取模型列表，可直接在模型输入框中手动填写。",
+            text: res.error || t("common.llm.modelsLoadEmpty"),
           });
         }
       } catch (err) {
-        const msg = formatFriendlyError(err, "获取模型列表失败");
+        const msg = formatFriendlyError(err, t("common.llm.modelsLoadFailed"));
         setModelsHint({
           ok: false,
-          text:
-            err instanceof ApiProblemError
-              ? `${msg}，可继续手动填写模型名称。`
-              : `${msg}，可直接在输入框中手动填写模型名称。`,
+          text: t("common.llm.modelsLoadFailedSuffix", { msg }),
         });
       } finally {
         setFetchingModels(false);

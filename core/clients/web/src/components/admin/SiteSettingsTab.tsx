@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { Check, Download, Send } from "lucide-react";
 import { useAsyncRunner } from "../../hooks/useAsyncRunner";
 import { useSettingsForm } from "../../hooks/useSettingsForm";
+import { LOCALE_ENDONYMS, SUPPORTED_LOCALES, useT } from "../../i18n";
 import { adminApi } from "../../lib/adminApi";
 import { IANA_TIMEZONE_OPTIONS } from "../../lib/dateUtils";
 import type { AdminSettings, AdminStats, NotificationCategory } from "../../lib/types";
@@ -19,28 +20,31 @@ interface SiteSettingsDraft {
   icpNumber: string;
   icpUrl: string;
   defaultTimezone: string;
+  defaultLocale: string;
 }
 
 const toSiteDraft = (s: AdminSettings): SiteSettingsDraft => ({
   publicBaseUrl: s.public_base_url || "",
   siteName: s.site_name || "OnCue",
-  siteSubtitle: s.site_subtitle ?? "团队协作与日程协调系统",
+  siteSubtitle: s.site_subtitle ?? "",
   announcementBanner: s.announcement_banner || "",
   footerText: s.footer_text || "",
   icpNumber: s.icp_number || "",
   icpUrl: s.icp_url || "",
-  defaultTimezone: s.default_timezone || "Asia/Shanghai",
+  defaultTimezone: s.default_timezone || "UTC",
+  defaultLocale: s.default_locale || "en",
 });
 
 const isSiteDirty = (d: SiteSettingsDraft, s: AdminSettings) =>
   d.publicBaseUrl.trim().replace(/\/+$/, "") !== (s.public_base_url || "") ||
   (d.siteName.trim() || "OnCue") !== (s.site_name || "OnCue") ||
-  d.siteSubtitle.trim() !== (s.site_subtitle ?? "团队协作与日程协调系统") ||
+  d.siteSubtitle.trim() !== (s.site_subtitle ?? "") ||
   d.announcementBanner.trim() !== (s.announcement_banner || "") ||
   d.footerText.trim() !== (s.footer_text || "") ||
   d.icpNumber.trim() !== (s.icp_number || "") ||
   d.icpUrl.trim().replace(/\/+$/, "") !== (s.icp_url || "") ||
-  d.defaultTimezone !== (s.default_timezone || "Asia/Shanghai");
+  d.defaultTimezone !== (s.default_timezone || "UTC") ||
+  d.defaultLocale !== (s.default_locale || "en");
 
 interface SiteSettingsTabProps {
   stats: AdminStats;
@@ -57,8 +61,9 @@ export function SiteSettingsTab({
   onSettingsSaved,
   onBroadcastDone,
 }: SiteSettingsTabProps) {
+  const { t, tPlural } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
-  const { busyKey, run } = useAsyncRunner("操作失败");
+  const { busyKey, run } = useAsyncRunner(t("admin.err.actionFailed"));
   const savingSite = busyKey === "save";
   const sendingNotice = busyKey === "broadcast";
   const downloadingBackup = busyKey === "backup";
@@ -96,14 +101,15 @@ export function SiteSettingsTab({
           icp_number: draft.icpNumber,
           icp_url: draft.icpUrl,
           default_timezone: draft.defaultTimezone,
+          default_locale: draft.defaultLocale,
           notify_users_on_banner: notifyOnBanner,
         });
         resetFrom(res.settings);
         setNotifyOnBanner(false);
         await onSettingsSaved(res.settings);
-        pushToast({ message: "站点设置已保存", tone: "success" });
+        pushToast({ message: t("admin.site.siteSaved"), tone: "success" });
       },
-      { key: "save", errorFallback: "保存失败" }
+      { key: "save", errorFallback: t("admin.err.saveFailed") }
     );
   };
 
@@ -120,9 +126,12 @@ export function SiteSettingsTab({
         setNoticeTitle("");
         setNoticeBody("");
         await onBroadcastDone();
-        pushToast({ message: `已向 ${res.sent_count} 位成员推送站内通知`, tone: "success" });
+        pushToast({
+          message: tPlural("admin.site.broadcastSent", res.sent_count),
+          tone: "success",
+        });
       },
-      { key: "broadcast", errorFallback: "发送站内通知失败" }
+      { key: "broadcast", errorFallback: t("admin.site.broadcastFailed") }
     );
   };
 
@@ -132,11 +141,14 @@ export function SiteSettingsTab({
         const res = await adminApi.downloadBackup();
         await onBroadcastDone();
         pushToast({
-          message: `已下载数据库热备份 ${res.filename}（${formatBytes(res.size)}）`,
+          message: t("admin.site.backupDownloaded", {
+            filename: res.filename,
+            size: formatBytes(res.size),
+          }),
           tone: "success",
         });
       },
-      { key: "backup", errorFallback: "下载备份失败" }
+      { key: "backup", errorFallback: t("admin.err.backupFailed") }
     );
   };
 
@@ -144,21 +156,19 @@ export function SiteSettingsTab({
     <div className="flex max-w-2xl flex-col gap-6 text-xs">
       <section>
         <div className="mb-3">
-          <h2 className="text-sm font-semibold text-[#111827]">站点域名与访问地址</h2>
-          <p className="mt-0.5 text-[#6B7280]">
-            配置对外访问域名后，邮箱验证链接、团队成员邀请链接（/?invite=...）以及日历订阅（.ics）地址将统一使用该公开地址。
-          </p>
+          <h2 className="text-sm font-semibold text-[#111827]">{t("admin.site.domainHeading")}</h2>
+          <p className="mt-0.5 text-[#6B7280]">{t("admin.site.domainDesc")}</p>
         </div>
 
         <div className="rounded-lg border border-[#E5E7EB] p-4">
           <label className="block text-[#374151]">
-            站点公开域名 / 访问地址
+            {t("admin.site.publicUrlLabel")}
             <div className="mt-1.5 flex flex-wrap items-center gap-2">
               <input
                 type="url"
                 value={draft.publicBaseUrl}
                 onChange={(e) => setDraft((p) => ({ ...p, publicBaseUrl: e.target.value }))}
-                placeholder="https://oncue.example.com（留空则跟随浏览器当前访问地址）"
+                placeholder={t("admin.site.publicUrlPlaceholder")}
                 className="font-mono-num min-w-[240px] flex-1 rounded-md border border-[#D1D5DB] px-3 py-1.5"
               />
               {browserOrigin && (
@@ -167,7 +177,7 @@ export function SiteSettingsTab({
                   onClick={() => setDraft((p) => ({ ...p, publicBaseUrl: browserOrigin }))}
                   className="shrink-0 rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#374151] hover:bg-[#F9FAFB]"
                 >
-                  填入当前访问地址
+                  {t("admin.site.useCurrentOrigin")}
                 </button>
               )}
             </div>
@@ -175,31 +185,27 @@ export function SiteSettingsTab({
 
           {normalizedBaseUrl && browserOrigin && normalizedBaseUrl !== browserOrigin && (
             <div className="mt-3 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[11px] text-[#92400E]">
-              当前浏览器访问地址为 <code className="font-mono-num">{browserOrigin}</code>，与所设公开域名不一致；反代上线后系统链接将按所设公开域名生成。
+              {t("admin.site.originMismatch", { origin: browserOrigin })}
             </div>
           )}
           {normalizedBaseUrl && browserOrigin && normalizedBaseUrl === browserOrigin && (
             <div className="mt-3 rounded-md border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-[11px] text-[#047857]">
-              公开访问域名与当前浏览器访问地址一致。
+              {t("admin.site.originMatch")}
             </div>
           )}
-          <p className="mt-2.5 text-[11px] text-[#6B7280]">
-            当用户经由 HTTPS 或反向代理（<code className="font-mono-num">X-Forwarded-Proto: https</code>）访问时，系统会自动为会话 Cookie 启用 <code className="font-mono-num">Secure</code> 安全标记。
-          </p>
+          <p className="mt-2.5 text-[11px] text-[#6B7280]">{t("admin.site.httpsCookieNote")}</p>
         </div>
       </section>
 
       <section className="border-t border-[#E5E7EB] pt-6">
         <div className="mb-3">
-          <h2 className="text-sm font-semibold text-[#111827]">站点品牌、公告与默认区域</h2>
-          <p className="mt-0.5 text-[#6B7280]">
-            自定义工作台名称、登录页文案、顶部常驻公告与新注册成员默认时区；保存后通过实时事件通道同步至所有在线端。
-          </p>
+          <h2 className="text-sm font-semibold text-[#111827]">{t("admin.site.brandHeading")}</h2>
+          <p className="mt-0.5 text-[#6B7280]">{t("admin.site.brandDesc")}</p>
         </div>
 
         <div className="grid grid-cols-1 gap-4 rounded-lg border border-[#E5E7EB] p-4 sm:grid-cols-2">
           <label className="text-[#374151]">
-            站点名称
+            {t("admin.site.siteName")}
             <input
               type="text"
               maxLength={40}
@@ -210,9 +216,9 @@ export function SiteSettingsTab({
             />
           </label>
           <label className="text-[#374151]">
-            新用户默认时区
+            {t("admin.site.defaultTimezone")}
             <CueSelect
-              ariaLabel="新用户默认时区"
+              ariaLabel={t("admin.site.defaultTimezone")}
               size="sm"
               value={draft.defaultTimezone}
               onValueChange={(v) => setDraft((p) => ({ ...p, defaultTimezone: v }))}
@@ -220,26 +226,40 @@ export function SiteSettingsTab({
               className="mt-1 w-full"
             />
           </label>
-          <label className="text-[#374151] sm:col-span-2">
-            登录页副标题
+          <label className="text-[#374151]">
+            {t("admin.site.defaultLocale")}
+            <CueSelect
+              ariaLabel={t("admin.site.defaultLocale")}
+              size="sm"
+              value={draft.defaultLocale}
+              onValueChange={(v) => setDraft((p) => ({ ...p, defaultLocale: v }))}
+              options={SUPPORTED_LOCALES.map((loc) => ({
+                value: loc,
+                label: LOCALE_ENDONYMS[loc],
+              }))}
+              className="mt-1 w-full"
+            />
+          </label>
+          <label className="text-[#374151]">
+            {t("admin.site.subtitle")}
             <input
               type="text"
               maxLength={80}
               value={draft.siteSubtitle}
               onChange={(e) => setDraft((p) => ({ ...p, siteSubtitle: e.target.value }))}
-              placeholder="团队协作与日程协调系统"
+              placeholder={t("auth.defaultSubtitle")}
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
           </label>
           <div className="sm:col-span-2">
             <label className="block text-[#374151]">
-              全站公告横幅（留空不显示）
+              {t("admin.site.banner")}
               <input
                 type="text"
                 maxLength={240}
                 value={draft.announcementBanner}
                 onChange={(e) => setDraft((p) => ({ ...p, announcementBanner: e.target.value }))}
-                placeholder="例如：本周五 22:00 进行例行维护升级"
+                placeholder={t("admin.site.bannerPlaceholder")}
                 className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
               />
             </label>
@@ -250,33 +270,33 @@ export function SiteSettingsTab({
                 onChange={(e) => setNotifyOnBanner(e.target.checked)}
                 className="accent-[#111827]"
               />
-              <span>变更公告内容时，同时向成员通知中心推送一条消息</span>
+              <span>{t("admin.site.notifyOnBanner")}</span>
             </label>
           </div>
           <label className="text-[#374151] sm:col-span-2">
-            登录页页脚文案（选填）
+            {t("admin.site.footerText")}
             <input
               type="text"
               maxLength={160}
               value={draft.footerText}
               onChange={(e) => setDraft((p) => ({ ...p, footerText: e.target.value }))}
-              placeholder="例如：内部协作排期系统 · 仅供团队成员使用"
+              placeholder={t("admin.site.footerPlaceholder")}
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
           </label>
           <label className="text-[#374151]">
-            网站备案号（选填）
+            {t("admin.site.icpNumber")}
             <input
               type="text"
               maxLength={64}
               value={draft.icpNumber}
               onChange={(e) => setDraft((p) => ({ ...p, icpNumber: e.target.value }))}
-              placeholder="例如：京ICP备2026000001号"
+              placeholder={t("admin.site.icpPlaceholder")}
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
           </label>
           <label className="text-[#374151]">
-            备案跳转链接（选填）
+            {t("admin.site.icpUrl")}
             <input
               type="url"
               maxLength={200}
@@ -296,54 +316,54 @@ export function SiteSettingsTab({
             className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-4 py-2 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
           >
             <Check className="h-3.5 w-3.5" />
-            {savingSite ? "保存中…" : "保存站点设置"}
+            {savingSite ? t("common.action.saving") : t("admin.site.saveSite")}
           </button>
         </div>
       </section>
 
       <section className="border-t border-[#E5E7EB] pt-6">
         <div className="mb-3">
-          <h2 className="text-sm font-semibold text-[#111827]">发送平台站内通知</h2>
-          <p className="mt-0.5 text-[#6B7280]">
-            独立向全站成员通知中心（顶栏铃铛）推送版本更新、运维窗口或重要提醒，支持已读追踪。
-          </p>
+          <h2 className="text-sm font-semibold text-[#111827]">
+            {t("admin.site.broadcastHeading")}
+          </h2>
+          <p className="mt-0.5 text-[#6B7280]">{t("admin.site.broadcastDesc")}</p>
         </div>
         <div className="flex flex-col gap-3 rounded-lg border border-[#E5E7EB] p-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_140px]">
             <label className="text-[#374151]">
-              通知标题
+              {t("admin.site.noticeTitle")}
               <input
                 type="text"
                 maxLength={80}
                 value={noticeTitle}
                 onChange={(e) => setNoticeTitle(e.target.value)}
-                placeholder="例如：系统版本更新说明"
+                placeholder={t("admin.site.noticeTitlePlaceholder")}
                 className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
               />
             </label>
             <label className="text-[#374151]">
-              通知分类
+              {t("admin.site.noticeCategory")}
               <CueSelect
-                ariaLabel="平台通知分类"
+                ariaLabel={t("admin.site.noticeCategory")}
                 size="sm"
                 value={noticeCategory}
                 onValueChange={(v) => setNoticeCategory(v as NotificationCategory)}
                 options={[
-                  { value: "platform", label: "平台通知" },
-                  { value: "security", label: "安全提醒" },
+                  { value: "platform", label: t("admin.site.catPlatform") },
+                  { value: "security", label: t("admin.site.catSecurity") },
                 ]}
                 className="mt-1 w-full"
               />
             </label>
           </div>
           <label className="text-[#374151]">
-            详细内容（选填）
+            {t("admin.site.noticeBody")}
             <textarea
               rows={3}
               maxLength={1000}
               value={noticeBody}
               onChange={(e) => setNoticeBody(e.target.value)}
-              placeholder="补充详细说明、时间窗口或操作指引…"
+              placeholder={t("admin.site.noticeBodyPlaceholder")}
               className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
             />
           </label>
@@ -354,15 +374,19 @@ export function SiteSettingsTab({
               onConfirm={handleBroadcast}
               disabled={!noticeTitle.trim() || sendingNotice}
               busy={sendingNotice}
-              promptText="确认向全体活跃用户推送此通知？"
+              promptText={t("admin.site.broadcastPrompt")}
               promptClassName="text-[11px] text-[#78350F]"
-              cancelLabel="取消"
+              cancelLabel={t("common.action.cancel")}
               cancelClassName="rounded-md px-2.5 py-1.5 text-xs text-[#4B5563] hover:bg-[#F3F4F6]"
-              confirmLabel={sendingNotice ? "发送中…" : "确认推送"}
+              confirmLabel={
+                sendingNotice ? t("admin.mail.testSending") : t("admin.site.broadcastConfirm")
+              }
               confirmIcon={<Send className="h-3.5 w-3.5" />}
               confirmClassName="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-3.5 py-1.5 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
               confirmWrapperClassName="contents"
-              triggerLabel={sendingNotice ? "发送中…" : "推送站内通知"}
+              triggerLabel={
+                sendingNotice ? t("admin.mail.testSending") : t("admin.site.broadcastTrigger")
+              }
               triggerIcon={<Send className="h-3.5 w-3.5" />}
               triggerClassName="inline-flex items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-3.5 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
             />
@@ -374,23 +398,21 @@ export function SiteSettingsTab({
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#E5E7EB] p-4">
           <div>
             <div className="font-medium text-[#111827]">
-              {storageBackend === "sqlite" ? "数据库在线热备份" : "外部数据库备份指引"}
+              {storageBackend === "sqlite"
+                ? t("admin.site.backupHeadingSqlite")
+                : t("admin.site.backupHeadingExternal")}
             </div>
             {storageBackend === "sqlite" ? (
               <p className="mt-1 text-[11px] leading-relaxed text-[#6B7280]">
-                通过 SQLite Online Backup API 在服务不停机的情况下导出一致的数据库快照（当前体积{" "}
-                <span className="font-mono-num text-[#111827]">{formatBytes(stats.db_size_bytes)}</span>
-                ）。建议定期下载归档。
+                {t("admin.site.backupDescSqlite", { size: formatBytes(stats.db_size_bytes) })}
               </p>
             ) : (
               <div className="mt-1 space-y-1.5 text-[11px] leading-relaxed text-[#6B7280]">
                 <p>
-                  当前运行于{" "}
-                  <span className="font-medium text-[#111827]">
-                    {storageBackend === "postgresql" ? "PostgreSQL" : "MySQL"}
-                  </span>
-                  （当前占用 <span className="font-mono-num text-[#111827]">{formatBytes(stats.db_size_bytes)}</span>
-                  ），请使用数据库原生快照工具进行一致备份：
+                  {t("admin.site.backupDescExternal", {
+                    engine: storageBackend === "postgresql" ? "PostgreSQL" : "MySQL",
+                    size: formatBytes(stats.db_size_bytes),
+                  })}
                 </p>
                 <code className="block rounded bg-[#F3F4F6] px-2.5 py-1.5 font-mono-num text-[11px] text-[#111827]">
                   {storageBackend === "postgresql"
@@ -408,7 +430,9 @@ export function SiteSettingsTab({
               className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-3.5 py-2 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />
-              {downloadingBackup ? "打包备份中…" : "下载数据库热备份 (.db)"}
+              {downloadingBackup
+                ? t("admin.site.backupDownloading")
+                : t("admin.site.backupDownload")}
             </button>
           )}
         </div>

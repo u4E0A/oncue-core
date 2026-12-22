@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { t } from "../../i18n";
 import { adminApi, setAdminUnauthorizedHandler } from "../../lib/adminApi";
 import { ApiProblemError, formatFriendlyError } from "../../lib/api";
 import type {
@@ -80,7 +81,7 @@ export function useAdminConsoleState({
           statsRef.current = null;
           return false;
         }
-        pushToast({ message: formatFriendlyError(err, "加载后台数据失败"), tone: "warn" });
+        pushToast({ message: formatFriendlyError(err, t("admin.err.loadFailed")), tone: "warn" });
         return false;
       }
     },
@@ -127,7 +128,7 @@ export function useAdminConsoleState({
       setStepUpPassword("");
       await loadConsoleData();
     } catch (err) {
-      setStepUpError(formatFriendlyError(err, "密码验证未通过"));
+      setStepUpError(formatFriendlyError(err, t("admin.stepup.verifyFailed")));
     } finally {
       setStepUpSubmitting(false);
     }
@@ -141,9 +142,9 @@ export function useAdminConsoleState({
       await adminApi.stepUp(reAuthPassword);
       setReAuthPassword("");
       setStepUpExpiredModalOpen(false);
-      pushToast({ message: "管理会话已续期，未保存的修改已保留", tone: "success" });
+      pushToast({ message: t("admin.reauth.renewed"), tone: "success" });
     } catch (err) {
-      setReAuthError(formatFriendlyError(err, "密码验证未通过"));
+      setReAuthError(formatFriendlyError(err, t("admin.stepup.verifyFailed")));
     } finally {
       setReAuthSubmitting(false);
     }

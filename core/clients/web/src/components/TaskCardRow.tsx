@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { motion } from "motion/react";
 import { Lock, Unlock } from "lucide-react";
+import { useT } from "../i18n";
 import {
   canAcceptTask,
   canQuickRescheduleTask,
@@ -53,6 +54,7 @@ export function TaskCardRow({
   onQuickReschedule,
   onMoveToFlexible,
 }: TaskCardRowProps) {
+  const { t } = useT();
   const { openInspector, focusedTaskId } = useUIStore(
     useShallow((s) => ({
       openInspector: s.openInspector,
@@ -101,11 +103,11 @@ export function TaskCardRow({
   const doneDeps = upstreamTasks.filter((u) => u.state === "DONE").length;
   const pendingNames = upstreamTasks
     .filter((u) => u.state !== "DONE")
-    .map((u) => membersMap[u.assignee_id]?.display_name || "待确认");
+    .map((u) => membersMap[u.assignee_id]?.display_name || t("common.state.PENDING_CONFIRM"));
 
   const getUserLabel = (uid: string) => {
-    if (uid === "UNASSIGNED") return "待指定";
-    return membersMap[uid]?.display_name || (uid === currentUserId ? "我" : uid);
+    if (uid === "UNASSIGNED") return t("common.role.unassigned");
+    return membersMap[uid]?.display_name || (uid === currentUserId ? t("workspace.flex.me") : uid);
   };
 
   const timingHint = getTaskTimingStatus(task, effectiveNowMs);
@@ -134,7 +136,7 @@ export function TaskCardRow({
       transition={SPRING_SNAPPY}
       className="group/row flex flex-col items-stretch gap-1.5 sm:flex-row sm:gap-2"
     >
-      <div className="flex shrink-0 items-center justify-between pt-2 sm:w-[112px] sm:flex-col sm:items-end sm:justify-start sm:gap-0.5 sm:pt-4">
+      <div className="flex shrink-0 items-center justify-between pt-2 sm:w-[128px] sm:flex-col sm:items-end sm:justify-start sm:gap-0.5 sm:pt-4">
         <button
           type="button"
           onClick={() => openInspector(task.task_id)}
@@ -200,7 +202,9 @@ export function TaskCardRow({
             >
               <div className="mb-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#64748B]">
                 <span className="font-semibold" style={{ color: accent }}>
-                  {scope?.effective_tier === "PERSONAL" ? "私事" : scope?.name || task.scope_id}
+                  {scope?.effective_tier === "PERSONAL"
+                    ? t("workspace.toolbar.personalShort")
+                    : scope?.name || task.scope_id}
                 </span>
                 {(showAssignee ||
                   (task.assignee_id !== currentUserId &&
@@ -210,14 +214,14 @@ export function TaskCardRow({
                     <strong className="text-[#0F172A]">{getUserLabel(task.assignee_id)}</strong>
                     {membersMap[task.assignee_id]?.status === "SHADOW" && (
                       <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] text-[#92400E]">
-                        未加入
+                        {t("workspace.task.unclaimed")}
                       </span>
                     )}
                   </>
                 )}
                 {task.pending_handoff_to && (
                   <span className="rounded bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] text-[#3B5BDB]">
-                    转派待 {getUserLabel(task.pending_handoff_to)} 确认
+                    {t("workspace.task.pendingHandoff", { name: getUserLabel(task.pending_handoff_to) })}
                   </span>
                 )}
                 {canToggleLock ? (
@@ -227,7 +231,11 @@ export function TaskCardRow({
                     disabled={pendingAction !== null}
                     animate={lockPulse > 0 ? { scale: [1, 1.18, 1] } : undefined}
                     transition={{ duration: 0.15 }}
-                    title={task.rigidity === "HARD_LOCK" ? "已锁定时间（点击解锁）" : "锁定时间"}
+                    title={
+                      task.rigidity === "HARD_LOCK"
+                        ? t("workspace.task.unlockTitle")
+                        : t("workspace.task.lockTitle")
+                    }
                     onClick={(e) => {
                       e.stopPropagation();
                       setLockPulse((n) => n + 1);
@@ -251,7 +259,7 @@ export function TaskCardRow({
                   task.state !== "CANCELLED_NOTICE" && (
                     <button
                       type="button"
-                      aria-label="成员锁定说明"
+                      aria-label={t("workspace.task.memberLockAria")}
                       onClick={(e) => {
                         e.stopPropagation();
                         lockCoach.recordFailure();

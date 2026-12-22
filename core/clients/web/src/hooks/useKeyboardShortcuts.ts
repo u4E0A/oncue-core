@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { t } from "../i18n";
 import { formatFriendlyError } from "../lib/api";
 import { useUIStore } from "../store/uiStore";
 
@@ -75,7 +76,7 @@ export function useKeyboardShortcuts({
           dismissToast(undoable.id);
           void Promise.resolve(undoFn()).catch((err) => {
             pushToast({
-              message: formatFriendlyError(err, "撤销失败，请刷新确认最新状态"),
+              message: formatFriendlyError(err, t("common.err.undoFailed")),
               tone: "warn",
             });
           });

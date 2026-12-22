@@ -1,3 +1,5 @@
+import { useT } from "../../i18n";
+
 interface FactCandidate {
   label: string;
   definition?: string;
@@ -25,6 +27,7 @@ export function FactCandidateList({
   showDefinition = false,
   variant = "staging",
 }: FactCandidateListProps) {
+  const { t } = useT();
   if (facts.length === 0) return null;
 
   return (
@@ -45,7 +48,7 @@ export function FactCandidateList({
             onClick={onToggleAll}
             className="text-[11px] font-medium text-[#0E7490] hover:underline"
           >
-            {allSelected ? "取消全选" : "全选"}
+            {allSelected ? t("workspace.draft.deselectAll") : t("workspace.draft.selectAll")}
           </button>
         )}
       </div>

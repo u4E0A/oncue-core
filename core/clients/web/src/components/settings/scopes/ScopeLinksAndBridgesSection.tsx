@@ -1,14 +1,9 @@
 import { useEffect, useState } from "react";
+import { useT } from "../../../i18n";
 import { api, formatFriendlyError } from "../../../lib/api";
 import type { Scope, ScopeTier } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
 import { CueSelect } from "../../ui/CueSelect";
-
-const LINK_TIER_LABELS: Record<ScopeTier, string> = {
-  SHARED: "共享日程详情",
-  SCOPED: "仅忙闲（隐藏详情）",
-  FEDERATED: "仅同步关键节点",
-};
 
 interface ScopeLinksAndBridgesSectionProps {
   open: boolean;
@@ -27,7 +22,13 @@ export function ScopeLinksAndBridgesSection({
   setCreatedBridgeSecret,
   onChanged,
 }: ScopeLinksAndBridgesSectionProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
+  const tierLabels: Record<ScopeTier, string> = {
+    SHARED: t("settings.links.tierShared"),
+    SCOPED: t("settings.links.tierScoped"),
+    FEDERATED: t("settings.links.tierFederated"),
+  };
 
   const [existingLinks, setExistingLinks] = useState<
     Array<{ source_scope_id: string; target_scope_id: string; tier: ScopeTier }>
@@ -64,7 +65,7 @@ export function ScopeLinksAndBridgesSection({
     <>
       {scopes.length > 1 && (
         <div className="border-t border-[#E2E8F0] pt-4">
-          <div className="mb-2 font-semibold text-[#0F172A]">跨工作区可见范围</div>
+          <div className="mb-2 font-semibold text-[#0F172A]">{t("settings.links.heading")}</div>
           {existingLinks.length > 0 && (
             <div className="mb-2.5 flex flex-wrap gap-1.5">
               {existingLinks.map((lk) => {
@@ -80,7 +81,7 @@ export function ScopeLinksAndBridgesSection({
                   >
                     <span>{peerName}</span>
                     <span className="text-[#64748B]">
-                      · {LINK_TIER_LABELS[lk.tier] || lk.tier}
+                      · {tierLabels[lk.tier] || lk.tier}
                     </span>
                   </span>
                 );
@@ -88,13 +89,13 @@ export function ScopeLinksAndBridgesSection({
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[#64748B]">对目标工作区</span>
+            <span className="text-[#64748B]">{t("settings.links.targetLabel")}</span>
             <CueSelect
-              ariaLabel="目标工作区"
+              ariaLabel={t("settings.links.targetAria")}
               size="sm"
               value={linkTargetScope}
               onValueChange={setLinkTargetScope}
-              placeholder="选择工作区…"
+              placeholder={t("settings.links.targetPlaceholder")}
               options={scopes
                 .filter((s) => s.scope_id !== activeScope.scope_id)
                 .map((s) => ({
@@ -104,14 +105,14 @@ export function ScopeLinksAndBridgesSection({
                 }))}
             />
             <CueSelect
-              ariaLabel="可见范围"
+              ariaLabel={t("settings.links.visibilityAria")}
               size="sm"
               value={linkTier}
               onValueChange={setLinkTier}
               options={[
-                { value: "SHARED", label: "共享日程详情" },
-                { value: "SCOPED", label: "仅忙闲（隐藏详情）" },
-                { value: "FEDERATED", label: "仅同步关键节点" },
+                { value: "SHARED", label: t("settings.links.tierShared") },
+                { value: "SCOPED", label: t("settings.links.tierScoped") },
+                { value: "FEDERATED", label: t("settings.links.tierFederated") },
               ]}
             />
             <button
@@ -120,31 +121,31 @@ export function ScopeLinksAndBridgesSection({
               onClick={async () => {
                 try {
                   await api.setScopeLink(activeScope.scope_id, linkTargetScope, linkTier);
-                  pushToast({ message: "跨工作区共享规则已更新", tone: "success" });
+                  pushToast({ message: t("settings.links.saved"), tone: "success" });
                   onChanged();
                 } catch (err) {
                   pushToast({
-                    message: formatFriendlyError(err, "更新跨工作区共享规则失败"),
+                    message: formatFriendlyError(err, t("settings.links.saveFailed")),
                     tone: "warn",
                   });
                 }
               }}
               className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-medium hover:border-[#0E7490]"
             >
-              保存规则
+              {t("settings.links.saveRule")}
             </button>
           </div>
         </div>
       )}
 
       <div className="border-t border-[#E2E8F0] pt-4">
-        <div className="mb-2 font-semibold text-[#0F172A]">外部协作链接</div>
+        <div className="mb-2 font-semibold text-[#0F172A]">{t("settings.links.bridgesHeading")}</div>
         <div className="flex gap-2">
           <input
             type="text"
             value={bridgeTitle}
             onChange={(e) => setBridgeTitle(e.target.value)}
-            placeholder="例如：设计外包协作 - 视觉终稿交付"
+            placeholder={t("settings.links.bridgePlaceholder")}
             className="cue-field flex-1 rounded-lg px-2.5 py-1.5"
           />
           <button
@@ -153,7 +154,7 @@ export function ScopeLinksAndBridgesSection({
             onClick={async () => {
               const title = bridgeTitle.trim();
               if (title.length > 80) {
-                pushToast({ message: "协作名称不能超过 80 个字", tone: "warn" });
+                pushToast({ message: t("settings.links.errBridgeLen"), tone: "warn" });
                 return;
               }
               try {
@@ -161,25 +162,28 @@ export function ScopeLinksAndBridgesSection({
                   contract_title: title,
                 });
                 setCreatedBridgeSecret(
-                  `凭证编号: ${res.bridge.bridge_id} | 密钥: ${res.bridge_token}`
+                  t("settings.links.bridgeSecretFmt", {
+                    id: res.bridge.bridge_id,
+                    token: res.bridge_token,
+                  })
                 );
                 setBridgeTitle("");
-                pushToast({ message: "外部协作凭证已生成", tone: "success" });
+                pushToast({ message: t("settings.links.bridgeCreated"), tone: "success" });
               } catch (err) {
                 pushToast({
-                  message: formatFriendlyError(err, "生成协作凭证失败"),
+                  message: formatFriendlyError(err, t("settings.links.bridgeFailed")),
                   tone: "warn",
                 });
               }
             }}
             className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 font-medium hover:border-[#0E7490]"
           >
-            生成协作凭证
+            {t("settings.links.createBridge")}
           </button>
         </div>
         {createdBridgeSecret && (
           <div className="mt-2 rounded-lg bg-[#ECFDF5] px-3 py-2 font-mono-num text-[11px] text-[#047857]">
-            请立即保存（仅展示一次）：{createdBridgeSecret}
+            {t("settings.links.saveOnce", { secret: createdBridgeSecret })}
           </div>
         )}
       </div>

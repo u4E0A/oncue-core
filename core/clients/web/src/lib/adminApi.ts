@@ -1,4 +1,4 @@
-import { getAcceptLanguage } from "../i18n";
+import { getAcceptLanguage, t } from "../i18n";
 import { getStoredToken, parseApiProblemResponse } from "./api";
 import {
   clearInMemoryAdminToken,
@@ -55,7 +55,7 @@ export async function adminRequest<T>(path: string, init: RequestInit = {}): Pro
   });
   if (!resp.ok) {
     handleAdminAuthFailure(resp.status, path !== "/auth/step-up");
-    throw await parseApiProblemResponse(resp, "管理请求失败");
+    throw await parseApiProblemResponse(resp, t("admin.err.requestFailed"));
   }
   return (await resp.json()) as T;
 }
@@ -144,6 +144,7 @@ export const adminApi = {
     icp_number?: string;
     icp_url?: string;
     default_timezone?: string;
+    default_locale?: string;
     notify_users_on_banner?: boolean;
     llm_base_url?: string;
     llm_model?: string;
@@ -177,7 +178,7 @@ export const adminApi = {
     });
     if (!resp.ok) {
       handleAdminAuthFailure(resp.status, true);
-      throw await parseApiProblemResponse(resp, "下载数据库备份失败");
+      throw await parseApiProblemResponse(resp, t("admin.err.backupFailed"));
     }
     const cd = resp.headers.get("Content-Disposition") || "";
     const match = cd.match(/filename="?([^"]+)"?/i);

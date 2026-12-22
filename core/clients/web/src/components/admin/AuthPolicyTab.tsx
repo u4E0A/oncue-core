@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { Check } from "lucide-react";
+import { useT } from "../../i18n";
 import { adminApi } from "../../lib/adminApi";
 import type { AdminSettings } from "../../lib/types";
 import { useAsyncRunner } from "../../hooks/useAsyncRunner";
@@ -28,8 +29,9 @@ interface AuthPolicyTabProps {
 }
 
 export function AuthPolicyTab({ settings, onSettingsSaved, onNavigate }: AuthPolicyTabProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
-  const { busy: savingAuth, run } = useAsyncRunner("保存失败");
+  const { busy: savingAuth, run } = useAsyncRunner(t("admin.err.saveFailed"));
 
   const {
     draft: { regMode, emailVerifReq },
@@ -46,32 +48,32 @@ export function AuthPolicyTab({ settings, onSettingsSaved, onNavigate }: AuthPol
       });
       resetFrom(res.settings);
       await onSettingsSaved(res.settings);
-      pushToast({ message: "认证策略已更新", tone: "success" });
+      pushToast({ message: t("admin.auth.saved"), tone: "success" });
     });
   };
 
   return (
     <div className="flex max-w-2xl flex-col gap-6 text-xs">
       <section>
-        <h2 className="mb-1 text-sm font-semibold text-[#111827]">注册策略</h2>
-        <p className="mb-3 text-[#6B7280]">控制新用户如何创建账号加入本实例。</p>
+        <h2 className="mb-1 text-sm font-semibold text-[#111827]">{t("admin.auth.regHeading")}</h2>
+        <p className="mb-3 text-[#6B7280]">{t("admin.auth.regDesc")}</p>
         <div className="divide-y divide-[#E5E7EB] rounded-lg border border-[#E5E7EB]">
           {(
             [
               {
                 value: "open",
-                title: "开放注册",
-                desc: "任何访问登录页的用户均可注册账号。",
+                title: t("admin.auth.openTitle"),
+                desc: t("admin.auth.openDesc"),
               },
               {
                 value: "invite_only",
-                title: "仅限邀请",
-                desc: "访客必须通过团队成员分享的邀请码才能注册。",
+                title: t("admin.auth.inviteTitle"),
+                desc: t("admin.auth.inviteDesc"),
               },
               {
                 value: "closed",
-                title: "关闭注册",
-                desc: "停止接收任何新账号注册，仅已有账号可登录。",
+                title: t("admin.auth.closedTitle"),
+                desc: t("admin.auth.closedDesc"),
               },
             ] as const
           ).map((opt) => (
@@ -99,19 +101,19 @@ export function AuthPolicyTab({ settings, onSettingsSaved, onNavigate }: AuthPol
       <section className="border-t border-[#E5E7EB] pt-6">
         <div className="flex items-start justify-between gap-4 rounded-lg border border-[#E5E7EB] p-4">
           <div>
-            <div className="font-medium text-[#111827]">新用户注册需验证邮箱</div>
+            <div className="font-medium text-[#111827]">{t("admin.auth.emailVerifTitle")}</div>
             <p className="mt-1 text-[11px] leading-relaxed text-[#6B7280]">
-              开启后，新注册的非管理员用户需点击验证邮件中的链接完成激活后方可登录。
+              {t("admin.auth.emailVerifDesc")}
             </p>
             {!settings.smtp_configured && (
               <div className="mt-2 flex items-center gap-2 text-[11px] text-[#B45309]">
-                <span>需先配置 SMTP 发信服务后开启</span>
+                <span>{t("admin.auth.emailVerifNeedSmtp")}</span>
                 <button
                   type="button"
                   onClick={() => onNavigate("mail")}
                   className="font-medium text-[#0E7490] hover:underline"
                 >
-                  前往邮件服务 →
+                  {t("admin.auth.goMail")}
                 </button>
               </div>
             )}
@@ -120,7 +122,7 @@ export function AuthPolicyTab({ settings, onSettingsSaved, onNavigate }: AuthPol
             checked={emailVerifReq}
             onCheckedChange={(checked) => setDraft((p) => ({ ...p, emailVerifReq: checked }))}
             disabled={!settings.smtp_configured && !emailVerifReq}
-            ariaLabel="开启注册邮箱验证"
+            ariaLabel={t("admin.auth.emailVerifAria")}
             tone="ink"
           />
         </div>
@@ -134,7 +136,7 @@ export function AuthPolicyTab({ settings, onSettingsSaved, onNavigate }: AuthPol
           className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-4 py-2 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
         >
           <Check className="h-3.5 w-3.5" />
-          {savingAuth ? "保存中…" : "保存更改"}
+          {savingAuth ? t("common.action.saving") : t("admin.auth.saveBtn")}
         </button>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, BookMarked, Plus, RefreshCw, Search } from "lucide-react";
+import { useT } from "../i18n";
 import type { CanonicalFact, Scope } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueSelect } from "./ui/CueSelect";
@@ -19,6 +20,7 @@ interface FactsViewProps {
 }
 
 export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsViewProps) {
+  const { t, tPlural } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
   const highlightedFactId = useUIStore((s) => s.highlightedFactId);
   const setHighlightedFactId = useUIStore((s) => s.setHighlightedFactId);
@@ -66,15 +68,15 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
     const value = newVal.trim();
     const definition = newDef.trim() || label;
     if (!label || label.length > 40) {
-      pushToast({ message: "名称不能为空且不超过 40 字", tone: "warn" });
+      pushToast({ message: t("workspace.facts.errLabel"), tone: "warn" });
       return;
     }
     if (!value || value.length > 4000) {
-      pushToast({ message: "内容不能为空且不超过 4000 字", tone: "warn" });
+      pushToast({ message: t("workspace.facts.errValue"), tone: "warn" });
       return;
     }
     if (definition.length > 240) {
-      pushToast({ message: "说明不可超过 240 字", tone: "warn" });
+      pushToast({ message: t("workspace.facts.errDef"), tone: "warn" });
       return;
     }
     setSubmitting(true);
@@ -96,11 +98,11 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
     const value = editValue.trim();
     const definition = editDef.trim();
     if (!value || value.length > 4000) {
-      pushToast({ message: "内容不能为空且不超过 4000 字", tone: "warn" });
+      pushToast({ message: t("workspace.facts.errValue"), tone: "warn" });
       return;
     }
     if (editMode === "semantic_definition" && (!definition || definition.length > 240)) {
-      pushToast({ message: "说明不能为空且不超过 240 字", tone: "warn" });
+      pushToast({ message: t("workspace.facts.errDefRequired"), tone: "warn" });
       return;
     }
     setSubmitting(true);
@@ -133,7 +135,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索资料名称、内容或说明…"
+            placeholder={t("workspace.facts.searchPlaceholder")}
             className="w-full rounded-lg border border-[#E2E8F0] bg-white py-1.5 pl-8 pr-3 text-xs text-[#0F172A] outline-none focus:border-[#0E7490]"
           />
         </div>
@@ -146,55 +148,57 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
           className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
         >
           <Plus className="h-3.5 w-3.5" />
-          新增项目资料
+          {t("workspace.facts.newBtn")}
         </button>
       </div>
 
       {creating && (
         <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-xs">
-          <div className="mb-3 text-xs font-semibold text-[#0F172A]">新增项目资料</div>
+          <div className="mb-3 text-xs font-semibold text-[#0F172A]">
+            {t("workspace.facts.newBtn")}
+          </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="text-xs text-[#475569]">
-              所属工作区
+              {t("workspace.facts.scopeLabel")}
               <CueSelect
-                ariaLabel="所属工作区"
+                ariaLabel={t("workspace.facts.scopeLabel")}
                 className="mt-1 w-full"
                 value={newScopeId}
                 onValueChange={setNewScopeId}
                 options={scopes.map((s) => ({
                   value: s.scope_id,
-                  label: s.effective_tier === "PERSONAL" ? "个人空间" : s.name,
+                  label: s.effective_tier === "PERSONAL" ? t("common.personalSpace") : s.name,
                   dotColor: s.accent_color || "#0E7490",
                 }))}
               />
             </label>
             <label className="text-xs text-[#475569]">
-              资料名称
+              {t("workspace.facts.labelField")}
               <input
                 type="text"
                 value={newLabel}
                 onChange={(e) => setNewLabel(e.target.value)}
-                placeholder="例如：沙龙场地 / 预算上限"
+                placeholder={t("workspace.facts.labelPlaceholder")}
                 className="cue-field mt-1 w-full rounded-lg px-2.5 py-1.5 text-xs"
               />
             </label>
             <label className="text-xs text-[#475569]">
-              当前内容
+              {t("workspace.facts.valueField")}
               <input
                 type="text"
                 value={newVal}
                 onChange={(e) => setNewVal(e.target.value)}
-                placeholder="例如：漕河泾 3 楼路演厅"
+                placeholder={t("workspace.facts.valuePlaceholder")}
                 className="cue-field mt-1 w-full rounded-lg px-2.5 py-1.5 text-xs"
               />
             </label>
             <label className="text-xs text-[#475569]">
-              补充说明
+              {t("workspace.facts.defField")}
               <input
                 type="text"
                 value={newDef}
                 onChange={(e) => setNewDef(e.target.value)}
-                placeholder="例如：含投影与 60 人坐席，不含餐饮"
+                placeholder={t("workspace.facts.defPlaceholder")}
                 className="cue-field mt-1 w-full rounded-lg px-2.5 py-1.5 text-xs"
               />
             </label>
@@ -205,7 +209,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
               onClick={() => setCreating(false)}
               className="rounded-lg border border-[#E2E8F0] px-3 py-1 text-xs text-[#64748B]"
             >
-              取消
+              {t("common.action.cancel")}
             </button>
             <button
               type="button"
@@ -213,7 +217,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
               onClick={() => void handleCreate()}
               className="rounded-lg bg-[#0F172A] px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
             >
-              保存
+              {t("common.action.save")}
             </button>
           </div>
         </div>
@@ -223,7 +227,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#E2E8F0] bg-white px-6 py-14 text-center">
           <BookMarked className="mb-2 h-6 w-6 text-[#94A3B8]" />
           <p className="text-xs text-[#64748B]">
-            {facts.length === 0 ? "暂无项目资料。记录场地、预算等共享信息，关联任务将自动同步。" : "没有匹配的资料"}
+            {facts.length === 0 ? t("workspace.facts.empty") : t("workspace.facts.noMatch")}
           </p>
         </div>
       ) : (
@@ -251,7 +255,9 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <span className="text-[11px] font-medium text-[#64748B]">
-                        {scope?.effective_tier === "PERSONAL" ? "私事" : scope?.name || fact.scope_id}
+                        {scope?.effective_tier === "PERSONAL"
+                          ? t("workspace.toolbar.personalShort")
+                          : scope?.name || fact.scope_id}
                       </span>
                       <h4 className="text-sm font-semibold text-[#0F172A]">{fact.label}</h4>
                     </div>
@@ -259,7 +265,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                       <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5">v{fact.version}</span>
                       {typeof fact.reference_count === "number" && (
                         <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[#0E7490]">
-                          {fact.reference_count} 个任务引用
+                          {tPlural("workspace.facts.refs", fact.reference_count)}
                         </span>
                       )}
                     </div>
@@ -283,7 +289,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                       className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-xs text-[#475569] hover:border-[#0E7490] hover:text-[#0E7490]"
                     >
                       <RefreshCw className="h-3 w-3" />
-                      编辑资料
+                      {t("workspace.facts.editBtn")}
                     </button>
                   </div>
                 ) : (
@@ -298,7 +304,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                             : "bg-[#F1F5F9] text-[#475569]"
                         }`}
                       >
-                        仅更新内容
+                        {t("workspace.facts.modeValueOnly")}
                       </button>
                       <button
                         type="button"
@@ -309,19 +315,19 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                             : "bg-[#F1F5F9] text-[#475569]"
                         }`}
                       >
-                        修改说明（通知核对）
+                        {t("workspace.facts.modeSemantic")}
                       </button>
                     </div>
 
                     {editMode === "semantic_definition" && (
                       <div className="flex items-start gap-1.5 rounded-lg bg-[#FFFBEB] px-2.5 py-2 text-[11px] text-[#92400E]">
                         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                        <span>修改说明后，关联任务将收到核对提醒</span>
+                        <span>{t("workspace.facts.semanticWarn")}</span>
                       </div>
                     )}
 
                     <label className="text-[11px] text-[#64748B]">
-                      新内容
+                      {t("workspace.facts.newValueLabel")}
                       <input
                         type="text"
                         value={editValue}
@@ -332,7 +338,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
 
                     {editMode === "semantic_definition" && (
                       <label className="text-[11px] text-[#64748B]">
-                        新说明
+                        {t("workspace.facts.newDefLabel")}
                         <input
                           type="text"
                           value={editDef}
@@ -348,7 +354,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                         onClick={() => setEditingFact(null)}
                         className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[#64748B]"
                       >
-                        取消
+                        {t("common.action.cancel")}
                       </button>
                       <button
                         type="button"
@@ -356,7 +362,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                         onClick={() => void handleSaveEdit()}
                         className="rounded-lg bg-[#0F172A] px-3 py-1 font-medium text-white"
                       >
-                        保存
+                        {t("common.action.save")}
                       </button>
                     </div>
                   </div>

@@ -27,7 +27,7 @@ import { ToastStack } from "./components/ToastStack";
 import { InviteAcceptDialog } from "./components/workspace/InviteAcceptDialog";
 import { WorkspaceToolbar } from "./components/workspace/WorkspaceToolbar";
 
-import { ensureOptionalNamespace, syncLocaleFromUserPreference } from "./i18n";
+import { ensureOptionalNamespace, syncLocaleFromUserPreference, useT } from "./i18n";
 
 const LazyAdminConsole = lazy(() =>
   Promise.all([
@@ -106,6 +106,7 @@ function AuthenticatedWorkspace({
   onClearPendingInvite,
   onSetAcceptingInvite,
 }: AuthenticatedWorkspaceProps) {
+  const { t, tPlural } = useT();
   const qc = useQueryClient();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [negotiateTask, setNegotiateTask] = useState<TaskCard | null>(null);
@@ -243,7 +244,7 @@ function AuthenticatedWorkspace({
     pushToast({
       message: formatFriendlyError(
         inspectedTaskQuery.error,
-        "无法加载该任务（可能已删除或无权访问）"
+        t("workspace.taskLoadFailed")
       ),
       tone: "warn",
     });
@@ -279,14 +280,17 @@ function AuthenticatedWorkspace({
   const readyCount = visibleViewTasks.filter((t) => t.state === "READY").length;
   const headerSummary =
     activeNav === "me"
-      ? `今日 ${todayCount} 项 · ${readyCount} 项可执行`
+      ? t("workspace.summary.me", { today: todayCount, ready: readyCount })
       : activeNav === "inbox"
         ? inboxCount > 0
-          ? `${inboxCount} 项待处理`
-          : "已清空"
+          ? t("workspace.summary.inboxCount", { count: inboxCount })
+          : t("workspace.summary.inboxEmpty")
         : activeNav === "facts"
-          ? `共 ${facts.length} 条资料`
-          : `${activeTeamMembers.length} 位成员 · ${visibleViewTasks.length} 项进行中`;
+          ? tPlural("workspace.summary.facts", facts.length)
+          : t("workspace.summary.team", {
+              members: activeTeamMembers.length,
+              tasks: visibleViewTasks.length,
+            });
 
   const adminAction =
     user.is_instance_admin && capabilities?.admin_enabled !== false
@@ -325,7 +329,7 @@ function AuthenticatedWorkspace({
             const res = await api.createScope({ name });
             invalidateAll();
             setActiveNav(`team:${res.scope.scope_id}`);
-            pushToast({ message: `已创建工作区「${res.scope.name}」`, tone: "success" });
+            pushToast({ message: t("workspace.scopeCreated", { name: res.scope.name }), tone: "success" });
           } catch (err) {
             handleApiError(err);
           }
@@ -376,8 +380,11 @@ function AuthenticatedWorkspace({
                     pushToast({
                       message:
                         approvedFacts && approvedFacts.length > 0
-                          ? `已创建 ${drafts.length} 项任务与 ${approvedFacts.length} 条资料`
-                          : `已创建 ${drafts.length} 项任务`,
+                          ? t("workspace.tasksAndFactsCreated", {
+                              tasks: drafts.length,
+                              facts: approvedFacts.length,
+                            })
+                          : t("workspace.tasksCreated", { count: drafts.length }),
                       tone: "success",
                     });
                   } catch (err) {
@@ -434,16 +441,16 @@ function AuthenticatedWorkspace({
               role="alert"
               className="flex flex-col items-center gap-3 rounded-2xl border border-[#FECACA] bg-[#FEF2F2]/60 p-6 text-center"
             >
-              <div className="text-sm font-semibold text-[#991B1B]">数据加载失败</div>
+              <div className="text-sm font-semibold text-[#991B1B]">{t("workspace.loadFailedTitle")}</div>
               <p className="text-xs text-[#B91C1C]">
-                {formatFriendlyError(activeViewQuery.error, "无法获取最新列表，请重试。")}
+                {formatFriendlyError(activeViewQuery.error, t("workspace.loadFailedDesc"))}
               </p>
               <button
                 type="button"
                 onClick={() => void activeViewQuery.refetch()}
                 className="rounded-lg bg-[#0F172A] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E293B]"
               >
-                重试加载
+                {t("workspace.loadFailedRetry")}
               </button>
             </div>
           ) : (
@@ -458,7 +465,7 @@ function AuthenticatedWorkspace({
                   inboxData ? (
                     <Suspense
                       fallback={
-                        <div className="py-10 text-center text-xs text-[#64748B]">正在加载…</div>
+                        <div className="py-10 text-center text-xs text-[#64748B]">{t("workspace.loadingModule")}</div>
                       }
                     >
                       <LazyInboxView
@@ -480,7 +487,7 @@ function AuthenticatedWorkspace({
                           try {
                             await api.rebalanceDecide(id, payload);
                             invalidateAll();
-                            pushToast({ message: "协调决定已提交", tone: "success" });
+                            pushToast({ message: t("workspace.rebalanceSubmitted"), tone: "success" });
                           } catch (err) {
                             handleApiError(err);
                           }
@@ -490,7 +497,10 @@ function AuthenticatedWorkspace({
                             await api.rebalanceTeamARespond(id, decision);
                             invalidateAll();
                             pushToast({
-                              message: decision === "approve" ? "已同意新时间" : "已退回重新协调",
+                              message:
+                                decision === "approve"
+                                  ? t("workspace.rebalanceApproved")
+                                  : t("workspace.rebalanceRejected"),
                               tone: "info",
                             });
                           } catch (err) {
@@ -501,7 +511,7 @@ function AuthenticatedWorkspace({
                           try {
                             await api.rebalanceWithdraw(id);
                             invalidateAll();
-                            pushToast({ message: "已撤回先前的决定", tone: "info" });
+                            pushToast({ message: t("workspace.rebalanceWithdrawn"), tone: "info" });
                           } catch (err) {
                             handleApiError(err);
                           }
@@ -512,7 +522,7 @@ function AuthenticatedWorkspace({
                 ) : activeNav === "facts" ? (
                   <Suspense
                     fallback={
-                      <div className="py-10 text-center text-xs text-[#64748B]">正在加载…</div>
+                      <div className="py-10 text-center text-xs text-[#64748B]">{t("workspace.loadingModule")}</div>
                     }
                   >
                     <LazyFactsView
@@ -522,7 +532,7 @@ function AuthenticatedWorkspace({
                         try {
                           await api.createFact(scopeId, payload);
                           invalidateAll();
-                          pushToast({ message: "项目资料已创建", tone: "success" });
+                          pushToast({ message: t("workspace.factCreated"), tone: "success" });
                           return true;
                         } catch (err) {
                           handleApiError(err);
@@ -536,8 +546,8 @@ function AuthenticatedWorkspace({
                           pushToast({
                             message:
                               payload.update_mode === "semantic_definition"
-                                ? `说明已更新，${res.affected_task_ids.length} 项关联任务需核对`
-                                : "内容已同步到关联任务",
+                                ? tPlural("workspace.factSemanticUpdated", res.affected_task_ids.length)
+                                : t("workspace.factValueSynced"),
                             tone: "success",
                           });
                           return true;
@@ -577,7 +587,7 @@ function AuthenticatedWorkspace({
                     />
                     <Suspense
                       fallback={
-                        <div className="py-10 text-center text-xs text-[#64748B]">正在加载…</div>
+                        <div className="py-10 text-center text-xs text-[#64748B]">{t("workspace.loadingModule")}</div>
                       }
                     >
                       <LazyWeekGridView
@@ -594,7 +604,7 @@ function AuthenticatedWorkspace({
                 ) : (
                   <Suspense
                     fallback={
-                      <div className="py-10 text-center text-xs text-[#64748B]">正在加载…</div>
+                      <div className="py-10 text-center text-xs text-[#64748B]">{t("workspace.loadingModule")}</div>
                     }
                   >
                     <LazyStatusBoardView
@@ -627,7 +637,10 @@ function AuthenticatedWorkspace({
                   setComposerDraft("");
                   invalidateAll();
                   pushToast({
-                    message: `已导入 ${payload.approved_tasks.length} 项任务与 ${payload.approved_facts.length} 条资料`,
+                    message: t("workspace.tasksAndFactsImported", {
+                      tasks: payload.approved_tasks.length,
+                      facts: payload.approved_facts.length,
+                    }),
                     tone: "success",
                   });
                 } catch (err) {
@@ -661,7 +674,7 @@ function AuthenticatedWorkspace({
               try {
                 await api.ackFactSemantic(taskId, factId);
                 invalidateAll();
-                pushToast({ message: "已确认关联资料变更", tone: "success" });
+                pushToast({ message: t("workspace.factAcked"), tone: "success" });
               } catch (err) {
                 handleApiError(err);
               }
@@ -742,7 +755,7 @@ function AuthenticatedWorkspace({
           try {
             const res = await api.acceptInvite(code);
             pushToast({
-              message: `已加入工作区，认领 ${res.reclaimed_tasks} 项待办`,
+              message: tPlural("workspace.inviteJoined", res.reclaimed_tasks),
               tone: "success",
             });
             onClearPendingInvite();
@@ -760,6 +773,7 @@ function AuthenticatedWorkspace({
 }
 
 function AppGate() {
+  const { t } = useT();
   const qc = useQueryClient();
   const pushToast = useUIStore((s) => s.pushToast);
 
@@ -820,7 +834,7 @@ function AppGate() {
       <Suspense
         fallback={
           <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-xs text-[#64748B]">
-            正在加载管理后台…
+            {t("workspace.loadingAdmin")}
           </div>
         }
       >
@@ -837,7 +851,7 @@ function AppGate() {
   } else if (capQuery.isLoading || (meQuery.isLoading && !meQuery.error)) {
     content = (
       <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-xs text-[#64748B]">
-        正在加载工作台…
+        {t("workspace.loading")}
       </div>
     );
   } else if (
@@ -877,13 +891,13 @@ function AppGate() {
   } else if (!user) {
     content = (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F8FAFC] text-xs text-[#64748B]">
-        <p>无法连接服务器，请检查网络后重试</p>
+        <p>{t("workspace.offlineTitle")}</p>
         <button
           type="button"
           onClick={() => void qc.invalidateQueries()}
           className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-white hover:bg-[#1E293B]"
         >
-          重试连接
+          {t("workspace.offlineRetry")}
         </button>
       </div>
     );
@@ -911,9 +925,10 @@ function AppGate() {
 }
 
 export function App() {
+  const { t } = useT();
   return (
     <MotionConfig reducedMotion="user">
-      <ErrorBoundary fallbackTitle="工作台渲染出现异常">
+      <ErrorBoundary fallbackTitle={t("workspace.boundaryTitle")}>
         <QueryClientProvider client={queryClient}>
           <AppGate />
         </QueryClientProvider>

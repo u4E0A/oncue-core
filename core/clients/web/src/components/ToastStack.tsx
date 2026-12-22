@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { X } from "lucide-react";
+import { useT } from "../i18n";
 import { formatFriendlyError } from "../lib/api";
 import { SPRING_SNAPPY } from "../lib/motion";
 import { type ToastItem, useUIStore } from "../store/uiStore";
@@ -20,6 +21,7 @@ function ToastRow({
   onDismiss: (id: string) => void;
   onActionError: (err: unknown) => void;
 }) {
+  const { t } = useT();
   const [paused, setPaused] = useState(false);
   const remainingRef = useRef(toast.durationMs);
 
@@ -71,7 +73,7 @@ function ToastRow({
               onClick={() => runAction(toast.onUndo)}
               className="font-semibold text-[#67E8F9] underline underline-offset-2 hover:text-white"
             >
-              {toast.undoLabel || "撤销"}
+              {toast.undoLabel || t("common.action.undo")}
             </button>
           ) : toast.onAction ? (
             <button
@@ -79,12 +81,12 @@ function ToastRow({
               onClick={() => runAction(toast.onAction)}
               className="font-semibold text-[#67E8F9] underline underline-offset-2 hover:text-white"
             >
-              {toast.actionLabel || "查看"}
+              {toast.actionLabel || t("common.action.view")}
             </button>
           ) : null}
           <button
             type="button"
-            aria-label="关闭通知"
+            aria-label={t("common.action.dismissNotification")}
             onClick={() => onDismiss(toast.id)}
             className="rounded p-0.5 text-[#94A3B8] hover:bg-[#1E293B] hover:text-white"
           >
@@ -106,6 +108,7 @@ function ToastRow({
 }
 
 export function ToastStack() {
+  const { t } = useT();
   const toasts = useUIStore((s) => s.toasts);
   const dismissToast = useUIStore((s) => s.dismissToast);
   const pushToast = useUIStore((s) => s.pushToast);
@@ -113,7 +116,7 @@ export function ToastStack() {
 
   const handleActionError = (err: unknown) => {
     pushToast({
-      message: formatFriendlyError(err, "操作未能撤回，请刷新后查看最新状态"),
+      message: formatFriendlyError(err, t("common.err.undoFailed")),
       tone: "warn",
     });
   };

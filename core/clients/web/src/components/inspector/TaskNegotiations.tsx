@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { MessageSquare } from "lucide-react";
+import { useT } from "../../i18n";
 import { api } from "../../lib/api";
 import type {
   ScopeMember,
@@ -28,20 +29,13 @@ interface TaskNegotiationsProps {
   onResolveNegotiation?: ResolveNegotiation;
 }
 
-const STATUS_BADGE: Record<TaskNegotiationItem["status"], string> = {
-  OPEN: "待处理",
-  ACCEPTED: "已采纳",
-  COUNTERED: "已提出替代方案",
-  REJECTED: "已驳回",
-  WITHDRAWN: "已撤回",
-};
-
 export function TaskNegotiations({
   task,
   members,
   currentUserId,
   onResolveNegotiation,
 }: TaskNegotiationsProps) {
+  const { t } = useT();
   const [revision, setRevision] = useState(0);
   const { items: negotiations, loading } = useTaskItems(task, api.listTaskNegotiations, revision);
   const [replies, setReplies] = useState<Record<string, string>>({});
@@ -79,7 +73,7 @@ export function TaskNegotiations({
     <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-3.5 text-xs">
       <div className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
         <MessageSquare className="h-3.5 w-3.5 text-[#0E7490]" />
-        <span>协商与拒绝记录（{negotiations.length}）</span>
+        <span>{t("inspector.neg.heading", { count: negotiations.length })}</span>
       </div>
       {negotiations.map((neg) => {
         const canDecide =
@@ -102,33 +96,32 @@ export function TaskNegotiations({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-[#0F172A]">
-                {neg.initiator_name || "协作者"} ·{" "}
-                {neg.kind === "direct_decline" ? "直接拒绝" : "协商调整"}
+                {neg.initiator_name || t("common.role.collaborator")} ·{" "}
+                {neg.kind === "direct_decline"
+                  ? t("inspector.neg.kindDecline")
+                  : t("inspector.neg.kindProposal")}
               </span>
               <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] text-[#475569]">
-                {STATUS_BADGE[neg.status]}
+                {t(`inspector.neg.status.${neg.status}`)}
               </span>
             </div>
             <div className="text-[#334155]">{neg.summary_for_recipient}</div>
             {showRaw && (
               <div className="rounded bg-[#F8FAFC] px-2 py-1 text-[11px] text-[#64748B]">
-                原始说明：{neg.raw_message}
+                {t("inspector.neg.rawLabel", { text: neg.raw_message })}
               </div>
             )}
             <NegotiationChangesSummary
               proposedChanges={neg.proposed_changes || {}}
               impactSummary={neg.impact_summary}
               suggestedAssigneeName={neg.suggested_assignee_name}
-              assigneeChipPrefix="建议负责人："
-              durationChipPrefix="预计时长："
-              fallbackAssigneeLabel="建议成员"
-              cascadeFallbackText="请核对影响"
+              compact
               chipsClassName="flex flex-wrap gap-1.5 pt-0.5 text-[11px]"
               impactClassName="rounded bg-[#FEF2F2] px-2 py-1 text-[11px] text-[#991B1B]"
             />
             {neg.leader_reply && (
               <div className="rounded bg-[#F8FAFC] px-2 py-1 text-[11px] text-[#475569]">
-                发起人回复：{neg.leader_reply}
+                {t("inspector.neg.replyLabel", { text: neg.leader_reply })}
               </div>
             )}
             {canDecide && (
@@ -150,7 +143,7 @@ export function TaskNegotiations({
                 }
                 onDecide={(decision, assigneeId) => decide(neg, decision, assigneeId)}
                 showReassign={neg.kind === "direct_decline" && candidateMembers.length > 0}
-                selectAriaLabel="改派成员"
+                selectAriaLabel={t("inspector.neg.reassignAria")}
                 compact
               />
             )}

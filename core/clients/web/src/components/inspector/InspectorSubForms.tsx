@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 import { AlertTriangle } from "lucide-react";
+import { useT } from "../../i18n";
 import type { TaskAction, TaskCard } from "../../lib/types";
 import { QuickDeclineForm } from "../QuickDeclineForm";
 import { CueSelect, type CueSelectOption } from "../ui/CueSelect";
@@ -46,11 +47,12 @@ export function InspectorSubForms({
   onRunTaskAction,
   onCloseInspector,
 }: InspectorSubFormsProps) {
+  const { t } = useT();
   return (
     <div ref={subFormsRef} className="flex flex-col gap-3">
       {activeSubForm === "decline" && (
         <QuickDeclineForm
-          title="确认拒绝此任务"
+          title={t("inspector.sub.declineTitle")}
           reason={declineReason}
           onReasonChange={onDeclineReasonChange}
           busy={busyAction !== null}
@@ -68,20 +70,20 @@ export function InspectorSubForms({
 
       {activeSubForm === "relay" && (
         <div className="flex flex-col gap-2.5 rounded-xl border border-[#CBD5E1] bg-white p-3.5 text-xs shadow-2xs">
-          <div className="font-semibold text-[#0F172A]">完成并交接下一步</div>
+          <div className="font-semibold text-[#0F172A]">{t("inspector.sub.relayTitle")}</div>
           <CueSelect
-            ariaLabel="交接给成员"
+            ariaLabel={t("inspector.sub.relayMemberAria")}
             value={relayAssignee}
             onValueChange={onRelayAssigneeChange}
             options={memberOptions}
-            placeholder="选择接收人…"
+            placeholder={t("inspector.sub.relayMemberPlaceholder")}
           />
           <input
             type="text"
             maxLength={30}
             value={relayTitle}
             onChange={(e) => onRelayTitleChange(e.target.value)}
-            placeholder="输入后续任务标题（最多 30 字符）"
+            placeholder={t("inspector.sub.relayTitlePlaceholder")}
             className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
           />
           <div className="flex justify-end gap-2">
@@ -90,7 +92,7 @@ export function InspectorSubForms({
               onClick={onCloseSubForm}
               className="rounded-md px-2.5 py-1 text-[#64748B] hover:bg-[#F1F5F9]"
             >
-              取消
+              {t("common.action.cancel")}
             </button>
             <button
               type="button"
@@ -104,7 +106,7 @@ export function InspectorSubForms({
               }}
               className="rounded-lg bg-[#0E7490] px-3 py-1 font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
             >
-              确认交接
+              {t("inspector.sub.relayConfirm")}
             </button>
           </div>
         </div>
@@ -112,12 +114,12 @@ export function InspectorSubForms({
 
       {activeSubForm === "reschedule" && (
         <div className="flex flex-col gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3.5 text-xs">
-          <div className="font-semibold text-[#78350F]">提交改期申请</div>
+          <div className="font-semibold text-[#78350F]">{t("inspector.sub.rescheduleTitle")}</div>
           <input
             type="text"
             value={rescheduleReason}
             onChange={(e) => onRescheduleReasonChange(e.target.value)}
-            placeholder="说明冲突或延后原因…"
+            placeholder={t("inspector.sub.reschedulePlaceholder")}
             className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
           />
           <div className="flex justify-end gap-2">
@@ -126,14 +128,14 @@ export function InspectorSubForms({
               onClick={onCloseSubForm}
               className="rounded-md px-2.5 py-1 text-[#78350F] hover:bg-[#FEF3C7]"
             >
-              取消
+              {t("common.action.cancel")}
             </button>
             <button
               type="button"
               disabled={busyAction !== null}
               onClick={async () => {
                 const ok = await onRunTaskAction("request_reschedule", {
-                  reason: rescheduleReason.trim() || "申请调整排期",
+                  reason: rescheduleReason.trim() || t("inspector.sub.rescheduleDefault"),
                 });
                 if (ok) {
                   onCloseSubForm();
@@ -142,7 +144,7 @@ export function InspectorSubForms({
               }}
               className="rounded-lg bg-[#B45309] px-3 py-1 font-medium text-white disabled:opacity-45"
             >
-              提交申请
+              {t("inspector.sub.rescheduleConfirm")}
             </button>
           </div>
         </div>
@@ -156,8 +158,8 @@ export function InspectorSubForms({
               <AlertTriangle className="h-3.5 w-3.5" />
               <span>
                 {task.state === "READY"
-                  ? "取消后将通知当前负责人，请确认是否继续"
-                  : "确认取消此任务？"}
+                  ? t("inspector.sub.cancelReadyPrompt")
+                  : t("inspector.sub.cancelPrompt")}
               </span>
             </div>
             <div className="mt-2.5 flex justify-end gap-2">
@@ -166,7 +168,7 @@ export function InspectorSubForms({
                 onClick={onCloseSubForm}
                 className="rounded-md px-2.5 py-1 text-[#475569] hover:bg-white/70"
               >
-                暂不取消
+                {t("inspector.sub.keepTask")}
               </button>
               <button
                 type="button"
@@ -177,7 +179,7 @@ export function InspectorSubForms({
                 }}
                 className="rounded-lg bg-[#DC2626] px-3 py-1 font-medium text-white hover:bg-[#B91C1C] disabled:opacity-45"
               >
-                确认取消
+                {t("inspector.sub.confirmCancel")}
               </button>
             </div>
           </div>

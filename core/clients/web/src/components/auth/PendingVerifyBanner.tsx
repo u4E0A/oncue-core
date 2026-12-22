@@ -1,4 +1,5 @@
 import { MailCheck } from "lucide-react";
+import { useT } from "../../i18n";
 
 export interface PendingVerifyState {
   ident: string;
@@ -31,21 +32,22 @@ export function PendingVerifyBanner({
   onResendVerification,
   onDismissPending,
 }: PendingVerifyBannerProps) {
+  const { t } = useT();
   if (pendingVerify) {
     return (
       <div className="mb-4 rounded-xl border border-[#FCD34D] bg-[#FFFBEB] p-3.5 text-xs text-[#92400E]">
         <div className="flex items-start gap-2">
           <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
           <div className="min-w-0 flex-1">
-            <div className="font-semibold">请验证邮箱</div>
+            <div className="font-semibold">{t("auth.pendingVerifyTitle")}</div>
             <p className="mt-1 text-[11px] leading-relaxed">{pendingVerify.message}</p>
             <div className="mt-2.5 flex gap-1.5">
               <input
                 type="text"
                 value={manualVerifyToken}
                 onChange={(e) => setManualVerifyToken(e.target.value)}
-                placeholder="或粘贴邮件中的验证令牌（oc_evf_…）"
-                aria-label="手动输入验证令牌"
+                placeholder={t("auth.pendingVerifyPlaceholder")}
+                aria-label={t("auth.pendingVerifyAria")}
                 className="font-mono-num min-w-0 flex-1 rounded-md border border-[#FDE68A] bg-white px-2 py-1 text-[11px] text-[#0F172A] outline-none"
               />
               <button
@@ -54,7 +56,7 @@ export function PendingVerifyBanner({
                 onClick={() => void onSubmitManualToken()}
                 className="shrink-0 rounded-md bg-[#92400E] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#78350F] disabled:opacity-45"
               >
-                {verifyingManualToken ? "验证中…" : "提交验证"}
+                {verifyingManualToken ? t("auth.pendingVerifySubmitting") : t("auth.pendingVerifySubmit")}
               </button>
             </div>
             <div className="mt-2.5 flex items-center justify-between text-[11px]">
@@ -64,14 +66,14 @@ export function PendingVerifyBanner({
                 onClick={() => void onResendVerification()}
                 className="font-medium text-[#92400E] underline hover:text-[#78350F] disabled:opacity-50"
               >
-                {resendingVerif ? "发送中…" : "重新发送验证邮件"}
+                {resendingVerif ? t("auth.pendingVerifyResending") : t("auth.pendingVerifyResend")}
               </button>
               <button
                 type="button"
                 onClick={onDismissPending}
                 className="text-[#B45309] hover:text-[#78350F]"
               >
-                返回登录
+                {t("auth.backToLogin")}
               </button>
             </div>
           </div>
@@ -88,14 +90,14 @@ export function PendingVerifyBanner({
   ) {
     return (
       <div className="mb-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs">
-        <div className="font-medium text-[#0F172A]">手动输入邮箱验证令牌</div>
+        <div className="font-medium text-[#0F172A]">{t("auth.manualVerifyTitle")}</div>
         <div className="mt-2 flex gap-1.5">
           <input
             type="text"
             value={manualVerifyToken}
             onChange={(e) => setManualVerifyToken(e.target.value)}
             placeholder="oc_evf_..."
-            aria-label="手动输入验证令牌"
+            aria-label={t("auth.pendingVerifyAria")}
             className="cue-field font-mono-num min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs"
           />
           <button
@@ -104,7 +106,7 @@ export function PendingVerifyBanner({
             onClick={() => void onSubmitManualToken()}
             className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-45"
           >
-            {verifyingManualToken ? "验证中…" : "提交验证"}
+            {verifyingManualToken ? t("auth.pendingVerifySubmitting") : t("auth.pendingVerifySubmit")}
           </button>
         </div>
       </div>

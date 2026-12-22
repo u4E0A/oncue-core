@@ -1,3 +1,4 @@
+import { formatIntlDate, t } from "../i18n";
 import type { ScopeMember, TaskCard } from "./types";
 
 export const IANA_TIMEZONE_OPTIONS = [
@@ -48,7 +49,14 @@ export function getAllIanaTimezones(currentTz?: string): string[] {
   return ordered;
 }
 
-const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+export function getWeekdayShortLabel(dayIndex: number): string {
+  const base = new Date(2024, 0, 7 + (dayIndex % 7)); // Sunday = 0
+  return formatIntlDate(base, { weekday: "short" });
+}
+
+function formatMonthDay(d: Date): string {
+  return formatIntlDate(d, { month: "short", day: "numeric" });
+}
 
 export interface WeekDayInfo {
   isoDate: string;
@@ -82,9 +90,9 @@ export function getWeekDays(weekOffset: number): WeekDayInfo[] {
   for (let i = 0; i < 7; i += 1) {
     const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
     const isoDate = toLocalDateKey(d);
-    const shortLabel = WEEKDAY_LABELS[d.getDay()];
+    const shortLabel = getWeekdayShortLabel(d.getDay());
     const dateLabel = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
-    const fullLabel = `${shortLabel} · ${d.getMonth() + 1}月${d.getDate()}日`;
+    const fullLabel = `${shortLabel} · ${formatMonthDay(d)}`;
     out.push({
       isoDate,
       shortLabel,
@@ -98,7 +106,7 @@ export function getWeekDays(weekOffset: number): WeekDayInfo[] {
 }
 
 export function formatDayHeading(isoDateKey: string): { title: string; isToday: boolean } {
-  if (isoDateKey === "TBD") return { title: "待定时间", isToday: false };
+  if (isoDateKey === "TBD") return { title: t("common.day.tbd"), isToday: false };
   const now = new Date();
   const todayKey = toLocalDateKey(now);
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
@@ -106,19 +114,20 @@ export function formatDayHeading(isoDateKey: string): { title: string; isToday: 
 
   const [y, m, d] = isoDateKey.split("-").map(Number);
   const dateObj = new Date(y, m - 1, d);
-  const weekday = WEEKDAY_LABELS[dateObj.getDay()];
+  const weekday = getWeekdayShortLabel(dateObj.getDay());
+  const md = formatMonthDay(dateObj);
   if (isoDateKey === todayKey) {
-    return { title: `今天 · ${weekday} · ${m}月${d}日`, isToday: true };
+    return { title: `${t("common.day.today")} · ${weekday} · ${md}`, isToday: true };
   }
   if (isoDateKey === tomorrowKey) {
-    return { title: `明天 · ${weekday} · ${m}月${d}日`, isToday: false };
+    return { title: `${t("common.day.tomorrow")} · ${weekday} · ${md}`, isToday: false };
   }
-  return { title: `${weekday} · ${m}月${d}日`, isToday: false };
+  return { title: `${weekday} · ${md}`, isToday: false };
 }
 
 export function formatTimeRange(dueAt: string | null, durationMin: number, timeMode: string): string {
-  if (timeMode === "FLEXIBLE") return "本周弹性";
-  if (!dueAt || timeMode === "TBD") return "待定";
+  if (timeMode === "FLEXIBLE") return t("common.day.flexibleShort");
+  if (!dueAt || timeMode === "TBD") return t("common.day.tbd");
   const start = new Date(dueAt);
   const sh = String(start.getHours()).padStart(2, "0");
   const sm = String(start.getMinutes()).padStart(2, "0");
@@ -130,9 +139,10 @@ export function formatTimeRange(dueAt: string | null, durationMin: number, timeM
 }
 
 export function formatShortDateTime(iso: string | null): string {
-  if (!iso) return "待定";
+  if (!iso) return t("common.day.tbd");
   const d = new Date(iso);
-  const wd = WEEKDAY_LABELS[d.getDay()];
+  if (Number.isNaN(d.getTime())) return iso;
+  const wd = getWeekdayShortLabel(d.getDay());
   return `${d.getMonth() + 1}/${d.getDate()} ${wd} ${String(d.getHours()).padStart(2, "0")}:${String(
     d.getMinutes()
   ).padStart(2, "0")}`;
@@ -198,42 +208,68 @@ export function groupTasksByDay(tasks: TaskCard[]): Array<{ dayKey: string; item
   return Array.from(groups.entries()).map(([dayKey, items]) => ({ dayKey, items }));
 }
 
+export function getStateLabel(state: string): string {
+  switch (state) {
+    case "PENDING_CONFIRM":
+    case "WAITING":
+    case "READY":
+    case "CONFLICT":
+    case "DONE":
+    case "CANCELLED_NOTICE":
+      return t(`common.state.${state}`);
+    default:
+      return state;
+  }
+}
+
 export const STATE_META: Record<
   string,
-  { label: string; textClass: string; badgeBg: string; dot: string }
+  { get label(): string; textClass: string; badgeBg: string; dot: string }
 > = {
   PENDING_CONFIRM: {
-    label: "待确认",
+    get label() {
+      return t("common.state.PENDING_CONFIRM");
+    },
     textClass: "text-[#3B5BDB]",
     badgeBg: "bg-[#EEF2FF] text-[#3B5BDB]",
     dot: "#3B5BDB",
   },
   WAITING: {
-    label: "等待前置",
+    get label() {
+      return t("common.state.WAITING");
+    },
     textClass: "text-[#64748B]",
     badgeBg: "bg-[#F1F5F9] text-[#64748B]",
     dot: "#94A3B8",
   },
   READY: {
-    label: "可执行",
+    get label() {
+      return t("common.state.READY");
+    },
     textClass: "text-[#157347]",
     badgeBg: "bg-[#ECFDF5] text-[#157347]",
     dot: "#157347",
   },
   CONFLICT: {
-    label: "排期冲突",
+    get label() {
+      return t("common.state.CONFLICT");
+    },
     textClass: "text-[#B45309]",
     badgeBg: "bg-[#FFFBEB] text-[#B45309]",
     dot: "#D97706",
   },
   DONE: {
-    label: "已完成",
+    get label() {
+      return t("common.state.DONE");
+    },
     textClass: "text-[#94A3B8] line-through",
     badgeBg: "bg-[#F1F5F9] text-[#94A3B8]",
     dot: "#CBD5E1",
   },
   CANCELLED_NOTICE: {
-    label: "已取消",
+    get label() {
+      return t("common.state.CANCELLED_NOTICE");
+    },
     textClass: "text-[#BE123C]",
     badgeBg: "bg-[#FFF1F2] text-[#BE123C]",
     dot: "#E11D48",
@@ -358,13 +394,13 @@ export function getTaskTimingStatus(
   if (Number.isNaN(startMs)) return null;
   const endMs = startMs + Math.max(15, task.duration_minutes) * 60_000;
   if (nowMs >= endMs) {
-    return { kind: "overdue", text: "已逾期", cls: "bg-[#FFFBEB] text-[#B45309]" };
+    return { kind: "overdue", text: t("common.timing.overdue"), cls: "bg-[#FFFBEB] text-[#B45309]" };
   }
   if (nowMs >= startMs) {
-    return { kind: "in_progress", text: "进行中", cls: "bg-[#ECFDF5] text-[#157347]" };
+    return { kind: "in_progress", text: t("common.timing.inProgress"), cls: "bg-[#ECFDF5] text-[#157347]" };
   }
   if (startMs - nowMs <= 2 * 60 * 60 * 1000) {
-    return { kind: "due_soon", text: "即将开始", cls: "bg-[#FFF1F2] text-[#BE123C]" };
+    return { kind: "due_soon", text: t("common.timing.dueSoon"), cls: "bg-[#FFF1F2] text-[#BE123C]" };
   }
   return null;
 }

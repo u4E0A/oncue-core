@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Check, ChevronDown } from "lucide-react";
+import { useT } from "../../i18n";
 
 interface ModelComboboxProps {
   value: string;
@@ -21,6 +22,7 @@ export function ModelCombobox({
   disabled = false,
   inputClassName = "w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num",
 }: ModelComboboxProps) {
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const [filterText, setFilterText] = useState("");
 
@@ -52,7 +54,11 @@ export function ModelCombobox({
           <Popover.Trigger asChild>
             <button
               type="button"
-              aria-label={ariaLabel ? `选择${ariaLabel}` : "从可用模型列表选择"}
+              aria-label={
+                ariaLabel
+                  ? t("common.llm.modelSelectAria", { label: ariaLabel })
+                  : t("common.llm.modelSelectFallbackAria")
+              }
               disabled={disabled}
               className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] disabled:opacity-40"
             >
@@ -71,14 +77,14 @@ export function ModelCombobox({
                   autoFocus
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
-                  placeholder="筛选已获取的模型…"
+                  placeholder={t("common.llm.modelFilterPlaceholder")}
                   className="font-mono-num w-full rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[11px] text-[#0F172A] outline-none focus:border-[#0E7490]"
                 />
               </div>
               <div role="listbox" className="max-h-52 overflow-y-auto py-0.5">
                 {filteredModels.length === 0 ? (
                   <div className="px-2.5 py-3 text-center text-[11px] text-[#94A3B8]">
-                    无匹配模型，可直接关闭并在输入框手填
+                    {t("common.llm.modelNoMatch")}
                   </div>
                 ) : (
                   filteredModels.map((m) => {

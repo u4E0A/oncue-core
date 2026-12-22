@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { PlusCircle, X } from "lucide-react";
+import { useT } from "../../i18n";
 import {
   getTodayAtHourLocal,
   getTomorrowAtHourLocal,
@@ -85,6 +86,7 @@ export function QuickCreatePopover({
   setQDeliverable,
   onSubmit,
 }: QuickCreatePopoverProps) {
+  const { t } = useT();
   const qChecklistLines = normalizeChecklistLines(qChecklist);
   const qHasChecklistErr =
     qChecklistLines.length > maxChecklistItems ||
@@ -95,7 +97,7 @@ export function QuickCreatePopover({
       <Popover.Trigger asChild>
         <button
           type="button"
-          title="手动新建任务"
+          title={t("workspace.composer.quickAddTitle")}
           onClick={onOpenFromDraft}
           className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
             llmDisabledUpfront
@@ -104,17 +106,17 @@ export function QuickCreatePopover({
           }`}
         >
           <PlusCircle className="h-3.5 w-3.5" />
-          <span>快速新建</span>
+          <span>{t("workspace.composer.quickAdd")}</span>
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
           align="end"
           sideOffset={8}
-          className="z-50 max-h-[80vh] w-80 overflow-y-auto rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_14px_34px_rgba(15,23,42,0.14)]"
+          className="z-50 max-h-[80vh] w-80 max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_14px_34px_rgba(15,23,42,0.14)]"
         >
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#0F172A]">新建任务</span>
+            <span className="text-xs font-semibold text-[#0F172A]">{t("workspace.composer.newTaskHeading")}</span>
             <button
               type="button"
               onClick={() => onOpenChange(false)}
@@ -129,7 +131,7 @@ export function QuickCreatePopover({
               llmConfigured) && (
               <div className="flex flex-col gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-[#475569]">推荐任务</span>
+                  <span className="text-[11px] font-medium text-[#475569]">{t("workspace.composer.suggestedTasks")}</span>
                   {llmConfigured && (
                     <button
                       type="button"
@@ -137,7 +139,7 @@ export function QuickCreatePopover({
                       onClick={() => void onGenerateAiTasks()}
                       className="rounded-md border border-[#CBD5E1] bg-white px-2 py-0.5 text-[11px] font-medium text-[#3B5BDB] transition-colors hover:border-[#3B5BDB] hover:bg-[#EEF2FF] disabled:opacity-50"
                     >
-                      {loadingAiTasks ? "生成中…" : "AI 推荐"}
+                      {loadingAiTasks ? t("workspace.composer.aiSuggesting") : t("workspace.composer.aiSuggest")}
                     </button>
                   )}
                 </div>
@@ -172,7 +174,7 @@ export function QuickCreatePopover({
             )}
             <div>
               <div className="mb-1 flex justify-between text-[11px] text-[#64748B]">
-                <span>任务标题</span>
+                <span>{t("workspace.composer.titleLabel")}</span>
                 <span
                   className={`font-mono-num ${
                     visualWidth(qTitle) > MAX_TITLE_VISUAL_UNITS ? "font-semibold text-[#E11D48]" : ""
@@ -198,32 +200,35 @@ export function QuickCreatePopover({
                     void onSubmit();
                   }
                 }}
-                placeholder="例如：调试会议室投影仪"
+                placeholder={t("workspace.composer.titlePlaceholder")}
                 className="cue-field w-full rounded-lg px-2.5 py-1.5 text-xs"
               />
             </div>
             <div>
               <div className="mb-1 flex justify-between text-[11px] text-[#64748B]">
-                <span>执行步骤（每行 ≤{maxChecklistItemChars} 字）</span>
+                <span>{t("workspace.composer.stepsLabel", { max: maxChecklistItemChars })}</span>
                 <span
                   className={`font-mono-num ${
                     qHasChecklistErr ? "font-semibold text-[#E11D48]" : ""
                   }`}
                 >
-                  {qChecklistLines.length}/{maxChecklistItems} 项
+                  {t("workspace.composer.stepsCount", {
+                    count: qChecklistLines.length,
+                    max: maxChecklistItems,
+                  })}
                 </span>
               </div>
               <textarea
                 rows={2}
                 value={qChecklist}
                 onChange={(e) => setQChecklist(e.target.value)}
-                placeholder={`执行步骤（最多 ${maxChecklistItems} 行，选填）`}
+                placeholder={t("workspace.composer.stepsPlaceholder", { max: maxChecklistItems })}
                 className="cue-field w-full resize-none rounded-lg px-2.5 py-1.5 text-xs"
               />
             </div>
             <div className="flex flex-col gap-2">
               <CueSegmented
-                ariaLabel="时间模式"
+                ariaLabel={t("workspace.composer.timeModeAria")}
                 size="sm"
                 value={qTimeMode}
                 onValueChange={(nextMode) => {
@@ -233,9 +238,9 @@ export function QuickCreatePopover({
                   }
                 }}
                 options={[
-                  { value: "EXACT", label: "指定时间" },
-                  { value: "FLEXIBLE", label: "本周弹性" },
-                  { value: "TBD", label: "待定" },
+                  { value: "EXACT", label: t("common.timeMode.EXACT") },
+                  { value: "FLEXIBLE", label: t("common.day.flexibleShort") },
+                  { value: "TBD", label: t("common.timeMode.TBD") },
                 ]}
               />
               {qTimeMode === "EXACT" && (
@@ -243,28 +248,28 @@ export function QuickCreatePopover({
                   <div className="flex gap-1.5">
                     <input
                       type="datetime-local"
-                      aria-label="开始时间"
+                      aria-label={t("workspace.composer.startTimeAria")}
                       value={qDueLocal}
                       onChange={(e) => setQDueLocal(e.target.value)}
                       className="cue-field font-mono-num min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs"
                     />
                     <CueSelect
-                      ariaLabel="预计时长"
+                      ariaLabel={t("workspace.composer.durationAria")}
                       size="sm"
                       value={String(qDuration)}
                       onValueChange={(v) => setQDuration(Number(v))}
                       options={[
-                        { value: "15", label: "15分钟" },
-                        { value: "30", label: "30分钟" },
-                        { value: "45", label: "45分钟" },
-                        { value: "60", label: "1小时" },
-                        { value: "90", label: "1.5小时" },
-                        { value: "120", label: "2小时" },
+                        { value: "15", label: t("workspace.composer.dur15") },
+                        { value: "30", label: t("workspace.composer.dur30") },
+                        { value: "45", label: t("workspace.composer.dur45") },
+                        { value: "60", label: t("workspace.composer.dur60") },
+                        { value: "90", label: t("workspace.composer.dur90") },
+                        { value: "120", label: t("workspace.composer.dur120") },
                       ]}
                     />
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#64748B]">
-                    <span>快捷填充：</span>
+                    <span>{t("workspace.composer.quickSlots")}</span>
                     {(scopeSuggestions?.assignee_free_slots ?? []).map((slot) => (
                       <button
                         key={slot.start_at}
@@ -280,7 +285,7 @@ export function QuickCreatePopover({
                       onClick={() => setQDueLocal(getTodayAtHourLocal(18, 0))}
                       className="text-[#0E7490] hover:underline"
                     >
-                      今天 18:00
+                      {t("workspace.task.today18")}
                     </button>
                     <span className="text-[#CBD5E1]">·</span>
                     <button
@@ -288,7 +293,7 @@ export function QuickCreatePopover({
                       onClick={() => setQDueLocal(getTomorrowAtHourLocal(10, 0))}
                       className="text-[#0E7490] hover:underline"
                     >
-                      明天 10:00
+                      {t("workspace.task.tomorrow10")}
                     </button>
                   </div>
                 </div>
@@ -297,7 +302,7 @@ export function QuickCreatePopover({
             <div className="grid grid-cols-2 gap-2">
               {scopeMembers.length > 0 ? (
                 <CueSelect
-                  ariaLabel="负责人"
+                  ariaLabel={t("workspace.composer.assigneeAria")}
                   size="sm"
                   value={qAssignee}
                   onValueChange={setQAssignee}
@@ -308,16 +313,16 @@ export function QuickCreatePopover({
                   }))}
                 />
               ) : (
-                <div className="flex items-center px-1 text-[11px] text-[#64748B]">指派给自己</div>
+                <div className="flex items-center px-1 text-[11px] text-[#64748B]">{t("workspace.composer.assignToSelf")}</div>
               )}
               <CueSelect
-                ariaLabel="排期弹性"
+                ariaLabel={t("workspace.composer.rigidityAria")}
                 size="sm"
                 value={qRigidity}
                 onValueChange={(v) => setQRigidity(v as "NEGOTIABLE" | "HARD_LOCK")}
                 options={[
-                  { value: "NEGOTIABLE", label: "可协商" },
-                  { value: "HARD_LOCK", label: "已锁定" },
+                  { value: "NEGOTIABLE", label: t("common.rigidity.NEGOTIABLE") },
+                  { value: "HARD_LOCK", label: t("common.rigidity.HARD_LOCK") },
                 ]}
               />
             </div>
@@ -325,7 +330,7 @@ export function QuickCreatePopover({
               type="text"
               value={qDeliverable}
               onChange={(e) => setQDeliverable(e.target.value)}
-              placeholder="交付物（选填）"
+              placeholder={t("workspace.composer.deliverablePlaceholder")}
               className="cue-field w-full rounded-lg px-2.5 py-1.5 text-xs"
             />
             <button
@@ -334,7 +339,7 @@ export function QuickCreatePopover({
               onClick={() => void onSubmit()}
               className="mt-1 rounded-lg bg-[#0F172A] py-2 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
             >
-              创建任务
+              {t("workspace.composer.createTaskBtn")}
             </button>
           </div>
         </Popover.Content>

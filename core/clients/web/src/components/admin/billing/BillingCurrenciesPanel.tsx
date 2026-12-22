@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useT } from "../../../i18n";
 import type { BillingCurrency, BillingSettings } from "../../../lib/types";
 import { CueSwitch } from "../../ui/CueSwitch";
 
@@ -19,6 +20,7 @@ export function BillingCurrenciesPanel({
   savingSettings,
   onSaveSettings,
 }: BillingCurrenciesPanelProps) {
+  const { t } = useT();
   const [newCurCode, setNewCurCode] = useState("");
   const [newCurSymbol, setNewCurSymbol] = useState("");
   const [newCurName, setNewCurName] = useState("");
@@ -27,12 +29,12 @@ export function BillingCurrenciesPanel({
   return (
     <div className="flex max-w-3xl flex-col gap-5">
       <section className="rounded-lg border border-[#E5E7EB] bg-white p-4">
-        <h2 className="mb-3 text-sm font-semibold text-[#111827]">结算币种配置</h2>
+        <h2 className="mb-3 text-sm font-semibold text-[#111827]">{t("billing.cur.heading")}</h2>
         <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="text-[#374151]">
-            默认结算币种
+            {t("billing.cur.defaultLabel")}
             <select
-              aria-label="默认结算币种"
+              aria-label={t("billing.cur.defaultLabel")}
               value={settingsDraft.default_currency}
               onChange={(e) =>
                 setSettingsDraft({ ...settingsDraft, default_currency: e.target.value })
@@ -58,7 +60,9 @@ export function BillingCurrenciesPanel({
                 <span className="font-mono-num w-12 font-semibold text-[#111827]">{c.code}</span>
                 <span className="w-8 text-[#4B5563]">{c.symbol}</span>
                 <span className="text-[#111827]">{c.name}</span>
-                <span className="text-[11px] text-[#6B7280]">小数位: {c.minor_unit}</span>
+                <span className="text-[11px] text-[#6B7280]">
+                  {t("billing.cur.minorUnit", { minor: c.minor_unit })}
+                </span>
               </div>
               <div className="flex items-center gap-3">
                 <label className="flex items-center gap-1.5 text-[11px] text-[#374151]">
@@ -72,7 +76,7 @@ export function BillingCurrenciesPanel({
                       setSettingsDraft({ ...settingsDraft, enabled_currencies: next });
                     }}
                   />
-                  启用
+                  {t("billing.cur.enable")}
                 </label>
                 {c.code !== settingsDraft.default_currency && (
                   <button
@@ -85,7 +89,7 @@ export function BillingCurrenciesPanel({
                     }
                     className="text-[#9CA3AF] hover:text-[#DC2626]"
                   >
-                    移除
+                    {t("common.action.remove")}
                   </button>
                 )}
               </div>
@@ -95,7 +99,7 @@ export function BillingCurrenciesPanel({
 
         <div className="mt-3 flex flex-wrap items-end gap-2 rounded-md border border-dashed border-[#D1D5DB] p-2.5">
           <label className="text-[11px] text-[#4B5563]">
-            代码
+            {t("billing.cur.code")}
             <input
               type="text"
               value={newCurCode}
@@ -105,7 +109,7 @@ export function BillingCurrenciesPanel({
             />
           </label>
           <label className="text-[11px] text-[#4B5563]">
-            符号
+            {t("billing.cur.symbol")}
             <input
               type="text"
               value={newCurSymbol}
@@ -115,17 +119,17 @@ export function BillingCurrenciesPanel({
             />
           </label>
           <label className="text-[11px] text-[#4B5563]">
-            名称
+            {t("billing.cur.name")}
             <input
               type="text"
               value={newCurName}
               onChange={(e) => setNewCurName(e.target.value)}
-              placeholder="日元"
+              placeholder={t("billing.cur.namePlaceholder")}
               className="mt-0.5 block w-24 rounded border border-[#D1D5DB] px-2 py-1 text-xs"
             />
           </label>
           <label className="text-[11px] text-[#4B5563]">
-            小数位
+            {t("billing.cur.decimals")}
             <select
               value={newCurMinor}
               onChange={(e) => setNewCurMinor(e.target.value)}
@@ -164,20 +168,20 @@ export function BillingCurrenciesPanel({
             }}
             className="rounded border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
           >
-            + 添加币种
+            {t("billing.cur.addBtn")}
           </button>
         </div>
       </section>
 
       <section className="rounded-lg border border-[#E5E7EB] bg-white p-4">
-        <h2 className="mb-3 text-sm font-semibold text-[#111827]">履约、宽限期与权益拦截规则</h2>
+        <h2 className="mb-3 text-sm font-semibold text-[#111827]">
+          {t("billing.cur.rulesHeading")}
+        </h2>
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-4 border-b border-[#F3F4F6] pb-3">
             <div>
-              <div className="font-medium text-[#111827]">开启商业配额与权益拦截</div>
-              <div className="text-[11px] text-[#6B7280]">
-                开启后按套餐限制每日 AI 次数、工作区人数及附件空间；关闭时保留计费下单但全员不限额。
-              </div>
+              <div className="font-medium text-[#111827]">{t("billing.cur.enforceTitle")}</div>
+              <div className="text-[11px] text-[#6B7280]">{t("billing.cur.enforceDesc")}</div>
             </div>
             <CueSwitch
               checked={settingsDraft.enforcement_enabled}
@@ -187,14 +191,14 @@ export function BillingCurrenciesPanel({
                   enforcement_enabled: checked,
                 })
               }
-              ariaLabel="开启商业配额与权益拦截"
+              ariaLabel={t("billing.cur.enforceTitle")}
               tone="ink"
             />
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="text-[#374151]">
-              订单超时时间（分钟）
+              {t("billing.cur.orderExpire")}
               <input
                 type="number"
                 min={5}
@@ -210,7 +214,7 @@ export function BillingCurrenciesPanel({
               />
             </label>
             <label className="text-[#374151]">
-              订阅到期宽限期（天）
+              {t("billing.cur.graceDays")}
               <input
                 type="number"
                 min={0}
@@ -226,7 +230,7 @@ export function BillingCurrenciesPanel({
               />
             </label>
             <label className="text-[#374151]">
-              商业支持联系邮箱
+              {t("billing.cur.contactEmail")}
               <input
                 type="email"
                 value={settingsDraft.contact_email}
@@ -238,7 +242,7 @@ export function BillingCurrenciesPanel({
               />
             </label>
             <label className="text-[#374151]">
-              发票 / 收据备注说明
+              {t("billing.cur.invoiceNote")}
               <input
                 type="text"
                 value={settingsDraft.invoice_note}
@@ -258,7 +262,7 @@ export function BillingCurrenciesPanel({
             onClick={() => void onSaveSettings()}
             className="rounded-md bg-[#111827] px-4 py-1.5 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
           >
-            {savingSettings ? "保存中…" : "保存规则与币种"}
+            {savingSettings ? t("common.action.saving") : t("billing.cur.saveBtn")}
           </button>
         </div>
       </section>

@@ -1,5 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { FileText, Plus, X } from "lucide-react";
+import { useT } from "../../i18n";
 import type { Capabilities, TaskCard } from "../../lib/types";
 import { TaskAttachments } from "./TaskAttachments";
 
@@ -36,10 +37,11 @@ export function InspectorChecklistSection({
   setDeliverable,
   onAttachmentsChanged,
 }: InspectorChecklistSectionProps) {
+  const { t } = useT();
   return (
     <div className="flex flex-col gap-3 border-t border-[#E2E8F0] pt-3.5 text-xs">
       <div className="flex items-center justify-between text-[#475569]">
-        <span className="font-medium">执行步骤</span>
+        <span className="font-medium">{t("inspector.checklist.heading")}</span>
         <span className="font-mono-num text-[11px] text-[#64748B]">
           {effectiveChecklistCount}/{maxChecklistItems}
         </span>
@@ -56,10 +58,10 @@ export function InspectorChecklistSection({
             </span>
             <input
               type="text"
-              aria-label={`执行步骤 ${idx + 1}`}
+              aria-label={t("inspector.checklist.itemAria", { index: idx + 1 })}
               maxLength={maxChecklistItemChars}
               value={item}
-              placeholder="输入执行步骤…"
+              placeholder={t("inspector.checklist.itemPlaceholder")}
               onChange={(e) => {
                 const val = e.target.value;
                 setChecklist((prev) => prev.map((x, i) => (i === idx ? val : x)));
@@ -77,7 +79,7 @@ export function InspectorChecklistSection({
             />
             <button
               type="button"
-              aria-label={`删除步骤 ${idx + 1}`}
+              aria-label={t("inspector.checklist.removeAria", { index: idx + 1 })}
               onClick={() => setChecklist((prev) => prev.filter((_, i) => i !== idx))}
               className="rounded p-0.5 text-[#94A3B8] opacity-60 transition-opacity hover:bg-[#F1F5F9] hover:text-[#DC2626] group-hover/step:opacity-100 sm:opacity-0 sm:focus:opacity-100"
             >
@@ -97,7 +99,7 @@ export function InspectorChecklistSection({
             <input
               ref={ghostInputRef}
               type="text"
-              aria-label="添加执行步骤"
+              aria-label={t("inspector.checklist.addAria")}
               maxLength={maxChecklistItemChars}
               value={draftStep}
               onChange={(e) => setDraftStep(e.target.value)}
@@ -108,7 +110,7 @@ export function InspectorChecklistSection({
                   onCommitDraftStep();
                 }
               }}
-              placeholder="输入新步骤，按 Enter 添加…"
+              placeholder={t("inspector.checklist.addPlaceholder")}
               className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
             />
           </div>
@@ -117,7 +119,7 @@ export function InspectorChecklistSection({
 
       <div className="flex flex-col gap-1.5">
         <label htmlFor="inspector-deliverable" className="font-medium text-[#475569]">
-          交付物
+          {t("inspector.checklist.deliverableLabel")}
         </label>
         <div className="cue-field flex items-center gap-2 rounded-xl px-3 py-2">
           <FileText className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
@@ -126,13 +128,13 @@ export function InspectorChecklistSection({
             type="text"
             value={deliverable}
             onChange={(e) => setDeliverable(e.target.value)}
-            placeholder="填写交付物名称或文档链接…"
+            placeholder={t("inspector.checklist.deliverablePlaceholder")}
             className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
           />
           {deliverable.trim().length > 0 && (
             <button
               type="button"
-              aria-label="清空交付物"
+              aria-label={t("inspector.checklist.clearDeliverable")}
               onClick={() => setDeliverable("")}
               className="rounded p-0.5 text-[#94A3B8] hover:text-[#0F172A]"
             >

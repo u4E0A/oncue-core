@@ -1,4 +1,5 @@
 import { Check, CreditCard, ExternalLink, QrCode, RefreshCw } from "lucide-react";
+import { formatIntlDate, useT } from "../../../i18n";
 import { billingApi } from "../../../lib/billingApi";
 import { ORDER_STATUS_LABELS } from "../../../lib/billingLabels";
 import type { BillingCheckoutResponse } from "../../../lib/types";
@@ -24,6 +25,7 @@ export function BillingCheckoutModal({
   onClose,
   onPaid,
 }: BillingCheckoutModalProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
 
   const handleRefreshStatus = async () => {
@@ -32,7 +34,9 @@ export function BillingCheckoutModal({
       onPaid();
     } else {
       pushToast({
-        message: `当前订单状态：${ORDER_STATUS_LABELS[res.order.status]}`,
+        message: t("billing.checkout.statusToast", {
+          status: ORDER_STATUS_LABELS[res.order.status],
+        }),
         tone: "info",
       });
     }
@@ -50,11 +54,14 @@ export function BillingCheckoutModal({
           <div>
             <div className="font-semibold text-[#0F172A]">
               {activeCheckout.paid
-                ? `支付成功 · ${activeCheckout.planName}`
-                : `待支付 · ${activeCheckout.planName}（${activeCheckout.amountLabel}）`}
+                ? t("billing.checkout.paidTitle", { plan: activeCheckout.planName })
+                : t("billing.checkout.pendingTitle", {
+                    plan: activeCheckout.planName,
+                    amount: activeCheckout.amountLabel,
+                  })}
             </div>
             <div className="font-mono-num text-[11px] text-[#64748B]">
-              订单号：{activeCheckout.orderId}
+              {t("billing.checkout.orderId", { id: activeCheckout.orderId })}
             </div>
           </div>
         </div>
@@ -63,28 +70,34 @@ export function BillingCheckoutModal({
           onClick={onClose}
           className="text-[11px] text-[#64748B] hover:text-[#0F172A]"
         >
-          关闭
+          {t("common.action.close")}
         </button>
       </div>
 
       {activeCheckout.paid ? (
         <div className="mt-3 flex items-center gap-2 rounded-lg bg-[#ECFDF5] px-3 py-2 text-[#047857]">
           <Check className="h-4 w-4" />
-          <span>套餐订阅已激活，配额已实时更新</span>
+          <span>{t("billing.checkout.paidDesc")}</span>
         </div>
       ) : activeCheckout.res.checkout_mode === "qrcode" && activeCheckout.res.qr_code_url ? (
         <div className="mt-3 flex flex-col items-center gap-2.5 sm:flex-row">
           <img
             src={activeCheckout.res.qr_code_url}
-            alt="支付二维码"
+            alt={t("billing.checkout.qrAlt")}
             className="h-44 w-44 rounded-lg border border-[#E2E8F0] bg-white p-2 shadow-2xs"
           />
           <div className="flex flex-col gap-2 text-[11px] text-[#475569]">
-            <p>请使用对应应用扫码支付，完成后页面将自动刷新。</p>
+            <p>{t("billing.checkout.qrHint")}</p>
             {activeCheckout.res.expires_at && (
               <p className="font-mono-num text-[#64748B]">
-                二维码有效期至{" "}
-                {new Date(activeCheckout.res.expires_at).toLocaleTimeString("zh-CN")}
+                {t("billing.checkout.qrExpires", {
+                  time: formatIntlDate(new Date(activeCheckout.res.expires_at), {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                    hour12: false,
+                  }),
+                })}
               </p>
             )}
             <button
@@ -93,7 +106,7 @@ export function BillingCheckoutModal({
               className="inline-flex w-fit items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1 font-medium text-[#0F172A]"
             >
               <RefreshCw className="h-3 w-3" />
-              刷新支付状态
+              {t("billing.checkout.refreshStatus")}
             </button>
           </div>
         </div>
@@ -105,7 +118,7 @@ export function BillingCheckoutModal({
             rel="noreferrer"
             className="inline-flex items-center gap-1 rounded-md bg-[#0E7490] px-3 py-1.5 font-medium text-white hover:bg-[#155E75]"
           >
-            前往支付收银台
+            {t("billing.checkout.openPortal")}
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
           <button
@@ -113,7 +126,7 @@ export function BillingCheckoutModal({
             onClick={() => void handleRefreshStatus()}
             className="rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1.5 font-medium text-[#0F172A]"
           >
-            已完成支付？刷新状态
+            {t("billing.checkout.paidRefresh")}
           </button>
         </div>
       )}

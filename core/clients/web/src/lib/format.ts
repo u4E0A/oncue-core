@@ -1,3 +1,4 @@
+import { formatIntlList, t } from "../i18n";
 import { formatShortDateTime } from "./dateUtils";
 import type { ScopeMember, TaskCard } from "./types";
 
@@ -7,17 +8,6 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-const TIME_MODE_LABELS: Record<string, string> = {
-  EXACT: "指定时间",
-  FLEXIBLE: "本周弹性",
-  TBD: "待定",
-};
-
-const RIGIDITY_LABELS: Record<string, string> = {
-  HARD_LOCK: "已锁定",
-  NEGOTIABLE: "可协商",
-};
-
 export function formatDiffValue(
   fieldName: string,
   value: unknown,
@@ -26,13 +16,21 @@ export function formatDiffValue(
     tasksMap?: Record<string, TaskCard>;
   }
 ): string {
-  if (value === null || value === undefined || value === "") return "无";
+  if (value === null || value === undefined || value === "") return t("common.action.none");
 
   if (fieldName === "time_mode") {
-    return TIME_MODE_LABELS[String(value)] || String(value);
+    const raw = String(value);
+    if (raw === "EXACT" || raw === "FLEXIBLE" || raw === "TBD") {
+      return t(`common.timeMode.${raw}`);
+    }
+    return raw;
   }
   if (fieldName === "rigidity") {
-    return RIGIDITY_LABELS[String(value)] || String(value);
+    const raw = String(value);
+    if (raw === "HARD_LOCK" || raw === "NEGOTIABLE") {
+      return t(`common.rigidity.${raw}`);
+    }
+    return raw;
   }
   if (fieldName === "due_at") {
     const raw = String(value);
@@ -40,22 +38,22 @@ export function formatDiffValue(
     return formatted || raw;
   }
   if (fieldName === "duration_minutes") {
-    return `${String(value)} 分钟`;
+    return t("common.unit.minutes", { count: Number(value) || String(value) });
   }
   if (fieldName === "assignee_id") {
     const id = String(value);
-    if (id === "UNASSIGNED") return "待指派";
-    return lookups?.membersMap?.[id]?.display_name || "协作者";
+    if (id === "UNASSIGNED") return t("common.role.unassigned");
+    return lookups?.membersMap?.[id]?.display_name || t("common.role.collaborator");
   }
   if (fieldName === "depends_on" && Array.isArray(value)) {
-    if (value.length === 0) return "无";
-    return value
-      .map((id) => lookups?.tasksMap?.[String(id)]?.title || "前置任务")
-      .join("、");
+    if (value.length === 0) return t("common.action.none");
+    return formatIntlList(
+      value.map((id) => lookups?.tasksMap?.[String(id)]?.title || t("common.role.prerequisite"))
+    );
   }
   if (Array.isArray(value)) {
     const cleaned = value.map((v) => String(v).trim()).filter(Boolean);
-    return cleaned.length > 0 ? cleaned.join("、") : "无";
+    return cleaned.length > 0 ? formatIntlList(cleaned) : t("common.action.none");
   }
   return String(value);
 }

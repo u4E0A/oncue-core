@@ -127,7 +127,7 @@ describe("Aligned API error parsing & frontend pre-validation", () => {
     const rateHeaderErr = await parseApiProblemResponse(rateHeaderResp);
     expect(rateHeaderErr.isRateLimited).toBe(true);
     expect(rateHeaderErr.effectiveRetryAfterSeconds).toBe(45);
-    expect(rateHeaderErr.userMessage).toBe("登录尝试过于频繁（请约 45 秒后再试）");
+    expect(rateHeaderErr.userMessage).toBe("操作过于频繁，请约 45 秒后再试");
 
     const rateExisting = new ApiProblemError(
       429,
@@ -136,7 +136,7 @@ describe("Aligned API error parsing & frontend pre-validation", () => {
       { retry_after_seconds: 60 },
       60
     );
-    expect(rateExisting.userMessage).toBe("请求过于频繁，请 60 秒后再试。");
+    expect(rateExisting.userMessage).toBe("操作过于频繁，请约 1 分钟后再试");
 
     const proxy413 = await parseApiProblemResponse(
       new Response("<html>413 Request Entity Too Large</html>", { status: 413 })
@@ -309,7 +309,7 @@ describe("Aligned API error parsing & frontend pre-validation", () => {
     await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => {
       expect(
-        useUIStore.getState().toasts.some((t) => t.message === "请求过于频繁（请约 12 秒后再试）")
+        useUIStore.getState().toasts.some((t) => t.message === "操作过于频繁，请约 12 秒后再试")
       ).toBe(true);
     });
 

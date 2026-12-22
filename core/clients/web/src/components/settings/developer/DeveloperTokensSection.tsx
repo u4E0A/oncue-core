@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, ChevronUp, Plus } from "lucide-react";
+import { formatIntlList, useT } from "../../../i18n";
 import { api, formatFriendlyError } from "../../../lib/api";
 import { formatShortDateTime } from "../../../lib/dateUtils";
 import type { Scope } from "../../../lib/types";
@@ -8,18 +9,18 @@ import { CueSelect } from "../../ui/CueSelect";
 import { InlineConfirm } from "../../ui/InlineConfirm";
 import type { DeveloperTokenItem } from "../DeveloperTab";
 
-const PERMISSION_OPTIONS: Array<{ id: string; label: string }> = [
-  { id: "schedule:read", label: "读取排期" },
-  { id: "tasks:read", label: "读取任务" },
-  { id: "tasks:write", label: "编辑任务" },
-  { id: "tasks:act", label: "执行任务动作" },
-  { id: "facts:read", label: "读取资料" },
-  { id: "facts:write", label: "编辑资料" },
-  { id: "ingest:run", label: "运行 AI 解析" },
-  { id: "radar:read", label: "查看忙闲雷达" },
-  { id: "rebalance:act", label: "跨组协调" },
-  { id: "webhooks:manage", label: "管理 Webhook" },
-];
+const PERMISSION_KEYS = [
+  "schedule:read",
+  "tasks:read",
+  "tasks:write",
+  "tasks:act",
+  "facts:read",
+  "facts:write",
+  "ingest:run",
+  "radar:read",
+  "rebalance:act",
+  "webhooks:manage",
+] as const;
 
 const DEFAULT_TOKEN_PERMISSIONS = [
   "tasks:read",
@@ -43,6 +44,7 @@ export function DeveloperTokensSection({
   scopes,
   onCopyText,
 }: DeveloperTokensSectionProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
   const teamScopes = scopes.filter((s) => s.effective_tier !== "PERSONAL");
   const scopeNameMap = Object.fromEntries(scopes.map((s) => [s.scope_id, s.name]));
@@ -78,15 +80,15 @@ export function DeveloperTokensSection({
   const handleCreateToken = async () => {
     const name = newTokenName.trim();
     if (!name || name.length > 60) {
-      pushToast({ message: "令牌名称需为 1–60 个字符", tone: "warn" });
+      pushToast({ message: t("settings.dev.errNameLen"), tone: "warn" });
       return;
     }
     if (newTokenType === "bot" && selectedScopeIds.length === 0) {
-      pushToast({ message: "服务令牌必须至少选择一个非个人工作区", tone: "warn" });
+      pushToast({ message: t("settings.dev.errBotScope"), tone: "warn" });
       return;
     }
     if (selectedPerms.length === 0) {
-      pushToast({ message: "请至少选择一个权限点", tone: "warn" });
+      pushToast({ message: t("settings.dev.errPerms"), tone: "warn" });
       return;
     }
     try {
@@ -101,10 +103,10 @@ export function DeveloperTokensSection({
       setNewTokenName("");
       const list = await api.listTokens();
       setTokens(list.items);
-      pushToast({ message: "访问令牌已签发", tone: "success" });
+      pushToast({ message: t("settings.dev.tokenIssued"), tone: "success" });
     } catch (err) {
       pushToast({
-        message: formatFriendlyError(err, "签发令牌失败"),
+        message: formatFriendlyError(err, t("settings.dev.tokenIssueFailed")),
         tone: "warn",
       });
     }
@@ -113,37 +115,37 @@ export function DeveloperTokensSection({
   return (
     <div>
       <div className="mb-2 font-semibold text-[#0F172A]">
-        个人访问令牌与机器人凭据（PAT / Bot Token）
+        {t("settings.dev.tokensHeading")}
       </div>
       <div className="flex flex-wrap gap-2">
         <CueSelect
-          ariaLabel="令牌类型"
+          ariaLabel={t("settings.dev.tokenTypeAria")}
           size="sm"
           value={newTokenType}
           onValueChange={(v) => toggleTokenType(v as "pat" | "bot")}
           options={[
-            { value: "pat", label: "个人 PAT" },
-            { value: "bot", label: "Webhook / IM Bot" },
+            { value: "pat", label: t("settings.dev.tokenTypePat") },
+            { value: "bot", label: t("settings.dev.tokenTypeBot") },
           ]}
         />
         <input
           type="text"
           value={newTokenName}
           onChange={(e) => setNewTokenName(e.target.value)}
-          placeholder="用途名称，如 CLI / 飞书同步器"
+          placeholder={t("settings.dev.tokenNamePlaceholder")}
           className="cue-field min-w-[160px] flex-1 rounded-lg px-2.5 py-1.5"
         />
         <CueSelect
-          ariaLabel="有效期"
+          ariaLabel={t("settings.dev.expiryAria")}
           size="sm"
           value={expiresDays}
           onValueChange={setExpiresDays}
           options={[
-            { value: "", label: "永不过期" },
-            { value: "7", label: "7 天" },
-            { value: "30", label: "30 天" },
-            { value: "90", label: "90 天" },
-            { value: "365", label: "365 天" },
+            { value: "", label: t("settings.dev.expiryNever") },
+            { value: "7", label: t("settings.dev.expiryDays", { days: 7 }) },
+            { value: "30", label: t("settings.dev.expiryDays", { days: 30 }) },
+            { value: "90", label: t("settings.dev.expiryDays", { days: 90 }) },
+            { value: "365", label: t("settings.dev.expiryDays", { days: 365 }) },
           ]}
         />
         <button
@@ -153,7 +155,7 @@ export function DeveloperTokensSection({
           className="inline-flex items-center gap-1 rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
         >
           <Plus className="h-3.5 w-3.5" />
-          签发令牌
+          {t("settings.dev.issueBtn")}
         </button>
       </div>
 
@@ -162,15 +164,17 @@ export function DeveloperTokensSection({
           <div className="mb-1.5 flex items-center justify-between">
             <span className="font-medium text-[#475569]">
               {newTokenType === "bot"
-                ? "绑定工作区（Bot 必填，自动排除个人空间）："
-                : "限制可用工作区（留空表示本人全部工作区）："}
+                ? t("settings.dev.botScopeLabel")
+                : t("settings.dev.patScopeLabel")}
             </span>
             <button
               type="button"
               onClick={() => setShowAdvancedTokenOpts((v) => !v)}
               className="inline-flex items-center gap-0.5 text-[#0E7490] hover:underline"
             >
-              {showAdvancedTokenOpts ? "收起权限范围" : `细粒度权限 (${selectedPerms.length})`}
+              {showAdvancedTokenOpts
+                ? t("settings.dev.hidePerms")
+                : t("settings.dev.showPerms", { count: selectedPerms.length })}
               {showAdvancedTokenOpts ? (
                 <ChevronUp className="h-3 w-3" />
               ) : (
@@ -179,7 +183,7 @@ export function DeveloperTokensSection({
             </button>
           </div>
           {teamScopes.length === 0 ? (
-            <div className="text-[#94A3B8]">暂无团队工作区，请先在工作区设置中创建</div>
+            <div className="text-[#94A3B8]">{t("settings.dev.noTeamScopes")}</div>
           ) : (
             <div className="flex flex-wrap gap-2">
               {teamScopes.map((sc) => (
@@ -200,18 +204,18 @@ export function DeveloperTokensSection({
           )}
           {showAdvancedTokenOpts && (
             <div className="mt-2 flex flex-wrap gap-1.5 border-t border-[#E2E8F0] pt-2">
-              {PERMISSION_OPTIONS.map((p) => (
+              {PERMISSION_KEYS.map((permId) => (
                 <label
-                  key={p.id}
+                  key={permId}
                   className="inline-flex cursor-pointer items-center gap-1 rounded bg-white px-2 py-0.5 text-[10px] text-[#475569]"
                 >
                   <input
                     type="checkbox"
-                    checked={selectedPerms.includes(p.id)}
-                    onChange={() => togglePerm(p.id)}
+                    checked={selectedPerms.includes(permId)}
+                    onChange={() => togglePerm(permId)}
                     className="accent-[#0E7490]"
                   />
-                  <span>{p.label}</span>
+                  <span>{t(`settings.dev.perm.${permId}`)}</span>
                 </label>
               ))}
             </div>
@@ -226,59 +230,75 @@ export function DeveloperTokensSection({
           </span>
           <button
             type="button"
-            onClick={() => void onCopyText(revealedToken, "访问令牌")}
+            onClick={() => void onCopyText(revealedToken, t("settings.dev.tokenCopyLabel"))}
             className="shrink-0 rounded bg-white px-2 py-0.5 text-[11px] font-medium text-[#0F172A]"
           >
-            复制（仅展示一次）
+            {t("settings.dev.copyOnce")}
           </button>
         </div>
       )}
 
       {tokens.length > 0 && (
         <div className="mt-2 flex flex-col gap-1">
-          {tokens.map((t) => {
-            const scopeNames = t.allowed_scope_ids?.map((id) => scopeNameMap[id] || id).join("、");
+          {tokens.map((tok) => {
+            const scopeNames = tok.allowed_scope_ids
+              ? formatIntlList(tok.allowed_scope_ids.map((id) => scopeNameMap[id] || id))
+              : "";
             return (
               <div
-                key={t.token_id}
+                key={tok.token_id}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] px-3 py-1.5"
               >
                 <div className="min-w-0">
-                  <span className="font-medium text-[#0F172A]">{t.name}</span>
+                  <span className="font-medium text-[#0F172A]">{tok.name}</span>
                   <span className="ml-2 font-mono-num text-[11px] text-[#64748B]">
-                    {t.token_prefix}… · {t.token_type.toUpperCase()}
+                    {tok.token_prefix}… · {tok.token_type.toUpperCase()}
                   </span>
                   <div className="mt-0.5 flex flex-wrap gap-2 text-[10px] text-[#64748B]">
-                    {scopeNames && <span>工作区：{scopeNames}</span>}
-                    <span>{t.expires_at ? `过期：${formatShortDateTime(t.expires_at)}` : "永久有效"}</span>
-                    {t.last_used_at && <span>最近使用：{formatShortDateTime(t.last_used_at)}</span>}
+                    {scopeNames && (
+                      <span>{t("settings.dev.scopesPrefix", { names: scopeNames })}</span>
+                    )}
+                    <span>
+                      {tok.expires_at
+                        ? t("settings.dev.expiresPrefix", {
+                            date: formatShortDateTime(tok.expires_at),
+                          })
+                        : t("settings.dev.neverExpires")}
+                    </span>
+                    {tok.last_used_at && (
+                      <span>
+                        {t("settings.dev.lastUsedPrefix", {
+                          date: formatShortDateTime(tok.last_used_at),
+                        })}
+                      </span>
+                    )}
                   </div>
                 </div>
-                {t.revoked_at ? (
-                  <span className="text-[11px] text-[#94A3B8]">已吊销</span>
+                {tok.revoked_at ? (
+                  <span className="text-[11px] text-[#94A3B8]">{t("settings.dev.revoked")}</span>
                 ) : (
                   <InlineConfirm
-                    confirming={confirmRevokeTokenId === t.token_id}
+                    confirming={confirmRevokeTokenId === tok.token_id}
                     onConfirmingChange={(next) =>
-                      setConfirmRevokeTokenId(next ? t.token_id : null)
+                      setConfirmRevokeTokenId(next ? tok.token_id : null)
                     }
                     onConfirm={async () => {
                       try {
-                        await api.revokeToken(t.token_id);
+                        await api.revokeToken(tok.token_id);
                         const list = await api.listTokens();
                         setTokens(list.items);
-                        pushToast({ message: "已吊销访问令牌", tone: "info" });
+                        pushToast({ message: t("settings.dev.revokedToast"), tone: "info" });
                       } catch (err) {
                         pushToast({
-                          message: formatFriendlyError(err, "吊销令牌失败"),
+                          message: formatFriendlyError(err, t("settings.dev.revokeFailed")),
                           tone: "warn",
                         });
                         return false;
                       }
                     }}
-                    triggerLabel="吊销"
-                    confirmLabel="确认吊销"
-                    cancelLabel="取消"
+                    triggerLabel={t("settings.dev.revokeBtn")}
+                    confirmLabel={t("settings.dev.revokeConfirm")}
+                    cancelLabel={t("common.action.cancel")}
                     triggerClassName="text-[11px] text-[#DC2626] hover:underline"
                     confirmClassName="rounded bg-[#DC2626] px-2 py-0.5 text-[11px] font-medium text-white"
                     cancelClassName="text-[11px] text-[#64748B] hover:text-[#0F172A]"
