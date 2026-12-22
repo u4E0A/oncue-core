@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from oncue.domain.errors import NotFoundError, ValidationError
+from oncue.domain.i18n import t, t_plural
 from oncue.domain.models import AdminAuditLog, DomainEvent, NotificationCategory, User, UserNotification
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork, UoWFactory
 
@@ -50,7 +51,7 @@ class NotificationService:
         with self._uow() as uow:
             ok = uow.notifications.mark_user_notification_read(user_id, notif_id, now)
             if not ok:
-                raise NotFoundError("未找到该通知消息。")
+                raise NotFoundError(t("notif.not_found"))
             unread = uow.notifications.count_unread_user_notifications(user_id)
             uow.commit()
         return unread
@@ -81,7 +82,7 @@ class NotificationService:
     ) -> tuple[int, DomainEvent]:
         clean_title = title.strip()[:80]
         if not clean_title:
-            raise ValidationError("通知标题不能为空。")
+            raise ValidationError(t("notif.title_required"))
         clean_body = body.strip()[:1000]
         now = self._clock.now()
         payload_detail = {**(detail or {}), "sender": f"@{actor.username}"}
@@ -105,6 +106,7 @@ class NotificationService:
             ]
             uow.notifications.create_user_notifications_bulk(records)
 
+            audit_loc = uow.admin.get_settings().default_locale
             uow.admin.append_audit_log(
                 AdminAuditLog(
                     log_id=self._id_gen.new_id("adm"),
@@ -113,7 +115,7 @@ class NotificationService:
                     action="admin.notification_broadcast",
                     target_type="user_notifications",
                     target_id=category,
-                    summary=f"向 {len(records)} 位成员发送平台通知「{clean_title}」",
+                    summary=t_plural("admin.audit.broadcast", len(records), locale=audit_loc, title=clean_title),
                     meta={"count": len(records), "category": category, "title": clean_title},
                     created_at=now,
                 )

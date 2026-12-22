@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from oncue.domain.errors import ForbiddenScopeError
+from oncue.domain.i18n import t
 from oncue.domain.models import TaskState
 from oncue.domain.rules.governance import can_cancel_task
 from oncue.domain.rules.notifications import build_notification_if_eligible
@@ -23,7 +24,7 @@ def cancel(ctx: ActionContext) -> None:
             members_by_user=members_map,
         )
         if not cancel_ok:
-            raise ForbiddenScopeError(cancel_reason or "当前权限设置不允许直接取消上级发起的任务。")
+            raise ForbiddenScopeError(cancel_reason or t("task.cancel_denied"))
     if ctx.previous_state in {TaskState.PENDING_CONFIRM, TaskState.WAITING, TaskState.CONFLICT}:
         # Silent archive if not yet READY
         task.state = TaskState.DONE
@@ -41,12 +42,13 @@ def cancel(ctx: ActionContext) -> None:
     if task.state == TaskState.CANCELLED_NOTICE and task.assignee_id != "UNASSIGNED":
         prefs = uow.users.get_preferences(task.assignee_id)
         scope = uow.scopes.get_scope(task.scope_id)
+        rec_loc = prefs.locale if (prefs and prefs.locale) else uow.admin.get_settings().default_locale
         notif = build_notification_if_eligible(
             notif_id=ctx.id_gen.new_id("ntf"),
             task=task,
             trigger_kind="CANCELLED",
-            title=f"任务已取消：{task.title}",
-            body="发起人已取消该可执行任务，请停止推进并确认知晓。",
+            title=t("notif.cancelled.title", locale=rec_loc, title=task.title),
+            body=t("notif.cancelled.body", locale=rec_loc),
             now=now,
             prefs=prefs,
             scope=scope,

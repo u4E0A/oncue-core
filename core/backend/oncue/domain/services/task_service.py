@@ -11,6 +11,7 @@ from oncue.domain.errors import (
     NotFoundError,
     ValidationError,
 )
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     DomainEvent,
     MemberStatus,
@@ -77,7 +78,7 @@ class TaskService:
         ensure_permission(principal, "tasks:read")
         with self._uow() as uow:
             if not principal.user_id and not principal.allowed_scope_ids:
-                raise NotFoundError("未找到匹配的外部关联任务。")
+                raise NotFoundError(t("task.bridge_not_found"))
             scope_ids: list[str] = []
             if principal.user_id:
                 scope_ids.append(f"personal/{principal.user_id}")
@@ -88,7 +89,7 @@ class TaskService:
                 )
             task = uow.tasks.get_by_external_ref(system, external_id, scope_ids)
             if task is None:
-                raise NotFoundError("未找到匹配的外部关联任务。")
+                raise NotFoundError(t("task.bridge_not_found"))
             return task
 
     def list_history(self, principal: Principal, task_id: str) -> list[TaskAuditEntry]:
@@ -109,7 +110,7 @@ class TaskService:
         all_scope_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(scope_id, include_done=True)}
         for dep_id in dep_ids:
             if dep_id not in all_scope_tasks:
-                raise NotFoundError(f"前置任务 '{dep_id}' 不存在。")
+                raise NotFoundError(t("task.dep_not_found", dep_id=dep_id))
         if dep_ids:
             detect_dependency_cycle(task_id, dep_ids, all_scope_tasks)
         return all_scope_tasks
@@ -197,7 +198,7 @@ class TaskService:
         )
         TaskService._raise_hard_lock_conflict(
             hard_overlaps,
-            message="目标时段已有锁定日程，无法直接排入。",
+            message=t("task.hard_lock_create"),
             suggestions=suggestions,
         )
 
@@ -229,7 +230,7 @@ class TaskService:
         now = self._clock.now()
 
         with self._uow() as uow:
-            require_scope_access(uow, principal, scope_id, write=True, not_found_message="工作区不存在。")
+            require_scope_access(uow, principal, scope_id, write=True, not_found_message=t("scope.not_found_plain"))
 
             target_assignee = assignee_id or (
                 principal.user_id if is_personal_scope(scope_id) and principal.user_id else "UNASSIGNED"
@@ -238,7 +239,7 @@ class TaskService:
             if target_assignee != "UNASSIGNED":
                 assignee_member = uow.scopes.get_member(scope_id, target_assignee)
                 if assignee_member is None:
-                    raise ValidationError("目标成员不在当前工作区内。")
+                    raise ValidationError(t("task.assignee_not_in_scope"))
 
             task_id = self._id_gen.new_id("task")
             dep_ids = list(dict.fromkeys(depends_on or []))
@@ -479,7 +480,7 @@ class TaskService:
         if clean_assignee != "UNASSIGNED":
             target_member = uow.scopes.get_member(task.scope_id, clean_assignee)
             if target_member is None:
-                raise NotFoundError("指派对象不在当前工作区内。")
+                raise NotFoundError(t("task.assignee_not_in_scope"))
         if clean_assignee == task.assignee_id:
             return
         task.assignee_id = clean_assignee
@@ -531,10 +532,10 @@ class TaskService:
         with self._uow() as uow:
             task = uow.tasks.get_task(task_id)
             if task is None:
-                raise NotFoundError("任务不存在。")
+                raise NotFoundError(t("task.not_found"))
             require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
             if task.state in {TaskState.DONE, TaskState.CANCELLED_NOTICE}:
-                raise InvalidStateTransitionError("已完成或已取消的任务不支持直接修改。")
+                raise InvalidStateTransitionError(t("task.edit_closed"))
 
             prev_version = task.version
             before_snapshot = self._substantive_snapshot(task)
@@ -580,7 +581,7 @@ class TaskService:
                 if hard_overlaps:
                     self._raise_hard_lock_conflict(
                         hard_overlaps,
-                        message="目标时段已有锁定日程，无法改期到此时间。",
+                        message=t("task.hard_lock_reschedule"),
                     )
 
             after_snapshot = self._substantive_snapshot(task)
@@ -658,7 +659,7 @@ class TaskService:
         with self._uow() as uow:
             task = uow.tasks.get_task(task_id)
             if task is None:
-                raise NotFoundError("任务不存在。")
+                raise NotFoundError(t("task.not_found"))
             require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
             validate_action_allowed(task.state, action)
 

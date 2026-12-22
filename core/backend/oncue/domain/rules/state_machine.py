@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from oncue.domain.errors import InvalidStateTransitionError, ValidationError
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     MAX_CHECKLIST_ITEM_VISUAL_UNITS,
     MAX_CHECKLIST_ITEMS,
@@ -74,7 +75,7 @@ def validate_action_allowed(state: TaskState, action: TaskAction) -> None:
     allowed = ALLOWED_ACTIONS_BY_STATE.get(state, frozenset())
     if action not in allowed:
         raise InvalidStateTransitionError(
-            "当前任务状态下不支持此操作。",
+            t("task.invalid_action_state"),
             meta={
                 "current_state": state.value,
                 "allowed_actions": sorted(a.value for a in allowed),
@@ -85,34 +86,33 @@ def validate_action_allowed(state: TaskState, action: TaskAction) -> None:
 def validate_task_invariants(task: TaskCard) -> None:
     field_errors: dict[str, str] = {}
     if not task.title.strip():
-        field_errors["title"] = "任务标题不能为空。"
+        field_errors["title"] = t("task.val.title_required")
     elif visual_width(task.title.strip()) > MAX_TITLE_VISUAL_UNITS:
-        field_errors["title"] = (
-            f"任务标题不能超过 {MAX_TITLE_VISUAL_UNITS} 个字符宽度（约 15 个汉字或 30 个英文字符）。"
-        )
+        field_errors["title"] = t("task.val.title_too_long", max_units=MAX_TITLE_VISUAL_UNITS)
 
     if len(task.checklist) > MAX_CHECKLIST_ITEMS:
-        field_errors["checklist"] = f"执行步骤最多 {MAX_CHECKLIST_ITEMS} 条。"
+        field_errors["checklist"] = t("task.val.checklist_too_many", max_items=MAX_CHECKLIST_ITEMS)
     else:
         for idx, item in enumerate(task.checklist):
             if visual_width(item.strip()) > MAX_CHECKLIST_ITEM_VISUAL_UNITS:
-                field_errors[f"checklist[{idx}]"] = (
-                    f"单条清单不能超过 {MAX_CHECKLIST_ITEM_VISUAL_UNITS} 个字符宽度（约 25 个汉字或 50 个英文字符）。"
+                field_errors[f"checklist[{idx}]"] = t(
+                    "task.val.checklist_item_too_long",
+                    max_units=MAX_CHECKLIST_ITEM_VISUAL_UNITS,
                 )
 
     if len(task.missing_slots) > MAX_MISSING_SLOTS:
-        field_errors["missing_slots"] = f"待补充项最多 {MAX_MISSING_SLOTS} 个。"
+        field_errors["missing_slots"] = t("task.val.missing_slots_too_many", max_slots=MAX_MISSING_SLOTS)
 
     if task.duration_minutes <= 0 or task.duration_minutes > 24 * 60:
-        field_errors["duration_minutes"] = "预计时长需在 1 至 1440 分钟之间。"
+        field_errors["duration_minutes"] = t("task.val.duration_range")
 
     ext_bytes = len(json.dumps(task.extensions, ensure_ascii=False).encode("utf-8"))
     if ext_bytes > MAX_EXTENSIONS_BYTES:
-        field_errors["extensions"] = f"附加数据大小不能超过 {MAX_EXTENSIONS_BYTES} 字节。"
+        field_errors["extensions"] = t("task.val.extensions_too_large", max_bytes=MAX_EXTENSIONS_BYTES)
 
     if field_errors:
         raise ValidationError(
-            "任务信息不符合规范，请检查输入项。",
+            t("task.val.summary"),
             meta={"fields": field_errors},
         )
 

@@ -123,7 +123,7 @@ class AuthPreferencesMixin:
         with self._uow_factory() as uow:
             user = uow.users.get_by_id(user_id)
             if user is None:
-                raise NotFoundError("用户不存在。")
+                raise NotFoundError(t("auth.user_not_found"))
             if display_name is not None and display_name.strip():
                 user.display_name = display_name.strip()[:30]
                 uow.users.save(user)
@@ -170,12 +170,12 @@ class AuthPreferencesMixin:
         negotiation_model: str | None = None,
     ) -> LLMConfigRecord:
         if not base_url.strip() or not model.strip():
-            raise ValidationError("请填写有效的 Base URL 与模型名称。")
+            raise ValidationError(t("llm.missing_config_user"))
         with self._uow_factory() as uow:
             inst = uow.admin.get_settings()
             if not inst.allow_user_byok:
                 raise ForbiddenScopeError(
-                    "当前站点使用统一 AI 服务，不支持个人自定义 API Key。",
+                    t("auth.byok_disabled_save"),
                     code="USER_BYOK_DISABLED",
                 )
             clean_base_url = (
@@ -211,7 +211,7 @@ class AuthPreferencesMixin:
             inst = uow.admin.get_settings()
             if not inst.allow_user_byok:
                 raise ForbiddenScopeError(
-                    "当前站点使用统一 AI 服务，不支持个人自定义 API Key。",
+                    t("auth.byok_disabled_save"),
                     code="USER_BYOK_DISABLED",
                 )
             uow.users.delete_llm_config(user_id)
@@ -222,7 +222,7 @@ class AuthPreferencesMixin:
         with self._uow_factory() as uow:
             user = uow.users.get_by_id(user_id)
             if user is None:
-                raise NotFoundError("用户不存在。")
+                raise NotFoundError(t("auth.user_not_found"))
             inst = uow.admin.get_settings()
             return compute_quota_snapshot(
                 uow,
@@ -240,7 +240,7 @@ class AuthPreferencesMixin:
         with self._uow_factory() as uow:
             user = uow.users.get_by_id(user_id)
             if user is None:
-                raise NotFoundError("用户不存在。")
+                raise NotFoundError(t("auth.user_not_found"))
             inst = uow.admin.get_settings()
             snap = compute_quota_snapshot(
                 uow,
@@ -261,12 +261,14 @@ class AuthPreferencesMixin:
                 if not consumed:
                     remaining = max(0, snap.daily_limit - current_used)
                     detail = (
-                        f"今日 AI 使用次数已达上限（{current_used}/{snap.daily_limit} 次），"
-                        "可通过「直接创建」快速录入任务，或等待明日额度重置。"
+                        t("auth.ai_quota_exceeded", used=current_used, limit=snap.daily_limit)
                         if required == 1
-                        else (
-                            f"本次长文本拆解预计消耗 {required} 次 AI 调用，"
-                            f"当前今日剩余额度仅 {remaining} 次（已用 {current_used}/{snap.daily_limit} 次）。"
+                        else t(
+                            "auth.ai_quota_insufficient_batch",
+                            required=required,
+                            remaining=remaining,
+                            used=current_used,
+                            limit=snap.daily_limit,
                         )
                     )
                     raise AIQuotaExceededError(

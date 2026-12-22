@@ -14,7 +14,9 @@ from oncue.domain.errors import (
     NotFoundError,
     ValidationError,
 )
+from oncue.domain.i18n import t
 from oncue.domain.models import (
+    MAX_TITLE_VISUAL_UNITS,
     DomainEvent,
     FederationBridge,
     Principal,
@@ -34,11 +36,13 @@ from oncue.domain.ports import (
     UoWFactory,
 )
 from oncue.domain.rules.privacy import ensure_permission, is_personal_scope
+from oncue.domain.rules.text_width import truncate_visual_width
 from oncue.domain.services.common import (
     emit_domain_event,
     generate_raw_token,
     hash_token_sha256,
     require_scope_access,
+    resolve_user_locale,
 )
 
 
@@ -70,13 +74,13 @@ class WebhookService:
     ) -> tuple[WebhookSubscription, str]:
         ensure_permission(principal, "webhooks:manage")
         if not principal.user_id:
-            raise ValidationError("需要用户身份创建 Webhook。")
+            raise ValidationError(t("integ.webhook_user_required"))
         if self._url_validator is not None:
             clean_url = self._url_validator(url)
         else:
             clean_url = url.strip()
             if not clean_url.startswith(("http://", "https://")):
-                raise ValidationError("Webhook URL 必须为 http:// 或 https://。")
+                raise ValidationError(t("integ.webhook_url_scheme"))
         if scope_id:
             with self._uow() as uow:
                 require_scope_access(uow, principal, scope_id, write=True, require_exists=False)
@@ -117,9 +121,9 @@ class WebhookService:
         with self._uow() as uow:
             sub = uow.webhooks.get_subscription(webhook_id)
             if sub is None:
-                raise NotFoundError("Webhook 订阅不存在。")
+                raise NotFoundError(t("integ.webhook_not_found"))
             if sub.created_by != principal.user_id:
-                raise ForbiddenScopeError("无权删除他人创建的 Webhook 订阅。")
+                raise ForbiddenScopeError(t("integ.webhook_delete_denied"))
             uow.webhooks.delete_subscription(webhook_id)
             uow.commit()
 
@@ -128,9 +132,9 @@ class WebhookService:
         with self._uow() as uow:
             sub = uow.webhooks.get_subscription(webhook_id)
             if sub is None:
-                raise NotFoundError("Webhook 订阅不存在。")
+                raise NotFoundError(t("integ.webhook_not_found"))
             if sub.created_by != principal.user_id:
-                raise ForbiddenScopeError("无权查看他人 Webhook 投递日志。")
+                raise ForbiddenScopeError(t("integ.webhook_deliveries_denied"))
             return uow.webhooks.list_deliveries(webhook_id)
 
     def schedule_replay(self, principal: Principal, webhook_id: str, delivery_id: str) -> WebhookDelivery:
@@ -138,10 +142,10 @@ class WebhookService:
         with self._uow() as uow:
             sub = uow.webhooks.get_subscription(webhook_id)
             if sub is None or sub.created_by != principal.user_id:
-                raise NotFoundError("Webhook 订阅不存在。")
+                raise NotFoundError(t("integ.webhook_not_found"))
             delivery = uow.webhooks.get_delivery(delivery_id)
             if delivery is None or delivery.webhook_id != webhook_id:
-                raise NotFoundError("投递记录不存在。")
+                raise NotFoundError(t("integ.delivery_not_found"))
             now = self._clock.now()
             delivery.status = "PENDING"
             delivery.next_retry_at = now
@@ -179,9 +183,9 @@ class BridgeService:
     ) -> tuple[FederationBridge, TaskCard, str]:
         ensure_permission(principal, "bridges:manage")
         if not principal.user_id:
-            raise ValidationError("需要登录账号后才能创建协作链接。")
+            raise ValidationError(t("integ.bridge_user_required"))
         if is_personal_scope(scope_id):
-            raise ValidationError("个人私事不支持创建跨组织协作链接。")
+            raise ValidationError(t("integ.bridge_personal_denied"))
         clean_peer_url: str | None = None
         if peer_endpoint_url and peer_endpoint_url.strip():
             if self._url_validator is not None:
@@ -189,11 +193,13 @@ class BridgeService:
             else:
                 clean_peer_url = peer_endpoint_url.strip()
                 if not clean_peer_url.startswith(("http://", "https://")):
-                    raise ValidationError("对方回调 URL 必须为 http:// 或 https://。")
+                    raise ValidationError(t("integ.bridge_url_scheme"))
         now = self._clock.now()
 
         with self._uow() as uow:
-            require_scope_access(uow, principal, scope_id, write=True, not_found_message="空间不存在。")
+            require_scope_access(
+                uow, principal, scope_id, write=True, not_found_message=t("integ.bridge_scope_not_found")
+            )
 
             bridge_id = self._id_gen.new_id("brg")
             raw_token = generate_raw_token("oc_brg_")
@@ -203,12 +209,15 @@ class BridgeService:
                 creator_id=principal.user_id,
                 assignee_id=principal.user_id,
                 state=TaskState.READY,
-                title=contract_title.strip()[:15] or "外部契约交付",
+                title=(
+                    truncate_visual_width(contract_title.strip(), MAX_TITLE_VISUAL_UNITS)
+                    or t("integ.bridge_default_title")
+                ),
                 deliverable=deliverable,
                 due_at=due_at,
                 time_mode=TimeMode.EXACT if due_at else TimeMode.TBD,
                 contract_bridge_id=bridge_id,
-                source_text="外部协作链接同步任务。",
+                source_text=t("integ.bridge_source_text"),
                 version=1,
                 created_at=now,
                 updated_at=now,
@@ -249,17 +258,17 @@ class BridgeService:
         with self._uow() as uow:
             bridge = uow.bridges.get_bridge(bridge_id)
             if bridge is None or bridge.status != "ACTIVE":
-                raise NotFoundError("协作链接不存在或已失效。")
+                raise NotFoundError(t("integ.bridge_not_found"))
             if not bearer_token or not hmac.compare_digest(hash_token_sha256(bearer_token), bridge.bridge_token_hash):
-                raise BridgeSignatureInvalidError("协作访问密钥无效。")
+                raise BridgeSignatureInvalidError(t("integ.bridge_key_invalid"))
 
             if timestamp_hdr and signature_hdr:
                 try:
                     ts = int(timestamp_hdr)
                 except ValueError as exc:
-                    raise BridgeSignatureInvalidError("请求时间戳格式无效。") from exc
+                    raise BridgeSignatureInvalidError(t("integ.bridge_ts_invalid")) from exc
                 if abs(int(now.timestamp()) - ts) > 300:
-                    raise BridgeSignatureInvalidError("请求时间戳已过期（超过 ±300 秒允许范围）。")
+                    raise BridgeSignatureInvalidError(t("integ.bridge_ts_expired"))
                 expected = (
                     "sha256="
                     + hmac.new(
@@ -269,16 +278,18 @@ class BridgeService:
                     ).hexdigest()
                 )
                 if not hmac.compare_digest(expected, signature_hdr):
-                    raise BridgeSignatureInvalidError("HMAC 签名校验失败。")
+                    raise BridgeSignatureInvalidError(t("integ.bridge_sig_invalid"))
 
             task = uow.tasks.get_task(bridge.contract_task_id)
             if task is None:
-                raise NotFoundError("关联任务不存在。")
+                raise NotFoundError(t("integ.bridge_task_missing"))
             prev_ver = task.version
             body_data = payload.get("payload", payload)
             if isinstance(body_data, dict):
                 if body_data.get("contract_task_title"):
-                    task.title = str(body_data["contract_task_title"]).strip()[:15]
+                    task.title = truncate_visual_width(
+                        str(body_data["contract_task_title"]).strip(), MAX_TITLE_VISUAL_UNITS
+                    )
                 if body_data.get("deliverable_url") is not None:
                     task.deliverable = str(body_data["deliverable_url"])
                 if body_data.get("due_at"):
@@ -334,7 +345,7 @@ class CalendarService:
     ) -> int:
         ensure_permission(principal, "tasks:write")
         if not principal.user_id:
-            raise ValidationError("需要用户身份同步外部日历。")
+            raise ValidationError(t("integ.calendar_user_required"))
         prefix = f"ext:{source_calendar_id}:"
         blocks = [
             TimeBlock(
@@ -357,9 +368,10 @@ class CalendarService:
     def render_ics_feed(self, principal: Principal, *, privacy: str = "full") -> str:
         ensure_permission(principal, "schedule:read")
         if not principal.user_id:
-            raise ForbiddenScopeError("日历订阅需要用户主体。")
+            raise ForbiddenScopeError(t("integ.ics_user_required"))
         dtstamp = self._clock.now().astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
         with self._uow() as uow:
+            user_loc = resolve_user_locale(uow, principal.user_id)
             tasks = uow.tasks.list_tasks_for_assignee(principal.user_id, include_done=False)
             prefs = uow.users.get_preferences(principal.user_id)
             due_soon_mins = prefs.due_soon_minutes if prefs is not None else 0
@@ -370,17 +382,19 @@ class CalendarService:
                 "CALSCALE:GREGORIAN",
                 "X-WR-CALNAME:OnCue Schedule",
             ]
-            for t in tasks:
-                if t.due_at is None or t.time_mode != TimeMode.EXACT:
+            for task in tasks:
+                if task.due_at is None or task.time_mode != TimeMode.EXACT:
                     continue
-                start_utc = t.due_at.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
-                end_utc = (t.due_at + timedelta(minutes=t.duration_minutes)).astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
-                is_masked = privacy == "busy_only" or is_personal_scope(t.scope_id)
-                raw_summary = "BUSY" if is_masked else t.title
+                start_utc = task.due_at.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+                end_utc = (
+                    (task.due_at + timedelta(minutes=task.duration_minutes)).astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+                )
+                is_masked = privacy == "busy_only" or is_personal_scope(task.scope_id)
+                raw_summary = "BUSY" if is_masked else task.title
                 summary = _escape_ics_text(raw_summary)
                 event_lines = [
                     "BEGIN:VEVENT",
-                    f"UID:{t.task_id}@oncue.local",
+                    f"UID:{task.task_id}@oncue.local",
                     f"DTSTAMP:{dtstamp}",
                     f"DTSTART:{start_utc}",
                     f"DTEND:{end_utc}",
@@ -388,21 +402,21 @@ class CalendarService:
                 ]
                 if not is_masked:
                     desc_parts: list[str] = []
-                    if t.checklist:
-                        desc_parts.extend(f"• {step}" for step in t.checklist)
-                    if t.deliverable:
-                        desc_parts.append(f"交付物：{t.deliverable}")
+                    if task.checklist:
+                        desc_parts.extend(f"• {step}" for step in task.checklist)
+                    if task.deliverable:
+                        desc_parts.append(t("integ.ics_deliverable", locale=user_loc, deliverable=task.deliverable))
                     if desc_parts:
                         joined_desc = "\n".join(desc_parts)
                         event_lines.append(f"DESCRIPTION:{_escape_ics_text(joined_desc)}")
-                event_lines.append(f"STATUS:{'CONFIRMED' if t.state == TaskState.READY else 'TENTATIVE'}")
+                event_lines.append(f"STATUS:{'CONFIRMED' if task.state == TaskState.READY else 'TENTATIVE'}")
                 if due_soon_mins > 0:
                     event_lines.extend(
                         [
                             "BEGIN:VALARM",
                             "ACTION:DISPLAY",
                             f"TRIGGER:-PT{due_soon_mins}M",
-                            "DESCRIPTION:OnCue 日程提醒",
+                            f"DESCRIPTION:{_escape_ics_text(t('integ.ics_default_desc', locale=user_loc))}",
                             "END:VALARM",
                         ]
                     )

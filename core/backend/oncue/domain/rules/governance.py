@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     Scope,
     ScopeGovernanceMode,
@@ -93,19 +94,19 @@ def evaluate_member_role_change(
     ``"forbidden"`` or ``"sole_owner"`` when disallowed.
     """
     if actor_member is None or actor_member.role not in ("OWNER", "ADMIN"):
-        return False, "forbidden", "只有工作区所有者或管理员可以调整成员角色。"
+        return False, "forbidden", t("gov.role_owner_admin_only")
 
     if actor_member.role == "ADMIN":
         if target_member.role == "OWNER" or new_role == "OWNER":
-            return False, "forbidden", "只有所有者可以授予或变更所有者权限。"
+            return False, "forbidden", t("gov.role_owner_only")
         if target_member.role == "ADMIN" and target_member.user_id != actor_member.user_id:
-            return False, "forbidden", "管理员不能调整其他管理员的角色，请由所有者操作。"
+            return False, "forbidden", t("gov.role_admin_other_admin")
 
     if target_member.role == "OWNER" and new_role != "OWNER" and owner_count <= 1:
         return (
             False,
             "sole_owner",
-            "工作区至少保留一位所有者，请先将其他成员设为所有者后再调整。",
+            t("gov.role_sole_owner"),
         )
 
     return True, None, None
@@ -143,17 +144,17 @@ def can_assign_to_member(
 
     actor_member = members_by_user.get(actor_user_id)
     if actor_member is None:
-        return False, "只有该工作区的成员才能指派或转派任务。"
+        return False, t("gov.assign_members_only")
 
     target_member = members_by_user.get(target_user_id)
     actor_rank = member_role_rank(actor_member)
     target_rank = member_role_rank(target_member)
 
     if not scope.governance.allow_member_assign_others and actor_member.role == "MEMBER":
-        return False, "当前工作区权限设置不允许普通成员指派或转派任务。"
+        return False, t("gov.assign_disabled_member")
 
     if scope.governance.mode == "HIERARCHICAL" and target_member is not None and target_rank > actor_rank:
-        return False, "当前权限模式下无法直接向更高层级成员指派任务，请由对方指派或发起协商。"
+        return False, t("gov.assign_hierarchy_blocked")
 
     return True, None
 
@@ -169,7 +170,7 @@ def can_direct_decline(
     if task.pending_handoff_to == actor_user_id:
         return True, None
     if task.assignee_id != actor_user_id:
-        return False, "只有当前负责人或待接收转派人可以拒绝该任务。"
+        return False, t("gov.decline_owner_only")
     if scope is None or is_personal_scope(scope) or task.creator_id == actor_user_id:
         return True, None
     if scope.governance.allow_subordinate_direct_decline:
@@ -178,7 +179,7 @@ def can_direct_decline(
     actor_rank = member_role_rank(members_by_user.get(actor_user_id))
     creator_rank = member_role_rank(members_by_user.get(task.creator_id))
     if creator_rank > actor_rank:
-        return False, "当前权限模式下无法直接拒绝上级指派的任务，请通过「协商」说明原因或提交替代方案。"
+        return False, t("gov.decline_hierarchy_blocked")
     return True, None
 
 
@@ -198,18 +199,18 @@ def can_cancel_task(
     actor_rank = member_role_rank(members_by_user.get(actor_user_id))
     creator_rank = member_role_rank(members_by_user.get(task.creator_id))
     if creator_rank > actor_rank:
-        return False, "当前权限模式下无法直接取消上级发起的任务，请通过「协商」申请取消或调整。"
+        return False, t("gov.cancel_hierarchy_blocked")
     return True, None
 
 
 def can_negotiate_task(*, actor_user_id: str, task: TaskCard) -> tuple[bool, str | None]:
     """Allow active assignees or pending handoff targets to initiate bargaining on live tasks."""
     if task.state in (TaskState.DONE, TaskState.CANCELLED_NOTICE):
-        return False, "已完成或已取消的任务无法发起协商。"
+        return False, t("gov.negotiate_closed_task")
     if actor_user_id not in (task.assignee_id, task.pending_handoff_to):
-        return False, "仅当前负责人或待接收人可针对该任务发起协商。"
+        return False, t("gov.negotiate_owner_only")
     if task.creator_id == actor_user_id and task.pending_handoff_to != actor_user_id:
-        return False, "自己负责的个人或自建任务可直接修改，无需发起协商。"
+        return False, t("gov.negotiate_self_task")
     return True, None
 
 

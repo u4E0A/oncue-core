@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     MAX_CHECKLIST_ITEM_VISUAL_UNITS,
     MAX_CHECKLIST_ITEMS,
@@ -62,7 +63,7 @@ def reconcile_draft_proposals(
         )
 
         # Enforce 4-element visual-width bounds cleanly (30 units = 15 CJK / 30 Latin chars)
-        clean_title = truncate_visual_width(p.title.strip(), MAX_TITLE_VISUAL_UNITS) or "待整理任务"
+        clean_title = truncate_visual_width(p.title.strip(), MAX_TITLE_VISUAL_UNITS) or t("task.default_title")
         clean_checklist = [
             item_str
             for item in p.checklist
@@ -153,7 +154,8 @@ def reconcile_draft_proposals(
             if prev.anchor is not None and curr.anchor is None and gap_minutes >= 15:
                 prev.duration_minutes = gap_minutes
                 prev_end = prev.exact_datetime + timedelta(minutes=prev.duration_minutes)
-            if prev_end > curr.exact_datetime and "与同日日程时间重叠" not in curr.missing_slots:
-                curr.missing_slots = [*curr.missing_slots, "与同日日程时间重叠"][:MAX_MISSING_SLOTS]
+            overlap_label = t("task.overlap_slot")
+            if prev_end > curr.exact_datetime and overlap_label not in curr.missing_slots:
+                curr.missing_slots = [*curr.missing_slots, overlap_label][:MAX_MISSING_SLOTS]
 
     return reconciled

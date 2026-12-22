@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from oncue.domain.errors import NotFoundError, ValidationError
+from oncue.domain.i18n import t
 from oncue.domain.models import PromptKey, PromptTemplateRecord, User
 from oncue.domain.ports import Clock, IdGenerator, UoWFactory
 from oncue.domain.prompts import PROMPT_KEY_ORDER, PROMPT_SPECS, PromptSpec
@@ -12,7 +13,7 @@ from oncue.domain.services.types import PromptViewDict
 
 def validate_prompt_key(prompt_key: str) -> PromptSpec:
     if prompt_key not in PROMPT_SPECS:
-        raise NotFoundError(f"未知 Prompt 策略键：'{prompt_key}'。")
+        raise NotFoundError(t("admin.prompt_unknown", prompt_key=prompt_key))
     return PROMPT_SPECS[prompt_key]
 
 
@@ -23,8 +24,8 @@ def build_prompt_view(
 ) -> PromptViewDict:
     return {
         "prompt_key": spec.key,
-        "title": spec.title,
-        "description": spec.description,
+        "title": t(f"prompt.{spec.key}.title"),
+        "description": t(f"prompt.{spec.key}.description"),
         "role": spec.role,
         "variables": list(spec.variables),
         "default_content": spec.default_content,
@@ -77,14 +78,15 @@ class AdminPromptsMixin:
         spec = validate_prompt_key(prompt_key)
         clean_content = content.strip()
         if not clean_content:
-            raise ValidationError("Prompt 模板内容不能为空。")
+            raise ValidationError(t("admin.prompt_empty"))
         if len(clean_content) > 16000:
-            raise ValidationError("Prompt 模板内容不得超过 16000 字符。")
+            raise ValidationError(t("admin.prompt_too_long"))
         clean_note = change_note.strip()[:200]
         now = self._clock.now()
         actor_label = f"@{actor.username}"
         key: PromptKey = spec.key
         with self._uow_factory() as uow:
+            loc = uow.admin.get_settings().default_locale
             rec = uow.admin.save_prompt_version(
                 prompt_key=key,
                 content=clean_content,
@@ -92,6 +94,9 @@ class AdminPromptsMixin:
                 updated_by=actor_label,
                 created_at=now,
             )
+            audit_summary = t("admin.audit.prompt_updated", locale=loc, prompt_key=key, version=rec.version)
+            if clean_note:
+                audit_summary = f"{audit_summary}: {clean_note}" if loc == "en" else f"{audit_summary}：{clean_note}"
             append_audit_log(
                 uow,
                 self._id_gen,
@@ -101,7 +106,7 @@ class AdminPromptsMixin:
                 action="prompt.updated",
                 target_type="prompt_template",
                 target_id=key,
-                summary=f"更新 Prompt 策略 {key}（v{rec.version}）" + (f"：{clean_note}" if clean_note else ""),
+                summary=audit_summary,
                 meta={"prompt_key": key, "version": rec.version, "change_note": clean_note},
                 now=now,
             )
@@ -121,6 +126,7 @@ class AdminPromptsMixin:
         actor_label = f"@{actor.username}"
         key: PromptKey = spec.key
         with self._uow_factory() as uow:
+            loc = uow.admin.get_settings().default_locale
             if version is None or version == 0:
                 uow.admin.deactivate_prompt_overrides(key)
                 active: PromptTemplateRecord | None = None
@@ -133,14 +139,14 @@ class AdminPromptsMixin:
                     action="prompt.reset_default",
                     target_type="prompt_template",
                     target_id=key,
-                    summary=f"将 Prompt 策略 {key} 恢复为内置默认模板",
+                    summary=t("admin.audit.prompt_reset", locale=loc, prompt_key=key),
                     meta={"prompt_key": key},
                     now=now,
                 )
             else:
                 active = uow.admin.activate_prompt_version(key, version)
                 if active is None:
-                    raise NotFoundError(f"未找到 Prompt {key} 的第 {version} 版记录。")
+                    raise NotFoundError(t("admin.prompt_version_missing", prompt_key=key, version=version))
                 append_audit_log(
                     uow,
                     self._id_gen,
@@ -150,7 +156,7 @@ class AdminPromptsMixin:
                     action="prompt.rolled_back",
                     target_type="prompt_template",
                     target_id=key,
-                    summary=f"将 Prompt 策略 {key} 回滚至 v{version}",
+                    summary=t("admin.audit.prompt_rollback", locale=loc, prompt_key=key, version=version),
                     meta={"prompt_key": key, "version": version},
                     now=now,
                 )

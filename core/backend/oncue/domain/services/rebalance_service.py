@@ -12,7 +12,10 @@ from oncue.domain.errors import (
     NotFoundError,
     ValidationError,
 )
+from oncue.domain.i18n import t, t_plural
 from oncue.domain.models import (
+    MAX_CHECKLIST_ITEM_VISUAL_UNITS,
+    MAX_TITLE_VISUAL_UNITS,
     DomainEvent,
     MemberStatus,
     Principal,
@@ -32,6 +35,7 @@ from oncue.domain.rules.privacy import (
     is_personal_scope,
     sanitized_team_a_defer_reason,
 )
+from oncue.domain.rules.text_width import truncate_visual_width
 from oncue.domain.rules.time_resolver import find_overlapping_blocks, suggest_free_slots
 from oncue.domain.services.common import emit_domain_event, normalize_utc_or_aware
 from oncue.domain.services.task_support import sync_time_block
@@ -59,9 +63,9 @@ class RebalanceService:
     ) -> tuple[RebalanceTransaction, list[DomainEvent]]:
         ensure_permission(principal, "rebalance:act")
         if principal.principal_type == "bot":
-            raise ForbiddenScopeError("服务令牌不支持发起跨团队时间协调。")
+            raise ForbiddenScopeError(t("rb.bot_denied"))
         if not principal.user_id:
-            raise ValidationError("需要用户身份发起协调。")
+            raise ValidationError(t("rb.user_required"))
 
         now = self._clock.now()
         team_b_start_at = normalize_utc_or_aware(team_b_start_at, now)
@@ -71,7 +75,7 @@ class RebalanceService:
             is_member = uow.scopes.get_member(team_b_scope_id, principal.user_id) is not None
             ensure_scope_access(principal, team_b_scope_id, is_member=is_member, write=True)
             if uow.scopes.get_member(team_b_scope_id, target_user_id) is None:
-                raise ValidationError("目标成员不在当前工作区内。")
+                raise ValidationError(t("rb.target_not_in_scope"))
 
             all_user_blocks = uow.availability.list_blocks_for_user(
                 target_user_id,
@@ -80,16 +84,16 @@ class RebalanceService:
             )
             overlaps = find_overlapping_blocks(team_b_start_at, end_b, all_user_blocks)
             if any(b.rigidity == Rigidity.HARD_LOCK for b in overlaps):
-                raise HardLockConflictError("该时段已被锁定，无法发起跨团队协调。")
+                raise HardLockConflictError(t("rb.slot_locked"))
             task_overlaps = [b for b in overlaps if b.source_type == "task"]
             if not task_overlaps:
-                raise ValidationError("目标时段未命中需要协调的团队任务冲突。")
+                raise ValidationError(t("rb.no_team_conflict"))
 
             team_a_task = uow.tasks.get_task(task_overlaps[0].source_id)
             if team_a_task is None:
-                raise NotFoundError("冲突关联的原任务不存在。")
+                raise NotFoundError(t("rb.original_task_missing"))
             if is_personal_scope(team_a_task.scope_id):
-                raise HardLockConflictError("该时段日程不可调整，无法发起跨团队协调。")
+                raise HardLockConflictError(t("rb.slot_locked"))
 
             # Deterministically find earliest ripple-safe slot after team_b end
             all_a_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(team_a_task.scope_id, include_done=True)}
@@ -131,12 +135,12 @@ class RebalanceService:
                 assignee_blocks=hypothetical_blocks,
             )
             if not ripple.downstream_impacts:
-                slack_summary = "无下游依赖任务，不影响整体进度"
+                slack_summary = t("rb.slack_none")
             elif not ripple.causes_cascade:
-                slack_summary = f"下游 {len(ripple.downstream_impacts)} 项任务余量充足，顺延无雪崩"
+                slack_summary = t_plural("rb.slack_ok", len(ripple.downstream_impacts))
             else:
                 shift_count = sum(1 for d in ripple.downstream_impacts if d.requires_shift)
-                slack_summary = f"注意：顺延将影响 {shift_count} 项下游节点"
+                slack_summary = t_plural("rb.slack_cascade", shift_count)
 
             tx = RebalanceTransaction(
                 rebalance_id=self._id_gen.new_id("rb"),
@@ -144,8 +148,15 @@ class RebalanceService:
                 team_a_task_id=team_a_task.task_id,
                 team_b_scope_id=team_b_scope_id,
                 team_b_creator_id=principal.user_id,
-                team_b_title=team_b_title.strip()[:15] or "紧急协作任务",
-                team_b_checklist=[c.strip()[:25] for c in (team_b_checklist or []) if c.strip()][:3],
+                team_b_title=(
+                    truncate_visual_width(team_b_title.strip(), MAX_TITLE_VISUAL_UNITS)
+                    or t("rb.default_b_title")
+                ),
+                team_b_checklist=[
+                    truncate_visual_width(c.strip(), MAX_CHECKLIST_ITEM_VISUAL_UNITS)
+                    for c in (team_b_checklist or [])
+                    if c.strip()
+                ][:3],
                 team_b_start_at=team_b_start_at,
                 team_b_duration_minutes=team_b_duration_minutes,
                 proposed_new_start_at=prop_start,
@@ -187,16 +198,16 @@ class RebalanceService:
         with self._uow() as uow:
             tx = uow.rebalances.get(rebalance_id)
             if tx is None:
-                raise NotFoundError("未找到对应的协调申请。")
+                raise NotFoundError(t("rb.not_found"))
             if principal.user_id != tx.user_id:
-                raise ForbiddenScopeError("仅相关协作成员本人可处理该冲突。")
+                raise ForbiddenScopeError(t("rb.actor_only"))
             if tx.status != RebalanceStatus.PENDING_USER:
-                raise InvalidStateTransitionError("当前状态下不支持此操作。")
+                raise InvalidStateTransitionError(t("rb.invalid_state"))
 
             prev_ver = tx.version
             team_a_task = uow.tasks.get_task(tx.team_a_task_id)
             if team_a_task is None:
-                raise NotFoundError("未找到关联的原任务。")
+                raise NotFoundError(t("rb.original_task_missing"))
 
             events: list[DomainEvent] = []
             if decision == "defer":
@@ -238,10 +249,10 @@ class RebalanceService:
 
             elif decision == "handoff":
                 if not handoff_to_user_id:
-                    raise ValidationError("选择转派方案需指定接手成员。")
+                    raise ValidationError(t("rb.reassign_target_required"))
                 target_member = uow.scopes.get_member(team_a_task.scope_id, handoff_to_user_id)
                 if target_member is None:
-                    raise ValidationError("目标接手人不在原工作区内。")
+                    raise ValidationError(t("rb.reassign_not_in_scope"))
                 t_prev = team_a_task.version
                 if target_member.status == MemberStatus.SHADOW:
                     team_a_task.assignee_id = handoff_to_user_id
@@ -289,7 +300,7 @@ class RebalanceService:
                         payload={
                             "rebalance_id": tx.rebalance_id,
                             "status": tx.status.value,
-                            "reason": reason or "该时段暂无协调余量，建议改期或换人",
+                            "reason": reason or t("rb.default_decline_reason"),
                         },
                     )
                 )
@@ -310,14 +321,14 @@ class RebalanceService:
         with self._uow() as uow:
             tx = uow.rebalances.get(rebalance_id)
             if tx is None:
-                raise NotFoundError("未找到对应的协调申请。")
+                raise NotFoundError(t("rb.not_found"))
             if tx.status != RebalanceStatus.AWAITING_TEAM_A:
-                raise InvalidStateTransitionError("当前申请不在待原发起方审批状态。")
+                raise InvalidStateTransitionError(t("rb.not_awaiting_team_a"))
             team_a_task = uow.tasks.get_task(tx.team_a_task_id)
             if team_a_task is None:
-                raise NotFoundError("未找到关联的原任务。")
+                raise NotFoundError(t("rb.original_task_missing"))
             if principal.user_id != team_a_task.creator_id:
-                raise ForbiddenScopeError("仅原任务发起人可审批顺延申请。")
+                raise ForbiddenScopeError(t("rb.approve_creator_only"))
 
             prev_ver = tx.version
             events: list[DomainEvent] = []
@@ -354,7 +365,7 @@ class RebalanceService:
             else:
                 # Atomic rollback to PENDING_USER; original Team A slot stays untouched
                 tx.attempt_count += 1
-                tx.last_rejection_reason = reason or "团队 A 要求维持原时间"
+                tx.last_rejection_reason = reason or t("rb.default_reject_reason")
                 self._save_tx_transition(
                     uow, tx, status=RebalanceStatus.PENDING_USER, prev_version=prev_ver, now=now
                 )
@@ -385,11 +396,11 @@ class RebalanceService:
         with self._uow() as uow:
             tx = uow.rebalances.get(rebalance_id)
             if tx is None:
-                raise NotFoundError("未找到对应的协调申请。")
+                raise NotFoundError(t("rb.not_found"))
             if principal.user_id != tx.user_id:
-                raise ForbiddenScopeError("仅申请人本人可撤回该申请。")
+                raise ForbiddenScopeError(t("rb.withdraw_requester_only"))
             if tx.status != RebalanceStatus.AWAITING_TEAM_A:
-                raise InvalidStateTransitionError("仅待审批状态的申请支持撤回。")
+                raise InvalidStateTransitionError(t("rb.withdraw_pending_only"))
 
             prev_ver = tx.version
             uow.availability.delete_blocks_by_source("rebalance_hold", tx.rebalance_id)
@@ -436,7 +447,7 @@ class RebalanceService:
             duration_minutes=tx.team_b_duration_minutes,
             time_mode=TimeMode.EXACT,
             rigidity=Rigidity.HARD_LOCK,
-            source_text="跨团队协调后确认安排的协作任务。",
+            source_text=t("rb.source_text"),
             version=1,
             created_at=now,
             updated_at=now,

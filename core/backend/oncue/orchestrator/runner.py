@@ -20,6 +20,7 @@ from oncue.domain.errors import (
     RateLimitedError,
     ValidationError,
 )
+from oncue.domain.i18n import t
 from oncue.domain.models import BATCH_THRESHOLD_CHARS, PerspectiveMeta, Principal
 from oncue.domain.ports import Clock, EventBus, IdGenerator, LLMProvider, UoWFactory
 from oncue.domain.rules.privacy import ensure_permission
@@ -168,7 +169,7 @@ class GraphRunner:
         active = self._active_runs_by_user.get(user_id, 0)
         if active >= self._ai_max_concurrency_per_user:
             raise RateLimitedError(
-                "当前有多个 AI 分析任务正在处理，请稍候再试。",
+                t("orch.concurrency_limit"),
                 meta={
                     "limit": self._ai_max_concurrency_per_user,
                     "window_seconds": 3,
@@ -267,16 +268,16 @@ class GraphRunner:
     ) -> RunRecord:
         ensure_permission(principal, "ingest:run")
         if not principal.user_id:
-            raise ForbiddenScopeError("AI 拆解需要登录用户身份。")
+            raise ForbiddenScopeError(t("orch.ingest_user_required"))
         with self._uow_factory() as uow:
             require_scope_access(uow, principal, scope_id, write=True, require_exists=False)
 
         if not raw_text.strip():
-            raise ValidationError("输入内容不能为空。")
+            raise ValidationError(t("orch.input_empty"))
         max_chars = self._plan_max_chars if mode == "plan" else self._ingest_max_chars
         if len(raw_text) > max_chars:
             raise DomainError(
-                f"输入文本超出单次上限（{len(raw_text)}/{max_chars} 字），请分段后再提交。",
+                t("orch.input_too_large", actual=len(raw_text), limit=max_chars),
                 code="INPUT_TOO_LARGE",
                 http_status=413,
                 title="Input text exceeds maximum allowed length",
@@ -288,7 +289,7 @@ class GraphRunner:
             chunks = split_ingest_chunks(raw_text, chunk_size=self._ingest_chunk_size)
             if len(chunks) > self._ingest_max_chunks:
                 raise DomainError(
-                    f"输入文本分段数超出单次上限（{len(chunks)}/{self._ingest_max_chunks} 段），请拆分后再导入。",
+                    t("orch.chunks_too_many", actual=len(chunks), limit=self._ingest_max_chunks),
                     code="INPUT_TOO_LARGE",
                     http_status=413,
                     title="Input exceeds maximum chunk limit",
@@ -297,9 +298,7 @@ class GraphRunner:
             required_units = len(chunks)
 
         if not self._llm_configured_fn(principal.user_id):
-            raise LLMNotConfiguredError(
-                "尚未配置可用 AI 模型，请联系管理员在系统后台配置，或使用「直接创建」。"
-            )
+            raise LLMNotConfiguredError(t("orch.llm_unconfigured"))
 
         use_planner = mode == "plan"
         graph_name: Literal["ingest", "planner"] = "planner" if use_planner else "ingest"
@@ -357,9 +356,9 @@ class GraphRunner:
     ) -> RunRecord:
         ensure_permission(principal, "rebalance:act")
         if not principal.user_id:
-            raise ForbiddenScopeError("协商分析需要登录用户身份。")
+            raise ForbiddenScopeError(t("orch.neg_user_required"))
         if not self._llm_configured_fn(principal.user_id):
-            raise LLMNotConfiguredError("尚未配置可用 AI 模型。")
+            raise LLMNotConfiguredError(t("orch.llm_unconfigured_short"))
 
         run_id = self._id_gen.new_id("run")
         user_id = principal.user_id
@@ -390,9 +389,9 @@ class GraphRunner:
     def get_run(self, principal: Principal, run_id: str) -> RunRecord:
         rec = self._runs.get(run_id)
         if rec is None:
-            raise NotFoundError("处理记录不存在。")
+            raise NotFoundError(t("orch.run_not_found"))
         if rec.owner_user_id != principal.user_id:
-            raise ForbiddenScopeError("无权查看他人的处理记录。")
+            raise ForbiddenScopeError(t("orch.run_forbidden"))
         return rec
 
     @staticmethod

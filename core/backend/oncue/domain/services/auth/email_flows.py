@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from oncue.domain.errors import ForbiddenScopeError, NotFoundError, ValidationError
+from oncue.domain.i18n import get_request_locale, resolve_locale, t
 from oncue.domain.models import (
     EmailVerificationTokenRecord,
     InstanceSettings,
@@ -39,7 +40,7 @@ def prepare_verification_record(
     now: datetime,
 ) -> str:
     if not user.email:
-        raise ValidationError("该账号尚未绑定邮箱，无法发送验证邮件。")
+        raise ValidationError(t("email.no_bound_email"))
     uow.admin.invalidate_pending_email_tokens(user.user_id, now)
     raw_token = generate_raw_token("oc_evf_")
     uow.admin.create_email_verification_token(
@@ -61,9 +62,12 @@ def send_post_register_verification(
     user: User,
     raw_token: str,
     base_url_fallback: str,
+    *,
+    locale: str | None = None,
 ) -> tuple[Literal["none", "smtp", "manual_required"], str | None]:
     if not user.email:
         return "none", None
+    loc = resolve_locale(locale, get_request_locale(), settings.default_locale)
     verif_url = build_email_action_url(settings, "/verify-email", raw_token, base_url_fallback)
     sent = False
     if mailer is not None and mailer.is_configured(settings):
@@ -73,10 +77,11 @@ def send_post_register_verification(
             display_name=user.display_name,
             verification_url=verif_url,
             raw_token=raw_token,
+            locale=loc,
         )
     if sent:
-        return "smtp", f"验证邮件已发送至 {user.email}，请前往邮箱点击验证链接激活账号。"
-    return "manual_required", "验证邮件暂未发出，请稍后重试或联系管理员核实邮箱状态。"
+        return "smtp", t("email.verif_sent_signup", locale=loc, email=user.email)
+    return "manual_required", t("email.verif_manual_required", locale=loc)
 
 
 class AuthEmailFlowsMixin:
@@ -91,22 +96,22 @@ class AuthEmailFlowsMixin:
     def verify_email_token(self, raw_token: str) -> User:
         token_clean = raw_token.strip()
         if not token_clean:
-            raise ValidationError("请提供邮箱验证令牌。")
+            raise ValidationError(t("email.verif_token_required"))
         now = self._clock.now()
         token_hash = hash_token_sha256(token_clean)
         with self._uow_factory() as uow:
             rec = uow.admin.get_email_verification_token(token_hash)
             if rec is None:
-                raise NotFoundError("验证链接无效或不存在。")
+                raise NotFoundError(t("email.verif_token_invalid"))
             if rec.consumed_at is not None:
-                raise ValidationError("该验证链接已使用，请直接登录或重新发送。")
+                raise ValidationError(t("email.verif_token_used"))
             if rec.expires_at <= now:
-                raise ValidationError("该验证链接已过期，请重新获取。")
+                raise ValidationError(t("email.verif_token_expired"))
             user = uow.users.get_by_id(rec.user_id)
             if user is None:
-                raise NotFoundError("账号不存在。")
+                raise NotFoundError(t("email.account_not_found"))
             if (user.email or "").lower() != rec.email.lower():
-                raise ValidationError("绑定邮箱已变更，该验证链接已失效。")
+                raise ValidationError(t("email.verif_email_changed"))
 
             user.email_verified_at = now
             uow.users.save(user)
@@ -123,11 +128,12 @@ class AuthEmailFlowsMixin:
     ) -> dict[str, Any]:
         ident = normalize_handle(username_or_email)
         if not ident:
-            raise ValidationError("请输入账号 ID 或绑定邮箱。")
+            raise ValidationError(t("auth.handle_required"))
         now = self._clock.now()
         settings_snapshot: InstanceSettings
         raw_token: str | None = None
         target_user: User | None = None
+        loc = get_request_locale()
 
         with self._uow_factory() as uow:
             settings_snapshot = uow.admin.get_settings()
@@ -145,19 +151,19 @@ class AuthEmailFlowsMixin:
             return {
                 "delivery": "ignored",
                 "sent": False,
-                "message": "若该账号存在且已绑定未验证邮箱，将按实例配置处理验证。",
+                "message": t("email.verif_neutral", locale=loc),
             }
         if target_user.email_verified_at is not None:
             return {
                 "delivery": "already_verified",
                 "sent": False,
-                "message": "该账号邮箱已完成验证，可直接登录。",
+                "message": t("email.already_verified", locale=loc),
             }
         if raw_token is None:
             return {
                 "delivery": "manual_required",
                 "sent": False,
-                "message": "验证邮件暂未发出，请稍后重试或联系管理员核实邮箱状态。",
+                "message": t("email.verif_manual_required", locale=loc),
             }
 
         verif_url = build_email_action_url(settings_snapshot, "/verify-email", raw_token, base_url_fallback)
@@ -168,22 +174,27 @@ class AuthEmailFlowsMixin:
                 display_name=target_user.display_name,
                 verification_url=verif_url,
                 raw_token=raw_token,
+                locale=loc,
             )
             if sent:
                 return {
                     "delivery": "smtp",
                     "sent": True,
-                    "message": "验证邮件已重新发送，请查收邮箱。",
+                    "message": t("email.verif_resent", locale=loc),
                 }
             return {
                 "delivery": "manual_required",
                 "sent": False,
-                "message": f"验证邮件暂未发出（{err or '未知错误'}），请稍后重试或联系管理员核实邮箱状态。",
+                "message": t(
+                    "email.verif_manual_required_err",
+                    locale=loc,
+                    error=err or t("email.unknown_error", locale=loc),
+                ),
             }
         return {
             "delivery": "manual_required",
             "sent": False,
-            "message": "验证邮件暂未发出，请稍后重试或联系管理员核实邮箱状态。",
+            "message": t("email.verif_manual_required", locale=loc),
         }
 
     def request_password_reset(
@@ -194,17 +205,18 @@ class AuthEmailFlowsMixin:
     ) -> dict[str, Any]:
         ident = normalize_handle(username_or_email)
         if not ident:
-            raise ValidationError("请输入账号 ID 或绑定邮箱。")
+            raise ValidationError(t("auth.handle_required"))
         now = self._clock.now()
         settings_snapshot: InstanceSettings
         raw_token: str | None = None
         target_user: User | None = None
+        loc = get_request_locale()
 
         with self._uow_factory() as uow:
             settings_snapshot = uow.admin.get_settings()
             if self._mailer is None or not self._mailer.is_configured(settings_snapshot):
                 raise ValidationError(
-                    "当前站点未配置邮件服务，请联系管理员协助重置密码。",
+                    t("email.smtp_required_reset", locale=loc),
                     code="SMTP_REQUIRED",
                 )
             target_user = uow.users.get_by_username(ident) or uow.users.get_by_email(ident)
@@ -223,7 +235,7 @@ class AuthEmailFlowsMixin:
                 )
                 uow.commit()
 
-        neutral_msg = "若该账号存在且已绑定邮箱，重置密码邮件已发送，请查收邮箱（1 小时内有效）。"
+        neutral_msg = t("email.reset_neutral", locale=loc)
         if target_user is None or target_user.is_disabled or not target_user.email or raw_token is None:
             return {"sent": True, "message": neutral_msg}
 
@@ -235,37 +247,42 @@ class AuthEmailFlowsMixin:
             display_name=target_user.display_name,
             reset_url=reset_url,
             raw_token=raw_token,
+            locale=loc,
         )
         if sent:
             return {"sent": True, "message": neutral_msg}
         return {
             "sent": False,
-            "message": f"重置邮件发送失败（{err or '未知错误'}），请稍后重试或联系管理员。",
+            "message": t(
+                "email.reset_send_failed",
+                locale=loc,
+                error=err or t("email.unknown_error", locale=loc),
+            ),
         }
 
     def reset_password_with_token(self, *, raw_token: str, new_password: str) -> User:
         token_clean = raw_token.strip()
         if not token_clean:
-            raise ValidationError("请提供密码重置令牌。")
+            raise ValidationError(t("email.reset_token_required"))
         if len(new_password) < MIN_PASSWORD_LENGTH:
-            raise ValidationError(f"新密码至少需要 {MIN_PASSWORD_LENGTH} 个字符。")
+            raise ValidationError(t("auth.new_password_min_length", min_len=MIN_PASSWORD_LENGTH))
         now = self._clock.now()
         token_hash = hash_token_sha256(token_clean)
         with self._uow_factory() as uow:
             rec = uow.admin.get_password_reset_token(token_hash)
             if rec is None:
-                raise NotFoundError("重置链接无效或不存在。")
+                raise NotFoundError(t("email.reset_token_invalid"))
             if rec.consumed_at is not None:
-                raise ValidationError("该重置链接已使用，请重新申请或直接登录。")
+                raise ValidationError(t("email.reset_token_used"))
             if rec.expires_at <= now:
-                raise ValidationError("该重置链接已过期，请重新申请。")
+                raise ValidationError(t("email.reset_token_expired"))
             user = uow.users.get_by_id(rec.user_id)
             if user is None:
-                raise NotFoundError("账号不存在。")
+                raise NotFoundError(t("email.account_not_found"))
             if user.is_disabled:
-                raise ForbiddenScopeError("该账号已被管理员禁用，请联系系统管理员。", code="ACCOUNT_DISABLED")
+                raise ForbiddenScopeError(t("auth.account_disabled"), code="ACCOUNT_DISABLED")
             if (user.email or "").lower() != rec.email.lower():
-                raise ValidationError("绑定邮箱已变更，该重置链接已失效。")
+                raise ValidationError(t("email.reset_email_changed"))
 
             user.password_hash = self._hasher.hash_password(new_password)
             uow.users.save(user)

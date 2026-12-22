@@ -27,6 +27,7 @@ from oncue.api.schemas import (
     webhook_to_dto,
 )
 from oncue.domain.errors import DomainError, ForbiddenScopeError, ValidationError
+from oncue.domain.i18n import t
 from oncue.domain.models import DomainEvent, Principal
 from oncue.domain.ports import ExternalBusySlot, IngestionParser
 from oncue.domain.rules.perspective import needs_perspective_prompt
@@ -60,7 +61,7 @@ async def stream_my_events(
 ) -> StreamingResponse:
     ensure_permission(principal, "schedule:read")
     if not principal.user_id:
-        raise ForbiddenScopeError("个人事件流需要用户主体。")
+        raise ForbiddenScopeError(t("integ.sse_user_required"))
     return _sse_response(request, container, principal.user_id, None, after_event_id, last_event_id)
 
 
@@ -243,7 +244,7 @@ async def parse_uploaded_file(
         bucket="parser_upload",
         key=principal.user_id or f"ip:{ip}",
         limit=container.settings.ai_rate_limit_per_min,
-        detail="文件解析请求过于频繁，请稍后再试。",
+        detail=t("integ.rate_parse"),
     )
     max_bytes = container.settings.parser_upload_max_bytes
     try:
@@ -251,11 +252,11 @@ async def parse_uploaded_file(
     finally:
         await file.close()
     if not raw_bytes:
-        raise ValidationError("上传文件不能为空。")
+        raise ValidationError(t("integ.upload_empty"))
     if len(raw_bytes) > max_bytes:
         limit_mb = max(1, round(max_bytes / (1024 * 1024)))
         raise DomainError(
-            f"上传解析文件超出大小上限（最大 {limit_mb} MB）。",
+            t("integ.upload_too_large", limit_mb=limit_mb),
             code="PARSER_FILE_TOO_LARGE",
             http_status=413,
             title="Uploaded parser file exceeds maximum allowed size",
@@ -270,7 +271,7 @@ async def parse_uploaded_file(
     doc = best.parse(raw_bytes, filename=file.filename)
     if len(doc.raw_text) > container.settings.ingest_max_chars:
         raise DomainError(
-            f"解析后的文本长度超出单次导入上限（最多 {container.settings.ingest_max_chars} 字）。",
+            t("integ.upload_chars_exceeded", max_chars=container.settings.ingest_max_chars),
             code="INPUT_TOO_LARGE",
             http_status=413,
             title="Parsed text exceeds maximum allowed length",

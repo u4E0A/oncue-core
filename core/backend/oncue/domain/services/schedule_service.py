@@ -7,6 +7,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from oncue.domain.errors import ForbiddenScopeError, NotFoundError
+from oncue.domain.i18n import t as tr
 from oncue.domain.models import (
     Principal,
     RadarSnapshot,
@@ -61,7 +62,7 @@ class ScheduleService:
     ) -> ScheduleOverviewDict:
         ensure_permission(principal, "schedule:read")
         if not principal.user_id:
-            raise ForbiddenScopeError("个人聚合视图需要用户身份。")
+            raise ForbiddenScopeError(tr("sched.personal_user_required"))
         uid = principal.user_id
         with self._uow() as uow:
             assigned = uow.tasks.list_tasks_for_assignee(uid, include_done=include_done)
@@ -131,7 +132,7 @@ class ScheduleService:
     def get_my_inbox(self, principal: Principal) -> InboxSnapshotDict:
         ensure_permission(principal, "schedule:read")
         if not principal.user_id:
-            raise ForbiddenScopeError("待处理视图需要用户身份。")
+            raise ForbiddenScopeError(tr("sched.inbox_user_required"))
         uid = principal.user_id
         with self._uow() as uow:
             my_tasks = uow.tasks.list_tasks_for_assignee(uid, include_done=False)
@@ -193,12 +194,12 @@ class ScheduleService:
             scope, is_member, links, _ = require_scope_access(uow, principal, scope_id, write=False)
             assert scope is not None  # require_exists=True raises NotFoundError if missing
             if not is_member and any(lk.tier == ScopeTier.FEDERATED for lk in links):
-                raise ForbiddenScopeError("当前关联模式不支持查看对方成员日程。")
+                raise ForbiddenScopeError(tr("sched.peer_denied"))
 
             target_member = uow.scopes.get_member(scope_id, member_uid)
             if target_member is None:
                 if any(lk.tier == ScopeTier.FEDERATED for lk in links):
-                    raise ForbiddenScopeError("当前关联模式不支持查看外部成员日程。")
+                    raise ForbiddenScopeError(tr("sched.external_denied"))
                 # Allow querying liaison of SCOPED peer
                 scoped_liaison_ok = any(
                     (
@@ -214,7 +215,7 @@ class ScheduleService:
                     for lk in links
                 )
                 if not scoped_liaison_ok:
-                    raise NotFoundError("目标成员不在当前工作区内。")
+                    raise NotFoundError(tr("sched.member_not_in_scope"))
 
             raw_blocks = uow.availability.list_blocks_for_user(member_uid, from_at=start, to_at=end)
             sanitized = sanitize_time_blocks(raw_blocks)
@@ -508,7 +509,7 @@ class ScheduleService:
                     list(raw.get("checklist") or [])
                 )
                 deliverable = str(raw.get("deliverable") or "").strip()[:80]
-                desc = str(raw.get("description") or "AI 结合团队上下文推荐").strip()[:80]
+                desc = str(raw.get("description") or tr("sched.ai_desc_fallback")).strip()[:80]
                 out.append(
                     {
                         "suggestion_id": f"ai_task_{idx + 1}",

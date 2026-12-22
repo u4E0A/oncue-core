@@ -17,6 +17,7 @@ from oncue.api.schemas import (
     run_to_dto,
 )
 from oncue.domain.errors import ValidationError
+from oncue.domain.i18n import t
 from oncue.domain.models import PerspectiveMeta, Principal, RebalanceTransaction
 
 router = APIRouter(prefix="/api/v1")
@@ -46,7 +47,7 @@ async def ingest_text(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     if container.graph_runner is None:
-        raise ValidationError("编排引擎尚未启动。")
+        raise ValidationError(t("error.engine_not_started"))
     enforce_ai_rate_limit(container, request, principal)
     speaker_id = body.perspective_meta.speaker_id or principal.user_id or "UNASSIGNED"
     persp = PerspectiveMeta(
@@ -71,7 +72,7 @@ async def get_run(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     if container.graph_runner is None:
-        raise ValidationError("编排引擎尚未启动。")
+        raise ValidationError(t("error.engine_not_started"))
     rec = container.graph_runner.get_run(principal, run_id)
     return {"run": run_to_dto(rec)}
 
@@ -84,7 +85,7 @@ async def resume_run(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     if container.graph_runner is None:
-        raise ValidationError("编排引擎尚未启动。")
+        raise ValidationError(t("error.engine_not_started"))
     rec = await container.graph_runner.resume_run(principal, run_id, body.resume)
     return {"run": run_to_dto(rec)}
 
@@ -96,7 +97,7 @@ async def cancel_run(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     if container.graph_runner is None:
-        raise ValidationError("编排引擎尚未启动。")
+        raise ValidationError(t("error.engine_not_started"))
     rec = await container.graph_runner.cancel_run(principal, run_id)
     return {"run": run_to_dto(rec)}
 

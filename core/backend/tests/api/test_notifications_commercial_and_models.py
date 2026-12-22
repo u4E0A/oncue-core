@@ -187,7 +187,7 @@ async def test_notification_center_lifecycle_and_star_broadcast(tmp_path: Path) 
             assert plat_only.status_code == 200
             assert len(plat_only.json()["items"]) == 2
             plat_titles = {it["title"] for it in plat_only.json()["items"]}
-            assert plat_titles == {"系统维护通知", "全站公告更新"}
+            assert plat_titles == {"系统维护通知", "Site announcement updated"}
 
             mark_one = await client.post(
                 f"/api/v1/me/notifications/{sched_items[0]['notif_id']}/read",

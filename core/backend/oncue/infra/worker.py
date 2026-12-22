@@ -13,6 +13,7 @@ from datetime import timedelta
 
 import httpx
 
+from oncue.domain.i18n import resolve_locale, t
 from oncue.domain.models import DomainEvent, Scope, UserNotification, UserPreferences
 from oncue.domain.ports import Clock, IdGenerator, SecretCipher, UnitOfWork
 from oncue.domain.rules.notifications import build_notification_if_eligible
@@ -80,6 +81,7 @@ class BackgroundDispatcher:
             candidates = uow.tasks.list_due_soon_candidates(now, max_horizon_minutes=1440)
             if not candidates:
                 return
+            default_locale = uow.admin.get_settings().default_locale
             prefs_cache: dict[str, UserPreferences] = {}
             scopes_cache: dict[str, Scope | None] = {}
             for task in candidates:
@@ -105,17 +107,25 @@ class BackgroundDispatcher:
                 if task.scope_id not in scopes_cache:
                     scopes_cache[task.scope_id] = uow.scopes.get_scope(task.scope_id)
                 scope = scopes_cache[task.scope_id]
-                mins_text = (
-                    f"{max(1, round(remaining_min))} 分钟"
-                    if remaining_min < 60
-                    else f"约 {round(remaining_min / 60, 1)} 小时"
-                )
+                recipient_locale = resolve_locale(prefs.locale, default_locale)
+                if remaining_min < 60:
+                    mins_text = t(
+                        "notif.due_soon.mins",
+                        locale=recipient_locale,
+                        count=max(1, round(remaining_min)),
+                    )
+                else:
+                    mins_text = t(
+                        "notif.due_soon.hours",
+                        locale=recipient_locale,
+                        hours=round(remaining_min / 60, 1),
+                    )
                 notif = build_notification_if_eligible(
                     notif_id=self._id_gen.new_id("ntf"),
                     task=task,
                     trigger_kind="DUE_SOON",
-                    title=f"即将开始：{task.title}",
-                    body=f"距离开始还有 {mins_text}，请留意安排。",
+                    title=t("notif.due_soon.title", locale=recipient_locale, title=task.title),
+                    body=t("notif.due_soon.body", locale=recipient_locale, remaining=mins_text),
                     now=now,
                     prefs=prefs,
                     scope=scope,
@@ -137,6 +147,23 @@ class BackgroundDispatcher:
                 if task is not None:
                     uow.tasks.touch_last_notified(n.task_id, now)
                 if uow.users.get_by_id(n.user_id) is not None:
+                    detail_payload: dict[str, object] = {
+                        "pending_notif_id": n.notif_id,
+                        "task_id": n.task_id,
+                        "trigger_kind": n.trigger_kind,
+                        "scope_id": task.scope_id if task else None,
+                    }
+                    if task is not None:
+                        detail_payload["task_title"] = task.title
+                        if n.trigger_kind == "DUE_SOON" and task.due_at is not None:
+                            due_dt = (
+                                task.due_at
+                                if task.due_at.tzinfo is not None
+                                else task.due_at.replace(tzinfo=now.tzinfo)
+                            )
+                            detail_payload["remaining_minutes"] = max(
+                                1, round((due_dt - now).total_seconds() / 60.0)
+                            )
                     uow.notifications.create_user_notification(
                         UserNotification(
                             notif_id=self._id_gen.new_id("unot"),
@@ -145,12 +172,7 @@ class BackgroundDispatcher:
                             kind=n.trigger_kind,
                             title=n.title,
                             body=n.body,
-                            detail={
-                                "pending_notif_id": n.notif_id,
-                                "task_id": n.task_id,
-                                "trigger_kind": n.trigger_kind,
-                                "scope_id": task.scope_id if task else None,
-                            },
+                            detail=detail_payload,
                             action_type="task",
                             action_target_id=n.task_id,
                             created_at=now,

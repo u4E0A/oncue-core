@@ -11,7 +11,7 @@ from fastapi import Header, Request
 from oncue.adapters.registry import PluginRegistry, discover_plugins
 from oncue.domain.commercial import BillingProvider, CommercialExtension
 from oncue.domain.errors import ForbiddenScopeError, ValidationError
-from oncue.domain.i18n import normalize_locale, set_request_locale
+from oncue.domain.i18n import normalize_locale, set_request_locale, t
 from oncue.domain.models import BlobBackendKind, Principal, User
 from oncue.domain.ports import BlobStorage, UnitOfWork
 from oncue.domain.services import (
@@ -279,7 +279,7 @@ def extract_raw_token(request: Request, authorization: str | None) -> str | None
     return None
 
 
-def get_principal(
+async def get_principal(
     request: Request,
     authorization: str | None = Header(default=None),
 ) -> Principal:
@@ -350,7 +350,7 @@ def parse_if_match(if_match: str | None = Header(default=None)) -> int | None:
     try:
         return int(cleaned)
     except ValueError as exc:
-        raise ValidationError("资源版本标识格式无效，请刷新后重试。") from exc
+        raise ValidationError(t("error.invalid_if_match")) from exc
 
 
 def extract_client_ip(request: Request | None, *, trust_proxy_headers: bool) -> str:
@@ -375,7 +375,7 @@ def enforce_rate_limit(
     key: str,
     limit: int,
     window_seconds: int = 60,
-    detail: str = "请求过于频繁，请稍后再试。",
+    detail: str | None = None,
 ) -> None:
     if not container.settings.rate_limit_enabled:
         return
@@ -384,7 +384,7 @@ def enforce_rate_limit(
         key,
         limit=limit,
         window_seconds=window_seconds,
-        detail=detail,
+        detail=detail or t("error.rate_limited"),
     )
 
 
@@ -395,7 +395,7 @@ def check_rate_limit_not_exceeded(
     key: str,
     limit: int,
     window_seconds: int = 60,
-    detail: str = "请求过于频繁，请稍后再试。",
+    detail: str | None = None,
 ) -> None:
     if not container.settings.rate_limit_enabled:
         return
@@ -404,7 +404,7 @@ def check_rate_limit_not_exceeded(
         key,
         limit=limit,
         window_seconds=window_seconds,
-        detail=detail,
+        detail=detail or t("error.rate_limited"),
     )
 
 
@@ -420,5 +420,5 @@ def enforce_ai_rate_limit(
         bucket="ai",
         key=key,
         limit=container.settings.ai_rate_limit_per_min,
-        detail="AI 请求过于频繁，请稍后再试。",
+        detail=t("error.ai_rate_limited"),
     )

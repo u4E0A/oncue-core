@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 from oncue.domain.errors import ForbiddenScopeError, UnauthorizedError, ValidationError
 from oncue.domain.i18n import (
     SUPPORTED_LOCALES,
+    get_request_locale,
     is_builtin_default_subtitle,
     normalize_locale,
     t,
@@ -33,9 +34,13 @@ from oncue.domain.ports import (
     UoWFactory,
 )
 from oncue.domain.services.admin.audit import append_audit_log, append_broadcast_event
-from oncue.domain.services.common import EMAIL_RE, generate_raw_token, hash_token_sha256, validate_timezone
-
-_REG_LABELS = {"open": "开放注册", "invite_only": "仅限邀请", "closed": "关闭注册"}
+from oncue.domain.services.common import (
+    EMAIL_RE,
+    generate_raw_token,
+    hash_token_sha256,
+    resolve_user_locale,
+    validate_timezone,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,13 +99,13 @@ def validate_http_url(raw: str, label: str, *, max_len: int = 240) -> str:
     clean = clean[:max_len]
     parsed = urlparse(clean)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValidationError(f"{label} 必须为有效的 http:// 或 https:// 网址。")
+        raise ValidationError(t("admin.url_invalid", label=label))
     return clean
 
 
 def _validate_smtp_port(port: int) -> int:
     if not (1 <= port <= 65535):
-        raise ValidationError("SMTP 端口需在 1–65535 之间。")
+        raise ValidationError(t("admin.smtp_port_range"))
     return port
 
 
@@ -141,13 +146,15 @@ def _apply_site_settings(
     tracker: _FieldPatchTracker,
     summary_parts: list[str],
     patch: InstanceSettingsPatch,
+    *,
+    audit_locale: str,
 ) -> bool:
     site_changed = False
     if patch.public_base_url is not None and tracker.set_if_changed(
         "public_base_url",
-        validate_http_url(patch.public_base_url, "站点公开域名 / 访问地址"),
+        validate_http_url(patch.public_base_url, t("url.public_base_label")),
     ):
-        summary_parts.append("更新站点公开域名")
+        summary_parts.append(t("admin.audit.public_base_url", locale=audit_locale))
     if patch.site_name is not None:
         site_changed |= tracker.set_if_changed("site_name", (patch.site_name.strip() or "OnCue")[:40])
     if patch.site_subtitle is not None:
@@ -163,11 +170,11 @@ def _apply_site_settings(
         site_changed |= tracker.set_if_changed("icp_number", patch.icp_number.strip()[:64])
     if patch.icp_url is not None:
         site_changed |= tracker.set_if_changed(
-            "icp_url", validate_http_url(patch.icp_url, "备案跳转链接", max_len=200)
+            "icp_url", validate_http_url(patch.icp_url, t("url.icp_link_label"), max_len=200)
         )
     if patch.default_timezone is not None:
         clean_tz = patch.default_timezone.strip() or "Asia/Shanghai"
-        validate_timezone(clean_tz, message_prefix="无效的默认 IANA 时区")
+        validate_timezone(clean_tz, message_prefix=t("error.invalid_default_timezone_prefix"))
         site_changed |= tracker.set_if_changed("default_timezone", clean_tz)
     if patch.default_locale is not None:
         raw_locale = patch.default_locale.strip()
@@ -194,11 +201,13 @@ def _apply_llm_settings(
     tracker: _FieldPatchTracker,
     summary_parts: list[str],
     patch: InstanceSettingsPatch,
+    *,
+    audit_locale: str,
 ) -> bool:
     llm_changed = False
     if patch.llm_base_url is not None:
         llm_changed |= tracker.set_if_changed(
-            "llm_base_url", validate_http_url(patch.llm_base_url, "模型 Base URL")
+            "llm_base_url", validate_http_url(patch.llm_base_url, t("url.llm_base_label"))
         )
     if patch.llm_model is not None:
         llm_changed |= tracker.set_if_changed("llm_model", patch.llm_model.strip())
@@ -214,15 +223,15 @@ def _apply_llm_settings(
         llm_changed = True
     if patch.allow_user_byok is not None and tracker.set_if_changed("allow_user_byok", patch.allow_user_byok):
         summary_parts.append(
-            "开放客户端个人 API Key" if patch.allow_user_byok else "关闭个人 API Key（仅服务端托管）"
+            t("admin.audit.byok_on" if patch.allow_user_byok else "admin.audit.byok_off", locale=audit_locale)
         )
     if patch.free_daily_ai_limit is not None:
         if not (0 <= patch.free_daily_ai_limit <= 100000):
-            raise ValidationError("免费版每日 AI 额度需在 0–100000 之间。")
+            raise ValidationError(t("admin.ai_limit_free_range"))
         llm_changed |= tracker.set_if_changed("free_daily_ai_limit", patch.free_daily_ai_limit)
     if patch.pro_daily_ai_limit is not None:
         if not (0 <= patch.pro_daily_ai_limit <= 1000000):
-            raise ValidationError("专业版每日 AI 额度需在 0–1000000 之间。")
+            raise ValidationError(t("admin.ai_limit_pro_range"))
         llm_changed |= tracker.set_if_changed("pro_daily_ai_limit", patch.pro_daily_ai_limit)
     return llm_changed
 
@@ -235,14 +244,16 @@ def _broadcast_announcement(
     now: datetime,
 ) -> None:
     active_users = [u for u in uow.users.list_all() if not u.is_disabled]
-    uow.notifications.create_user_notifications_bulk(
-        [
+    notifications: list[UserNotification] = []
+    for u in active_users:
+        loc = resolve_user_locale(uow, u.user_id, fallback_locale=settings.default_locale)
+        notifications.append(
             UserNotification(
                 notif_id=id_gen.new_id("unot"),
                 user_id=u.user_id,
                 category="platform",
                 kind="SITE_ANNOUNCEMENT",
-                title="全站公告更新",
+                title=t("notif.site_announcement.title", locale=loc),
                 body=settings.announcement_banner,
                 detail={
                     "site_name": settings.site_name or "OnCue",
@@ -250,9 +261,9 @@ def _broadcast_announcement(
                 },
                 created_at=now,
             )
-            for u in active_users
-        ]
-    )
+        )
+    if notifications:
+        uow.notifications.create_user_notifications_bulk(notifications)
 
 
 class AdminSettingsMixin:
@@ -269,17 +280,17 @@ class AdminSettingsMixin:
 
     def create_admin_session(self, *, user_id: str, password: str) -> tuple[User, str, datetime]:
         if not password:
-            raise UnauthorizedError("请输入当前管理员密码进行二次验证。")
+            raise UnauthorizedError(t("admin.password_required_step_up"))
         with self._uow_factory() as uow:
             user = uow.users.get_by_id(user_id)
             if user is None or not user.password_hash:
-                raise UnauthorizedError("账号不存在。")
+                raise UnauthorizedError(t("email.account_not_found"))
             if user.is_disabled:
-                raise ForbiddenScopeError("账号已被禁用。", code="ACCOUNT_DISABLED")
+                raise ForbiddenScopeError(t("auth.account_disabled"), code="ACCOUNT_DISABLED")
             if not user.is_instance_admin:
-                raise ForbiddenScopeError("当前账号不是系统管理员，无法进入系统后台。", code="ADMIN_REQUIRED")
+                raise ForbiddenScopeError(t("admin.not_admin"), code="ADMIN_REQUIRED")
             if not self._hasher.verify_password(password, user.password_hash):
-                raise UnauthorizedError("管理员二次验证密码不正确。")
+                raise UnauthorizedError(t("admin.step_up_wrong_password"))
 
             now = self._clock.now()
             expires_at = now + timedelta(minutes=self._session_ttl_minutes)
@@ -291,6 +302,7 @@ class AdminSettingsMixin:
                 created_at=now,
                 expires_at=expires_at,
             )
+            audit_loc = uow.admin.get_settings().default_locale
             append_audit_log(
                 uow,
                 self._id_gen,
@@ -300,7 +312,7 @@ class AdminSettingsMixin:
                 action="admin.step_up_login",
                 target_type="admin_session",
                 target_id=user.user_id,
-                summary=f"管理员 @{user.username} 通过二次验证进入系统后台",
+                summary=t("admin.step_up_audit", locale=audit_loc, username=user.username),
                 now=now,
             )
             uow.commit()
@@ -308,15 +320,15 @@ class AdminSettingsMixin:
 
     def authenticate_admin_session(self, raw_token: str | None) -> User:
         if not raw_token or not raw_token.startswith("oc_adm_"):
-            raise UnauthorizedError("管理后台会话已过期或未通过二次验证。", code="ADMIN_STEP_UP_REQUIRED")
+            raise UnauthorizedError(t("admin.step_up_expired"), code="ADMIN_STEP_UP_REQUIRED")
         now = self._clock.now()
         with self._uow_factory() as uow:
             uid = uow.admin.get_admin_session_user_id(hash_token_sha256(raw_token), now)
             if uid is None:
-                raise UnauthorizedError("管理后台会话已失效，请重新验证密码。", code="ADMIN_STEP_UP_REQUIRED")
+                raise UnauthorizedError(t("admin.step_up_invalid"), code="ADMIN_STEP_UP_REQUIRED")
             user = uow.users.get_by_id(uid)
             if user is None or user.is_disabled or not user.is_instance_admin:
-                raise ForbiddenScopeError("当前账号不再具备系统管理员权限。", code="ADMIN_REQUIRED")
+                raise ForbiddenScopeError(t("admin.privileges_revoked"), code="ADMIN_REQUIRED")
             return user
 
     def revoke_admin_session(self, raw_token: str | None) -> None:
@@ -410,18 +422,30 @@ class AdminSettingsMixin:
 
         with self._uow_factory() as uow:
             settings = uow.admin.get_settings()
+            audit_locale = (
+                normalize_locale(patch.default_locale)
+                if patch.default_locale is not None
+                else None
+            ) or settings.default_locale
             tracker = _FieldPatchTracker(settings)
 
             if patch.registration_mode is not None and tracker.set_if_changed(
                 "registration_mode", patch.registration_mode
             ):
-                label = _REG_LABELS.get(patch.registration_mode, patch.registration_mode)
-                summary_parts.append(f"注册策略改为「{label}」")
+                label = t(f"admin.reg_mode.{patch.registration_mode}", locale=audit_locale)
+                summary_parts.append(
+                    t("admin.audit.reg_mode_changed", locale=audit_locale, label=label)
+                )
             if patch.email_verification_required is not None and tracker.set_if_changed(
                 "email_verification_required", patch.email_verification_required
             ):
                 summary_parts.append(
-                    "开启注册邮箱验证" if patch.email_verification_required else "关闭注册邮箱验证"
+                    t(
+                        "admin.audit.email_verify_on"
+                        if patch.email_verification_required
+                        else "admin.audit.email_verify_off",
+                        locale=audit_locale,
+                    )
                 )
 
             smtp_changed = _apply_smtp_settings(
@@ -436,20 +460,22 @@ class AdminSettingsMixin:
                 smtp_from=patch.smtp_from,
                 smtp_use_tls=patch.smtp_use_tls,
             )
-            site_changed = _apply_site_settings(tracker, summary_parts, patch)
-            llm_changed = _apply_llm_settings(settings, self._cipher, tracker, summary_parts, patch)
+            site_changed = _apply_site_settings(tracker, summary_parts, patch, audit_locale=audit_locale)
+            llm_changed = _apply_llm_settings(
+                settings, self._cipher, tracker, summary_parts, patch, audit_locale=audit_locale
+            )
 
             if site_changed:
-                summary_parts.append("更新站点品牌与区域设置")
+                summary_parts.append(t("admin.audit.site_updated", locale=audit_locale))
             if smtp_changed:
-                summary_parts.append("更新 SMTP 发信配置")
+                summary_parts.append(t("admin.audit.smtp_updated", locale=audit_locale))
             if llm_changed:
-                summary_parts.append("更新官方 AI 模型与额度配置")
+                summary_parts.append(t("admin.audit.llm_updated", locale=audit_locale))
 
             smtp_configured = self._mailer.is_configured(settings)
             if settings.email_verification_required and not smtp_configured:
                 raise ValidationError(
-                    "开启注册邮箱验证前，请先完成 SMTP 邮件服务配置。",
+                    t("admin.smtp_required_verify"),
                     code="SMTP_REQUIRED",
                 )
 
@@ -463,6 +489,7 @@ class AdminSettingsMixin:
                 )
                 if banner_announced:
                     _broadcast_announcement(uow, self._id_gen, actor, settings, now)
+                joiner = "、" if audit_locale == "zh-CN" else "; "
                 append_audit_log(
                     uow,
                     self._id_gen,
@@ -472,8 +499,13 @@ class AdminSettingsMixin:
                     action="settings.updated",
                     target_type="instance_settings",
                     target_id="singleton",
-                    summary="、".join(summary_parts),
-                    meta={"changed_fields": tracker.changed},
+                    summary=joiner.join(summary_parts),
+                    meta={
+                        "changed_fields": tracker.changed,
+                        "registration_mode": settings.registration_mode,
+                        "email_verification_required": settings.email_verification_required,
+                        "default_locale": settings.default_locale,
+                    },
                     now=now,
                 )
                 events.append(
@@ -497,7 +529,7 @@ class AdminSettingsMixin:
                             payload={
                                 "category": "platform",
                                 "kind": "SITE_ANNOUNCEMENT",
-                                "title": "全站公告更新",
+                                "title": t("notif.site_announcement.title", locale=settings.default_locale),
                                 "body": settings.announcement_banner,
                             },
                         )
@@ -520,7 +552,7 @@ class AdminSettingsMixin:
     ) -> dict[str, Any]:
         clean_to = to_email.strip().lower()
         if not EMAIL_RE.fullmatch(clean_to):
-            raise ValidationError("请输入有效的测试收件人邮箱。")
+            raise ValidationError(t("admin.smtp_test_invalid_email"))
         with self._uow_factory() as uow:
             settings = uow.admin.get_settings()
 
@@ -539,11 +571,15 @@ class AdminSettingsMixin:
         )
 
         if not self._mailer.is_configured(effective):
-            raise ValidationError("请先填写 SMTP 服务器地址与发件人邮箱。")
+            raise ValidationError(t("admin.smtp_test_missing_cfg"))
         try:
-            latency_ms = self._mailer.send_test_email(effective, to_email=clean_to)
+            latency_ms = self._mailer.send_test_email(
+                effective,
+                to_email=clean_to,
+                locale=get_request_locale(),
+            )
         except Exception as exc:  # noqa: BLE001
-            raise ValidationError(f"SMTP 测试发送失败：{exc}") from exc
+            raise ValidationError(t("admin.smtp_test_failed", error=exc)) from exc
 
         with self._uow_factory() as uow:
             append_audit_log(
@@ -555,8 +591,13 @@ class AdminSettingsMixin:
                 action="settings.smtp_tested",
                 target_type="instance_settings",
                 target_id=clean_to,
-                summary=f"向 {clean_to} 发送 SMTP 测试邮件成功 ({latency_ms} ms)",
-                meta={"latency_ms": latency_ms},
+                summary=t(
+                    "admin.smtp_test_audit",
+                    locale=settings.default_locale,
+                    email=clean_to,
+                    latency_ms=latency_ms,
+                ),
+                meta={"to_email": clean_to, "latency_ms": latency_ms},
             )
             uow.commit()
         return {"sent_to": clean_to, "latency_ms": latency_ms}

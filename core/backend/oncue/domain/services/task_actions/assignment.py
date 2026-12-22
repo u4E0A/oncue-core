@@ -4,6 +4,7 @@ from oncue.domain.errors import (
     ForbiddenScopeError,
     ValidationError,
 )
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     MemberStatus,
     TaskNegotiation,
@@ -22,7 +23,7 @@ def accept(ctx: ActionContext) -> None:
     principal = ctx.principal
     if task.pending_handoff_to:
         if principal.user_id != task.pending_handoff_to:
-            raise ForbiddenScopeError("仅目标接手人可接受此转派任务。")
+            raise ForbiddenScopeError(t("task.accept_handoff_only"))
         task.assignee_id = task.pending_handoff_to
         task.pending_handoff_to = None
     elif not is_personal_scope(task.scope_id):
@@ -34,7 +35,7 @@ def accept(ctx: ActionContext) -> None:
             if (
                 assignee_member is None or assignee_member.status != MemberStatus.SHADOW
             ) and principal.user_id != task.assignee_id:
-                raise ForbiddenScopeError("仅任务负责人可确认接受该任务。")
+                raise ForbiddenScopeError(t("task.accept_assignee_only"))
     all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
     task.state = TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING
     task.pending_diff = []
@@ -57,12 +58,12 @@ def handoff(ctx: ActionContext) -> None:
     data = ctx.data
     to_uid = str(data.get("to_user_id", "")).strip()
     if not to_uid:
-        raise ValidationError("转派必须指定目标成员 to_user_id。")
+        raise ValidationError(t("task.handoff_target_required"))
     target_member = uow.scopes.get_member(task.scope_id, to_uid)
     if target_member is None:
-        raise ValidationError("目标成员不在当前工作区内。")
+        raise ValidationError(t("task.assignee_not_in_scope"))
     if is_personal_scope(task.scope_id):
-        raise ValidationError("个人私事不支持转派给他人。")
+        raise ValidationError(t("task.handoff_personal_denied"))
     ensure_can_assign(
         uow,
         actor_id=principal.user_id or task.creator_id,
@@ -98,7 +99,7 @@ def decline(ctx: ActionContext) -> None:
     data = ctx.data
     now = ctx.now
     if not principal.user_id:
-        raise ForbiddenScopeError("直接拒绝任务需要明确的用户身份。")
+        raise ForbiddenScopeError(t("task.decline_user_required"))
     reason = str(data.get("reason") or "").strip()[:300]
     scope_obj = uow.scopes.get_scope(task.scope_id)
     members_map = {m.user_id: m for m in uow.scopes.list_members(task.scope_id)}
@@ -109,7 +110,7 @@ def decline(ctx: ActionContext) -> None:
         members_by_user=members_map,
     )
     if not decline_ok:
-        raise ForbiddenScopeError(decline_reason or "当前权限设置不允许直接拒绝该任务。")
+        raise ForbiddenScopeError(decline_reason or t("task.decline_denied"))
 
     if task.pending_handoff_to == principal.user_id:
         prev_target = task.pending_handoff_to
@@ -133,7 +134,7 @@ def decline(ctx: ActionContext) -> None:
                 "new_state": task.state.value,
                 "handoff_declined": True,
                 "reason": reason,
-                "summary": reason or "转派已被对方拒绝，任务已退回给你处理。",
+                "summary": reason or t("task.decline_handoff_summary"),
                 "version": task.version,
             },
             targets=targets,
@@ -147,7 +148,7 @@ def decline(ctx: ActionContext) -> None:
         uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
 
         neg_id: str | None = None
-        summary_msg = reason or "对方已拒绝该任务，当前处于待重新分配状态，请重新指派或调整。"
+        summary_msg = reason or t("task.decline_summary")
         if task.creator_id != decliner_id:
             neg = TaskNegotiation(
                 negotiation_id=ctx.id_gen.new_id("neg"),

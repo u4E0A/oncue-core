@@ -42,6 +42,7 @@ from oncue.api.schemas import (
     commercial_to_dto,
 )
 from oncue.domain.errors import DomainError, ForbiddenScopeError, NotFoundError
+from oncue.domain.i18n import t
 from oncue.domain.models import DomainEvent, Principal, User
 from oncue.domain.services.admin.settings import InstanceSettingsPatch
 from oncue.infra.sqlite.backup import create_sqlite_backup
@@ -54,7 +55,7 @@ _ADMIN_COOKIE_PATH = "/api/v1/admin"
 
 def _ensure_admin_enabled(container: AppContainer) -> None:
     if not container.settings.admin_enabled:
-        raise NotFoundError("系统管理后台未启用。")
+        raise NotFoundError(t("admin.disabled"))
 
 
 def _require_enabled_admin(
@@ -78,14 +79,14 @@ async def admin_step_up(
 ) -> dict[str, Any]:
     _ensure_admin_enabled(container)
     if principal.principal_type != "user" or not principal.user_id:
-        raise ForbiddenScopeError("仅交互式登录的管理员用户可执行后台二次验证。")
+        raise ForbiddenScopeError(t("admin.step_up_user_only"))
     ip = extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers)
     enforce_rate_limit(
         container,
         bucket="admin_step_up",
         key=f"{ip}:{principal.user_id}",
         limit=container.settings.auth_rate_limit_per_min,
-        detail="管理员验证尝试过于频繁，请稍后再试。",
+        detail=t("admin.rate_step_up"),
     )
     admin_user, raw_token, expires_at = container.admin_service.create_admin_session(
         user_id=principal.user_id,
@@ -234,14 +235,13 @@ async def admin_test_llm(
         container.admin_service.record_llm_test_audit(
             admin_user,
             ok=False,
-            summary=f"系统 AI 模型连通性测试失败：{str(exc)[:180]}",
+            meta={"error": str(exc)[:180]},
         )
         await _publish_admin_broadcast(container, admin_user, payload={"source": "llm_test"})
         raise
     container.admin_service.record_llm_test_audit(
         admin_user,
         ok=True,
-        summary=f"系统 AI 模型连通性测试成功（{res.get('model')}，{res.get('latency_ms')} ms）",
         meta={"model": res.get("model"), "latency_ms": res.get("latency_ms")},
     )
     await _publish_admin_broadcast(container, admin_user, payload={"source": "llm_test"})
@@ -415,8 +415,7 @@ async def admin_download_backup(
 ) -> FileResponse:
     if container.storage_backend != "sqlite":
         raise DomainError(
-            "当前运行于外部数据库（"
-            f"{container.storage_backend}），请直接使用对应数据库的原生备份工具（pg_dump / mysqldump）。",
+            t("admin.backup_external_db", backend=container.storage_backend),
             code="SQLITE_BACKUP_ONLY",
             http_status=400,
             title="Online snapshot download is only supported for local SQLite storage",

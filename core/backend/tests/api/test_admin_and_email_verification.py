@@ -40,8 +40,9 @@ class _CapturingTestMailer:
         display_name: str,
         verification_url: str,
         raw_token: str,
+        locale: str | None = None,
     ) -> tuple[bool, str | None]:
-        del display_name
+        del display_name, locale
         if not self.is_configured(settings):
             return False, "smtp_not_configured"
         self.sent.append(
@@ -61,8 +62,9 @@ class _CapturingTestMailer:
         display_name: str,
         reset_url: str,
         raw_token: str,
+        locale: str | None = None,
     ) -> tuple[bool, str | None]:
-        del display_name
+        del display_name, locale
         if not self.is_configured(settings):
             return False, "smtp_not_configured"
         self.sent.append(
@@ -74,8 +76,10 @@ class _CapturingTestMailer:
         )
         return True, None
 
-    def send_test_email(self, settings: InstanceSettings, *, to_email: str) -> int:
-        del settings
+    def send_test_email(
+        self, settings: InstanceSettings, *, to_email: str, locale: str | None = None
+    ) -> int:
+        del settings, locale
         self.test_emails.append(to_email)
         return 12
 
@@ -218,7 +222,7 @@ async def test_admin_step_up_isolation_user_lifecycle_and_email_verification_swi
                 "/api/v1/admin/audit-logs?action=settings.", headers=admin_hdr
             )
             assert len(logs_before_noop.json()["items"]) == 1
-            assert "开启注册邮箱验证" in logs_before_noop.json()["items"][0]["summary"]
+            assert "Enabled required email verification" in logs_before_noop.json()["items"][0]["summary"]
             assert "smtp_host" not in logs_before_noop.json()["items"][0]["summary"]
             await client.patch(
                 "/api/v1/admin/settings",

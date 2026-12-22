@@ -6,6 +6,7 @@ from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     MAX_CHECKLIST_ITEM_VISUAL_UNITS,
     MAX_CHECKLIST_ITEMS,
@@ -166,7 +167,7 @@ def reconcile_negotiation_proposal(
 
     clean_summary = (summary_for_recipient or "").strip()[:240]
     if not clean_summary:
-        clean_summary = (raw_message or "").strip()[:160] or "对任务安排提出协商建议"
+        clean_summary = (raw_message or "").strip()[:160] or t("neg.default_summary")
 
     changes: dict[str, Any] = {}
     if resolved_due_dt is not None:

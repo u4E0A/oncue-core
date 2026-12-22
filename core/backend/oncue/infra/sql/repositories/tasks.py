@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from oncue.domain.errors import VersionConflictError
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     MissingSlot,
     Rigidity,
@@ -181,7 +182,7 @@ class SQLTaskRepository(SQLRepository):
         if cur.rowcount == 0:
             latest = self.get_task(task.task_id)
             raise VersionConflictError(
-                "任务状态已被其他操作更新，请刷新后重试。",
+                t("error.version_conflict.task"),
                 meta={
                     "current_version": latest.version if latest else None,
                     "current_etag": f'"v{latest.version}"' if latest else None,

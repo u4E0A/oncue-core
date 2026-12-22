@@ -82,6 +82,7 @@ class EmailSender(Protocol):
         display_name: str,
         verification_url: str,
         raw_token: str,
+        locale: str | None = None,
     ) -> tuple[bool, str | None]: ...
     def send_password_reset_email(
         self,
@@ -91,8 +92,15 @@ class EmailSender(Protocol):
         display_name: str,
         reset_url: str,
         raw_token: str,
+        locale: str | None = None,
     ) -> tuple[bool, str | None]: ...
-    def send_test_email(self, settings: InstanceSettings, *, to_email: str) -> int: ...
+    def send_test_email(
+        self,
+        settings: InstanceSettings,
+        *,
+        to_email: str,
+        locale: str | None = None,
+    ) -> int: ...
 
 
 # ---------------------------------------------------------------------------

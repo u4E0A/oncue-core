@@ -182,7 +182,8 @@ PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
             "`suggested_slots`, and advance any downstream tasks in `depends_on_draft_ids` if needed so\n"
             "every downstream task starts no earlier than its prerequisites finish.\n"
             "Preserve timezone offset, set `time_mode='EXACT'`, `anchor_date=null`, `anchor=null`, and\n"
-            "`flex_window_end=null` for shifted tasks."
+            "`flex_window_end=null` for shifted tasks.\n"
+            "Preserve the original language of every task title, checklist, and deliverable."
         ),
     ),
     "negotiation_options": PromptSpec(
@@ -262,7 +263,7 @@ PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
             "User optional focus hint:\n{{hint}}\n\n"
             "Rules:\n"
             "1. Keep `title` verb-first and <= 30 visual units\n"
-            "   (<= 15 CJK / 30 Latin chars) in the workspace language.\n"
+            "   (<= 15 CJK / 30 Latin chars) in the same language as `hint` or recent workspace tasks.\n"
             "2. Keep `checklist` <= 3 items (each <= 50 visual units).\n"
             "3. Use exact `user_id` from `scope_members` for `suggested_assignee_id`, or null.\n"
             "4. Pick `proposed_due_at` from `free_slots` when `time_mode='EXACT'`, else null."

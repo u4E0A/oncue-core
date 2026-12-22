@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from oncue.domain.i18n import t
 from oncue.domain.models import AdminAuditLog, DomainEvent, User
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork, UoWFactory
 
@@ -89,12 +90,14 @@ class AdminAuditMixin:
             return ev
 
     def record_backup_audit(self, actor: User, *, filename: str, size_bytes: int) -> None:
+        with self._uow_factory() as uow:
+            loc = uow.admin.get_settings().default_locale
         self.record_audit_log(
             actor,
             action="admin.backup_downloaded",
             target_type="database",
             target_id=filename,
-            summary=f"下载 SQLite 在线热备份 {filename}（{size_bytes} 字节）",
+            summary=t("admin.backup_audit", locale=loc, filename=filename, size_bytes=size_bytes),
             meta={"filename": filename, "size_bytes": size_bytes},
         )
 
@@ -103,16 +106,35 @@ class AdminAuditMixin:
         actor: User,
         *,
         ok: bool,
-        summary: str,
+        summary: str | None = None,
         meta: dict[str, Any] | None = None,
     ) -> None:
+        resolved_meta = meta or {}
+        if summary is None:
+            with self._uow_factory() as uow:
+                loc = uow.admin.get_settings().default_locale
+            if ok:
+                summary_text = t(
+                    "admin.llm_test_ok_audit",
+                    locale=loc,
+                    model=resolved_meta.get("model"),
+                    latency_ms=resolved_meta.get("latency_ms"),
+                )
+            else:
+                summary_text = t(
+                    "admin.llm_test_fail_audit",
+                    locale=loc,
+                    error=resolved_meta.get("error", ""),
+                )
+        else:
+            summary_text = summary
         self.record_audit_log(
             actor,
             action="settings.llm_tested" if ok else "settings.llm_test_failed",
             target_type="instance_settings",
             target_id="singleton",
-            summary=summary,
-            meta=meta,
+            summary=summary_text,
+            meta=resolved_meta,
         )
 
     def record_audit_log(

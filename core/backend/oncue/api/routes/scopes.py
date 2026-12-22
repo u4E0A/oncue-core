@@ -26,6 +26,7 @@ from oncue.api.schemas import (
     scope_to_dto,
     task_to_dto,
 )
+from oncue.domain.i18n import t
 from oncue.domain.models import Principal
 from oncue.orchestrator.task_suggestions import generate_ai_task_suggestions
 
@@ -108,7 +109,7 @@ async def generate_scope_ai_suggestions(
         principal,
         role="extraction",
         prompt_key="task_assign_suggest",
-        unconfigured_detail="尚未配置 AI 模型，暂无法生成任务推荐。",
+        unconfigured_detail=t("sched.unconfigured_suggest"),
     ) as (llm, prompt_tpl):
         out = await generate_ai_task_suggestions(
             llm=llm,

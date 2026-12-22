@@ -53,8 +53,9 @@ def _append_vary_header(response: Response, header_name: str) -> None:
         response.headers["Vary"] = ", ".join(parts)
 
 
-def _stamp_locale_headers(response: Response) -> Response:
-    response.headers["Content-Language"] = get_request_locale()
+def _stamp_locale_headers(response: Response, request: Request | None = None) -> Response:
+    loc = getattr(request.state, "locale", None) if request is not None else None
+    response.headers["Content-Language"] = str(loc or get_request_locale())
     _append_vary_header(response, "Accept-Language")
     return response
 
@@ -178,7 +179,7 @@ def _register_middleware(app: FastAPI, cfg: Settings, container: AppContainer) -
             ):
                 limit_err = await _enforce_json_body_limit(request, cfg, req_id)
                 if limit_err is not None:
-                    return _stamp_locale_headers(limit_err)
+                    return _stamp_locale_headers(limit_err, request)
 
             idem_key = request.headers.get("Idempotency-Key")
             if (
@@ -244,14 +245,15 @@ def _register_middleware(app: FastAPI, cfg: Settings, container: AppContainer) -
                                 status_code=response.status_code,
                                 media_type=response.media_type,
                                 headers=out_headers,
-                            )
+                            ),
+                            request,
                         )
                     response.headers["X-Request-ID"] = req_id
-                    return _stamp_locale_headers(response)
+                    return _stamp_locale_headers(response, request)
 
             response = await call_next(request)
             response.headers["X-Request-ID"] = req_id
-            return _stamp_locale_headers(response)
+            return _stamp_locale_headers(response, request)
         finally:
             reset_request_locale(locale_token)
 
@@ -325,7 +327,7 @@ def _mount_spa(app: FastAPI, cfg: Settings, container: AppContainer) -> None:
                 status=404,
                 code="NOT_FOUND",
                 title="Endpoint not found",
-                detail=f"接口 /{full_path} 不存在。",
+                detail=t("error.endpoint_not_found", path=f"/{full_path}"),
                 instance=f"/{full_path}",
                 request_id=container.id_gen.new_id("req"),
             )

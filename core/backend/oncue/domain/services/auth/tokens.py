@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Literal
 
 from oncue.domain.errors import NotFoundError, UnauthorizedError, ValidationError
+from oncue.domain.i18n import t
 from oncue.domain.models import ApiToken, Principal
 from oncue.domain.ports import Clock, IdGenerator, UoWFactory
 from oncue.domain.services.auth.credentials import ALL_USER_PERMISSIONS, revoke_user_sessions_in_uow
@@ -43,7 +44,7 @@ class AuthTokensMixin:
         with self._uow_factory() as uow:
             ok = uow.users.delete_session_by_id(session_id, user_id)
             if not ok:
-                raise NotFoundError("会话不存在或已过期。")
+                raise NotFoundError(t("auth.session_not_found"))
             uow.commit()
 
     def logout_all(self, user_id: str, *, keep_session_id: str | None = None) -> int:
@@ -63,17 +64,17 @@ class AuthTokensMixin:
         expires_days: int | None = None,
     ) -> tuple[ApiToken, str]:
         if principal.user_id is None:
-            raise UnauthorizedError("需要真实用户身份创建令牌。")
+            raise UnauthorizedError(t("auth.token_create_real_user"))
         if token_type == "bot" and not allowed_scope_ids:
-            raise ValidationError("服务令牌必须绑定允许的工作区，且不能包含个人私事。")
+            raise ValidationError(t("auth.bot_token_scope_required"))
         if token_type == "bot" and allowed_scope_ids:
             for sid in allowed_scope_ids:
                 if sid.startswith("personal/"):
-                    raise ValidationError("服务令牌不能绑定个人私事。")
+                    raise ValidationError(t("auth.bot_token_no_personal"))
 
         invalid_perms = permissions - ALL_USER_PERMISSIONS
         if invalid_perms:
-            raise ValidationError(f"包含未定义权限点: {sorted(invalid_perms)}")
+            raise ValidationError(t("auth.token_invalid_perms", perms=sorted(invalid_perms)))
 
         now = self._clock.now()
         raw_token = generate_raw_token("oc_pat_" if token_type == "pat" else "oc_bot_")
@@ -102,5 +103,5 @@ class AuthTokensMixin:
         with self._uow_factory() as uow:
             ok = uow.tokens.revoke(token_id, owner_user_id, self._clock.now())
             if not ok:
-                raise NotFoundError("令牌不存在。")
+                raise NotFoundError(t("auth.token_not_found"))
             uow.commit()

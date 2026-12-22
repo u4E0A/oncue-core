@@ -281,7 +281,8 @@ async def test_p0_input_chunk_quota_units_mcp_parser_and_body_limits(tmp_path: P
                 headers=user_hdr,
             )
             assert mcp_big.status_code == 200
-            assert "413" in mcp_big.json()["error"]["message"] or "上限" in mcp_big.json()["error"]["message"]
+            mcp_msg = mcp_big.json()["error"]["message"].lower()
+            assert "413" in mcp_msg or "limit" in mcp_msg
             assert stub_llm.call_count == 0
 
             # 5. Valid 2-chunk batch consumes 2 AI quota units (out of 3), blocking a second 2-chunk batch (429)
@@ -551,7 +552,7 @@ async def test_p1_rate_limiting_proxy_header_trust_ssrf_and_sse_connection_caps(
             )
             assert me_models_ssrf.status_code == 200
             assert me_models_ssrf.json()["ok"] is False
-            assert "禁止" in (me_models_ssrf.json()["error"] or "")
+            assert "private" in (me_models_ssrf.json()["error"] or "").lower()
 
             # BackgroundDispatcher re-validates webhook URL at delivery time before making HTTP call
             sc_id = (

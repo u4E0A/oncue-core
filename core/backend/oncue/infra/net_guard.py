@@ -11,6 +11,7 @@ from collections import deque
 from urllib.parse import urlsplit
 
 from oncue.domain.errors import RateLimitedError, ValidationError
+from oncue.domain.i18n import t
 
 _BLOCKED_METADATA_HOSTS = frozenset({"metadata", "metadata.google.internal"})
 _CGNAT_NETWORK = ipaddress.IPv4Network("100.64.0.0/10")
@@ -61,31 +62,32 @@ def validate_outbound_url(
     allow_private: bool = False,
     allow_loopback: bool = False,
     resolve_dns: bool = True,
-    field_label: str = "目标地址",
+    field_label: str | None = None,
 ) -> str:
     """Normalize and validate an external HTTP(S) target against SSRF vectors."""
+    label = field_label or t("url.default_label")
     cleaned = (url or "").strip()
     if not cleaned:
-        raise ValidationError(f"{field_label}不能为空。")
+        raise ValidationError(t("url.required", label=label))
     if len(cleaned) > 2048:
-        raise ValidationError(f"{field_label}长度不能超过 2048 个字符。")
+        raise ValidationError(t("url.too_long", label=label))
 
     parsed = urlsplit(cleaned)
     scheme = (parsed.scheme or "").lower()
     if scheme not in {"http", "https"} or not parsed.netloc:
-        raise ValidationError(f"{field_label}必须为有效的 http:// 或 https:// 地址。")
+        raise ValidationError(t("url.invalid_scheme", label=label))
     if parsed.username is not None or parsed.password is not None:
-        raise ValidationError(f"{field_label}不允许携带内嵌用户名或密码凭据。")
+        raise ValidationError(t("url.no_embedded_credentials", label=label))
 
     host = (parsed.hostname or "").strip()
     if not host:
-        raise ValidationError(f"{field_label}缺少有效主机名。")
+        raise ValidationError(t("url.missing_host", label=label))
 
     if allow_private:
         return cleaned
 
     if _is_blocked_hostname(host, allow_loopback=allow_loopback):
-        raise ValidationError(f"{field_label}禁止指向本机、内网或元数据主机。")
+        raise ValidationError(t("url.blocked_host", label=label))
 
     try:
         literal_ip = ipaddress.ip_address(host.split("%", 1)[0])
@@ -94,7 +96,7 @@ def validate_outbound_url(
 
     if literal_ip is not None:
         if _is_blocked_ip(literal_ip, allow_loopback=allow_loopback):
-            raise ValidationError(f"{field_label}禁止访问私有网络、回环或链路本地 IP。")
+            raise ValidationError(t("url.blocked_ip", label=label))
         return cleaned
 
     if resolve_dns:
@@ -115,7 +117,7 @@ def validate_outbound_url(
             except ValueError:
                 continue
             if _is_blocked_ip(resolved, allow_loopback=allow_loopback, allow_fake_ip_tunnel=True):
-                raise ValidationError(f"{field_label}域名解析命中受限内网 IP，已拒绝访问。")
+                raise ValidationError(t("url.blocked_dns", label=label))
 
     return cleaned
 
@@ -135,8 +137,9 @@ class SlidingWindowRateLimiter:
         *,
         limit: int,
         window_seconds: int = 60,
-        detail: str = "请求过于频繁，请稍后再试。",
+        detail: str | None = None,
     ) -> None:
+        resolved_detail = detail or t("error.rate_limited")
         if limit <= 0 or window_seconds <= 0:
             return
         now = time.monotonic()
@@ -157,7 +160,7 @@ class SlidingWindowRateLimiter:
             if len(q) >= limit:
                 retry_after = max(1, math.ceil(q[0] + window_seconds - now))
                 raise RateLimitedError(
-                    detail,
+                    resolved_detail,
                     meta={
                         "bucket": bucket,
                         "limit": limit,
@@ -199,12 +202,13 @@ class SlidingWindowRateLimiter:
         *,
         limit: int,
         window_seconds: int = 60,
-        detail: str = "请求过于频繁，请稍后再试。",
+        detail: str | None = None,
     ) -> None:
+        resolved_detail = detail or t("error.rate_limited")
         retry_after = self.is_limited(bucket, key, limit=limit, window_seconds=window_seconds)
         if retry_after is not None:
             raise RateLimitedError(
-                detail,
+                resolved_detail,
                 meta={
                     "bucket": bucket,
                     "limit": limit,

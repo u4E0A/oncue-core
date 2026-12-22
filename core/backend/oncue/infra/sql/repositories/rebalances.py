@@ -6,6 +6,7 @@ import json
 from datetime import datetime
 
 from oncue.domain.errors import VersionConflictError
+from oncue.domain.i18n import t
 from oncue.domain.models import RebalanceStatus, RebalanceTransaction
 from oncue.infra.sql.dialect import RowMapping
 from oncue.infra.sql.repositories.base import SQLRepository
@@ -97,7 +98,7 @@ class SQLRebalanceRepository(SQLRepository):
             if cur.rowcount == 0:
                 latest = self.get(tx.rebalance_id)
                 raise VersionConflictError(
-                    "跨团队协调状态已被他人修改，请刷新后重试。",
+                    t("error.version_conflict.rebalance"),
                     meta={"current_version": latest.version if latest else None},
                 )
 

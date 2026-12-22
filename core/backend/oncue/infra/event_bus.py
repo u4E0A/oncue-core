@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from oncue.domain.errors import RateLimitedError
+from oncue.domain.i18n import t
 from oncue.domain.models import DomainEvent, WebhookDelivery
 from oncue.domain.ports import Clock, DomainEventHook, IdGenerator, UnitOfWork
 
@@ -46,7 +47,7 @@ class HybridEventBus:
         active = sum(1 for sub in self._subs if sub.user_id == user_id)
         if active >= self._max_connections_per_user:
             raise RateLimitedError(
-                "实时同步连接数已达上限，请关闭多余页面后重试。",
+                t("error.sse_connection_limit"),
                 meta={
                     "limit": self._max_connections_per_user,
                     "retry_after_seconds": 5,

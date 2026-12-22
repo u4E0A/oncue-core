@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from oncue.domain.errors import ValidationError
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     UNDO_GRACE_SECONDS,
     MemberStatus,
@@ -72,7 +73,7 @@ def complete_and_relay(ctx: ActionContext) -> None:
     next_uid = str(data.get("next_assignee_id", "")).strip()
     next_title = str(data.get("next_title", "")).strip()
     if not next_uid or not next_title:
-        raise ValidationError("完成并交接需指定下一位负责人和任务标题。")
+        raise ValidationError(t("task.relay_fields_required"))
     ensure_can_assign(
         uow,
         actor_id=principal.user_id or task.creator_id,
@@ -81,7 +82,7 @@ def complete_and_relay(ctx: ActionContext) -> None:
     )
     next_member = uow.scopes.get_member(task.scope_id, next_uid)
     if next_member is None:
-        raise ValidationError("交接对象不在当前工作区内。")
+        raise ValidationError(t("task.relay_target_not_in_scope"))
 
     # Capture original non-done downstream tasks before completing
     downstream_before = uow.tasks.list_downstream_tasks(task.task_id, include_done=False)
@@ -92,9 +93,9 @@ def complete_and_relay(ctx: ActionContext) -> None:
     try:
         next_dur = int(data.get("next_duration_minutes", 60))
     except (TypeError, ValueError) as exc:
-        raise ValidationError("下一步任务的预计时长需为整数（分钟）。") from exc
+        raise ValidationError(t("task.relay_duration_int")) from exc
     if next_dur < 1 or next_dur > 1440:
-        raise ValidationError("下一步任务的预计时长需在 1 至 1440 分钟之间。")
+        raise ValidationError(t("task.relay_duration_range"))
 
     next_due: datetime | None = None
     if data.get("next_due_at"):
@@ -183,12 +184,13 @@ def _unlock_downstream_tasks(ctx: ActionContext) -> list[str]:
             if child.assignee_id != "UNASSIGNED":
                 prefs = uow.users.get_preferences(child.assignee_id)
                 scope = uow.scopes.get_scope(child.scope_id)
+                rec_loc = prefs.locale if (prefs and prefs.locale) else uow.admin.get_settings().default_locale
                 notif = build_notification_if_eligible(
                     notif_id=ctx.id_gen.new_id("ntf"),
                     task=child,
                     trigger_kind="UNLOCKED",
-                    title=f"前置已就绪：{child.title}",
-                    body=f"前置任务「{completed_task.title}」已完成，可以开始处理。",
+                    title=t("notif.unlocked.title", locale=rec_loc, title=child.title),
+                    body=t("notif.unlocked.body", locale=rec_loc, completed_title=completed_task.title),
                     now=now,
                     prefs=prefs,
                     scope=scope,
@@ -211,6 +213,7 @@ def _unlock_downstream_tasks(ctx: ActionContext) -> list[str]:
                         "previous_state": TaskState.WAITING.value,
                         "new_state": TaskState.READY.value,
                         "unlocked_by_task_id": completed_task.task_id,
+                        "unlocked_by_title": completed_task.title,
                         "version": child.version,
                     },
                 )

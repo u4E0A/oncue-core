@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from oncue.domain.errors import ValidationError
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     Rigidity,
     TaskState,
@@ -32,7 +33,7 @@ def toggle_rigidity(ctx: ActionContext) -> None:
     principal = ctx.principal
     data = ctx.data
     if principal.user_id != task.assignee_id and not is_personal_scope(task.scope_id):
-        raise ValidationError("仅任务负责人可调整时间锁定状态。")
+        raise ValidationError(t("task.rigidity_assignee_only"))
     raw_rig = data.get("rigidity")
     if raw_rig in {Rigidity.HARD_LOCK.value, Rigidity.NEGOTIABLE.value}:
         task.rigidity = Rigidity(raw_rig)

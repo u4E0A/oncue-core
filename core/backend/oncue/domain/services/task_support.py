@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from oncue.domain.errors import (
     ForbiddenScopeError,
 )
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     Rigidity,
     TaskCard,
@@ -86,7 +87,7 @@ def ensure_can_assign(
         members_by_user=members_map,
     )
     if not allowed:
-        raise ForbiddenScopeError(reason or "当前权限设置不允许将任务指派给他人。")
+        raise ForbiddenScopeError(reason or t("task.assign_denied"))
 
 
 def event_targets(task: TaskCard) -> tuple[str, ...]:

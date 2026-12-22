@@ -57,8 +57,9 @@ class _SpyResetMailer:
         display_name: str,
         verification_url: str,
         raw_token: str,
+        locale: str | None = None,
     ) -> tuple[bool, str | None]:
-        del settings, to_email, display_name, verification_url, raw_token
+        del settings, to_email, display_name, verification_url, raw_token, locale
         return True, None
 
     def send_password_reset_email(
@@ -69,14 +70,18 @@ class _SpyResetMailer:
         display_name: str,
         reset_url: str,
         raw_token: str,
+        locale: str | None = None,
     ) -> tuple[bool, str | None]:
-        del display_name
+        del display_name, locale
         if not self.is_configured(settings):
             return False, "smtp_not_configured"
         self.reset_mails.append((to_email, reset_url, raw_token))
         return True, None
 
-    def send_test_email(self, settings: InstanceSettings, *, to_email: str) -> int:
+    def send_test_email(
+        self, settings: InstanceSettings, *, to_email: str, locale: str | None = None
+    ) -> int:
+        del locale
         if not self.is_configured(settings):
             raise RuntimeError("SMTP not configured")
         self.test_mails.append(f"{settings.smtp_host}:{settings.smtp_port}:{to_email}")
@@ -343,7 +348,7 @@ async def test_llm_test_connection_supports_unsaved_overrides_and_blocks_user_lo
             model_override="gpt-4o-mini",
         )
     assert all(c["api_key"] != "sk-admin-secret" for c in seen_clients)
-    assert "API Key" in str(exc_info.value)
+    assert "api key" in str(exc_info.value).lower()
 
     # User BYOK with explicit unsaved base_url + api_key + model works
     res_user = await provider.for_user(u.user_id).test_connection(
@@ -399,7 +404,7 @@ def test_enriched_ics_feed_includes_dtstamp_description_valarm_and_respects_priv
     full_ics = cal_svc.render_ics_feed(p, privacy="full")
     assert "DTSTAMP:" in full_ics
     assert "SUMMARY:发布版本核对" in full_ics
-    assert r"DESCRIPTION:• 检查迁移\n• 核对日志\n交付物：v0.2.0 发布包" in full_ics
+    assert r"DESCRIPTION:• 检查迁移\n• 核对日志\nDeliverable: v0.2.0 发布包" in full_ics
     assert "TRIGGER:-PT30M" in full_ics
     assert "医院复诊" not in full_ics
     assert "带病历" not in full_ics

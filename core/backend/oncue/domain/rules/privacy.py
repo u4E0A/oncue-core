@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from oncue.domain.errors import ForbiddenScopeError
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     Principal,
     SanitizedRadarBlock,
@@ -26,7 +27,7 @@ def personal_scope_owner(scope_id: str) -> str | None:
 def ensure_permission(principal: Principal, perm: str) -> None:
     if not principal.has_perm(perm):
         raise ForbiddenScopeError(
-            "当前账号或令牌缺少所需操作权限。",
+            t("privacy.missing_permission"),
             meta={"required_permission": perm},
         )
 
@@ -59,20 +60,20 @@ def ensure_scope_access(
 ) -> None:
     """Enforce personal isolation, token scope pinning, and 3-tier scope boundaries."""
     if principal.principal_type == "bridge":
-        raise ForbiddenScopeError("无权访问非当前协作桥接绑定的接口。")
+        raise ForbiddenScopeError(t("privacy.bridge_endpoint_denied"))
 
     if principal.allowed_scope_ids is not None and scope_id not in principal.allowed_scope_ids:
         raise ForbiddenScopeError(
-            "当前访问令牌无权访问该工作区。",
+            t("privacy.token_scope_denied"),
             meta={"scope_id": scope_id},
         )
 
     if is_personal_scope(scope_id):
         owner = personal_scope_owner(scope_id)
         if principal.principal_type == "bot":
-            raise ForbiddenScopeError("服务令牌无法访问个人私事。")
+            raise ForbiddenScopeError(t("privacy.bot_personal_denied"))
         if principal.user_id != owner:
-            raise ForbiddenScopeError("个人私事仅本人可访问。")
+            raise ForbiddenScopeError(t("privacy.personal_owner_only"))
         return
 
     if is_member:
@@ -87,7 +88,7 @@ def ensure_scope_access(
         return
 
     raise ForbiddenScopeError(
-        "无权访问该工作区。",
+        t("privacy.scope_denied"),
         meta={"scope_id": scope_id},
     )
 
@@ -102,7 +103,7 @@ def ensure_task_readable(
 ) -> None:
     if principal.principal_type == "bridge":
         if task.contract_bridge_id != principal.bridge_id:
-            raise ForbiddenScopeError("当前协作凭据无权查看其他任务。")
+            raise ForbiddenScopeError(t("privacy.bridge_other_task"))
         return
     ensure_scope_access(
         principal,
@@ -124,4 +125,4 @@ def sanitize_time_blocks(blocks: list[TimeBlock]) -> tuple[SanitizedRadarBlock, 
 
 def sanitized_team_a_defer_reason(proposed_time_str: str, slack_summary: str) -> str:
     """Generate Team-A approval copy that strictly never reveals Team B identity or task details."""
-    return f"因临时日程冲突，申请将原任务顺延至 {proposed_time_str}（{slack_summary}）。"
+    return t("privacy.sanitized_defer_reason", slot=proposed_time_str, slack_summary=slack_summary)

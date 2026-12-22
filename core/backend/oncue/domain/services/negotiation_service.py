@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from oncue.domain.errors import ForbiddenScopeError, InvalidStateTransitionError, NotFoundError, ValidationError
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     DomainEvent,
     MemberStatus,
@@ -26,8 +27,8 @@ from oncue.domain.rules.negotiation_reconcile import reconcile_negotiation_propo
 from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access
 from oncue.domain.rules.state_machine import validate_task_invariants
 from oncue.domain.rules.suggestions import (
-    DEFAULT_DECLINE_REASONS,
     build_deterministic_negotiation_suggestions,
+    default_decline_reasons,
     format_slot_label,
 )
 from oncue.domain.rules.time_resolver import resolve_work_window, suggest_free_slots
@@ -35,6 +36,7 @@ from oncue.domain.services.common import (
     emit_domain_event,
     load_readable_task,
     normalize_utc_or_aware,
+    resolve_user_locale,
 )
 from oncue.domain.services.task_support import (
     find_hard_lock_overlaps,
@@ -59,23 +61,23 @@ class TaskNegotiationService:
         task_id: str,
     ) -> tuple[TaskCard, Any, list[Any]]:
         if not principal.user_id:
-            raise ForbiddenScopeError("任务协商需要明确的用户身份。")
+            raise ForbiddenScopeError(t("neg.user_required"))
         task = uow.tasks.get_task(task_id)
         if task is None:
-            raise NotFoundError("任务不存在。")
+            raise NotFoundError(t("task.not_found"))
         scope = uow.scopes.get_scope(task.scope_id)
         members = uow.scopes.list_members(task.scope_id)
         is_member = any(m.user_id == principal.user_id for m in members)
         ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
         allowed, reason = can_negotiate_task(actor_user_id=principal.user_id, task=task)
         if not allowed:
-            raise ForbiddenScopeError(reason or "当前状态不可发起协商。")
+            raise ForbiddenScopeError(reason or t("neg.unavailable"))
         return task, scope, members
 
     def build_parse_context(self, principal: Principal, task_id: str) -> dict[str, Any]:
         ensure_permission(principal, "tasks:act")
         if not principal.user_id:
-            raise ForbiddenScopeError("任务协商需要明确的用户身份。")
+            raise ForbiddenScopeError(t("neg.user_required"))
         now = self._clock.now()
         with self._uow() as uow:
             task, scope, members = self._load_negotiable_task(uow, principal, task_id)
@@ -117,7 +119,7 @@ class TaskNegotiationService:
     ) -> dict[str, Any]:
         ensure_permission(principal, "tasks:act")
         if not principal.user_id:
-            raise ForbiddenScopeError("任务协商需要明确的用户身份。")
+            raise ForbiddenScopeError(t("neg.user_required"))
         with self._uow() as uow:
             task, scope, members = self._load_negotiable_task(uow, principal, task_id)
 
@@ -160,7 +162,7 @@ class TaskNegotiationService:
     ) -> tuple[TaskNegotiation, list[DomainEvent]]:
         ensure_permission(principal, "tasks:act")
         if not principal.user_id:
-            raise ForbiddenScopeError("任务协商需要明确的用户身份。")
+            raise ForbiddenScopeError(t("neg.user_required"))
         now = self._clock.now()
         pc = proposed_changes or {}
 
@@ -185,7 +187,7 @@ class TaskNegotiationService:
             )
 
             if not raw_message.strip() and not summary_for_recipient and not clean_changes:
-                raise ValidationError("请填写协商说明或至少一项调整建议。")
+                raise ValidationError(t("neg.fields_required"))
 
             impact = self._compute_impact(uow, task=task, changes=clean_changes)
             recipient_id = task.assignee_id if task.pending_handoff_to == principal.user_id else task.creator_id
@@ -266,19 +268,19 @@ class TaskNegotiationService:
     ) -> tuple[TaskNegotiation, TaskCard, list[DomainEvent]]:
         ensure_permission(principal, "tasks:act")
         if not principal.user_id:
-            raise ForbiddenScopeError("协商决策需要明确的用户身份。")
+            raise ForbiddenScopeError(t("neg.resolve_user_required"))
         now = self._clock.now()
         clean_reply = reply.strip()[:400]
 
         with self._uow() as uow:
             task = uow.tasks.get_task(task_id)
             if task is None:
-                raise NotFoundError("任务不存在。")
+                raise NotFoundError(t("task.not_found"))
             neg = uow.negotiations.get(negotiation_id)
             if neg is None or neg.task_id != task_id:
-                raise NotFoundError("协商记录不存在。")
+                raise NotFoundError(t("neg.not_found"))
             if neg.status != "OPEN":
-                raise InvalidStateTransitionError("该协商已被处理，请刷新后查看最新状态。")
+                raise InvalidStateTransitionError(t("neg.already_resolved"))
 
             scope = uow.scopes.get_scope(task.scope_id)
             members = uow.scopes.list_members(task.scope_id)
@@ -288,7 +290,7 @@ class TaskNegotiationService:
 
             is_supervisor = actor_member is not None and actor_member.role in ("OWNER", "ADMIN")
             if principal.user_id != neg.recipient_id and not is_supervisor:
-                raise ForbiddenScopeError("只有任务发起人或团队负责人可以审批或决策此协商。")
+                raise ForbiddenScopeError(t("neg.resolve_owner_only"))
 
             prev_version = task.version
             all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
@@ -413,9 +415,9 @@ class TaskNegotiationService:
     ) -> None:
         target_uid = (assignee_id or str(neg.proposed_changes.get("suggested_assignee_id") or "")).strip()
         if not target_uid or target_uid == "UNASSIGNED":
-            raise ValidationError("改派必须指定一位有效的团队成员。")
+            raise ValidationError(t("neg.reassign_required"))
         if target_uid not in members_map:
-            raise NotFoundError("目标成员不在当前工作区内。")
+            raise NotFoundError(t("neg.reassign_not_in_scope"))
         ok, block_reason = can_assign_to_member(
             scope=scope,
             actor_user_id=actor_id,
@@ -423,7 +425,7 @@ class TaskNegotiationService:
             members_by_user=members_map,
         )
         if not ok:
-            raise ForbiddenScopeError(block_reason or "无权指派给目标成员。")
+            raise ForbiddenScopeError(block_reason or t("neg.reassign_denied"))
         task.assignee_id = target_uid
         task.pending_handoff_to = None
         task.state = (
@@ -458,15 +460,10 @@ class TaskNegotiationService:
                 created_at=now,
             )
         )
-        decision_label = {
-            "accept": "已采纳你的协商建议",
-            "counter": "发起人提出了调整方案，请重新确认",
-            "reject": "发起人维持原安排，未采纳此次调整建议",
-            "reassign": "任务已改派给其他成员接手",
-            "release_unassigned": "任务已释放至待认领池",
-            "cancel_task": "任务已取消归档",
-        }[decision]
-        summary = f"{decision_label}{('：' + clean_reply) if clean_reply else ''}"
+        recipient_loc = resolve_user_locale(uow, neg.initiator_id)
+        decision_label = t(f"neg.decision.{decision}", locale=recipient_loc)
+        sep = "：" if recipient_loc == "zh-CN" else ": "
+        summary = f"{decision_label}{(sep + clean_reply) if clean_reply else ''}"
         targets = tuple(
             sorted(
                 {
@@ -490,6 +487,7 @@ class TaskNegotiationService:
                 "title": task.title,
                 "negotiation_id": neg.negotiation_id,
                 "decision": decision,
+                "reply": clean_reply,
                 "summary": summary,
                 "version": task.version,
             },
@@ -530,7 +528,7 @@ class TaskNegotiationService:
             if clean_next and clean_next != task.assignee_id:
                 if clean_next != "UNASSIGNED":
                     if clean_next not in members_map:
-                        raise NotFoundError("建议转派成员不在当前工作区内。")
+                        raise NotFoundError(t("neg.reassign_not_in_scope"))
                     ok, reason = can_assign_to_member(
                         scope=scope,
                         actor_user_id=actor_id,
@@ -538,7 +536,7 @@ class TaskNegotiationService:
                         members_by_user=members_map,
                     )
                     if not ok:
-                        raise ForbiddenScopeError(reason or "无权转派给目标成员。")
+                        raise ForbiddenScopeError(reason or t("neg.reassign_denied"))
                 task.assignee_id = clean_next
                 task.pending_handoff_to = None
                 assignee_changed = True
@@ -693,11 +691,11 @@ class TaskNegotiationService:
                 sug_uid = item["proposed_changes"].get("suggested_assignee_id")
                 if isinstance(sug_uid, str) and sug_uid:
                     item["suggested_assignee_name"] = (
-                        "待认领池" if sug_uid == "UNASSIGNED" else member_names.get(sug_uid, sug_uid)
+                        t("scope.unassigned_pool") if sug_uid == "UNASSIGNED" else member_names.get(sug_uid, sug_uid)
                     )
             return {
                 "negotiation_presets": presets,
-                "decline_reasons": list(DEFAULT_DECLINE_REASONS),
+                "decline_reasons": list(default_decline_reasons()),
             }
 
     def build_ai_suggest_context(self, principal: Principal, task_id: str) -> dict[str, Any]:
@@ -757,7 +755,7 @@ class TaskNegotiationService:
     ) -> list[dict[str, Any]]:
         ensure_permission(principal, "tasks:act")
         if not principal.user_id:
-            raise ForbiddenScopeError("任务协商需要明确的用户身份。")
+            raise ForbiddenScopeError(t("neg.user_required"))
         with self._uow() as uow:
             task, scope, members = self._load_negotiable_task(uow, principal, task_id)
             prefs_by_user = self._load_member_prefs(uow, members)
@@ -787,12 +785,12 @@ class TaskNegotiationService:
                 impact = self._compute_impact(uow, task=task, changes=changes, all_tasks=all_tasks_by_id)
                 sug_uid = changes.get("suggested_assignee_id")
                 sug_name = (
-                    "待认领池"
+                    t("scope.unassigned_pool")
                     if sug_uid == "UNASSIGNED"
                     else (member_names.get(sug_uid, sug_uid) if isinstance(sug_uid, str) else None)
                 )
-                label = str(raw.get("label") or clean_summary[:18]).strip()[:24] or "AI 推荐方案"
-                desc = str(raw.get("description") or "结合当前排期与任务内容智能生成").strip()[:80]
+                label = str(raw.get("label") or clean_summary[:18]).strip()[:24] or t("neg.ai_label_fallback")
+                desc = str(raw.get("description") or t("neg.ai_desc_fallback")).strip()[:80]
                 items.append(
                     {
                         "suggestion_id": f"ai_neg_{idx + 1}",

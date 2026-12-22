@@ -95,11 +95,11 @@ def _derive_handle(username: str | None, email_clean: str | None) -> str:
     raw_handle = normalize_handle(username)
     if not raw_handle:
         if email_clean is None:
-            raise ValidationError("请填写用户名或绑定邮箱。")
+            raise ValidationError(t("auth.handle_required"))
         local_part = re.sub(r"[^a-zA-Z0-9_.-]+", "_", email_clean.split("@", 1)[0]).strip("._-")
         return (local_part if len(local_part) >= 2 else "member")[:24]
     if not USERNAME_RE.fullmatch(raw_handle):
-        raise ValidationError("账号 ID 需为 2–32 位字母、数字、下划线、点或连字符。")
+        raise ValidationError(t("auth.username_invalid"))
     return raw_handle
 
 
@@ -120,9 +120,9 @@ def _resolve_unique_username(
     else:
         username_clean = raw_handle
         if uow.users.get_by_username(username_clean) is not None:
-            raise ValidationError(f"账号 ID '@{username_clean}' 已被使用。")
+            raise ValidationError(t("auth.username_taken", username=username_clean))
     if email_clean is not None and uow.users.get_by_email(email_clean) is not None:
-        raise ValidationError("该邮箱已被注册。")
+        raise ValidationError(t("auth.email_taken"))
     return username_clean
 
 
@@ -134,10 +134,11 @@ def _provision_initial_scopes(
     username: str,
     now: datetime,
     create_default_workspace: bool,
+    locale: str,
 ) -> None:
     personal = Scope(
         scope_id=user.personal_scope_id,
-        name="私事",
+        name=t("scope.personal_name", locale=locale),
         parent_scope_id=None,
         liaison_user_id=user.user_id,
         accent_color="#7C3AED",
@@ -158,7 +159,7 @@ def _provision_initial_scopes(
     if create_default_workspace:
         default_exists = uow.scopes.get_scope("default") is not None
         ws_id = f"ws_{user.user_id}" if default_exists else "default"
-        ws_name = "我的工作区" if default_exists else "默认工作区"
+        ws_name = t("scope.my_workspace" if default_exists else "scope.default_workspace", locale=locale)
         ws = Scope(
             scope_id=ws_id,
             name=ws_name,
@@ -214,7 +215,7 @@ class AuthCredentialsMixin:
         )
         if outcome.session_token is None:
             raise ForbiddenScopeError(
-                outcome.message or "需要完成邮箱验证后才能登录。",
+                outcome.message or t("auth.email_verification_login_required"),
                 code="EMAIL_NOT_VERIFIED",
             )
         return outcome.user, outcome.session_token
@@ -235,13 +236,13 @@ class AuthCredentialsMixin:
     ) -> RegisterOutcome:
         email_clean = email.strip().lower() if email and email.strip() else None
         if email_clean is not None and not EMAIL_RE.fullmatch(email_clean):
-            raise ValidationError("请输入有效的邮箱地址。")
+            raise ValidationError(t("auth.email_invalid"))
 
         raw_handle = _derive_handle(username, email_clean)
         if len(password) < MIN_PASSWORD_LENGTH:
-            raise ValidationError(f"密码至少需要 {MIN_PASSWORD_LENGTH} 个字符。")
+            raise ValidationError(t("auth.password_min_length", min_len=MIN_PASSWORD_LENGTH))
         if confirm_password is not None and confirm_password != password:
-            raise ValidationError("两次输入的密码不一致。")
+            raise ValidationError(t("auth.passwords_mismatch"))
         explicit_tz = timezone.strip() if timezone and timezone.strip() else None
         if explicit_tz is not None:
             validate_timezone(explicit_tz)
@@ -271,13 +272,13 @@ class AuthCredentialsMixin:
             if not is_first_user:
                 if settings_snapshot.registration_mode == "closed":
                     raise ForbiddenScopeError(
-                        "当前站点已关闭新用户注册，请联系管理员。",
+                        t("auth.registration_closed"),
                         code="REGISTRATION_CLOSED",
                     )
                 if settings_snapshot.registration_mode == "invite_only" and not has_valid_invite:
-                    raise ForbiddenScopeError("当前实例仅允许通过有效邀请链接注册。", code="INVITE_REQUIRED")
+                    raise ForbiddenScopeError(t("auth.invite_required"), code="INVITE_REQUIRED")
                 if settings_snapshot.email_verification_required and email_clean is None:
-                    raise ValidationError("当前站点开启了邮箱验证，注册时请填写邮箱。")
+                    raise ValidationError(t("auth.email_required_for_signup"))
 
             username_clean = _resolve_unique_username(
                 uow,
@@ -312,6 +313,7 @@ class AuthCredentialsMixin:
                 username=username_clean,
                 now=now,
                 create_default_workspace=create_default_workspace,
+                locale=resolved_locale,
             )
 
             if settings_snapshot.email_verification_required and not is_first_user:
@@ -345,9 +347,9 @@ class AuthCredentialsMixin:
         with self._uow_factory() as uow:
             user = uow.users.get_by_username(ident) or uow.users.get_by_email(ident)
             if user is None or not user.password_hash or not self._hasher.verify_password(password, user.password_hash):
-                raise UnauthorizedError("账号或密码错误。")
+                raise UnauthorizedError(t("auth.invalid_credentials"))
             if user.is_disabled:
-                raise ForbiddenScopeError("该账号已被管理员禁用，请联系系统管理员。", code="ACCOUNT_DISABLED")
+                raise ForbiddenScopeError(t("auth.account_disabled"), code="ACCOUNT_DISABLED")
 
             settings = uow.admin.get_settings()
             if (
@@ -357,7 +359,7 @@ class AuthCredentialsMixin:
             ):
                 smtp_ok = bool(self._mailer is not None and self._mailer.is_configured(settings))
                 raise ForbiddenScopeError(
-                    "当前站点开启了邮箱验证，请先验证邮箱后再登录。",
+                    t("auth.email_verification_required"),
                     code="EMAIL_NOT_VERIFIED",
                     meta={"email": user.email or "", "smtp_configured": smtp_ok},
                 )
@@ -381,7 +383,7 @@ class AuthCredentialsMixin:
 
     def authenticate_bearer_or_session(self, raw_token: str | None) -> Principal:
         if not raw_token:
-            raise UnauthorizedError("请先登录或提供有效访问令牌。")
+            raise UnauthorizedError(t("auth.auth_required"))
 
         token_hash = hash_token_sha256(raw_token)
         now = self._clock.now()
@@ -389,13 +391,13 @@ class AuthCredentialsMixin:
             with self._uow_factory() as uow:
                 tok = uow.tokens.get_by_hash(token_hash)
                 if tok is None or tok.revoked_at is not None:
-                    raise UnauthorizedError("访问令牌无效或已吊销。")
+                    raise UnauthorizedError(t("auth.token_invalid"))
                 if tok.expires_at is not None and tok.expires_at <= now:
-                    raise UnauthorizedError("访问令牌已过期。")
+                    raise UnauthorizedError(t("auth.token_expired"))
                 if tok.user_id:
                     owner = uow.users.get_by_id(tok.user_id)
                     if owner is None or owner.is_disabled:
-                        raise UnauthorizedError("所属账号已被禁用。", code="ACCOUNT_DISABLED")
+                        raise UnauthorizedError(t("auth.account_disabled"), code="ACCOUNT_DISABLED")
                 uow.tokens.touch_last_used(tok.token_id, now)
                 uow.commit()
                 return Principal(
@@ -412,7 +414,7 @@ class AuthCredentialsMixin:
             if info is not None:
                 user = uow.users.get_by_id(info[1])
                 if user is None or user.is_disabled:
-                    raise UnauthorizedError("该账号已被管理员禁用。", code="ACCOUNT_DISABLED")
+                    raise UnauthorizedError(t("auth.account_disabled"), code="ACCOUNT_DISABLED")
                 return Principal(
                     principal_type="user",
                     user_id=info[1],
@@ -421,13 +423,13 @@ class AuthCredentialsMixin:
                     allowed_scope_ids=None,
                     is_instance_admin=user.is_instance_admin,
                 )
-        raise UnauthorizedError("会话已失效，请重新登录。")
+        raise UnauthorizedError(t("auth.session_expired"))
 
     def get_user_and_prefs(self, user_id: str) -> tuple[User, UserPreferences]:
         with self._uow_factory() as uow:
             user = uow.users.get_by_id(user_id)
             if user is None:
-                raise NotFoundError("用户不存在。")
+                raise NotFoundError(t("auth.user_not_found"))
             prefs = uow.users.get_preferences(user_id) or UserPreferences(user_id=user_id)
             return user, prefs
 
@@ -450,21 +452,21 @@ class AuthCredentialsMixin:
         with self._uow_factory() as uow:
             user = uow.users.get_by_id(user_id)
             if user is None:
-                raise NotFoundError("用户不存在。")
+                raise NotFoundError(t("auth.user_not_found"))
 
             if username is not None:
                 cleaned_un = normalize_handle(username)
                 if not USERNAME_RE.fullmatch(cleaned_un):
-                    raise ValidationError("账号 ID 需为 2–32 位字母、数字、下划线、点或连字符。")
+                    raise ValidationError(t("auth.username_invalid"))
                 other_un = uow.users.get_by_username(cleaned_un)
                 if other_un is not None and other_un.user_id != user.user_id:
-                    raise ValidationError(f"账号 ID '@{cleaned_un}' 已被其他账号占用。")
+                    raise ValidationError(t("auth.username_taken_other", username=cleaned_un))
                 user.username = cleaned_un
 
             if display_name is not None:
                 cleaned_dn = display_name.strip()
                 if not cleaned_dn:
-                    raise ValidationError("显示名称不能为空。")
+                    raise ValidationError(t("auth.display_name_empty"))
                 user.display_name = cleaned_dn[:30]
                 uow.scopes.update_active_member_display_name(user.user_id, user.display_name)
 
@@ -475,10 +477,10 @@ class AuthCredentialsMixin:
                 cleaned_em = email.strip().lower()
                 if cleaned_em:
                     if not EMAIL_RE.fullmatch(cleaned_em):
-                        raise ValidationError("请输入有效的邮箱地址。")
+                        raise ValidationError(t("auth.email_invalid"))
                     other = uow.users.get_by_email(cleaned_em)
                     if other is not None and other.user_id != user.user_id:
-                        raise ValidationError("该邮箱已被其他账号使用。")
+                        raise ValidationError(t("auth.email_taken_other"))
                     if cleaned_em != (user.email or ""):
                         user.email = cleaned_em
                         user.email_verified_at = None
@@ -501,13 +503,13 @@ class AuthCredentialsMixin:
         revoke_other_sessions: bool = True,
     ) -> int:
         if len(new_password) < MIN_PASSWORD_LENGTH:
-            raise ValidationError(f"新密码至少需要 {MIN_PASSWORD_LENGTH} 个字符。")
+            raise ValidationError(t("auth.new_password_min_length", min_len=MIN_PASSWORD_LENGTH))
         with self._uow_factory() as uow:
             user = uow.users.get_by_id(user_id)
             if user is None or not user.password_hash:
-                raise NotFoundError("用户不存在。")
+                raise NotFoundError(t("auth.user_not_found"))
             if not self._hasher.verify_password(current_password, user.password_hash):
-                raise UnauthorizedError("当前密码不正确。")
+                raise UnauthorizedError(t("auth.current_password_wrong"))
             user.password_hash = self._hasher.hash_password(new_password)
             uow.users.save(user)
 

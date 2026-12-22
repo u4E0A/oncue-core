@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from oncue.domain.errors import VersionConflictError
+from oncue.domain.i18n import t
 from oncue.domain.models import CanonicalFact
 from oncue.infra.sql.dialect import RowMapping
 from oncue.infra.sql.repositories.base import SQLRepository
@@ -83,7 +84,7 @@ class SQLFactRepository(SQLRepository):
             if cur.rowcount == 0:
                 latest = self.get_fact(fact.fact_id)
                 raise VersionConflictError(
-                    "项目资料已被其他人更新，请刷新后重试。",
+                    t("error.version_conflict.fact"),
                     meta={"current_version": latest.version if latest else None},
                 )
 

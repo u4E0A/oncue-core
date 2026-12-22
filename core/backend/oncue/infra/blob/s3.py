@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import quote
 
 from oncue.domain.errors import NotFoundError
+from oncue.domain.i18n import t
 from oncue.domain.models import BlobBackendKind
 from oncue.infra.blob.local import normalize_blob_key
 
@@ -152,7 +153,7 @@ class S3BlobStorage:
             code = _error_code(exc)
             status = _error_http_status(exc)
             if code in {"NoSuchKey", "404", "NotFound"} or status == 404:
-                raise NotFoundError("附件文件不存在或已被清理。") from exc
+                raise NotFoundError(t("blob.not_found")) from exc
             raise
         body = resp["Body"]
         try:

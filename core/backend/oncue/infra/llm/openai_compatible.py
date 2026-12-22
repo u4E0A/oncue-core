@@ -16,6 +16,7 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, SecretStr
 
 from oncue.domain.errors import LLMNotConfiguredError, LLMUpstreamError, ValidationError
+from oncue.domain.i18n import t
 from oncue.domain.ports import LLMRole, SecretCipher, UnitOfWork
 from oncue.infra.config import Settings
 from oncue.infra.net_guard import validate_outbound_url
@@ -234,9 +235,9 @@ class OpenAICompatibleLLMProvider:
 
         if not base_url or (require_model and not model):
             msg = (
-                "请先填写模型接口 Base URL 与模型名称。"
+                t("llm.missing_config_user")
                 if allow_override_mode
-                else "尚未配置可用 AI 模型，请联系管理员在系统后台配置，或使用「直接创建」。"
+                else t("llm.missing_config_admin")
             )
             raise LLMNotConfiguredError(msg)
 
@@ -245,7 +246,7 @@ class OpenAICompatibleLLMProvider:
                 base_url,
                 allow_private=self._settings.allow_private_outbound_urls,
                 allow_loopback=allow_loopback,
-                field_label="AI 模型接口地址",
+                field_label=t("url.llm_endpoint_label"),
             ).rstrip("/")
 
         host = (urlparse(base_url).hostname or "").lower()
@@ -253,9 +254,9 @@ class OpenAICompatibleLLMProvider:
             api_key = "ollama"
         if require_api_key and not api_key:
             msg = (
-                "请填写 AI 模型 API Key。"
+                t("llm.missing_key_user")
                 if allow_override_mode
-                else "尚未配置 AI 模型 API Key，请联系管理员在系统后台完善配置。"
+                else t("llm.missing_key_admin")
             )
             raise LLMNotConfiguredError(msg)
 
@@ -355,7 +356,7 @@ class OpenAICompatibleLLMProvider:
             last_exc = exc
 
         raise LLMUpstreamError(
-            f"AI 服务调用失败：{last_exc}",
+            t("llm.call_failed", error=last_exc),
             meta={"role": role},
         ) from last_exc
 
@@ -393,7 +394,7 @@ class OpenAICompatibleLLMProvider:
             }
         except Exception as exc:
             raise LLMUpstreamError(
-                f"模型连通性测试失败：{exc}",
+                t("llm.test_failed", error=exc),
                 meta={"model": ep.model},
             ) from exc
 
@@ -426,14 +427,14 @@ class OpenAICompatibleLLMProvider:
                 "ok": False,
                 "models": [],
                 "latency_ms": 0,
-                "error": "请先填写以 http:// 或 https:// 开头的模型接口 Base URL。",
+                "error": t("llm.models_bad_url"),
             }
         try:
             base_url = validate_outbound_url(
                 base_url,
                 allow_private=self._settings.allow_private_outbound_urls,
                 allow_loopback=allow_loopback,
-                field_label="AI 模型接口地址",
+                field_label=t("url.llm_endpoint_label"),
             ).rstrip("/")
         except ValidationError as exc:
             return {
@@ -452,7 +453,7 @@ class OpenAICompatibleLLMProvider:
             candidates.append(f"{base_url}/v1/models")
 
         t0 = time.perf_counter()
-        last_err = "接口未返回可用模型清单"
+        last_err = t("llm.models_no_list")
         try:
             async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
                 for idx, url in enumerate(candidates):
@@ -460,7 +461,7 @@ class OpenAICompatibleLLMProvider:
                     if resp.status_code == 404 and idx + 1 < len(candidates):
                         continue
                     if resp.status_code >= 400:
-                        last_err = f"上游返回 HTTP {resp.status_code}"
+                        last_err = t("llm.models_upstream_status", status=resp.status_code)
                         continue
                     payload = resp.json()
                     models = self._extract_model_ids(payload)
@@ -470,7 +471,7 @@ class OpenAICompatibleLLMProvider:
                             "ok": False,
                             "models": [],
                             "latency_ms": elapsed_ms,
-                            "error": "接口未返回模型列表，请手动输入模型名称。",
+                            "error": t("llm.models_empty"),
                         }
                     return {
                         "ok": True,
@@ -486,7 +487,7 @@ class OpenAICompatibleLLMProvider:
             "ok": False,
             "models": [],
             "latency_ms": elapsed_ms,
-            "error": f"获取模型列表失败（{last_err}），可直接在上方手动填写模型名称。",
+            "error": t("llm.models_failed", error=last_err),
         }
 
     @staticmethod

@@ -500,7 +500,7 @@ def test_vocative_help_delegation_flexible_promotion_and_overlap_guard(fixed_clo
     # Anchor draft (09:00, 90m) is trimmed cleanly to 30m before explicit 09:30 task
     assert by_id["d_early_anchor"].duration_minutes == 30
     # Unresolvable explicit overlap (09:30 60m vs 10:00) flags missing_slots clearly
-    assert "与同日日程时间重叠" in by_id["d_clash"].missing_slots
+    assert "Overlaps same-day event" in by_id["d_clash"].missing_slots
 
 
 def test_multilingual_schema_first_attribution_and_visual_width(fixed_clock: FixedClock) -> None:

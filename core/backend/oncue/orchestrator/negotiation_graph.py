@@ -10,6 +10,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
+from oncue.domain.i18n import t
 from oncue.domain.ports import Clock, LLMProvider, UoWFactory
 from oncue.domain.services import RebalanceService
 from oncue.orchestrator.common import (
@@ -116,7 +117,7 @@ class _NegotiationNodes:
         action = str(decision_payload.get("action", "decide"))
         if action == "replan":
             return {
-                "last_feedback": str(decision_payload.get("reason") or "需重新试算其他空档"),
+                "last_feedback": str(decision_payload.get("reason") or t("orch.neg_recalculate")),
                 "final_status": "REPLAN",
             }
         if action == "team_a_respond":

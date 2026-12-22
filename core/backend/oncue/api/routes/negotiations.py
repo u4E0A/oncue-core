@@ -14,6 +14,7 @@ from oncue.api.schemas import (
     ResolveTaskNegotiationRequest,
     SubmitTaskNegotiationRequest,
 )
+from oncue.domain.i18n import t
 from oncue.domain.models import Principal
 from oncue.orchestrator.task_negotiation import parse_task_negotiation_message
 from oncue.orchestrator.task_suggestions import generate_ai_negotiation_suggestions
@@ -36,7 +37,7 @@ async def parse_task_negotiation(
         principal,
         role="negotiation",
         prompt_key="task_negotiation_parse",
-        unconfigured_detail="尚未配置 AI 模型或 API Key，无法自动解析协商内容，请直接填写下方表单。",
+        unconfigured_detail=t("neg.unconfigured_parse"),
     ) as (llm, prompt_tpl):
         parsed = await parse_task_negotiation_message(
             llm=llm,
@@ -159,7 +160,7 @@ async def generate_task_negotiation_ai_suggestions(
         principal,
         role="negotiation",
         prompt_key="task_negotiation_suggest",
-        unconfigured_detail="尚未配置 AI 模型，无法生成协商备选方案。",
+        unconfigured_detail=t("neg.unconfigured_suggest"),
     ) as (llm, prompt_tpl):
         out = await generate_ai_negotiation_suggestions(
             llm=llm,

@@ -15,6 +15,7 @@ from oncue.domain.errors import (
     PlanLimitExceededError,
     ValidationError,
 )
+from oncue.domain.i18n import t
 from oncue.domain.models import DomainEvent, Principal, TaskAttachment, TaskAuditEntry
 from oncue.domain.ports import BlobStorage, Clock, IdGenerator, UnitOfWork, UoWFactory
 from oncue.domain.rules.privacy import (
@@ -107,7 +108,7 @@ class AttachmentService:
         if ent.max_attachment_bytes is not None and incoming_bytes > ent.max_attachment_bytes:
             limit_mb = max(1, round(ent.max_attachment_bytes / (1024 * 1024)))
             raise PlanLimitExceededError(
-                f"单个附件大小超出当前套餐上限（最大 {limit_mb} MB），请升级套餐或压缩文件。",
+                t("attachment.limit_single", limit_mb=limit_mb),
                 http_status=413,
                 meta={
                     "limit_kind": "max_attachment_bytes",
@@ -130,7 +131,7 @@ class AttachmentService:
             if used_bytes + incoming_bytes > ent.max_storage_bytes:
                 limit_mb = max(1, round(ent.max_storage_bytes / (1024 * 1024)))
                 raise PlanLimitExceededError(
-                    f"附件存储空间已达当前套餐上限（总容量 {limit_mb} MB），请清理旧附件或升级套餐。",
+                    t("attachment.limit_storage", limit_mb=limit_mb),
                     meta={
                         "limit_kind": "max_storage_bytes",
                         "used_bytes": used_bytes,
@@ -158,11 +159,11 @@ class AttachmentService:
     ) -> tuple[TaskAttachment, list[DomainEvent]]:
         ensure_permission(principal, "tasks:write")
         if not data:
-            raise ValidationError("附件内容不能为空。")
+            raise ValidationError(t("attachment.empty"))
         if len(data) > self._max_file_bytes:
             limit_mb = max(1, round(self._max_file_bytes / (1024 * 1024)))
             raise DomainError(
-                f"单个附件大小超出上限（最大 {limit_mb} MB）。",
+                t("attachment.limit_single", limit_mb=limit_mb),
                 code="ATTACHMENT_TOO_LARGE",
                 http_status=413,
                 title="Attachment exceeds maximum allowed size",
@@ -176,12 +177,12 @@ class AttachmentService:
         with self._uow() as uow:
             task = uow.tasks.get_task(task_id)
             if task is None:
-                raise NotFoundError("任务不存在。")
+                raise NotFoundError(t("task.not_found"))
             require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
 
             existing_count = uow.attachments.count_for_task(task_id)
             if existing_count >= self._max_per_task:
-                raise ValidationError(f"单个任务最多支持挂载 {self._max_per_task} 个附件。")
+                raise ValidationError(t("attachment.max_per_task", max_count=self._max_per_task))
 
             uploader_key = principal.user_id or ""
             quota_owner_id = resolve_scope_quota_owner_id(
@@ -222,10 +223,10 @@ class AttachmentService:
 
                 locked_task = uow.tasks.get_task(task_id)
                 if locked_task is None:
-                    raise NotFoundError("任务不存在。")
+                    raise NotFoundError(t("task.not_found"))
                 require_scope_access(uow, principal, locked_task.scope_id, write=True, require_exists=False)
                 if uow.attachments.count_for_task(task_id) >= self._max_per_task:
-                    raise ValidationError(f"单个任务最多支持挂载 {self._max_per_task} 个附件。")
+                    raise ValidationError(t("attachment.max_per_task", max_count=self._max_per_task))
                 self._enforce_attachment_limits(
                     uow,
                     scope_id=locked_task.scope_id,
@@ -279,7 +280,7 @@ class AttachmentService:
         with self._uow() as uow:
             att = uow.attachments.get(attachment_id)
             if att is None:
-                raise NotFoundError("附件不存在。")
+                raise NotFoundError(t("attachment.not_found"))
             load_readable_task(uow, principal, att.task_id)
 
         effective_inline = bool(inline and is_safe_inline_content_type(att.content_type))
@@ -307,10 +308,10 @@ class AttachmentService:
         with self._uow() as uow:
             att = uow.attachments.get(attachment_id)
             if att is None:
-                raise NotFoundError("附件不存在。")
+                raise NotFoundError(t("attachment.not_found"))
             task = uow.tasks.get_task(att.task_id)
             if task is None:
-                raise NotFoundError("所属任务不存在。")
+                raise NotFoundError(t("attachment.task_not_found"))
             member = (
                 uow.scopes.get_member(task.scope_id, principal.user_id)
                 if principal.user_id is not None
@@ -326,7 +327,7 @@ class AttachmentService:
                 )
             )
             if not is_privileged:
-                raise ForbiddenScopeError("仅上传者、任务相关成员或工作区管理员可删除此附件。")
+                raise ForbiddenScopeError(t("attachment.delete_denied"))
 
             uow.attachments.delete(att.attachment_id)
             uow.tasks.append_audit(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from oncue.domain.errors import NotFoundError, ValidationError
+from oncue.domain.i18n import t
 from oncue.domain.models import CanonicalFact, DomainEvent, Principal, TaskCard
 from oncue.domain.ports import Clock, EventPublishFn, IdGenerator, UnitOfWork, UoWFactory
 from oncue.domain.rules.privacy import ensure_permission
@@ -67,13 +68,13 @@ class FactService:
     ) -> tuple[CanonicalFact, list[DomainEvent]]:
         ensure_permission(principal, "facts:write")
         if not label.strip() or not definition.strip() or not value.strip():
-            raise ValidationError("项目资料的名称、说明和内容均不能为空。")
+            raise ValidationError(t("fact.fields_required"))
         fid = fact_id or self._id_gen.new_id("fact")
 
         with self._uow() as uow:
             require_scope_access(uow, principal, scope_id, write=True, require_exists=False)
             if uow.facts.get_fact(fid) is not None:
-                raise ValidationError(f"项目资料「{fid}」已存在。")
+                raise ValidationError(t("fact.already_exists", fact_id=fid))
             fact = CanonicalFact(
                 fact_id=fid,
                 scope_id=scope_id,
@@ -114,7 +115,7 @@ class FactService:
         with self._uow() as uow:
             fact = uow.facts.get_fact(fact_id)
             if fact is None:
-                raise NotFoundError("项目资料不存在。")
+                raise NotFoundError(t("fact.not_found"))
             require_scope_access(uow, principal, fact.scope_id, write=True, require_exists=False)
 
             prev_version = fact.version
@@ -122,12 +123,12 @@ class FactService:
                 fact.label = label.strip()[:40]
 
             refs = uow.tasks.list_tasks_referencing_fact(fact_id, include_done=False)
-            affected_ids = [t.task_id for t in refs]
-            affected_assignees = tuple({t.assignee_id for t in refs if t.assignee_id != "UNASSIGNED"})
+            affected_ids = [t_item.task_id for t_item in refs]
+            affected_assignees = tuple({t_item.assignee_id for t_item in refs if t_item.assignee_id != "UNASSIGNED"})
 
             if update_mode == "value_only":
                 if value is None or not value.strip():
-                    raise ValidationError("仅更新内容模式需填写新的资料内容。")
+                    raise ValidationError(t("fact.value_required"))
                 fact.value = value.strip()
                 fact.version += 1
                 fact.updated_at = self._clock.now()
@@ -148,7 +149,7 @@ class FactService:
                 )
             else:
                 if definition is None or not definition.strip():
-                    raise ValidationError("修改说明模式需填写新的说明描述。")
+                    raise ValidationError(t("fact.definition_required"))
                 fact.definition = definition.strip()[:240]
                 if value is not None and value.strip():
                     fact.value = value.strip()
@@ -179,16 +180,17 @@ class FactService:
         with self._uow() as uow:
             fact = uow.facts.get_fact(fact_id)
             if fact is None:
-                raise NotFoundError("项目资料不存在。")
+                raise NotFoundError(t("fact.not_found"))
             require_scope_access(uow, principal, fact.scope_id, write=False, require_exists=False)
             tasks = uow.tasks.list_tasks_referencing_fact(fact_id, include_done=True)
             visible: list[TaskCard] = []
-            for t in tasks:
+            for t_item in tasks:
                 t_member = (
-                    principal.user_id is not None and uow.scopes.get_member(t.scope_id, principal.user_id) is not None
+                    principal.user_id is not None
+                    and uow.scopes.get_member(t_item.scope_id, principal.user_id) is not None
                 )
-                if t_member or t.scope_id == fact.scope_id:
-                    visible.append(t)
+                if t_member or t_item.scope_id == fact.scope_id:
+                    visible.append(t_item)
             return visible
 
     def ack_semantic_change(
@@ -199,7 +201,7 @@ class FactService:
             task = uow.tasks.get_task(task_id)
             fact = uow.facts.get_fact(fact_id)
             if task is None or fact is None:
-                raise NotFoundError("任务或项目资料不存在。")
+                raise NotFoundError(t("fact.task_or_fact_missing"))
             require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
             prev_ver = task.version
             task.fact_ack_versions[fact_id] = fact.semantic_version
