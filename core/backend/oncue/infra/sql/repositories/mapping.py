@@ -19,6 +19,11 @@ def decode_datetime(val: str | None) -> datetime | None:
     return datetime.fromisoformat(str(val))
 
 
+def decode_required_datetime(val: object) -> datetime:
+    """Parse a required ISO-8601 database timestamp column."""
+    return datetime.fromisoformat(str(val))
+
+
 def user_from_row(row: RowMapping) -> User:
     cols = set(row.keys())
     raw_tier = str(row["plan_tier"] or "free") if "plan_tier" in cols else "free"

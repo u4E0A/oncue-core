@@ -1,4 +1,4 @@
-"""Personal schedule, Inbox, search, deterministic task CRUD, 11 FSM actions, and ripple preview."""
+"""Personal schedule, Inbox, search, deterministic task CRUD, 12 workflow actions, and ripple preview."""
 
 from __future__ import annotations
 

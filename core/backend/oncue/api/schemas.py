@@ -786,16 +786,14 @@ def task_negotiation_to_dto(
 def enrich_negotiations_dtos(uow: UnitOfWork, items: list[TaskNegotiation]) -> list[dict[str, Any]]:
     if not items:
         return []
-    task_cache: dict[str, TaskCard | None] = {}
+    tasks_by_id = uow.tasks.get_tasks_by_ids([n.task_id for n in items])
     members_cache: dict[str, dict[str, str]] = {}
     out: list[dict[str, Any]] = []
     for n in items:
-        if n.task_id not in task_cache:
-            task_cache[n.task_id] = uow.tasks.get_task(n.task_id)
         if n.scope_id not in members_cache:
             members_cache[n.scope_id] = {m.user_id: m.display_name for m in uow.scopes.list_members(n.scope_id)}
         names = members_cache[n.scope_id]
-        t = task_cache[n.task_id]
+        t = tasks_by_id.get(n.task_id)
         suggested_id = n.proposed_changes.get("suggested_assignee_id")
         suggested_name: str | None = None
         if isinstance(suggested_id, str) and suggested_id:

@@ -13,7 +13,7 @@ from oncue.domain.models import (
 from oncue.domain.rules.dag import are_all_upstream_done
 from oncue.domain.rules.notifications import build_notification_if_eligible
 from oncue.domain.rules.state_machine import validate_task_invariants
-from oncue.domain.services.common import emit_domain_event
+from oncue.domain.services.common import emit_domain_event, normalize_utc_or_aware
 from oncue.domain.services.task_actions.context import ActionContext
 from oncue.domain.services.task_support import ensure_can_assign, sync_time_block
 
@@ -98,9 +98,7 @@ def complete_and_relay(ctx: ActionContext) -> None:
 
     next_due: datetime | None = None
     if data.get("next_due_at"):
-        next_due = datetime.fromisoformat(str(data["next_due_at"]))
-        if next_due.tzinfo is None:
-            next_due = next_due.replace(tzinfo=now.tzinfo)
+        next_due = normalize_utc_or_aware(datetime.fromisoformat(str(data["next_due_at"])), now)
 
     relay_fact_refs = list(task.fact_refs)
     relay_fact_acks: dict[str, int] = {}

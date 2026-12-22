@@ -18,21 +18,8 @@ class SQLUserRepository(SQLRepository):
         return user_from_row(row) if row else None
 
     def get_by_ids(self, user_ids: Sequence[str]) -> dict[str, User]:
-        unique_ids = list(dict.fromkeys(uid for uid in user_ids if uid))
-        if not unique_ids:
-            return {}
-        out: dict[str, User] = {}
-        for start in range(0, len(unique_ids), 500):
-            chunk = unique_ids[start : start + 500]
-            placeholders = ", ".join("?" for _ in chunk)
-            rows = self._conn.execute(
-                f"SELECT * FROM users WHERE user_id IN ({placeholders})",
-                tuple(chunk),
-            ).fetchall()
-            for row in rows:
-                user = user_from_row(row)
-                out[user.user_id] = user
-        return out
+        rows = self._fetchall_by_ids("SELECT * FROM users WHERE user_id IN ({placeholders})", user_ids)
+        return {user.user_id: user for user in (user_from_row(r) for r in rows)}
 
     def lock_user(self, user_id: str) -> None:
         self._begin_write()
@@ -55,6 +42,34 @@ class SQLUserRepository(SQLRepository):
         rows = self._conn.execute("SELECT * FROM users ORDER BY created_at").fetchall()
         return [user_from_row(r) for r in rows]
 
+    def _run_ranked_user_search(
+        self,
+        branches: list[tuple[str, Sequence[object]]],
+        *,
+        order_by: str,
+        limit: int,
+    ) -> list[User]:
+        union_sql = "\n                    UNION ALL\n                    ".join(sql for sql, _ in branches)
+        params: list[object] = []
+        for _, branch_params in branches:
+            params.extend(branch_params)
+        params.append(limit)
+        rows = self._conn.execute(
+            f"""
+            WITH hits AS (
+                {union_sql}
+            )
+            SELECT u.* FROM (
+                SELECT user_id, MIN(rk) AS best_rk FROM hits GROUP BY user_id
+            ) h
+            JOIN users u ON u.user_id = h.user_id
+            ORDER BY {order_by}
+            LIMIT ?
+            """,
+            tuple(params),
+        ).fetchall()
+        return [user_from_row(r) for r in rows]
+
     def search_users(self, query: str, *, limit: int = 10) -> list[User]:
         raw = query.strip()
         if not raw:
@@ -65,90 +80,52 @@ class SQLUserRepository(SQLRepository):
             return []
         last_ord = ord(clean[-1])
         prefix_hi = f"{clean[:-1]}{chr(last_ord + 1)}" if last_ord < 0x10FFFF else None
+        escaped = escape_like_pattern(clean)
 
         if starts_at:
             if prefix_hi is not None:
-                rows = self._conn.execute(
-                    """
-                    WITH hits AS (
-                        SELECT user_id, 0 AS rk FROM users
-                        WHERE is_disabled = 0 AND username = ?
-                        UNION ALL
-                        SELECT user_id, 1 AS rk FROM users
-                        WHERE is_disabled = 0 AND username >= ? AND username < ?
-                    )
-                    SELECT u.* FROM (
-                        SELECT user_id, MIN(rk) AS best_rk FROM hits GROUP BY user_id
-                    ) h
-                    JOIN users u ON u.user_id = h.user_id
-                    ORDER BY h.best_rk ASC, u.username ASC, u.created_at ASC
-                    LIMIT ?
-                    """,
-                    (clean, clean, prefix_hi, limit),
-                ).fetchall()
-            else:
-                escaped = escape_like_pattern(clean)
-                rows = self._conn.execute(
-                    """
-                    SELECT * FROM users
-                    WHERE is_disabled = 0 AND LOWER(username) LIKE ? ESCAPE '!'
-                    ORDER BY CASE WHEN username = ? THEN 0 ELSE 1 END, username ASC
-                    LIMIT ?
-                    """,
-                    (f"{escaped}%", clean, limit),
-                ).fetchall()
+                return self._run_ranked_user_search(
+                    [
+                        ("SELECT user_id, 0 AS rk FROM users WHERE is_disabled = 0 AND username = ?", (clean,)),
+                        (
+                            "SELECT user_id, 1 AS rk FROM users WHERE is_disabled = 0"
+                            " AND username >= ? AND username < ?",
+                            (clean, prefix_hi),
+                        ),
+                    ],
+                    order_by="h.best_rk ASC, u.username ASC, u.created_at ASC",
+                    limit=limit,
+                )
+            rows = self._conn.execute(
+                """
+                SELECT * FROM users
+                WHERE is_disabled = 0 AND LOWER(username) LIKE ? ESCAPE '!'
+                ORDER BY CASE WHEN username = ? THEN 0 ELSE 1 END, username ASC
+                LIMIT ?
+                """,
+                (f"{escaped}%", clean, limit),
+            ).fetchall()
             return [user_from_row(r) for r in rows]
 
-        escaped = escape_like_pattern(clean)
         name_like = f"%{escaped}%"
+        branches: list[tuple[str, Sequence[object]]] = [
+            ("SELECT user_id, 0 AS rk FROM users WHERE is_disabled = 0 AND username = ?", (clean,)),
+            ("SELECT user_id, 1 AS rk FROM users WHERE is_disabled = 0 AND email = ?", (clean,)),
+        ]
         if prefix_hi is not None:
-            rows = self._conn.execute(
-                """
-                WITH hits AS (
-                    SELECT user_id, 0 AS rk FROM users
-                    WHERE is_disabled = 0 AND username = ?
-                    UNION ALL
-                    SELECT user_id, 1 AS rk FROM users
-                    WHERE is_disabled = 0 AND email = ?
-                    UNION ALL
-                    SELECT user_id, 2 AS rk FROM users
-                    WHERE is_disabled = 0 AND username >= ? AND username < ?
-                    UNION ALL
-                    SELECT user_id, 3 AS rk FROM users
-                    WHERE is_disabled = 0 AND LOWER(display_name) LIKE ? ESCAPE '!'
+            branches.append(
+                (
+                    "SELECT user_id, 2 AS rk FROM users WHERE is_disabled = 0 AND username >= ? AND username < ?",
+                    (clean, prefix_hi),
                 )
-                SELECT u.* FROM (
-                    SELECT user_id, MIN(rk) AS best_rk FROM hits GROUP BY user_id
-                ) h
-                JOIN users u ON u.user_id = h.user_id
-                ORDER BY h.best_rk ASC, u.created_at ASC
-                LIMIT ?
-                """,
-                (clean, clean, clean, prefix_hi, name_like, limit),
-            ).fetchall()
-        else:
-            rows = self._conn.execute(
-                """
-                WITH hits AS (
-                    SELECT user_id, 0 AS rk FROM users
-                    WHERE is_disabled = 0 AND username = ?
-                    UNION ALL
-                    SELECT user_id, 1 AS rk FROM users
-                    WHERE is_disabled = 0 AND email = ?
-                    UNION ALL
-                    SELECT user_id, 3 AS rk FROM users
-                    WHERE is_disabled = 0 AND LOWER(display_name) LIKE ? ESCAPE '!'
-                )
-                SELECT u.* FROM (
-                    SELECT user_id, MIN(rk) AS best_rk FROM hits GROUP BY user_id
-                ) h
-                JOIN users u ON u.user_id = h.user_id
-                ORDER BY h.best_rk ASC, u.created_at ASC
-                LIMIT ?
-                """,
-                (clean, clean, name_like, limit),
-            ).fetchall()
-        return [user_from_row(r) for r in rows]
+            )
+        branches.append(
+            (
+                "SELECT user_id, 3 AS rk FROM users WHERE is_disabled = 0 AND LOWER(display_name) LIKE ? ESCAPE '!'",
+                (name_like,),
+            )
+        )
+        return self._run_ranked_user_search(branches, order_by="h.best_rk ASC, u.created_at ASC", limit=limit)
 
     def save(self, user: User) -> None:
         self._begin_write()

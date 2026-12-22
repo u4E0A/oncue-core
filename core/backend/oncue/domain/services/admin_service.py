@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -30,11 +29,18 @@ from oncue.domain.ports import (
     PasswordHasher,
     SecretCipher,
     UnitOfWork,
+    UoWFactory,
 )
 from oncue.domain.prompts import PROMPT_KEY_ORDER, PROMPT_SPECS, PromptSpec
-from oncue.domain.services.common import generate_raw_token, hash_token_sha256
+from oncue.domain.services.common import (
+    EMAIL_RE,
+    MIN_PASSWORD_LENGTH,
+    generate_raw_token,
+    hash_token_sha256,
+    normalize_handle,
+)
 
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL_RE = EMAIL_RE
 
 
 class AdminService:
@@ -42,7 +48,7 @@ class AdminService:
 
     def __init__(
         self,
-        uow_factory: type[UnitOfWork] | object,
+        uow_factory: UoWFactory,
         clock: Clock,
         id_gen: IdGenerator,
         password_hasher: PasswordHasher,
@@ -52,7 +58,7 @@ class AdminService:
         db_path: Path | None = None,
         session_ttl_minutes: int = 30,
     ) -> None:
-        self._uow_factory = uow_factory
+        self._uow_factory: UoWFactory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
         self._hasher = password_hasher
@@ -62,7 +68,7 @@ class AdminService:
         self._session_ttl_minutes = session_ttl_minutes
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator]
+        return self._uow_factory()
 
     @staticmethod
     def _ensure_not_last_active_admin(uow: UnitOfWork, target: User, message: str) -> None:
@@ -655,8 +661,8 @@ class AdminService:
             return target
 
     def force_reset_password(self, actor: User, target_user_id: str, new_password: str) -> int:
-        if len(new_password) < 6:
-            raise ValidationError("新密码至少需要 6 个字符。")
+        if len(new_password) < MIN_PASSWORD_LENGTH:
+            raise ValidationError(f"新密码至少需要 {MIN_PASSWORD_LENGTH} 个字符。")
         now = self._clock.now()
         with self._uow() as uow:
             target = uow.users.get_by_id(target_user_id)
@@ -892,7 +898,7 @@ class AdminService:
 
     @staticmethod
     def _resolve_cli_user(uow: UnitOfWork, ident: str) -> User:
-        clean = ident.strip().lstrip("@").lower()
+        clean = normalize_handle(ident)
         user = uow.users.get_by_username(clean) or uow.users.get_by_email(clean) or uow.users.get_by_id(ident.strip())
         if user is None:
             raise NotFoundError(f"未找到账号 '{ident}'。")
@@ -942,8 +948,8 @@ class AdminService:
             return target
 
     def cli_reset_password(self, ident: str, *, new_password: str) -> User:
-        if len(new_password) < 6:
-            raise ValidationError("新密码至少需要 6 个字符。")
+        if len(new_password) < MIN_PASSWORD_LENGTH:
+            raise ValidationError(f"新密码至少需要 {MIN_PASSWORD_LENGTH} 个字符。")
         with self._uow() as uow:
             target = self._resolve_cli_user(uow, ident)
             target.password_hash = self._hasher.hash_password(new_password)

@@ -24,16 +24,13 @@ from oncue.domain.models import (
     TaskState,
     TimeMode,
 )
-from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
+from oncue.domain.ports import Clock, IdGenerator, UnitOfWork, UoWFactory
 from oncue.domain.rules.dag import (
-    are_all_upstream_done,
     detect_dependency_cycle,
     simulate_ripple,
 )
 from oncue.domain.rules.privacy import (
     ensure_permission,
-    ensure_scope_access,
-    ensure_task_readable,
     is_personal_scope,
     sanitize_time_blocks,
 )
@@ -42,37 +39,37 @@ from oncue.domain.rules.state_machine import (
     validate_action_allowed,
     validate_task_invariants,
 )
-from oncue.domain.rules.time_resolver import find_overlapping_blocks, suggest_free_slots
-from oncue.domain.services.common import emit_domain_event, member_scope_ids_for_shared_links
+from oncue.domain.rules.time_resolver import suggest_free_slots
+from oncue.domain.services.common import (
+    emit_domain_event,
+    load_readable_task,
+    normalize_utc_or_aware,
+    require_scope_access,
+)
 from oncue.domain.services.task_actions import ACTION_HANDLERS
 from oncue.domain.services.task_actions.context import ActionContext
-from oncue.domain.services.task_support import ensure_can_assign, event_targets, sync_time_block
+from oncue.domain.services.task_support import (
+    ensure_can_assign,
+    event_targets,
+    find_hard_lock_overlaps,
+    resolve_ready_or_waiting,
+    sync_time_block,
+)
 
 
 class TaskService:
-    def __init__(self, uow_factory: object, clock: Clock, id_gen: IdGenerator) -> None:
-        self._uow_factory = uow_factory
+    def __init__(self, uow_factory: UoWFactory, clock: Clock, id_gen: IdGenerator) -> None:
+        self._uow_factory: UoWFactory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator, no-any-return]
+        return self._uow_factory()
 
     def get_task(self, principal: Principal, task_id: str) -> TaskCard:
         ensure_permission(principal, "tasks:read")
         with self._uow() as uow:
-            task = uow.tasks.get_task(task_id)
-            if task is None:
-                raise NotFoundError("任务不存在。")
-            is_member = (
-                principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
-            )
-            links = uow.scopes.list_links(task.scope_id)
-            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
-            ensure_task_readable(
-                principal, task, is_scope_member=is_member, links=links, member_scope_ids=member_scope_ids
-            )
-            return task
+            return load_readable_task(uow, principal, task_id)
 
     def get_by_external_ref(self, principal: Principal, system: str, external_id: str) -> TaskCard:
         ensure_permission(principal, "tasks:read")
@@ -95,17 +92,7 @@ class TaskService:
     def list_history(self, principal: Principal, task_id: str) -> list[TaskAuditEntry]:
         ensure_permission(principal, "tasks:read")
         with self._uow() as uow:
-            task = uow.tasks.get_task(task_id)
-            if task is None:
-                raise NotFoundError("任务不存在。")
-            is_member = (
-                principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
-            )
-            links = uow.scopes.list_links(task.scope_id)
-            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
-            ensure_task_readable(
-                principal, task, is_scope_member=is_member, links=links, member_scope_ids=member_scope_ids
-            )
+            load_readable_task(uow, principal, task_id)
             return uow.tasks.list_audits(task_id)
 
     def create_task(
@@ -136,10 +123,7 @@ class TaskService:
         now = self._clock.now()
 
         with self._uow() as uow:
-            if uow.scopes.get_scope(scope_id) is None:
-                raise NotFoundError("工作区不存在。")
-            is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
-            ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
+            require_scope_access(uow, principal, scope_id, write=True, not_found_message="工作区不存在。")
 
             target_assignee = assignee_id or (
                 principal.user_id if is_personal_scope(scope_id) and principal.user_id else "UNASSIGNED"
@@ -173,16 +157,13 @@ class TaskService:
 
             # Check hard lock conflict when assigning exact slot to a real user
             if time_mode == TimeMode.EXACT and due_at is not None and target_assignee != "UNASSIGNED" and not is_shadow:
-                if due_at.tzinfo is None:
-                    due_at = due_at.replace(tzinfo=now.tzinfo)
-                end_at = due_at + timedelta(minutes=duration_minutes)
-                blocks = uow.availability.list_blocks_for_user(
-                    target_assignee,
-                    from_at=due_at - timedelta(days=1),
-                    to_at=end_at + timedelta(days=1),
+                due_at = normalize_utc_or_aware(due_at, now)
+                hard_overlaps, blocks = find_hard_lock_overlaps(
+                    uow,
+                    assignee_id=target_assignee,
+                    start_at=due_at,
+                    duration_minutes=duration_minutes,
                 )
-                overlaps = find_overlapping_blocks(due_at, end_at, blocks)
-                hard_overlaps = [b for b in overlaps if b.rigidity == Rigidity.HARD_LOCK]
                 if hard_overlaps:
                     if mark_conflict_on_hard_lock:
                         initial_state = TaskState.CONFLICT
@@ -320,10 +301,7 @@ class TaskService:
             task = uow.tasks.get_task(task_id)
             if task is None:
                 raise NotFoundError("任务不存在。")
-            is_member = (
-                principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
-            )
-            ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
+            require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
             if task.state in {TaskState.DONE, TaskState.CANCELLED_NOTICE}:
                 raise InvalidStateTransitionError("已完成或已取消的任务不支持直接修改。")
 
@@ -355,8 +333,7 @@ class TaskService:
                 task.due_at = None
                 task.locked_fields.add("due_at")
             elif due_at is not None:
-                if due_at.tzinfo is None:
-                    due_at = due_at.replace(tzinfo=now.tzinfo)
+                due_at = normalize_utc_or_aware(due_at, now)
                 task.due_at = due_at
                 if task.time_mode == TimeMode.TBD:
                     task.time_mode = TimeMode.EXACT
@@ -400,14 +377,13 @@ class TaskService:
                 and task.due_at is not None
                 and task.assignee_id != "UNASSIGNED"
             ):
-                end_at = task.due_at + timedelta(minutes=task.duration_minutes)
-                blocks = uow.availability.list_blocks_for_user(
-                    task.assignee_id,
-                    from_at=task.due_at - timedelta(days=1),
-                    to_at=end_at + timedelta(days=1),
+                hard_overlaps, _ = find_hard_lock_overlaps(
+                    uow,
+                    assignee_id=task.assignee_id,
+                    start_at=task.due_at,
+                    duration_minutes=task.duration_minutes,
+                    exclude_task_id=task.task_id,
                 )
-                overlaps = find_overlapping_blocks(task.due_at, end_at, blocks, exclude_source_id=task.task_id)
-                hard_overlaps = [b for b in overlaps if b.rigidity == Rigidity.HARD_LOCK]
                 if hard_overlaps:
                     raise HardLockConflictError(
                         "目标时段已有锁定日程，无法改期到此时间。",
@@ -461,15 +437,14 @@ class TaskService:
                     task.pending_diff = diffs
                 else:
                     all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
-                    task.state = TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING
+                    task.state = resolve_ready_or_waiting(task, all_tasks)
 
             # Recompute READY vs WAITING if deps changed while active
             elif task.state in {TaskState.READY, TaskState.WAITING}:
                 all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
-                if not are_all_upstream_done(task, all_tasks):
-                    task.state = TaskState.WAITING
-                elif previous_state == TaskState.WAITING:
-                    task.state = TaskState.READY
+                resolved_state = resolve_ready_or_waiting(task, all_tasks)
+                if resolved_state == TaskState.WAITING or previous_state == TaskState.WAITING:
+                    task.state = resolved_state
 
             if assignee_id is not None:
                 clean_assignee = assignee_id.strip() or "UNASSIGNED"
@@ -495,7 +470,7 @@ class TaskService:
                         all_tasks = {
                             t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)
                         }
-                        task.state = TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING
+                        task.state = resolve_ready_or_waiting(task, all_tasks)
                     else:
                         task.state = TaskState.PENDING_CONFIRM
                     uow.negotiations.close_open_for_task(
@@ -566,10 +541,7 @@ class TaskService:
             task = uow.tasks.get_task(task_id)
             if task is None:
                 raise NotFoundError("任务不存在。")
-            is_member = (
-                principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
-            )
-            ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
+            require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
             validate_action_allowed(task.state, action)
 
             ctx = ActionContext(
@@ -624,20 +596,9 @@ class TaskService:
         ensure_permission(principal, "tasks:read")
         now = self._clock.now()
         with self._uow() as uow:
-            task = uow.tasks.get_task(task_id)
-            if task is None:
-                raise NotFoundError("任务不存在。")
-            is_member = (
-                principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
-            )
-            links = uow.scopes.list_links(task.scope_id)
-            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
-            ensure_task_readable(
-                principal, task, is_scope_member=is_member, links=links, member_scope_ids=member_scope_ids
-            )
+            task = load_readable_task(uow, principal, task_id)
 
-            if proposed_due_at.tzinfo is None:
-                proposed_due_at = proposed_due_at.replace(tzinfo=now.tzinfo)
+            proposed_due_at = normalize_utc_or_aware(proposed_due_at, now)
             dur = proposed_duration_minutes or task.duration_minutes
             all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
             blocks = (

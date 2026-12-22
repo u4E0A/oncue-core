@@ -6,28 +6,31 @@ import json
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import datetime, timedelta
-from typing import Any, Literal, TypedDict, cast
+from typing import Any, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from oncue.domain.context_builder import ContextBuilder
-from oncue.domain.models import DomainEvent, PerspectiveMeta, Principal, TimeMode
-from oncue.domain.ports import Clock, EventBus, LLMProvider, UnitOfWork
+from oncue.domain.models import PerspectiveMeta
+from oncue.domain.ports import Clock, EventBus, LLMProvider, UoWFactory
 from oncue.domain.rules.perspective import (
     _has_ambiguous_name_reference,
     resolve_deterministic_assignee,
 )
 from oncue.domain.rules.reconcile import reconcile_draft_proposals
 from oncue.domain.services import TaskService
-from oncue.orchestrator.ingest_graph import (
-    _item_to_proposal,
-    _proposal_to_dict,
+from oncue.orchestrator.common import (
+    build_stage_emitter,
+    commit_drafts_in_order,
     format_calendar_reference,
     format_member_roster,
+    item_to_proposal,
     load_rendered_prompt,
-    parse_flex_window_end_dt,
+    perspective_from_state,
+    principal_from_state,
+    proposal_to_dict,
 )
 from oncue.orchestrator.schemas import IngestExtractionOutput, PlannerFixOutput
 from oncue.orchestrator.tools import DomainTools
@@ -90,44 +93,21 @@ def enforce_dag_chronology(drafts: list[dict[str, Any]]) -> list[dict[str, Any]]
 
 def build_planner_graph(
     *,
-    uow_factory: Callable[[], UnitOfWork],
+    uow_factory: UoWFactory,
     clock: Clock,
     llm_factory: Callable[[str | None], LLMProvider],
     task_service: TaskService,
     checkpointer: BaseCheckpointSaver[Any],
     event_bus: EventBus | None = None,
-    stage_callback: Callable[[str, str], Any] | None = None,
+    stage_callback: Callable[..., Any] | None = None,
 ) -> Any:
     tools = DomainTools(uow_factory)
     ctx_builder = ContextBuilder()
-
-    def _principal_from_state(state: PlannerState) -> Principal:
-        allowed = state.get("allowed_scope_ids")
-        return Principal(
-            principal_type="user",
-            user_id=state["actor_id"],
-            token_id=None,
-            permissions=frozenset(state.get("permissions", [])),
-            allowed_scope_ids=frozenset(allowed) if allowed is not None else None,
-        )
-
-    def _perspective_from_state(state: PlannerState) -> PerspectiveMeta:
-        persp_raw = state.get("perspective", {})
-        mode = str(persp_raw.get("input_mode") or "self_composer")
-        if mode not in ("self_composer", "im_dm", "pasted_dm_to_me", "pasted_dm_from_me", "group_chat"):
-            mode = "self_composer"
-        return PerspectiveMeta(
-            speaker_id=str(persp_raw.get("speaker_id") or state["actor_id"]),
-            addressee_id=persp_raw.get("addressee_id"),
-            input_mode=cast(
-                Literal["self_composer", "im_dm", "pasted_dm_to_me", "pasted_dm_from_me", "group_chat"],
-                mode,
-            ),
-        )
+    _emit_stage = build_stage_emitter(stage_callback)
 
     def _reconcile_items(state: PlannerState, items: list[Any]) -> list[dict[str, Any]]:
         now = clock.now()
-        persp = _perspective_from_state(state)
+        persp = perspective_from_state(state)
         with uow_factory() as uow:
             scope = uow.scopes.get_scope(state["scope_id"])
             members = uow.scopes.list_members(state["scope_id"])
@@ -137,7 +117,7 @@ def build_planner_graph(
         # Reconcile under group_chat rules first so explicit member assignments (even without literal excerpt name)
         # stay intact; then promote unattributed self_composer items ('self'/'unspecified') unless outsider/ambiguous.
         reconciled = reconcile_draft_proposals(
-            proposals=[_item_to_proposal(it) for it in items],
+            proposals=[item_to_proposal(it) for it in items],
             raw_text=state["goal_text"],
             perspective=PerspectiveMeta(persp.speaker_id, persp.addressee_id, "group_chat"),
             scope=scope,
@@ -165,13 +145,12 @@ def build_planner_graph(
                     full_raw_text=state["goal_text"],
                     assignee_relation=d.assignee_relation,
                 )
-        return enforce_dag_chronology([_proposal_to_dict(p) for p in reconciled])
+        return enforce_dag_chronology([proposal_to_dict(p) for p in reconciled])
 
     async def generate_plan(state: PlannerState) -> dict[str, Any]:
-        if stage_callback:
-            await stage_callback(state["run_id"], "planning")
-        principal = _principal_from_state(state)
-        persp = _perspective_from_state(state)
+        await _emit_stage(state["run_id"], "planning", None)
+        principal = principal_from_state(state)
+        persp = perspective_from_state(state)
         with uow_factory() as uow:
             ctx = ctx_builder.build_for_scope(uow, principal, state["scope_id"])
         llm = llm_factory(state["actor_id"])
@@ -216,8 +195,7 @@ def build_planner_graph(
         }
 
     async def verify_conflicts(state: PlannerState) -> dict[str, Any]:
-        if stage_callback:
-            await stage_callback(state["run_id"], "checking_conflicts")
+        await _emit_stage(state["run_id"], "checking_conflicts", None)
         conflicts = tools.check_conflicts(state["scope_id"], state.get("drafts", []))
         return {"conflicts": conflicts}
 
@@ -265,54 +243,17 @@ def build_planner_graph(
         return {}
 
     async def commit_plan(state: PlannerState) -> dict[str, Any]:
-        principal = _principal_from_state(state)
-        scope_id = state["scope_id"]
-        default_tz = clock.now().tzinfo
-        drafts = list(state.get("drafts", []))
-        draft_to_real_id: dict[str, str] = {}
-        committed: list[str] = []
-        emitted_events: list[DomainEvent] = []
-
-        pending = list(drafts)
-        for _ in range(len(pending) + 1):
-            if not pending:
-                break
-            next_pending: list[dict[str, Any]] = []
-            progressed = False
-            for d in pending:
-                dep_drafts = [str(x) for x in d.get("depends_on_draft_ids", [])]
-                if any(
-                    dd not in draft_to_real_id and any(p.get("draft_id") == dd for p in drafts) for dd in dep_drafts
-                ):
-                    next_pending.append(d)
-                    continue
-                resolved_deps = [draft_to_real_id[dd] for dd in dep_drafts if dd in draft_to_real_id]
-                due_dt = datetime.fromisoformat(d["exact_datetime"]) if d.get("exact_datetime") else None
-                flex_end_dt = parse_flex_window_end_dt(d, default_tz)
-                created, task_events = task_service.create_task(
-                    principal,
-                    scope_id,
-                    title=str(d["title"]),
-                    checklist=[str(c) for c in d.get("checklist", [])],
-                    deliverable=d.get("deliverable"),
-                    assignee_id=str(d.get("assignee_id") or "UNASSIGNED"),
-                    due_at=due_dt,
-                    duration_minutes=int(d.get("duration_minutes", 60)),
-                    time_mode=TimeMode(str(d.get("time_mode") or "TBD")),
-                    flex_window_end=flex_end_dt,
-                    depends_on=resolved_deps,
-                    fact_refs=[str(f) for f in d.get("fact_refs", [])],
-                    missing_slots=[str(ms) for ms in d.get("missing_slots", [])],
-                    source_text=state["goal_text"][:400],
-                    mark_conflict_on_hard_lock=True,
-                )
-                emitted_events.extend(task_events)
-                draft_to_real_id[str(d["draft_id"])] = created.task_id
-                committed.append(created.task_id)
-                progressed = True
-            pending = next_pending
-            if not progressed:
-                break
+        principal = principal_from_state(state)
+        committed, emitted_events = commit_drafts_in_order(
+            task_service=task_service,
+            principal=principal,
+            scope_id=state["scope_id"],
+            drafts=list(state.get("drafts", [])),
+            default_tz=clock.now().tzinfo,
+            fallback_source_text=state["goal_text"],
+            include_source_spans=False,
+            include_task_deps=False,
+        )
         if event_bus is not None and emitted_events:
             await event_bus.publish(emitted_events)
         return {"stage": "completed", "committed_task_ids": committed}

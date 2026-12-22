@@ -25,28 +25,40 @@ from oncue.domain.models import (
     WebhookDelivery,
     WebhookSubscription,
 )
-from oncue.domain.ports import Clock, ExternalBusySlot, IdGenerator, SecretCipher, UnitOfWork
-from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access, is_personal_scope
-from oncue.domain.services.common import emit_domain_event, generate_raw_token, hash_token_sha256
+from oncue.domain.ports import (
+    Clock,
+    ExternalBusySlot,
+    IdGenerator,
+    SecretCipher,
+    UnitOfWork,
+    UoWFactory,
+)
+from oncue.domain.rules.privacy import ensure_permission, is_personal_scope
+from oncue.domain.services.common import (
+    emit_domain_event,
+    generate_raw_token,
+    hash_token_sha256,
+    require_scope_access,
+)
 
 
 class WebhookService:
     def __init__(
         self,
-        uow_factory: object,
+        uow_factory: UoWFactory,
         clock: Clock,
         id_gen: IdGenerator,
         cipher: SecretCipher,
         url_validator: Callable[[str], str] | None = None,
     ) -> None:
-        self._uow_factory = uow_factory
+        self._uow_factory: UoWFactory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
         self._cipher = cipher
         self._url_validator = url_validator
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator, no-any-return]
+        return self._uow_factory()
 
     def create_subscription(
         self,
@@ -67,8 +79,7 @@ class WebhookService:
                 raise ValidationError("Webhook URL 必须为 http:// 或 https://。")
         if scope_id:
             with self._uow() as uow:
-                is_member = uow.scopes.get_member(scope_id, principal.user_id) is not None
-                ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
+                require_scope_access(uow, principal, scope_id, write=True, require_exists=False)
 
         raw_secret = generate_raw_token("whsec_")
         sub = WebhookSubscription(
@@ -143,18 +154,18 @@ class WebhookService:
 class BridgeService:
     def __init__(
         self,
-        uow_factory: object,
+        uow_factory: UoWFactory,
         clock: Clock,
         id_gen: IdGenerator,
         url_validator: Callable[[str], str] | None = None,
     ) -> None:
-        self._uow_factory = uow_factory
+        self._uow_factory: UoWFactory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
         self._url_validator = url_validator
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator, no-any-return]
+        return self._uow_factory()
 
     def create_bridge(
         self,
@@ -182,10 +193,7 @@ class BridgeService:
         now = self._clock.now()
 
         with self._uow() as uow:
-            if uow.scopes.get_scope(scope_id) is None:
-                raise NotFoundError("空间不存在。")
-            is_member = uow.scopes.get_member(scope_id, principal.user_id) is not None
-            ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
+            require_scope_access(uow, principal, scope_id, write=True, not_found_message="空间不存在。")
 
             bridge_id = self._id_gen.new_id("brg")
             raw_token = generate_raw_token("oc_brg_")
@@ -224,8 +232,7 @@ class BridgeService:
     def list_bridges(self, principal: Principal, scope_id: str) -> list[FederationBridge]:
         ensure_permission(principal, "bridges:manage")
         with self._uow() as uow:
-            is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
-            ensure_scope_access(principal, scope_id, is_member=is_member, write=False)
+            require_scope_access(uow, principal, scope_id, write=False, require_exists=False)
             return uow.bridges.list_bridges_for_scope(scope_id)
 
     def apply_inbound_sync(
@@ -310,13 +317,13 @@ def _escape_ics_text(value: str) -> str:
 
 
 class CalendarService:
-    def __init__(self, uow_factory: object, clock: Clock, id_gen: IdGenerator) -> None:
-        self._uow_factory = uow_factory
+    def __init__(self, uow_factory: UoWFactory, clock: Clock, id_gen: IdGenerator) -> None:
+        self._uow_factory: UoWFactory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator, no-any-return]
+        return self._uow_factory()
 
     def sync_external_blocks(
         self,

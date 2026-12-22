@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypeVar, cast
 
 from oncue.domain.models import (
     AdminAuditLog,
@@ -21,6 +22,9 @@ from oncue.domain.models import (
 from oncue.infra.sql.dialect import RowMapping, escape_like_pattern
 from oncue.infra.sql.repositories.base import SQLRepository
 from oncue.infra.sql.repositories.mapping import decode_datetime, encode_datetime, user_from_row
+
+_TokenTable = Literal["email_verification_tokens", "password_reset_tokens"]
+_TokenRecordT = TypeVar("_TokenRecordT", EmailVerificationTokenRecord, PasswordResetTokenRecord)
 
 
 class SQLAdminRepository(SQLRepository):
@@ -204,15 +208,13 @@ class SQLAdminRepository(SQLRepository):
             params.extend([like, like, like, query.strip()])
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        cnt_row = self._conn.execute(
-            f"SELECT COUNT(*) AS cnt FROM users {where_sql}",
-            tuple(params),
-        ).fetchone()
-        total = int(cnt_row["cnt"]) if cnt_row else 0
-        rows = self._conn.execute(
-            f"SELECT * FROM users {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
-            tuple([*params, limit, offset]),
-        ).fetchall()
+        rows, total = self._fetch_paginated(
+            count_sql=f"SELECT COUNT(*) AS cnt FROM users {where_sql}",
+            rows_sql=f"SELECT * FROM users {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            params=params,
+            limit=limit,
+            offset=offset,
+        )
         return [user_from_row(r) for r in rows], total
 
     def count_active_admins(self) -> int:
@@ -221,11 +223,15 @@ class SQLAdminRepository(SQLRepository):
         ).fetchone()
         return int(row["cnt"]) if row else 0
 
-    def create_email_verification_token(self, record: EmailVerificationTokenRecord) -> None:
+    def _create_user_token(
+        self,
+        table: _TokenTable,
+        record: EmailVerificationTokenRecord | PasswordResetTokenRecord,
+    ) -> None:
         self._begin_write()
         self._conn.execute(
-            """
-            INSERT INTO email_verification_tokens (
+            f"""
+            INSERT INTO {table} (
               token_id, user_id, email, token_hash, created_at, expires_at, consumed_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
@@ -239,87 +245,66 @@ class SQLAdminRepository(SQLRepository):
                 encode_datetime(record.consumed_at),
             ),
         )
+
+    def _get_user_token(
+        self,
+        table: _TokenTable,
+        token_hash: str,
+        model_cls: type[_TokenRecordT],
+    ) -> _TokenRecordT | None:
+        row = self._conn.execute(
+            f"SELECT * FROM {table} WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if not row:
+            return None
+        return model_cls(
+            token_id=str(row["token_id"]),
+            user_id=str(row["user_id"]),
+            email=str(row["email"]),
+            token_hash=str(row["token_hash"]),
+            created_at=decode_datetime(row["created_at"]) or datetime.now(UTC),
+            expires_at=decode_datetime(row["expires_at"]) or datetime.now(UTC),
+            consumed_at=decode_datetime(row["consumed_at"]),
+        )
+
+    def _mark_user_token_consumed(self, table: _TokenTable, token_id: str, consumed_at: datetime) -> None:
+        self._begin_write()
+        self._conn.execute(
+            f"UPDATE {table} SET consumed_at = ? WHERE token_id = ?",
+            (consumed_at.isoformat(), token_id),
+        )
+
+    def _invalidate_pending_user_tokens(self, table: _TokenTable, user_id: str, consumed_at: datetime) -> None:
+        self._begin_write()
+        self._conn.execute(
+            f"UPDATE {table} SET consumed_at = ? WHERE user_id = ? AND consumed_at IS NULL",
+            (consumed_at.isoformat(), user_id),
+        )
+
+    def create_email_verification_token(self, record: EmailVerificationTokenRecord) -> None:
+        self._create_user_token("email_verification_tokens", record)
 
     def get_email_verification_token(self, token_hash: str) -> EmailVerificationTokenRecord | None:
-        row = self._conn.execute(
-            "SELECT * FROM email_verification_tokens WHERE token_hash = ?",
-            (token_hash,),
-        ).fetchone()
-        if not row:
-            return None
-        return EmailVerificationTokenRecord(
-            token_id=str(row["token_id"]),
-            user_id=str(row["user_id"]),
-            email=str(row["email"]),
-            token_hash=str(row["token_hash"]),
-            created_at=decode_datetime(row["created_at"]) or datetime.now(UTC),
-            expires_at=decode_datetime(row["expires_at"]) or datetime.now(UTC),
-            consumed_at=decode_datetime(row["consumed_at"]),
-        )
+        return self._get_user_token("email_verification_tokens", token_hash, EmailVerificationTokenRecord)
 
     def mark_email_verification_consumed(self, token_id: str, consumed_at: datetime) -> None:
-        self._begin_write()
-        self._conn.execute(
-            "UPDATE email_verification_tokens SET consumed_at = ? WHERE token_id = ?",
-            (consumed_at.isoformat(), token_id),
-        )
+        self._mark_user_token_consumed("email_verification_tokens", token_id, consumed_at)
 
     def invalidate_pending_email_tokens(self, user_id: str, consumed_at: datetime) -> None:
-        self._begin_write()
-        self._conn.execute(
-            "UPDATE email_verification_tokens SET consumed_at = ? WHERE user_id = ? AND consumed_at IS NULL",
-            (consumed_at.isoformat(), user_id),
-        )
+        self._invalidate_pending_user_tokens("email_verification_tokens", user_id, consumed_at)
 
     def create_password_reset_token(self, record: PasswordResetTokenRecord) -> None:
-        self._begin_write()
-        self._conn.execute(
-            """
-            INSERT INTO password_reset_tokens (
-              token_id, user_id, email, token_hash, created_at, expires_at, consumed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                record.token_id,
-                record.user_id,
-                record.email,
-                record.token_hash,
-                record.created_at.isoformat(),
-                record.expires_at.isoformat(),
-                encode_datetime(record.consumed_at),
-            ),
-        )
+        self._create_user_token("password_reset_tokens", record)
 
     def get_password_reset_token(self, token_hash: str) -> PasswordResetTokenRecord | None:
-        row = self._conn.execute(
-            "SELECT * FROM password_reset_tokens WHERE token_hash = ?",
-            (token_hash,),
-        ).fetchone()
-        if not row:
-            return None
-        return PasswordResetTokenRecord(
-            token_id=str(row["token_id"]),
-            user_id=str(row["user_id"]),
-            email=str(row["email"]),
-            token_hash=str(row["token_hash"]),
-            created_at=decode_datetime(row["created_at"]) or datetime.now(UTC),
-            expires_at=decode_datetime(row["expires_at"]) or datetime.now(UTC),
-            consumed_at=decode_datetime(row["consumed_at"]),
-        )
+        return self._get_user_token("password_reset_tokens", token_hash, PasswordResetTokenRecord)
 
     def mark_password_reset_consumed(self, token_id: str, consumed_at: datetime) -> None:
-        self._begin_write()
-        self._conn.execute(
-            "UPDATE password_reset_tokens SET consumed_at = ? WHERE token_id = ?",
-            (consumed_at.isoformat(), token_id),
-        )
+        self._mark_user_token_consumed("password_reset_tokens", token_id, consumed_at)
 
     def invalidate_pending_password_reset_tokens(self, user_id: str, consumed_at: datetime) -> None:
-        self._begin_write()
-        self._conn.execute(
-            "UPDATE password_reset_tokens SET consumed_at = ? WHERE user_id = ? AND consumed_at IS NULL",
-            (consumed_at.isoformat(), user_id),
-        )
+        self._invalidate_pending_user_tokens("password_reset_tokens", user_id, consumed_at)
 
     def append_audit_log(self, log: AdminAuditLog) -> None:
         self._begin_write()
@@ -375,15 +360,13 @@ class SQLAdminRepository(SQLRepository):
             params.extend([like, like, like, like])
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        cnt_row = self._conn.execute(
-            f"SELECT COUNT(*) AS cnt FROM admin_audit_logs {where_sql}",
-            tuple(params),
-        ).fetchone()
-        total = int(cnt_row["cnt"]) if cnt_row else 0
-        rows = self._conn.execute(
-            f"SELECT * FROM admin_audit_logs {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
-            tuple([*params, limit, offset]),
-        ).fetchall()
+        rows, total = self._fetch_paginated(
+            count_sql=f"SELECT COUNT(*) AS cnt FROM admin_audit_logs {where_sql}",
+            rows_sql=f"SELECT * FROM admin_audit_logs {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            params=params,
+            limit=limit,
+            offset=offset,
+        )
         items = [
             AdminAuditLog(
                 log_id=str(r["log_id"]),
@@ -632,11 +615,7 @@ class SQLAdminRepository(SQLRepository):
             "UPDATE prompt_templates SET is_active = 1 WHERE prompt_key = ? AND version = ?",
             (prompt_key, version),
         )
-        refreshed = self._conn.execute(
-            "SELECT * FROM prompt_templates WHERE prompt_key = ? AND version = ?",
-            (prompt_key, version),
-        ).fetchone()
-        return self._row_to_prompt_template(refreshed) if refreshed is not None else None
+        return dataclasses.replace(self._row_to_prompt_template(target), is_active=True)
 
     def deactivate_prompt_overrides(self, prompt_key: PromptKey) -> int:
         self._begin_write()

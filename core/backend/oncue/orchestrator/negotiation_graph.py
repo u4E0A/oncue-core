@@ -10,10 +10,9 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from oncue.domain.models import Principal
-from oncue.domain.ports import Clock, LLMProvider, UnitOfWork
+from oncue.domain.ports import Clock, LLMProvider, UoWFactory
 from oncue.domain.services import RebalanceService
-from oncue.orchestrator.ingest_graph import load_rendered_prompt
+from oncue.orchestrator.common import build_stage_emitter, load_rendered_prompt, principal_from_state
 from oncue.orchestrator.schemas import NegotiationOptionsOutput
 from oncue.orchestrator.tools import DomainTools
 
@@ -32,26 +31,18 @@ class NegotiationState(TypedDict, total=False):
 
 def build_negotiation_graph(
     *,
-    uow_factory: Callable[[], UnitOfWork],
+    uow_factory: UoWFactory,
     clock: Clock,
     llm_factory: Callable[[str | None], LLMProvider],
     rebalance_service: RebalanceService,
     checkpointer: BaseCheckpointSaver[Any],
-    stage_callback: Callable[[str, str], Any] | None = None,
+    stage_callback: Callable[..., Any] | None = None,
 ) -> Any:
     tools = DomainTools(uow_factory)
-
-    def _principal(state: NegotiationState) -> Principal:
-        return Principal(
-            principal_type="user",
-            user_id=state["actor_id"],
-            token_id=None,
-            permissions=frozenset(state.get("permissions", [])),
-        )
+    _emit_stage = build_stage_emitter(stage_callback)
 
     async def analyze_options(state: NegotiationState) -> dict[str, Any]:
-        if stage_callback:
-            await stage_callback(state["run_id"], "negotiating")
+        await _emit_stage(state["run_id"], "negotiating", None)
         with uow_factory() as uow:
             tx = uow.rebalances.get(state["rebalance_id"])
             if tx is None:
@@ -109,7 +100,7 @@ def build_negotiation_graph(
         if not isinstance(decision_payload, dict):
             return {"final_status": "CANCELLED"}
 
-        principal = _principal(state)
+        principal = principal_from_state(state)
         action = str(decision_payload.get("action", "decide"))
         if action == "replan":
             return {

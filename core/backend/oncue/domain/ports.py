@@ -445,6 +445,9 @@ class UnitOfWork(Protocol):
     def rollback(self) -> None: ...
 
 
+UoWFactory = Callable[[], UnitOfWork]
+
+
 # ---------------------------------------------------------------------------
 # Third-Party SPI Protocols & Data Contracts
 # ---------------------------------------------------------------------------

@@ -6,7 +6,6 @@ import contextlib
 import hashlib
 import mimetypes
 import re
-from typing import Any
 
 from oncue.domain.commercial import BillingProvider
 from oncue.domain.errors import (
@@ -17,14 +16,18 @@ from oncue.domain.errors import (
     ValidationError,
 )
 from oncue.domain.models import DomainEvent, Principal, TaskAttachment, TaskAuditEntry
-from oncue.domain.ports import BlobStorage, Clock, IdGenerator, UnitOfWork
+from oncue.domain.ports import BlobStorage, Clock, IdGenerator, UnitOfWork, UoWFactory
 from oncue.domain.rules.privacy import (
     ensure_permission,
     ensure_scope_access,
-    ensure_task_readable,
     is_personal_scope,
 )
-from oncue.domain.services.common import emit_domain_event, member_scope_ids_for_shared_links
+from oncue.domain.services.common import (
+    emit_domain_event,
+    load_readable_task,
+    require_scope_access,
+    resolve_scope_quota_owner_id,
+)
 
 _SAFE_INLINE_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
@@ -61,7 +64,7 @@ def is_safe_inline_content_type(content_type: str) -> bool:
 class AttachmentService:
     def __init__(
         self,
-        uow_factory: Any,
+        uow_factory: UoWFactory,
         clock: Clock,
         id_gen: IdGenerator,
         blob_storage: BlobStorage,
@@ -70,7 +73,7 @@ class AttachmentService:
         max_per_task: int = 20,
         billing_provider: BillingProvider | None = None,
     ) -> None:
-        self._uow_factory = uow_factory
+        self._uow_factory: UoWFactory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
         self._blob_storage = blob_storage
@@ -82,27 +85,7 @@ class AttachmentService:
         self._billing_provider = provider
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[no-any-return]
-
-    def _resolve_quota_owner_id(
-        self,
-        uow: UnitOfWork,
-        *,
-        scope_id: str,
-        uploader_id: str,
-    ) -> str | None:
-        if is_personal_scope(scope_id):
-            return uploader_id or scope_id[len("personal/") :]
-        scope = uow.scopes.get_scope(scope_id)
-        members = uow.scopes.list_members(scope_id)
-        owner_members = [m for m in members if m.role == "OWNER"]
-        if scope is not None and any(m.user_id == scope.liaison_user_id for m in owner_members):
-            return scope.liaison_user_id
-        if owner_members:
-            return owner_members[0].user_id
-        if scope is not None:
-            return scope.liaison_user_id
-        return uploader_id or None
+        return self._uow_factory()
 
     def _enforce_attachment_limits(
         self,
@@ -115,7 +98,7 @@ class AttachmentService:
         if self._billing_provider is None:
             return
         is_personal = is_personal_scope(scope_id)
-        target_uid = self._resolve_quota_owner_id(uow, scope_id=scope_id, uploader_id=uploader_id)
+        target_uid = resolve_scope_quota_owner_id(uow, scope_id, fallback_user_id=uploader_id or None)
         target_user = uow.users.get_by_id(target_uid) if target_uid else None
         if target_user is None or target_user.is_instance_admin:
             return
@@ -161,24 +144,7 @@ class AttachmentService:
     def list_task_attachments(self, principal: Principal, task_id: str) -> list[TaskAttachment]:
         ensure_permission(principal, "tasks:read")
         with self._uow() as uow:
-            task = uow.tasks.get_task(task_id)
-            if task is None:
-                raise NotFoundError("任务不存在。")
-            is_member = (
-                principal.user_id is not None
-                and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
-            )
-            links = uow.scopes.list_links(task.scope_id)
-            member_scope_ids = member_scope_ids_for_shared_links(
-                uow, principal, is_member=is_member, links=links
-            )
-            ensure_task_readable(
-                principal,
-                task,
-                is_scope_member=is_member,
-                links=links,
-                member_scope_ids=member_scope_ids,
-            )
+            load_readable_task(uow, principal, task_id)
             return uow.attachments.list_for_task(task_id)
 
     def upload_task_attachment(
@@ -211,19 +177,15 @@ class AttachmentService:
             task = uow.tasks.get_task(task_id)
             if task is None:
                 raise NotFoundError("任务不存在。")
-            is_member = (
-                principal.user_id is not None
-                and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
-            )
-            ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
+            require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
 
             existing_count = uow.attachments.count_for_task(task_id)
             if existing_count >= self._max_per_task:
                 raise ValidationError(f"单个任务最多支持挂载 {self._max_per_task} 个附件。")
 
             uploader_key = principal.user_id or ""
-            quota_owner_id = self._resolve_quota_owner_id(
-                uow, scope_id=task.scope_id, uploader_id=uploader_key
+            quota_owner_id = resolve_scope_quota_owner_id(
+                uow, task.scope_id, fallback_user_id=uploader_key or None
             )
             self._enforce_attachment_limits(
                 uow,
@@ -261,11 +223,7 @@ class AttachmentService:
                 locked_task = uow.tasks.get_task(task_id)
                 if locked_task is None:
                     raise NotFoundError("任务不存在。")
-                is_member = (
-                    principal.user_id is not None
-                    and uow.scopes.get_member(locked_task.scope_id, principal.user_id) is not None
-                )
-                ensure_scope_access(principal, locked_task.scope_id, is_member=is_member, write=True)
+                require_scope_access(uow, principal, locked_task.scope_id, write=True, require_exists=False)
                 if uow.attachments.count_for_task(task_id) >= self._max_per_task:
                     raise ValidationError(f"单个任务最多支持挂载 {self._max_per_task} 个附件。")
                 self._enforce_attachment_limits(
@@ -322,24 +280,7 @@ class AttachmentService:
             att = uow.attachments.get(attachment_id)
             if att is None:
                 raise NotFoundError("附件不存在。")
-            task = uow.tasks.get_task(att.task_id)
-            if task is None:
-                raise NotFoundError("所属任务不存在。")
-            is_member = (
-                principal.user_id is not None
-                and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
-            )
-            links = uow.scopes.list_links(task.scope_id)
-            member_scope_ids = member_scope_ids_for_shared_links(
-                uow, principal, is_member=is_member, links=links
-            )
-            ensure_task_readable(
-                principal,
-                task,
-                is_scope_member=is_member,
-                links=links,
-                member_scope_ids=member_scope_ids,
-            )
+            load_readable_task(uow, principal, att.task_id)
 
         effective_inline = bool(inline and is_safe_inline_content_type(att.content_type))
         if use_presign:

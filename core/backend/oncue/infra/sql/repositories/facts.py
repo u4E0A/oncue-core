@@ -17,25 +17,12 @@ class SQLFactRepository(SQLRepository):
         return self._to_fact(row) if row else None
 
     def get_facts_by_ids(self, fact_ids: list[str]) -> dict[str, CanonicalFact]:
-        unique_ids = list(dict.fromkeys(fid for fid in fact_ids if fid))
-        if not unique_ids:
-            return {}
-        out: dict[str, CanonicalFact] = {}
-        for idx in range(0, len(unique_ids), 400):
-            chunk = unique_ids[idx : idx + 400]
-            placeholders = ",".join("?" for _ in chunk)
-            rows = self._conn.execute(
-                f"SELECT * FROM canonical_facts WHERE fact_id IN ({placeholders})",
-                tuple(chunk),
-            ).fetchall()
-            for r in rows:
-                fact = self._to_fact(r)
-                out[fact.fact_id] = fact
-        return out
+        rows = self._fetchall_by_ids("SELECT * FROM canonical_facts WHERE fact_id IN ({placeholders})", fact_ids)
+        return {fact.fact_id: fact for fact in (self._to_fact(r) for r in rows)}
 
     def list_facts_in_scope(self, scope_id: str, include_parent_scopes: list[str] | None = None) -> list[CanonicalFact]:
         sids = [scope_id, *(include_parent_scopes or [])]
-        placeholders = ",".join("?" for _ in sids)
+        placeholders = self._in_placeholders(len(sids))
         rows = self._conn.execute(
             f"SELECT * FROM canonical_facts WHERE scope_id IN ({placeholders}) ORDER BY updated_at DESC",
             sids,
@@ -45,7 +32,7 @@ class SQLFactRepository(SQLRepository):
     def list_all_accessible_facts(self, scope_ids: list[str]) -> list[CanonicalFact]:
         if not scope_ids:
             return []
-        placeholders = ",".join("?" for _ in scope_ids)
+        placeholders = self._in_placeholders(len(scope_ids))
         rows = self._conn.execute(
             f"SELECT * FROM canonical_facts WHERE scope_id IN ({placeholders}) ORDER BY updated_at DESC",
             scope_ids,

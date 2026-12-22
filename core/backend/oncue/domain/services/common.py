@@ -3,12 +3,37 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from datetime import datetime
-from typing import Any
+from typing import Any, overload
 
-from oncue.domain.models import DomainEvent, Principal, ScopeLink, ScopeTier, User, UserNotification
+from oncue.domain.errors import NotFoundError
+from oncue.domain.models import (
+    DomainEvent,
+    Principal,
+    Scope,
+    ScopeLink,
+    ScopeTier,
+    TaskCard,
+    User,
+    UserNotification,
+)
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
+from oncue.domain.rules.privacy import (
+    ensure_scope_access,
+    ensure_task_readable,
+    is_personal_scope,
+    personal_scope_owner,
+)
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MIN_PASSWORD_LENGTH = 6
+
+
+def normalize_handle(raw: str | None) -> str:
+    """Normalize a username handle or identifier consistently."""
+    return (raw or "").strip().lstrip("@").lower()
 
 
 def hash_token_sha256(raw_token: str) -> str:
@@ -83,14 +108,15 @@ def emit_domain_event(
         payload=payload,
     )
     if target_user_ids:
-        eligible_uids: list[str] = []
         seen: set[str] = set()
+        candidate_uids: list[str] = []
         for uid in target_user_ids:
             if not uid or uid in {"*", "UNASSIGNED"} or uid == actor_id or uid in seen:
                 continue
             seen.add(uid)
-            if uow.users.get_by_id(uid) is not None:
-                eligible_uids.append(uid)
+            candidate_uids.append(uid)
+        users_by_id = uow.users.get_by_ids(candidate_uids) if candidate_uids else {}
+        eligible_uids = [uid for uid in candidate_uids if uid in users_by_id]
 
         if eligible_uids:
             notif_payload = dict(payload)
@@ -116,25 +142,27 @@ def emit_domain_event(
             copy_spec = _build_schedule_notification_copy(event_type, notif_payload)
             if copy_spec is not None:
                 ntf_title, ntf_body, action_type, action_target_id = copy_spec
-                for uid in eligible_uids:
-                    uow.notifications.create_user_notification(
-                        UserNotification(
-                            notif_id=id_gen.new_id("unot"),
-                            user_id=uid,
-                            category="schedule",
-                            kind=event_type,
-                            title=ntf_title,
-                            body=ntf_body,
-                            detail={
-                                "event_type": event_type,
-                                "scope_id": scope_id,
-                                **notif_payload,
-                            },
-                            action_type=action_type,
-                            action_target_id=action_target_id,
-                            created_at=now,
-                        )
+                detail = {
+                    "event_type": event_type,
+                    "scope_id": scope_id,
+                    **notif_payload,
+                }
+                notifications = [
+                    UserNotification(
+                        notif_id=id_gen.new_id("unot"),
+                        user_id=uid,
+                        category="schedule",
+                        kind=event_type,
+                        title=ntf_title,
+                        body=ntf_body,
+                        detail=detail,
+                        action_type=action_type,
+                        action_target_id=action_target_id,
+                        created_at=now,
                     )
+                    for uid in eligible_uids
+                ]
+                uow.notifications.create_user_notifications_bulk(notifications)
     return ev
 
 
@@ -166,8 +194,75 @@ def get_parent_scope_chain(uow: UnitOfWork, scope_id: str) -> list[str]:
     return chain
 
 
-def is_scope_readable_via_links(links: list[ScopeLink]) -> bool:
-    return any(link.tier == ScopeTier.SHARED for link in links)
+def require_scope_access(
+    uow: UnitOfWork,
+    principal: Principal,
+    scope_id: str,
+    *,
+    write: bool,
+    require_exists: bool = True,
+    not_found_message: str | None = None,
+) -> tuple[Scope | None, bool, list[ScopeLink]]:
+    """Verify scope existence (optional) and privacy/link access for principal."""
+    scope: Scope | None = None
+    if require_exists:
+        scope = uow.scopes.get_scope(scope_id)
+        if scope is None:
+            raise NotFoundError(not_found_message or "工作区不存在。")
+    is_member = (
+        principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
+    )
+    if write:
+        ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
+        return scope, is_member, []
+    links = uow.scopes.list_links(scope_id)
+    member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+    ensure_scope_access(
+        principal,
+        scope_id,
+        is_member=is_member,
+        links=links,
+        member_scope_ids=member_scope_ids,
+        write=False,
+    )
+    return scope, is_member, links
+
+
+def load_readable_task(uow: UnitOfWork, principal: Principal, task_id: str) -> TaskCard:
+    """Fetch a task by ID and enforce cross-scope read visibility."""
+    task = uow.tasks.get_task(task_id)
+    if task is None:
+        raise NotFoundError("任务不存在。")
+    is_member = (
+        principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
+    )
+    links = uow.scopes.list_links(task.scope_id)
+    member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
+    ensure_task_readable(
+        principal, task, is_scope_member=is_member, links=links, member_scope_ids=member_scope_ids
+    )
+    return task
+
+
+def resolve_scope_quota_owner_id(
+    uow: UnitOfWork,
+    scope_id: str,
+    *,
+    fallback_user_id: str | None = None,
+) -> str | None:
+    """Resolve the billing/quota owner user_id for a personal or team workspace."""
+    if is_personal_scope(scope_id):
+        return fallback_user_id or personal_scope_owner(scope_id)
+    scope = uow.scopes.get_scope(scope_id)
+    members = uow.scopes.list_members(scope_id)
+    owner_members = [m for m in members if m.role == "OWNER"]
+    if scope is not None and any(m.user_id == scope.liaison_user_id for m in owner_members):
+        return scope.liaison_user_id
+    if owner_members:
+        return owner_members[0].user_id
+    if scope is not None:
+        return scope.liaison_user_id
+    return fallback_user_id
 
 
 def member_scope_ids_for_shared_links(
@@ -183,6 +278,14 @@ def member_scope_ids_for_shared_links(
     if not any(link.tier == ScopeTier.SHARED for link in links):
         return None
     return {s.scope_id for s in uow.scopes.list_scopes_for_user(principal.user_id)}
+
+
+@overload
+def normalize_utc_or_aware(dt: datetime, default_tz_dt: datetime) -> datetime: ...
+
+
+@overload
+def normalize_utc_or_aware(dt: None, default_tz_dt: datetime) -> None: ...
 
 
 def normalize_utc_or_aware(dt: datetime | None, default_tz_dt: datetime) -> datetime | None:

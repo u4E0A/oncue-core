@@ -107,11 +107,14 @@ class AppContainer:
         llm_provider = OpenAICompatibleLLMProvider(settings=cfg, uow_factory=uow_factory, cipher=cipher)
         mailer = SmtpEmailSender(cipher)
 
-        url_validator = lambda u: validate_outbound_url(  # noqa: E731
-            u,
-            allow_private=cfg.allow_private_outbound_urls,
-            allow_loopback=False,
-        )
+        def _validate_url(u: str) -> str:
+            return validate_outbound_url(
+                u,
+                allow_private=cfg.allow_private_outbound_urls,
+                allow_loopback=False,
+            )
+
+        url_validator = _validate_url
         auth_service = AuthService(
             uow_factory,
             clock,

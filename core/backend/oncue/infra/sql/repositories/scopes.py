@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 from typing import Literal
 
 from oncue.domain.models import (
@@ -19,7 +18,7 @@ from oncue.domain.models import (
 )
 from oncue.infra.sql.dialect import RowMapping
 from oncue.infra.sql.repositories.base import SQLRepository
-from oncue.infra.sql.repositories.mapping import decode_datetime, encode_datetime
+from oncue.infra.sql.repositories.mapping import decode_datetime, decode_required_datetime, encode_datetime
 
 
 class SQLScopeRepository(SQLRepository):
@@ -230,7 +229,7 @@ class SQLScopeRepository(SQLRepository):
             scope_id=str(row["scope_id"]),
             created_by=str(row["created_by"]),
             shadow_user_id=str(row["shadow_user_id"]) if row["shadow_user_id"] is not None else None,
-            expires_at=datetime.fromisoformat(str(row["expires_at"])),
+            expires_at=decode_required_datetime(row["expires_at"]),
             accepted_by_user_id=(str(row["accepted_by_user_id"]) if row["accepted_by_user_id"] is not None else None),
             accepted_at=decode_datetime(row["accepted_at"]),
         )

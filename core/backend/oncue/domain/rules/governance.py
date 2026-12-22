@@ -80,6 +80,37 @@ def can_manage_scope_governance(actor_member: ScopeMember | None) -> bool:
     return actor_member is not None and actor_member.role in ("OWNER", "ADMIN")
 
 
+def evaluate_member_role_change(
+    *,
+    actor_member: ScopeMember | None,
+    target_member: ScopeMember,
+    new_role: ScopeRole,
+    owner_count: int,
+) -> tuple[bool, str | None, str | None]:
+    """Enforce OWNER > ADMIN > MEMBER role boundaries and sole-owner safety.
+
+    Returns ``(allowed, error_kind, reason)`` where ``error_kind`` is
+    ``"forbidden"`` or ``"sole_owner"`` when disallowed.
+    """
+    if actor_member is None or actor_member.role not in ("OWNER", "ADMIN"):
+        return False, "forbidden", "只有工作区所有者或管理员可以调整成员角色。"
+
+    if actor_member.role == "ADMIN":
+        if target_member.role == "OWNER" or new_role == "OWNER":
+            return False, "forbidden", "只有所有者可以授予或变更所有者权限。"
+        if target_member.role == "ADMIN" and target_member.user_id != actor_member.user_id:
+            return False, "forbidden", "管理员不能调整其他管理员的角色，请由所有者操作。"
+
+    if target_member.role == "OWNER" and new_role != "OWNER" and owner_count <= 1:
+        return (
+            False,
+            "sole_owner",
+            "工作区至少保留一位所有者，请先将其他成员设为所有者后再调整。",
+        )
+
+    return True, None, None
+
+
 def can_change_member_role(
     *,
     actor_member: ScopeMember | None,
@@ -88,19 +119,13 @@ def can_change_member_role(
     owner_count: int,
 ) -> tuple[bool, str | None]:
     """Enforce OWNER > ADMIN > MEMBER role modification boundaries and sole-owner safety."""
-    if actor_member is None or actor_member.role not in ("OWNER", "ADMIN"):
-        return False, "只有工作区所有者或管理员可以调整成员角色。"
-
-    if actor_member.role == "ADMIN":
-        if target_member.role == "OWNER" or new_role == "OWNER":
-            return False, "只有所有者可以授予或变更所有者权限。"
-        if target_member.role == "ADMIN" and target_member.user_id != actor_member.user_id:
-            return False, "管理员不能调整其他管理员的角色，请由所有者操作。"
-
-    if target_member.role == "OWNER" and new_role != "OWNER" and owner_count <= 1:
-        return False, "工作区至少保留一位所有者，请先将其他成员设为所有者后再调整。"
-
-    return True, None
+    allowed, _kind, reason = evaluate_member_role_change(
+        actor_member=actor_member,
+        target_member=target_member,
+        new_role=new_role,
+        owner_count=owner_count,
+    )
+    return allowed, reason
 
 
 def can_assign_to_member(

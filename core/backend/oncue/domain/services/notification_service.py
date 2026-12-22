@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from oncue.domain.errors import NotFoundError, ValidationError
-from oncue.domain.models import DomainEvent, NotificationCategory, User, UserNotification
-from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
+from oncue.domain.models import AdminAuditLog, DomainEvent, NotificationCategory, User, UserNotification
+from oncue.domain.ports import Clock, IdGenerator, UnitOfWork, UoWFactory
 
 
 class NotificationService:
@@ -14,16 +14,16 @@ class NotificationService:
 
     def __init__(
         self,
-        uow_factory: type[UnitOfWork] | object,
+        uow_factory: UoWFactory,
         clock: Clock,
         id_gen: IdGenerator,
     ) -> None:
-        self._uow_factory = uow_factory
+        self._uow_factory: UoWFactory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator]
+        return self._uow_factory()
 
     def list_notifications(
         self,
@@ -104,8 +104,6 @@ class NotificationService:
                 for u in active_users
             ]
             uow.notifications.create_user_notifications_bulk(records)
-
-            from oncue.domain.models import AdminAuditLog  # local import keeps file lean
 
             uow.admin.append_audit_log(
                 AdminAuditLog(

@@ -10,18 +10,16 @@ from oncue.domain.errors import ForbiddenScopeError, NotFoundError
 from oncue.domain.models import (
     Principal,
     RadarSnapshot,
-    Scope,
     ScopeMember,
     ScopeTier,
     TaskCard,
     TaskState,
     TimeMode,
 )
-from oncue.domain.ports import Clock, UnitOfWork
+from oncue.domain.ports import Clock, UnitOfWork, UoWFactory
 from oncue.domain.rules.perspective import resolve_member_candidate
 from oncue.domain.rules.privacy import (
     ensure_permission,
-    ensure_scope_access,
     is_personal_scope,
     sanitize_time_blocks,
 )
@@ -32,16 +30,20 @@ from oncue.domain.rules.suggestions import (
     format_slot_label,
 )
 from oncue.domain.rules.time_resolver import resolve_work_window, suggest_free_slots
-from oncue.domain.services.common import list_accessible_scope_ids, member_scope_ids_for_shared_links
+from oncue.domain.services.common import (
+    list_accessible_scope_ids,
+    normalize_utc_or_aware,
+    require_scope_access,
+)
 
 
 class ScheduleService:
-    def __init__(self, uow_factory: object, clock: Clock) -> None:
-        self._uow_factory = uow_factory
+    def __init__(self, uow_factory: UoWFactory, clock: Clock) -> None:
+        self._uow_factory: UoWFactory = uow_factory
         self._clock = clock
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator, no-any-return]
+        return self._uow_factory()
 
     def get_my_schedule(
         self,
@@ -112,14 +114,7 @@ class ScheduleService:
     ) -> list[TaskCard]:
         ensure_permission(principal, "schedule:read")
         with self._uow() as uow:
-            if uow.scopes.get_scope(scope_id) is None:
-                raise NotFoundError("工作区不存在。")
-            is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
-            links = uow.scopes.list_links(scope_id)
-            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
-            ensure_scope_access(
-                principal, scope_id, is_member=is_member, links=links, member_scope_ids=member_scope_ids, write=False
-            )
+            _, is_member, links = require_scope_access(uow, principal, scope_id, write=False)
             tasks = uow.tasks.list_tasks_in_scope(scope_id, include_done=include_done)
             if not is_member and any(lk.tier == ScopeTier.FEDERATED for lk in links):
                 tasks = [t for t in tasks if t.contract_bridge_id is not None]
@@ -134,12 +129,22 @@ class ScheduleService:
         uid = principal.user_id
         with self._uow() as uow:
             my_tasks = uow.tasks.list_tasks_for_assignee(uid, include_done=False)
-            # Also tasks where user is pending_handoff_to
+            seen_task_ids = {t.task_id for t in my_tasks}
+            slot_requests: list[TaskCard] = []
+            seen_slot_ids: set[str] = set()
             scopes = uow.scopes.list_scopes_for_user(uid)
             for s in scopes:
                 for t in uow.tasks.list_tasks_in_scope(s.scope_id, include_done=False):
-                    if t.pending_handoff_to == uid and t.task_id not in {x.task_id for x in my_tasks}:
+                    if t.pending_handoff_to == uid and t.task_id not in seen_task_ids:
+                        seen_task_ids.add(t.task_id)
                         my_tasks.append(t)
+                    if (
+                        t.creator_id == uid
+                        and t.task_id not in seen_slot_ids
+                        and any(ms.requested for ms in t.missing_slots)
+                    ):
+                        seen_slot_ids.add(t.task_id)
+                        slot_requests.append(t)
 
             cancelled_notices = [t for t in my_tasks if t.state == TaskState.CANCELLED_NOTICE]
             conflicts = [t for t in my_tasks if t.state == TaskState.CONFLICT]
@@ -149,12 +154,6 @@ class ScheduleService:
                 if t.state == TaskState.PENDING_CONFIRM
                 and ((t.pending_handoff_to == uid) if t.pending_handoff_to else (t.assignee_id == uid))
             ]
-
-            slot_requests: list[TaskCard] = []
-            for s in scopes:
-                for t in uow.tasks.list_tasks_in_scope(s.scope_id, include_done=False):
-                    if t.creator_id == uid and any(ms.requested for ms in t.missing_slots):
-                        slot_requests.append(t)
 
             my_rebalances = uow.rebalances.list_for_user(uid)
             team_a_approvals = uow.rebalances.list_awaiting_team_a_for_creator(uid)
@@ -181,23 +180,12 @@ class ScheduleService:
     ) -> RadarSnapshot:
         ensure_permission(principal, "radar:read")
         now = self._clock.now()
-        start = from_at or now
-        end = to_at or (start + timedelta(days=7))
-        if start.tzinfo is None:
-            start = start.replace(tzinfo=now.tzinfo)
-        if end.tzinfo is None:
-            end = end.replace(tzinfo=now.tzinfo)
+        start = normalize_utc_or_aware(from_at or now, now)
+        end = normalize_utc_or_aware(to_at or (start + timedelta(days=7)), now)
 
         with self._uow() as uow:
-            scope = uow.scopes.get_scope(scope_id)
-            if scope is None:
-                raise NotFoundError("工作区不存在。")
-            is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
-            links = uow.scopes.list_links(scope_id)
-            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
-            ensure_scope_access(
-                principal, scope_id, is_member=is_member, links=links, member_scope_ids=member_scope_ids, write=False
-            )
+            scope, is_member, links = require_scope_access(uow, principal, scope_id, write=False)
+            assert scope is not None  # require_exists=True raises NotFoundError if missing
             if not is_member and any(lk.tier == ScopeTier.FEDERATED for lk in links):
                 raise ForbiddenScopeError("当前关联模式不支持查看对方成员日程。")
 
@@ -314,21 +302,8 @@ class ScheduleService:
         assignee_id: str | None = None,
         write: bool = False,
     ) -> dict[str, Any]:
-        scope: Scope | None = uow.scopes.get_scope(scope_id)
-        if scope is None:
-            raise NotFoundError("工作区不存在。")
+        scope, _, _ = require_scope_access(uow, principal, scope_id, write=write)
         members = uow.scopes.list_members(scope_id)
-        is_member = principal.user_id is not None and any(m.user_id == principal.user_id for m in members)
-        links = uow.scopes.list_links(scope_id)
-        member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
-        ensure_scope_access(
-            principal,
-            scope_id,
-            is_member=is_member,
-            links=links,
-            member_scope_ids=member_scope_ids,
-            write=write,
-        )
         scope_tasks = uow.tasks.list_tasks_in_scope(scope_id, include_done=False)
         members_with_load: list[tuple[ScopeMember, int]] = [
             (
@@ -479,9 +454,7 @@ class ScheduleService:
     ) -> list[dict[str, Any]]:
         ensure_permission(principal, "tasks:write")
         with self._uow() as uow:
-            scope = uow.scopes.get_scope(scope_id)
-            if scope is None:
-                raise NotFoundError("工作区不存在。")
+            scope, _, _ = require_scope_access(uow, principal, scope_id, write=True)
             members = uow.scopes.list_members(scope_id)
             valid_ids = {m.user_id for m in members}
             member_names = {m.user_id: m.display_name for m in members}
@@ -514,8 +487,7 @@ class ScheduleService:
                 if isinstance(raw_due, str) and raw_due.strip():
                     try:
                         parsed_dt = datetime.fromisoformat(raw_due.strip())
-                        if parsed_dt.tzinfo is None:
-                            parsed_dt = parsed_dt.replace(tzinfo=ZoneInfo(tz_name))
+                        parsed_dt = normalize_utc_or_aware(parsed_dt, datetime.now(ZoneInfo(tz_name)))
                         due_iso = parsed_dt.isoformat()
                     except ValueError:
                         due_iso = None

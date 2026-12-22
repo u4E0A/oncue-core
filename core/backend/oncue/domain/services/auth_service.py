@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from oncue.domain.commercial import BillingProvider
 from oncue.domain.errors import (
@@ -39,9 +39,16 @@ from oncue.domain.ports import (
     PasswordHasher,
     SecretCipher,
     UnitOfWork,
+    UoWFactory,
 )
 from oncue.domain.rules.time_resolver import preset_bounds
-from oncue.domain.services.common import generate_raw_token, hash_token_sha256
+from oncue.domain.services.common import (
+    EMAIL_RE,
+    MIN_PASSWORD_LENGTH,
+    generate_raw_token,
+    hash_token_sha256,
+    normalize_handle,
+)
 
 ALL_USER_PERMISSIONS: frozenset[str] = frozenset(
     {
@@ -61,7 +68,7 @@ ALL_USER_PERMISSIONS: frozenset[str] = frozenset(
 )
 
 _USERNAME_RE = re.compile(r"^[a-zA-Z0-9_.-]{2,32}$")
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL_RE = EMAIL_RE
 
 
 @dataclass(slots=True)
@@ -76,7 +83,7 @@ class RegisterOutcome:
 class AuthService:
     def __init__(
         self,
-        uow_factory: type[UnitOfWork] | object,
+        uow_factory: UoWFactory,
         clock: Clock,
         id_gen: IdGenerator,
         password_hasher: PasswordHasher,
@@ -87,7 +94,7 @@ class AuthService:
         billing_provider: BillingProvider | None = None,
         url_validator: Callable[[str], str] | None = None,
     ) -> None:
-        self._uow_factory = uow_factory  # callable returning UnitOfWork
+        self._uow_factory: UoWFactory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
         self._hasher = password_hasher
@@ -101,7 +108,7 @@ class AuthService:
         self._billing_provider = provider
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator]
+        return self._uow_factory()
 
     def has_any_users(self) -> bool:
         with self._uow() as uow:
@@ -189,7 +196,7 @@ class AuthService:
         if email_clean is not None and not _EMAIL_RE.fullmatch(email_clean):
             raise ValidationError("请输入有效的邮箱地址。")
 
-        raw_handle = (username or "").strip().lstrip("@").lower()
+        raw_handle = normalize_handle(username)
         if not raw_handle:
             if email_clean is None:
                 raise ValidationError("请填写用户名或绑定邮箱。")
@@ -199,8 +206,8 @@ class AuthService:
         elif not _USERNAME_RE.fullmatch(raw_handle):
             raise ValidationError("账号 ID 需为 2–32 位字母、数字、下划线、点或连字符。")
 
-        if len(password) < 6:
-            raise ValidationError("密码至少需要 6 个字符。")
+        if len(password) < MIN_PASSWORD_LENGTH:
+            raise ValidationError(f"密码至少需要 {MIN_PASSWORD_LENGTH} 个字符。")
         if confirm_password is not None and confirm_password != password:
             raise ValidationError("两次输入的密码不一致。")
         explicit_tz = timezone.strip() if timezone and timezone.strip() else None
@@ -353,7 +360,7 @@ class AuthService:
         )
 
     def login(self, *, username_or_email: str, password: str) -> tuple[User, str]:
-        ident = username_or_email.strip().lstrip("@").lower()
+        ident = normalize_handle(username_or_email)
         with self._uow() as uow:
             user = uow.users.get_by_username(ident) or uow.users.get_by_email(ident)
             if user is None or not user.password_hash:
@@ -475,7 +482,7 @@ class AuthService:
                 raise NotFoundError("用户不存在。")
 
             if username is not None:
-                cleaned_un = username.strip().lstrip("@").lower()
+                cleaned_un = normalize_handle(username)
                 if not _USERNAME_RE.fullmatch(cleaned_un):
                     raise ValidationError("账号 ID 需为 2–32 位字母、数字、下划线、点或连字符。")
                 other_un = uow.users.get_by_username(cleaned_un)
@@ -545,7 +552,7 @@ class AuthService:
         *,
         base_url_fallback: str = "",
     ) -> dict[str, Any]:
-        ident = username_or_email.strip().lstrip("@").lower()
+        ident = normalize_handle(username_or_email)
         if not ident:
             raise ValidationError("请输入账号 ID 或绑定邮箱。")
         now = self._clock.now()
@@ -577,8 +584,13 @@ class AuthService:
                 "sent": False,
                 "message": "该账号邮箱已完成验证，可直接登录。",
             }
+        if raw_token is None:
+            return {
+                "delivery": "manual_required",
+                "sent": False,
+                "message": "验证邮件暂未发出，请稍后重试或联系管理员核实邮箱状态。",
+            }
 
-        assert raw_token is not None
         verif_url = self._build_verification_url(settings_snapshot, raw_token, base_url_fallback)
         if self._mailer is not None and self._mailer.is_configured(settings_snapshot):
             sent, err = self._mailer.send_verification_email(
@@ -611,9 +623,10 @@ class AuthService:
         *,
         base_url_fallback: str = "",
     ) -> dict[str, Any]:
-        ident = username_or_email.strip().lstrip("@").lower()
+        ident = normalize_handle(username_or_email)
         if not ident:
             raise ValidationError("请输入账号 ID 或绑定邮箱。")
+        mailer = self._mailer
         now = self._clock.now()
         settings_snapshot: InstanceSettings
         raw_token: str | None = None
@@ -621,7 +634,7 @@ class AuthService:
 
         with self._uow() as uow:
             settings_snapshot = uow.admin.get_settings()
-            if self._mailer is None or not self._mailer.is_configured(settings_snapshot):
+            if mailer is None or not mailer.is_configured(settings_snapshot):
                 raise ValidationError(
                     "当前站点未配置邮件服务，请联系管理员协助重置密码。",
                     code="SMTP_REQUIRED",
@@ -643,13 +656,11 @@ class AuthService:
                 uow.commit()
 
         neutral_msg = "若该账号存在且已绑定邮箱，重置密码邮件已发送，请查收邮箱（1 小时内有效）。"
-        if target_user is None or target_user.is_disabled or not target_user.email:
+        if target_user is None or target_user.is_disabled or not target_user.email or raw_token is None:
             return {"sent": True, "message": neutral_msg}
 
-        assert raw_token is not None
-        assert self._mailer is not None
         reset_url = self._build_password_reset_url(settings_snapshot, raw_token, base_url_fallback)
-        sent, err = self._mailer.send_password_reset_email(
+        sent, err = mailer.send_password_reset_email(
             settings_snapshot,
             to_email=target_user.email,
             display_name=target_user.display_name,
@@ -667,8 +678,8 @@ class AuthService:
         token_clean = raw_token.strip()
         if not token_clean:
             raise ValidationError("请提供密码重置令牌。")
-        if len(new_password) < 6:
-            raise ValidationError("新密码至少需要 6 个字符。")
+        if len(new_password) < MIN_PASSWORD_LENGTH:
+            raise ValidationError(f"新密码至少需要 {MIN_PASSWORD_LENGTH} 个字符。")
         now = self._clock.now()
         token_hash = hash_token_sha256(token_clean)
         with self._uow() as uow:
@@ -705,8 +716,8 @@ class AuthService:
         keep_session_id: str | None = None,
         revoke_other_sessions: bool = True,
     ) -> int:
-        if len(new_password) < 6:
-            raise ValidationError("新密码至少需要 6 个字符。")
+        if len(new_password) < MIN_PASSWORD_LENGTH:
+            raise ValidationError(f"新密码至少需要 {MIN_PASSWORD_LENGTH} 个字符。")
         with self._uow() as uow:
             user = uow.users.get_by_id(user_id)
             if user is None or not user.password_hash:
@@ -1054,5 +1065,5 @@ class AuthService:
     def _validate_timezone(tz_name: str) -> None:
         try:
             ZoneInfo(tz_name)
-        except Exception as exc:  # pragma: no cover - defensive
+        except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
             raise ValidationError(f"无效的 IANA 时区: {tz_name}") from exc

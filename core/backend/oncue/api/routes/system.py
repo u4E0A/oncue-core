@@ -9,7 +9,9 @@ from fastapi import APIRouter, Depends, Header, Request
 from oncue import __version__
 from oncue.api.deps import AppContainer, extract_raw_token, get_container
 from oncue.api.schemas import commercial_to_dto, quota_to_dto, site_config_to_dto
+from oncue.domain.errors import ForbiddenScopeError, UnauthorizedError
 from oncue.domain.models import (
+    BATCH_THRESHOLD_CHARS,
     MAX_CHECKLIST_ITEM_CHARS,
     MAX_CHECKLIST_ITEMS,
     MAX_EXTENSIONS_BYTES,
@@ -47,7 +49,7 @@ async def capabilities(
         raw = extract_raw_token(request, authorization)
         principal = container.auth_service.authenticate_bearer_or_session(raw)
         user_id = principal.user_id
-    except Exception:
+    except (UnauthorizedError, ForbiddenScopeError):
         user_id = None
 
     llm = container.llm_provider.for_user(user_id)
@@ -101,7 +103,7 @@ async def capabilities(
             "max_ingest_chunks": container.settings.ingest_max_chunks,
             "max_parser_upload_bytes": container.settings.parser_upload_max_bytes,
             "max_json_body_bytes": container.settings.max_json_body_bytes,
-            "batch_threshold_chars": 2000,
+            "batch_threshold_chars": BATCH_THRESHOLD_CHARS,
             "max_task_title_chars": MAX_TITLE_CHARS,
             "max_checklist_items": MAX_CHECKLIST_ITEMS,
             "max_checklist_item_chars": MAX_CHECKLIST_ITEM_CHARS,

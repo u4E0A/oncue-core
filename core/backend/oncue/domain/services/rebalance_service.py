@@ -24,7 +24,7 @@ from oncue.domain.models import (
     TimeBlock,
     TimeMode,
 )
-from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
+from oncue.domain.ports import Clock, IdGenerator, UnitOfWork, UoWFactory
 from oncue.domain.rules.dag import simulate_ripple
 from oncue.domain.rules.privacy import (
     ensure_permission,
@@ -33,17 +33,17 @@ from oncue.domain.rules.privacy import (
     sanitized_team_a_defer_reason,
 )
 from oncue.domain.rules.time_resolver import find_overlapping_blocks, suggest_free_slots
-from oncue.domain.services.common import emit_domain_event
+from oncue.domain.services.common import emit_domain_event, normalize_utc_or_aware
 
 
 class RebalanceService:
-    def __init__(self, uow_factory: object, clock: Clock, id_gen: IdGenerator) -> None:
-        self._uow_factory = uow_factory
+    def __init__(self, uow_factory: UoWFactory, clock: Clock, id_gen: IdGenerator) -> None:
+        self._uow_factory: UoWFactory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator, no-any-return]
+        return self._uow_factory()
 
     def initiate_rebalance(
         self,
@@ -63,8 +63,7 @@ class RebalanceService:
             raise ValidationError("需要用户身份发起协调。")
 
         now = self._clock.now()
-        if team_b_start_at.tzinfo is None:
-            team_b_start_at = team_b_start_at.replace(tzinfo=now.tzinfo)
+        team_b_start_at = normalize_utc_or_aware(team_b_start_at, now)
         end_b = team_b_start_at + timedelta(minutes=team_b_duration_minutes)
 
         with self._uow() as uow:

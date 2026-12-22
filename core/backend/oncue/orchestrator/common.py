@@ -1,0 +1,282 @@
+"""Shared formatting, state conversion, prompt loading, and draft commit helpers for orchestrator graphs."""
+
+from __future__ import annotations
+
+import calendar
+import inspect
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import date, datetime, timedelta, tzinfo
+from typing import Any, Literal, cast
+
+from oncue.domain.models import (
+    DomainEvent,
+    DraftTaskProposal,
+    PerspectiveMeta,
+    Principal,
+    PromptKey,
+    SourceSpan,
+    TimeAnchor,
+    TimeMode,
+)
+from oncue.domain.ports import IdGenerator, UoWFactory
+from oncue.domain.prompts import PROMPT_SPECS, render_prompt_template
+from oncue.domain.services import TaskService
+from oncue.orchestrator.schemas import ExtractedTaskItem
+
+_WEEKDAY_EN = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_VALID_INPUT_MODES = frozenset(
+    {"self_composer", "im_dm", "pasted_dm_to_me", "pasted_dm_from_me", "group_chat"}
+)
+
+
+def principal_from_state(state: Mapping[str, Any]) -> Principal:
+    """Build a domain Principal from a LangGraph state dictionary."""
+    allowed = state.get("allowed_scope_ids")
+    return Principal(
+        principal_type="user",
+        user_id=state["actor_id"],
+        token_id=None,
+        permissions=frozenset(state.get("permissions", [])),
+        allowed_scope_ids=frozenset(allowed) if allowed is not None else None,
+    )
+
+
+def perspective_from_state(state: Mapping[str, Any]) -> PerspectiveMeta:
+    """Build validated PerspectiveMeta from a graph state dictionary."""
+    persp_raw = state.get("perspective", {})
+    mode = str(persp_raw.get("input_mode") or "self_composer")
+    if mode not in _VALID_INPUT_MODES:
+        mode = "self_composer"
+    return PerspectiveMeta(
+        speaker_id=str(persp_raw.get("speaker_id") or state["actor_id"]),
+        addressee_id=persp_raw.get("addressee_id"),
+        input_mode=cast(
+            Literal["self_composer", "im_dm", "pasted_dm_to_me", "pasted_dm_from_me", "group_chat"],
+            mode,
+        ),
+    )
+
+
+def format_calendar_reference(now: datetime, *, horizon_days: int = 14) -> str:
+    """Format language-neutral ISO calendar, explicit boundary anchors, and 14-day lookup table."""
+    today_wd = _WEEKDAY_EN[now.weekday()]
+    days_to_sun = 6 - now.weekday()
+    this_week_end = (now.date() + timedelta(days=days_to_sun)).isoformat()
+    next_week_end = (now.date() + timedelta(days=days_to_sun + 7)).isoformat()
+    last_dom = calendar.monthrange(now.year, now.month)[1]
+    month_end = date(now.year, now.month, last_dom).isoformat()
+    upcoming = [
+        f"{(now + timedelta(days=offset)).date().isoformat()}({_WEEKDAY_EN[(now + timedelta(days=offset)).weekday()]})"
+        for offset in range(horizon_days)
+    ]
+    return (
+        f"Current datetime: {now.isoformat()} ({today_wd}).\n"
+        f"Boundary anchors: This week ends (Sun)={this_week_end}; "
+        f"Next week ends (Sun)={next_week_end}; End of current month={month_end}.\n"
+        f"Upcoming dates calendar: {', '.join(upcoming)}."
+    )
+
+
+def format_member_roster(members: list[dict[str, Any]]) -> str:
+    """Format allowed scope members clearly with user_id, @username handle, display_name, and aliases."""
+    if not members:
+        return "(none)"
+    lines: list[str] = []
+    for m in members:
+        aliases = m.get("aliases") or []
+        alias_str = f" | aliases={aliases}" if aliases else ""
+        handle = m.get("username")
+        handle_str = f' | handle="@{handle}"' if handle else ""
+        status = m.get("status", "ACTIVE")
+        lines.append(
+            f"- user_id=\"{m.get('user_id', '')}\"{handle_str} | display_name=\"{m.get('display_name', '')}\""
+            f"{alias_str} | status={status}"
+        )
+    return "\n".join(lines)
+
+
+def load_rendered_prompt(
+    uow_factory: UoWFactory,
+    prompt_key: PromptKey,
+    variables: dict[str, str],
+) -> str:
+    """Load active DB prompt override if present (falling back to built-in default) and interpolate cleanly."""
+    with uow_factory() as uow:
+        override = uow.admin.get_active_prompt(prompt_key)
+    template = override.content if override is not None else PROMPT_SPECS[prompt_key].default_content
+    return render_prompt_template(template, variables)
+
+
+def parse_flex_window_end_dt(draft: dict[str, Any], default_tz: tzinfo | None) -> datetime | None:
+    """Parse YYYY-MM-DD flexible window deadline from draft dict into end-of-day tz-aware datetime."""
+    raw = draft.get("flex_window_end") or (
+        draft.get("anchor_date") if str(draft.get("time_mode") or "") == "FLEXIBLE" else None
+    )
+    if not raw:
+        return None
+    try:
+        parsed_d = date.fromisoformat(str(raw).strip())
+    except ValueError:
+        return None
+    return datetime(parsed_d.year, parsed_d.month, parsed_d.day, 23, 59, tzinfo=default_tz)
+
+
+def item_to_proposal(item: ExtractedTaskItem) -> DraftTaskProposal:
+    """Convert an LLM-extracted task schema item into a domain DraftTaskProposal."""
+    exact_dt: datetime | None = None
+    if item.exact_iso:
+        try:
+            exact_dt = datetime.fromisoformat(item.exact_iso)
+        except ValueError:
+            exact_dt = None
+    return DraftTaskProposal(
+        draft_id=item.draft_id,
+        title=item.title,
+        checklist=list(item.checklist),
+        deliverable=item.deliverable,
+        assignee_id=item.assignee_id,
+        time_mode=TimeMode(item.time_mode),
+        exact_datetime=exact_dt,
+        anchor_date=item.anchor_date,
+        anchor=TimeAnchor(item.anchor) if item.anchor else None,
+        duration_minutes=item.duration_minutes,
+        assignee_relation=item.assignee_relation,
+        flex_window_end=item.flex_window_end,
+        depends_on_draft_ids=list(item.depends_on_draft_ids),
+        fact_refs=list(item.fact_refs),
+        missing_slots=list(item.missing_slots),
+        source_excerpt=item.source_excerpt,
+    )
+
+
+def proposal_to_dict(p: DraftTaskProposal) -> dict[str, Any]:
+    """Serialize a domain DraftTaskProposal into JSON-compatible graph state."""
+    return {
+        "draft_id": p.draft_id,
+        "title": p.title,
+        "checklist": p.checklist,
+        "deliverable": p.deliverable,
+        "assignee_id": p.assignee_id,
+        "assignee_relation": p.assignee_relation,
+        "time_mode": p.time_mode.value,
+        "exact_datetime": p.exact_datetime.isoformat() if p.exact_datetime else None,
+        "anchor_date": p.anchor_date,
+        "anchor": p.anchor.value if p.anchor else None,
+        "flex_window_end": p.flex_window_end,
+        "duration_minutes": p.duration_minutes,
+        "depends_on_draft_ids": p.depends_on_draft_ids,
+        "depends_on_task_ids": p.depends_on_task_ids,
+        "fact_refs": p.fact_refs,
+        "missing_slots": p.missing_slots,
+        "source_span_id": p.source_span_id,
+        "source_excerpt": p.source_excerpt,
+    }
+
+
+def build_stage_emitter(
+    stage_callback: Callable[..., Any] | None,
+) -> Callable[[str, str, dict[str, Any] | None], Awaitable[None]]:
+    """Build an async stage emitter compatible with both 2-arg and 3-arg callbacks."""
+    accepts_meta = False
+    if stage_callback is not None:
+        try:
+            sig = inspect.signature(stage_callback)
+            pos_params = [
+                p
+                for p in sig.parameters.values()
+                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+            accepts_meta = has_varargs or "meta" in sig.parameters or len(pos_params) >= 3
+        except (TypeError, ValueError):
+            accepts_meta = False
+
+    async def _emit(run_id: str, stage: str, meta: dict[str, Any] | None = None) -> None:
+        if stage_callback is None:
+            return
+        if accepts_meta:
+            await stage_callback(run_id, stage, meta)
+        else:
+            await stage_callback(run_id, stage)
+
+    return _emit
+
+
+def commit_drafts_in_order(
+    *,
+    task_service: TaskService,
+    principal: Principal,
+    scope_id: str,
+    drafts: list[dict[str, Any]],
+    default_tz: tzinfo | None,
+    fallback_source_text: str,
+    id_gen: IdGenerator | None = None,
+    include_source_spans: bool = False,
+    include_task_deps: bool = False,
+) -> tuple[list[str], list[DomainEvent]]:
+    """Create confirmed draft tasks in topological dependency order."""
+    known_draft_ids = {str(p["draft_id"]) for p in drafts if p.get("draft_id") is not None}
+    draft_to_real_id: dict[str, str] = {}
+    committed_tasks: list[str] = []
+    emitted_events: list[DomainEvent] = []
+
+    pending = list(drafts)
+    for _ in range(len(pending) + 1):
+        if not pending:
+            break
+        progressed = False
+        next_pending: list[dict[str, Any]] = []
+        for d in pending:
+            dep_drafts = [str(x) for x in d.get("depends_on_draft_ids", [])]
+            if any(dd not in draft_to_real_id and dd in known_draft_ids for dd in dep_drafts):
+                next_pending.append(d)
+                continue
+            resolved_deps = [draft_to_real_id[dd] for dd in dep_drafts if dd in draft_to_real_id]
+            if include_task_deps:
+                resolved_deps.extend(str(x) for x in d.get("depends_on_task_ids", []))
+            due_dt = datetime.fromisoformat(d["exact_datetime"]) if d.get("exact_datetime") else None
+            flex_end_dt = parse_flex_window_end_dt(d, default_tz)
+            spans: list[SourceSpan] = []
+            if include_source_spans and d.get("source_excerpt"):
+                excerpt = str(d["source_excerpt"])
+                span_id = str(d.get("source_span_id") or (id_gen.new_id("sp") if id_gen is not None else "sp"))
+                spans.append(
+                    SourceSpan(
+                        span_id=span_id,
+                        start_char=0,
+                        end_char=len(excerpt),
+                        excerpt=excerpt,
+                    )
+                )
+            source_text = (
+                str(d.get("source_excerpt") or fallback_source_text[:400])
+                if include_source_spans
+                else fallback_source_text[:400]
+            )
+            created, task_events = task_service.create_task(
+                principal,
+                scope_id,
+                title=str(d["title"]),
+                checklist=[str(c) for c in d.get("checklist", [])],
+                deliverable=d.get("deliverable"),
+                assignee_id=str(d.get("assignee_id") or "UNASSIGNED"),
+                due_at=due_dt,
+                duration_minutes=int(d.get("duration_minutes", 60)),
+                time_mode=TimeMode(str(d.get("time_mode") or "TBD")),
+                flex_window_end=flex_end_dt,
+                depends_on=resolved_deps,
+                fact_refs=[str(fid) for fid in d.get("fact_refs", [])],
+                missing_slots=[str(ms) for ms in d.get("missing_slots", [])],
+                source_spans=spans,
+                source_text=source_text,
+                mark_conflict_on_hard_lock=True,
+            )
+            emitted_events.extend(task_events)
+            draft_to_real_id[str(d["draft_id"])] = created.task_id
+            committed_tasks.append(created.task_id)
+            progressed = True
+        pending = next_pending
+        if not progressed:
+            break
+
+    return committed_tasks, emitted_events

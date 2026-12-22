@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 
 from oncue.domain.errors import CycleDetectedError
@@ -51,7 +52,7 @@ def detect_dependency_cycle(
         dfs(dep_id, [dep_id])
 
 
-def are_all_upstream_done(task: TaskCard, tasks_by_id: dict[str, TaskCard]) -> bool:
+def are_all_upstream_done(task: TaskCard, tasks_by_id: Mapping[str, TaskCard]) -> bool:
     if not task.depends_on:
         return True
     for dep_id in task.depends_on:

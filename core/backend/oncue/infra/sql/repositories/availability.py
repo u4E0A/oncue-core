@@ -8,6 +8,7 @@ from typing import Literal
 from oncue.domain.models import Rigidity, TimeBlock
 from oncue.infra.sql.dialect import escape_like_pattern
 from oncue.infra.sql.repositories.base import SQLRepository
+from oncue.infra.sql.repositories.mapping import decode_required_datetime
 
 
 class SQLAvailabilityRepository(SQLRepository):
@@ -23,8 +24,8 @@ class SQLAvailabilityRepository(SQLRepository):
         ).fetchall()
         blocks: list[TimeBlock] = []
         for r in rows:
-            s = datetime.fromisoformat(str(r["start_at"]))
-            e = datetime.fromisoformat(str(r["end_at"]))
+            s = decode_required_datetime(r["start_at"])
+            e = decode_required_datetime(r["end_at"])
             if from_at is not None and e <= from_at:
                 continue
             if to_at is not None and s >= to_at:

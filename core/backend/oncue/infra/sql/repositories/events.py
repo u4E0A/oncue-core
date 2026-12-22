@@ -8,6 +8,7 @@ from typing import Any
 
 from oncue.domain.models import DomainEvent
 from oncue.infra.sql.repositories.base import SQLRepository
+from oncue.infra.sql.repositories.mapping import decode_required_datetime
 
 
 class SQLEventRepository(SQLRepository):
@@ -75,7 +76,7 @@ class SQLEventRepository(SQLRepository):
                 event_uid=str(r["event_uid"]),
                 event_type=str(r["event_type"]),
                 schema_version=int(r["schema_version"]),
-                occurred_at=datetime.fromisoformat(str(r["occurred_at"])),
+                occurred_at=decode_required_datetime(r["occurred_at"]),
                 scope_id=str(r["scope_id"]) if r["scope_id"] is not None else None,
                 actor_id=str(r["actor_id"]) if r["actor_id"] is not None else None,
                 target_user_ids=tuple(json.loads(r["target_user_ids_json"])),

@@ -6,36 +6,35 @@ from typing import Any, Literal
 
 from oncue.domain.errors import NotFoundError, ValidationError
 from oncue.domain.models import CanonicalFact, DomainEvent, Principal, TaskCard
-from oncue.domain.ports import Clock, EventPublishFn, IdGenerator, UnitOfWork
-from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access
-from oncue.domain.services.common import emit_domain_event, get_parent_scope_chain, member_scope_ids_for_shared_links
+from oncue.domain.ports import Clock, EventPublishFn, IdGenerator, UnitOfWork, UoWFactory
+from oncue.domain.rules.privacy import ensure_permission
+from oncue.domain.services.common import (
+    emit_domain_event,
+    get_parent_scope_chain,
+    require_scope_access,
+)
 
 
 class FactService:
     def __init__(
         self,
-        uow_factory: object,
+        uow_factory: UoWFactory,
         clock: Clock,
         id_gen: IdGenerator,
         publish_events: EventPublishFn | None = None,
     ) -> None:
-        self._uow_factory = uow_factory
+        del publish_events
+        self._uow_factory: UoWFactory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
-        self._publish = publish_events
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator, no-any-return]
+        return self._uow_factory()
 
     def list_facts(self, principal: Principal, scope_id: str) -> list[CanonicalFact]:
         ensure_permission(principal, "facts:read")
         with self._uow() as uow:
-            is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
-            links = uow.scopes.list_links(scope_id)
-            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
-            ensure_scope_access(
-                principal, scope_id, is_member=is_member, links=links, member_scope_ids=member_scope_ids, write=False
-            )
+            require_scope_access(uow, principal, scope_id, write=False, require_exists=False)
             parents = get_parent_scope_chain(uow, scope_id)
             return uow.facts.list_facts_in_scope(scope_id, include_parent_scopes=parents)
 
@@ -72,8 +71,7 @@ class FactService:
         fid = fact_id or self._id_gen.new_id("fact")
 
         with self._uow() as uow:
-            is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
-            ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
+            require_scope_access(uow, principal, scope_id, write=True, require_exists=False)
             if uow.facts.get_fact(fid) is not None:
                 raise ValidationError(f"项目资料「{fid}」已存在。")
             fact = CanonicalFact(
@@ -117,10 +115,7 @@ class FactService:
             fact = uow.facts.get_fact(fact_id)
             if fact is None:
                 raise NotFoundError("项目资料不存在。")
-            is_member = (
-                principal.user_id is not None and uow.scopes.get_member(fact.scope_id, principal.user_id) is not None
-            )
-            ensure_scope_access(principal, fact.scope_id, is_member=is_member, write=True)
+            require_scope_access(uow, principal, fact.scope_id, write=True, require_exists=False)
 
             prev_version = fact.version
             if label is not None and label.strip():
@@ -185,19 +180,7 @@ class FactService:
             fact = uow.facts.get_fact(fact_id)
             if fact is None:
                 raise NotFoundError("项目资料不存在。")
-            is_member = (
-                principal.user_id is not None and uow.scopes.get_member(fact.scope_id, principal.user_id) is not None
-            )
-            links = uow.scopes.list_links(fact.scope_id)
-            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
-            ensure_scope_access(
-                principal,
-                fact.scope_id,
-                is_member=is_member,
-                links=links,
-                member_scope_ids=member_scope_ids,
-                write=False,
-            )
+            require_scope_access(uow, principal, fact.scope_id, write=False, require_exists=False)
             tasks = uow.tasks.list_tasks_referencing_fact(fact_id, include_done=True)
             visible: list[TaskCard] = []
             for t in tasks:
@@ -217,10 +200,7 @@ class FactService:
             fact = uow.facts.get_fact(fact_id)
             if task is None or fact is None:
                 raise NotFoundError("任务或项目资料不存在。")
-            is_member = (
-                principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
-            )
-            ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
+            require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
             prev_ver = task.version
             task.fact_ack_versions[fact_id] = fact.semantic_version
             task.version += 1

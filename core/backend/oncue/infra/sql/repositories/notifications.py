@@ -8,7 +8,14 @@ from typing import Any, Literal, cast
 
 from oncue.domain.models import NotificationCategory, PendingNotification, UserNotification
 from oncue.infra.sql.repositories.base import SQLRepository
-from oncue.infra.sql.repositories.mapping import decode_datetime, encode_datetime
+from oncue.infra.sql.repositories.mapping import decode_datetime, decode_required_datetime, encode_datetime
+
+_INSERT_USER_NOTIFICATION_SQL = """
+INSERT INTO user_notifications (
+  notif_id, user_id, category, kind, title, body,
+  detail_json, action_type, action_target_id, read_at, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
 
 
 class SQLNotificationRepository(SQLRepository):
@@ -53,7 +60,7 @@ class SQLNotificationRepository(SQLRepository):
         ).fetchall()
         due: list[PendingNotification] = []
         for r in rows:
-            sched = datetime.fromisoformat(str(r["scheduled_after"]))
+            sched = decode_required_datetime(r["scheduled_after"])
             sched_cmp = sched if sched.tzinfo is not None else sched.replace(tzinfo=now.tzinfo)
             if sched_cmp > now:
                 continue
@@ -69,7 +76,7 @@ class SQLNotificationRepository(SQLRepository):
                     title=str(r["title"]),
                     body=str(r["body"]),
                     scheduled_after=sched,
-                    created_at=datetime.fromisoformat(str(r["created_at"])),
+                    created_at=decode_required_datetime(r["created_at"]),
                 )
             )
             if len(due) >= limit:
@@ -85,7 +92,7 @@ class SQLNotificationRepository(SQLRepository):
             (task_id, trigger_kind),
         ).fetchall()
         for r in rows:
-            created = datetime.fromisoformat(str(r["created_at"]))
+            created = decode_required_datetime(r["created_at"])
             created_cmp = created if created.tzinfo is not None else created.replace(tzinfo=since.tzinfo)
             if created_cmp >= since:
                 return True
@@ -98,29 +105,28 @@ class SQLNotificationRepository(SQLRepository):
             (dispatched_at.isoformat(), notif_id),
         )
 
+    @staticmethod
+    def _user_notification_params(item: UserNotification, fallback_created_at: str) -> tuple[Any, ...]:
+        return (
+            item.notif_id,
+            item.user_id,
+            item.category,
+            item.kind,
+            item.title,
+            item.body,
+            json.dumps(item.detail, ensure_ascii=False, default=str),
+            item.action_type,
+            item.action_target_id,
+            encode_datetime(item.read_at),
+            encode_datetime(item.created_at) or fallback_created_at,
+        )
+
     def create_user_notification(self, item: UserNotification) -> None:
         self._begin_write()
-        created = encode_datetime(item.created_at) or datetime.now(UTC).isoformat()
+        now_iso = datetime.now(UTC).isoformat()
         self._conn.execute(
-            """
-            INSERT INTO user_notifications (
-              notif_id, user_id, category, kind, title, body,
-              detail_json, action_type, action_target_id, read_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                item.notif_id,
-                item.user_id,
-                item.category,
-                item.kind,
-                item.title,
-                item.body,
-                json.dumps(item.detail, ensure_ascii=False, default=str),
-                item.action_type,
-                item.action_target_id,
-                encode_datetime(item.read_at),
-                created,
-            ),
+            _INSERT_USER_NOTIFICATION_SQL,
+            self._user_notification_params(item, now_iso),
         )
 
     def create_user_notifications_bulk(self, items: list[UserNotification]) -> None:
@@ -129,28 +135,8 @@ class SQLNotificationRepository(SQLRepository):
         self._begin_write()
         now_iso = datetime.now(UTC).isoformat()
         self._conn.executemany(
-            """
-            INSERT INTO user_notifications (
-              notif_id, user_id, category, kind, title, body,
-              detail_json, action_type, action_target_id, read_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                (
-                    item.notif_id,
-                    item.user_id,
-                    item.category,
-                    item.kind,
-                    item.title,
-                    item.body,
-                    json.dumps(item.detail, ensure_ascii=False, default=str),
-                    item.action_type,
-                    item.action_target_id,
-                    encode_datetime(item.read_at),
-                    encode_datetime(item.created_at) or now_iso,
-                )
-                for item in items
-            ],
+            _INSERT_USER_NOTIFICATION_SQL,
+            [self._user_notification_params(item, now_iso) for item in items],
         )
 
     def list_user_notifications(
@@ -170,20 +156,18 @@ class SQLNotificationRepository(SQLRepository):
         if unread_only:
             clauses.append("read_at IS NULL")
         where_sql = " AND ".join(clauses)
-        cnt_row = self._conn.execute(
-            f"SELECT COUNT(*) AS cnt FROM user_notifications WHERE {where_sql}",
-            tuple(params),
-        ).fetchone()
-        total = int(cnt_row["cnt"]) if cnt_row else 0
-        rows = self._conn.execute(
-            f"""
+        rows, total = self._fetch_paginated(
+            count_sql=f"SELECT COUNT(*) AS cnt FROM user_notifications WHERE {where_sql}",
+            rows_sql=f"""
             SELECT * FROM user_notifications
             WHERE {where_sql}
             ORDER BY created_at DESC, notif_id DESC
             LIMIT ? OFFSET ?
             """,
-            tuple([*params, limit, offset]),
-        ).fetchall()
+            params=params,
+            limit=limit,
+            offset=offset,
+        )
         return [
             UserNotification(
                 notif_id=str(r["notif_id"]),

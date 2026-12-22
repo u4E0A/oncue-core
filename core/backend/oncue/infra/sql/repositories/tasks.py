@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import datetime, timedelta
 from typing import Any
@@ -20,7 +21,9 @@ from oncue.domain.models import (
 )
 from oncue.infra.sql.dialect import RowMapping, escape_like_pattern
 from oncue.infra.sql.repositories.base import SQLRepository
-from oncue.infra.sql.repositories.mapping import decode_datetime, encode_datetime
+from oncue.infra.sql.repositories.mapping import decode_datetime, decode_required_datetime, encode_datetime
+
+logger = logging.getLogger(__name__)
 
 
 def _fts_safe_query(raw: str) -> str:
@@ -36,25 +39,13 @@ class SQLTaskRepository(SQLRepository):
         return self._hydrate_task(row) if row else None
 
     def get_tasks_by_ids(self, task_ids: list[str]) -> dict[str, TaskCard]:
-        unique_ids = list(dict.fromkeys(tid for tid in task_ids if tid))
-        if not unique_ids:
-            return {}
-        rows: list[RowMapping] = []
-        for idx in range(0, len(unique_ids), 400):
-            chunk = unique_ids[idx : idx + 400]
-            placeholders = ",".join("?" for _ in chunk)
-            rows.extend(
-                self._conn.execute(
-                    f"SELECT * FROM tasks WHERE task_id IN ({placeholders})",
-                    tuple(chunk),
-                ).fetchall()
-            )
+        rows = self._fetchall_by_ids("SELECT * FROM tasks WHERE task_id IN ({placeholders})", task_ids)
         return {task.task_id: task for task in self._hydrate_tasks(rows)}
 
     def get_by_external_ref(self, system: str, external_id: str, scope_ids: list[str]) -> TaskCard | None:
         if not scope_ids:
             return None
-        placeholders = ",".join("?" for _ in scope_ids)
+        placeholders = self._in_placeholders(len(scope_ids))
         row = self._conn.execute(
             f"""
             SELECT t.* FROM tasks t
@@ -151,6 +142,7 @@ class SQLTaskRepository(SQLRepository):
                     [fts_q, *scope_ids, limit],
                 ).fetchall()
             except Exception:
+                logger.warning("FTS5 task search failed; falling back to LIKE search", exc_info=True)
                 rows = []
         if not rows:
             like = f"%{escape_like_pattern(query.strip().lower())}%"
@@ -254,7 +246,7 @@ class SQLTaskRepository(SQLRepository):
                 actor_id=str(r["actor_id"]) if r["actor_id"] is not None else None,
                 action=str(r["action"]),
                 diff=json.loads(r["diff_json"]),
-                created_at=datetime.fromisoformat(str(r["created_at"])),
+                created_at=decode_required_datetime(r["created_at"]),
             )
             for r in rows
         ]
@@ -304,9 +296,8 @@ class SQLTaskRepository(SQLRepository):
         refs_by_task: dict[str, list[str]] = {tid: [] for tid in task_ids}
         ack_by_task: dict[str, dict[str, int]] = {tid: {} for tid in task_ids}
 
-        for idx in range(0, len(task_ids), 400):
-            chunk = task_ids[idx : idx + 400]
-            placeholders = ",".join("?" for _ in chunk)
+        for chunk in self._iter_id_chunks(task_ids):
+            placeholders = self._in_placeholders(len(chunk))
             for dep_row in self._conn.execute(
                 f"SELECT task_id, depends_on_task_id FROM task_dependencies WHERE task_id IN ({placeholders})",
                 tuple(chunk),
@@ -332,19 +323,7 @@ class SQLTaskRepository(SQLRepository):
         ]
 
     def _hydrate_task(self, row: RowMapping) -> TaskCard:
-        tid = str(row["task_id"])
-        deps = [
-            str(r["depends_on_task_id"])
-            for r in self._conn.execute(
-                "SELECT depends_on_task_id FROM task_dependencies WHERE task_id = ?", (tid,)
-            ).fetchall()
-        ]
-        fact_rows = self._conn.execute(
-            "SELECT fact_id, ack_semantic_version FROM task_fact_refs WHERE task_id = ?", (tid,)
-        ).fetchall()
-        fact_refs = [str(r["fact_id"]) for r in fact_rows]
-        fact_ack = {str(r["fact_id"]): int(r["ack_semantic_version"]) for r in fact_rows}
-        return self._build_task_card(row, deps=deps, fact_refs=fact_refs, fact_ack=fact_ack)
+        return self._hydrate_tasks([row])[0]
 
     @staticmethod
     def _build_task_card(

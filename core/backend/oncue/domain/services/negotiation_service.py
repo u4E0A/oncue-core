@@ -10,7 +10,6 @@ from oncue.domain.models import (
     DomainEvent,
     MemberStatus,
     Principal,
-    Rigidity,
     TaskAuditEntry,
     TaskCard,
     TaskNegotiation,
@@ -20,30 +19,38 @@ from oncue.domain.models import (
     TimeMode,
     UserPreferences,
 )
-from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
+from oncue.domain.ports import Clock, IdGenerator, UnitOfWork, UoWFactory
 from oncue.domain.rules.dag import are_all_upstream_done, simulate_ripple
 from oncue.domain.rules.governance import can_assign_to_member, can_negotiate_task
 from oncue.domain.rules.negotiation_reconcile import reconcile_negotiation_proposal
-from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access, ensure_task_readable
+from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access
 from oncue.domain.rules.state_machine import validate_task_invariants
 from oncue.domain.rules.suggestions import (
     DEFAULT_DECLINE_REASONS,
     build_deterministic_negotiation_suggestions,
     format_slot_label,
 )
-from oncue.domain.rules.time_resolver import find_overlapping_blocks, resolve_work_window, suggest_free_slots
-from oncue.domain.services.common import emit_domain_event, member_scope_ids_for_shared_links
-from oncue.domain.services.task_support import sync_time_block
+from oncue.domain.rules.time_resolver import resolve_work_window, suggest_free_slots
+from oncue.domain.services.common import (
+    emit_domain_event,
+    load_readable_task,
+    normalize_utc_or_aware,
+)
+from oncue.domain.services.task_support import (
+    find_hard_lock_overlaps,
+    resolve_ready_or_waiting,
+    sync_time_block,
+)
 
 
 class TaskNegotiationService:
-    def __init__(self, uow_factory: object, clock: Clock, id_gen: IdGenerator) -> None:
-        self._uow_factory = uow_factory
+    def __init__(self, uow_factory: UoWFactory, clock: Clock, id_gen: IdGenerator) -> None:
+        self._uow_factory: UoWFactory = uow_factory
         self._clock = clock
         self._id_gen = id_gen
 
     def _uow(self) -> UnitOfWork:
-        return self._uow_factory()  # type: ignore[operator, no-any-return]
+        return self._uow_factory()
 
     def build_parse_context(self, principal: Principal, task_id: str) -> dict[str, Any]:
         ensure_permission(principal, "tasks:act")
@@ -248,17 +255,7 @@ class TaskNegotiationService:
     def list_negotiations(self, principal: Principal, task_id: str) -> list[TaskNegotiation]:
         ensure_permission(principal, "tasks:read")
         with self._uow() as uow:
-            task = uow.tasks.get_task(task_id)
-            if task is None:
-                raise NotFoundError("任务不存在。")
-            is_member = (
-                principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
-            )
-            links = uow.scopes.list_links(task.scope_id)
-            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
-            ensure_task_readable(
-                principal, task, is_scope_member=is_member, links=links, member_scope_ids=member_scope_ids
-            )
+            load_readable_task(uow, principal, task_id)
             return uow.negotiations.list_for_task(task_id)
 
     def resolve_negotiation(
@@ -329,7 +326,7 @@ class TaskNegotiationService:
                 if time_mode is not None:
                     task.time_mode = time_mode
                 if due_at is not None:
-                    task.due_at = due_at if due_at.tzinfo is not None else due_at.replace(tzinfo=now.tzinfo)
+                    task.due_at = normalize_utc_or_aware(due_at, now)
                     if time_mode is None:
                         task.time_mode = TimeMode.EXACT
                 if task.assignee_id == "UNASSIGNED" and neg.initiator_id in members_map:
@@ -472,7 +469,7 @@ class TaskNegotiationService:
             task.time_mode = TimeMode(str(changes["time_mode"]))
         if "due_at" in changes and changes["due_at"]:
             parsed = datetime.fromisoformat(str(changes["due_at"]))
-            task.due_at = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=now.tzinfo)
+            task.due_at = normalize_utc_or_aware(parsed, now)
             if "time_mode" not in changes:
                 task.time_mode = TimeMode.EXACT
 
@@ -501,15 +498,15 @@ class TaskNegotiationService:
         elif task.pending_handoff_to:
             task.assignee_id = task.pending_handoff_to
             task.pending_handoff_to = None
-            task.state = TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING
+            task.state = resolve_ready_or_waiting(task, all_tasks)
         elif assignee_changed and task.assignee_id != actor_id:
             m = members_map.get(task.assignee_id)
             if m is not None and m.status == MemberStatus.SHADOW:
-                task.state = TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING
+                task.state = resolve_ready_or_waiting(task, all_tasks)
             else:
                 task.state = TaskState.PENDING_CONFIRM
         else:
-            task.state = TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING
+            task.state = resolve_ready_or_waiting(task, all_tasks)
 
         # Check hard conflict if EXACT slot is assigned to a user
         if (
@@ -518,18 +515,14 @@ class TaskNegotiationService:
             and task.due_at is not None
             and task.assignee_id != "UNASSIGNED"
         ):
-            blocks = uow.availability.list_blocks_for_user(
-                task.assignee_id,
-                from_at=task.due_at - timedelta(days=1),
-                to_at=task.due_at + timedelta(minutes=task.duration_minutes) + timedelta(days=1),
+            hard_overlaps, _ = find_hard_lock_overlaps(
+                uow,
+                assignee_id=task.assignee_id,
+                start_at=task.due_at,
+                duration_minutes=task.duration_minutes,
+                exclude_task_id=task.task_id,
             )
-            overlaps = find_overlapping_blocks(
-                task.due_at,
-                task.due_at + timedelta(minutes=task.duration_minutes),
-                blocks,
-                exclude_source_id=task.task_id,
-            )
-            if any(b.rigidity == Rigidity.HARD_LOCK for b in overlaps):
+            if hard_overlaps:
                 task.state = TaskState.CONFLICT
 
     @staticmethod
@@ -542,7 +535,13 @@ class TaskNegotiationService:
         return prefs_by_user
 
     @staticmethod
-    def _compute_impact(uow: UnitOfWork, *, task: TaskCard, changes: dict[str, Any]) -> dict[str, Any]:
+    def _compute_impact(
+        uow: UnitOfWork,
+        *,
+        task: TaskCard,
+        changes: dict[str, Any],
+        all_tasks: dict[str, TaskCard] | None = None,
+    ) -> dict[str, Any]:
         due_raw = changes.get("due_at")
         proposed_due: datetime | None = task.due_at
         if due_raw:
@@ -559,7 +558,11 @@ class TaskNegotiationService:
                 "downstream_titles": [],
             }
 
-        all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
+        tasks_map = (
+            all_tasks
+            if all_tasks is not None
+            else {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
+        )
         blocks = uow.availability.list_blocks_for_user(
             target_uid,
             from_at=proposed_due - timedelta(days=2),
@@ -569,7 +572,7 @@ class TaskNegotiationService:
             root_task=task,
             proposed_due_at=proposed_due,
             proposed_duration_minutes=proposed_dur,
-            tasks_by_id=all_tasks,
+            tasks_by_id=tasks_map,
             assignee_blocks=blocks,
         )
         shifted = [item for item in ripple.downstream_impacts if item.requires_shift]
@@ -585,16 +588,8 @@ class TaskNegotiationService:
         ensure_permission(principal, "tasks:read")
         now = self._clock.now()
         with self._uow() as uow:
-            task = uow.tasks.get_task(task_id)
-            if task is None:
-                raise NotFoundError("任务不存在。")
+            task = load_readable_task(uow, principal, task_id)
             members = uow.scopes.list_members(task.scope_id)
-            is_member = principal.user_id is not None and any(m.user_id == principal.user_id for m in members)
-            links = uow.scopes.list_links(task.scope_id)
-            member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
-            ensure_task_readable(
-                principal, task, is_scope_member=is_member, links=links, member_scope_ids=member_scope_ids
-            )
             scope = uow.scopes.get_scope(task.scope_id)
             target_uid = (
                 task.pending_handoff_to
@@ -639,9 +634,10 @@ class TaskNegotiationService:
                 now=now,
             )
             member_names = {m.user_id: m.display_name for m in members}
+            all_tasks_by_id = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
             for item in presets:
                 item["impact_summary"] = self._compute_impact(
-                    uow, task=task, changes=item["proposed_changes"]
+                    uow, task=task, changes=item["proposed_changes"], all_tasks=all_tasks_by_id
                 )
                 sug_uid = item["proposed_changes"].get("suggested_assignee_id")
                 if isinstance(sug_uid, str) and sug_uid:
@@ -713,8 +709,11 @@ class TaskNegotiationService:
                 raise NotFoundError("任务不存在。")
             scope = uow.scopes.get_scope(task.scope_id)
             members = uow.scopes.list_members(task.scope_id)
+            is_member = any(m.user_id == principal.user_id for m in members)
+            ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
             prefs_by_user = self._load_member_prefs(uow, members)
             member_names = {m.user_id: m.display_name for m in members}
+            all_tasks_by_id = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
 
             items: list[dict[str, Any]] = []
             for idx, raw in enumerate(raw_items[:3]):
@@ -736,7 +735,7 @@ class TaskNegotiationService:
                     suggested_assignee_id=raw.get("suggested_assignee_id"),
                     summary_for_recipient=raw.get("summary_for_recipient"),
                 )
-                impact = self._compute_impact(uow, task=task, changes=changes)
+                impact = self._compute_impact(uow, task=task, changes=changes, all_tasks=all_tasks_by_id)
                 sug_uid = changes.get("suggested_assignee_id")
                 sug_name = (
                     "待认领池"

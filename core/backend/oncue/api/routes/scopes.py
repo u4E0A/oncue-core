@@ -25,7 +25,7 @@ from oncue.api.schemas import (
     scope_to_dto,
     task_to_dto,
 )
-from oncue.domain.errors import LLMNotConfiguredError, NotFoundError
+from oncue.domain.errors import LLMNotConfiguredError
 from oncue.domain.models import Principal
 from oncue.domain.prompts import PROMPT_SPECS
 from oncue.orchestrator.task_suggestions import generate_ai_task_suggestions
@@ -372,9 +372,5 @@ async def get_scope(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    entries = container.scope_service.list_visible_scopes(principal)
-    for e in entries:
-        sc = e["scope"]
-        if getattr(sc, "scope_id", None) == scope_id:
-            return {"scope": scope_to_dto(sc, effective_tier=str(e["effective_tier"]))}  # type: ignore[arg-type]
-    raise NotFoundError("工作区不存在或无权访问。")
+    entry = container.scope_service.get_visible_scope(principal, scope_id)
+    return {"scope": scope_to_dto(entry["scope"], effective_tier=str(entry["effective_tier"]))}  # type: ignore[arg-type]

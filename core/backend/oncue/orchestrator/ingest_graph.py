@@ -3,33 +3,34 @@
 from __future__ import annotations
 
 import asyncio
-import calendar
-import inspect
 import json
 import re
 from collections.abc import Callable
-from datetime import date, datetime, timedelta, tzinfo
-from typing import Any, Literal, TypedDict, cast
+from typing import Any, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from oncue.domain.context_builder import ContextBuilder
-from oncue.domain.models import (
-    DomainEvent,
-    DraftTaskProposal,
-    PerspectiveMeta,
-    Principal,
-    PromptKey,
-    SourceSpan,
-    TimeAnchor,
-    TimeMode,
-)
-from oncue.domain.ports import Clock, EventBus, IdGenerator, LLMProvider, UnitOfWork
-from oncue.domain.prompts import PROMPT_SPECS, render_prompt_template
+from oncue.domain.models import BATCH_THRESHOLD_CHARS, DraftTaskProposal
+from oncue.domain.ports import Clock, EventBus, IdGenerator, LLMProvider, UoWFactory
 from oncue.domain.rules.reconcile import reconcile_draft_proposals
 from oncue.domain.services import FactService, TaskService
+from oncue.orchestrator.common import (
+    build_stage_emitter,
+    commit_drafts_in_order,
+    format_calendar_reference,
+    format_member_roster,
+    item_to_proposal,
+    load_rendered_prompt,
+    perspective_from_state,
+    principal_from_state,
+    proposal_to_dict,
+)
+from oncue.orchestrator.common import (
+    parse_flex_window_end_dt as parse_flex_window_end_dt,
+)
 from oncue.orchestrator.schemas import ArchiveQueryPlan, ExtractedTaskItem, IngestExtractionOutput
 from oncue.orchestrator.tools import DomainTools
 
@@ -61,76 +62,9 @@ class IngestState(TypedDict, total=False):
     stage: str
 
 
-_WEEKDAY_EN = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-
-
 def should_plan_archive_lookup(raw_text: str, mode: str = "auto") -> bool:
     """Return True only for batch/long-document Map-Reduce runs (short inputs use on-demand tool_requests)."""
-    return mode == "batch" or len(raw_text.strip()) > 2000
-
-
-def format_calendar_reference(now: datetime, *, horizon_days: int = 14) -> str:
-    """Format language-neutral ISO calendar, explicit boundary anchors, and 14-day lookup table."""
-    today_wd = _WEEKDAY_EN[now.weekday()]
-    days_to_sun = 6 - now.weekday()
-    this_week_end = (now.date() + timedelta(days=days_to_sun)).isoformat()
-    next_week_end = (now.date() + timedelta(days=days_to_sun + 7)).isoformat()
-    last_dom = calendar.monthrange(now.year, now.month)[1]
-    month_end = date(now.year, now.month, last_dom).isoformat()
-    upcoming = [
-        f"{(now + timedelta(days=offset)).date().isoformat()}({_WEEKDAY_EN[(now + timedelta(days=offset)).weekday()]})"
-        for offset in range(horizon_days)
-    ]
-    return (
-        f"Current datetime: {now.isoformat()} ({today_wd}).\n"
-        f"Boundary anchors: This week ends (Sun)={this_week_end}; "
-        f"Next week ends (Sun)={next_week_end}; End of current month={month_end}.\n"
-        f"Upcoming dates calendar: {', '.join(upcoming)}."
-    )
-
-
-def format_member_roster(members: list[dict[str, Any]]) -> str:
-    """Format allowed scope members clearly with user_id, @username handle, display_name, and aliases."""
-    if not members:
-        return "(none)"
-    lines: list[str] = []
-    for m in members:
-        aliases = m.get("aliases") or []
-        alias_str = f" | aliases={aliases}" if aliases else ""
-        handle = m.get("username")
-        handle_str = f' | handle="@{handle}"' if handle else ""
-        status = m.get("status", "ACTIVE")
-        lines.append(
-            f"- user_id=\"{m.get('user_id', '')}\"{handle_str} | display_name=\"{m.get('display_name', '')}\""
-            f"{alias_str} | status={status}"
-        )
-    return "\n".join(lines)
-
-
-def load_rendered_prompt(
-    uow_factory: Callable[[], UnitOfWork],
-    prompt_key: PromptKey,
-    variables: dict[str, str],
-) -> str:
-    """Load active DB prompt override if present (falling back to built-in default) and interpolate cleanly."""
-    with uow_factory() as uow:
-        override = uow.admin.get_active_prompt(prompt_key)
-    template = override.content if override is not None else PROMPT_SPECS[prompt_key].default_content
-    return render_prompt_template(template, variables)
-
-
-def parse_flex_window_end_dt(draft: dict[str, Any], default_tz: tzinfo | None) -> datetime | None:
-    """Parse YYYY-MM-DD flexible window deadline from draft dict into end-of-day tz-aware datetime."""
-    raw = draft.get("flex_window_end") or (
-        draft.get("anchor_date") if str(draft.get("time_mode") or "") == "FLEXIBLE" else None
-    )
-    if not raw:
-        return None
-    try:
-        parsed_d = date.fromisoformat(str(raw).strip())
-    except ValueError:
-        return None
-    return datetime(parsed_d.year, parsed_d.month, parsed_d.day, 23, 59, tzinfo=default_tz)
+    return mode == "batch" or len(raw_text.strip()) > BATCH_THRESHOLD_CHARS
 
 
 def split_ingest_chunks(text: str, *, chunk_size: int = 1600) -> list[str]:
@@ -156,58 +90,27 @@ def split_ingest_chunks(text: str, *, chunk_size: int = 1600) -> list[str]:
     return chunks or [text]
 
 
-def _split_chunks(text: str, chunk_size: int = 1600) -> list[str]:
-    return split_ingest_chunks(text, chunk_size=chunk_size)
-
-
-def _item_to_proposal(item: ExtractedTaskItem) -> DraftTaskProposal:
-    exact_dt: datetime | None = None
-    if item.exact_iso:
-        try:
-            exact_dt = datetime.fromisoformat(item.exact_iso)
-        except ValueError:
-            exact_dt = None
-    return DraftTaskProposal(
-        draft_id=item.draft_id,
-        title=item.title,
-        checklist=list(item.checklist),
-        deliverable=item.deliverable,
-        assignee_id=item.assignee_id,
-        time_mode=TimeMode(item.time_mode),
-        exact_datetime=exact_dt,
-        anchor_date=item.anchor_date,
-        anchor=TimeAnchor(item.anchor) if item.anchor else None,
-        duration_minutes=item.duration_minutes,
-        assignee_relation=item.assignee_relation,
-        flex_window_end=item.flex_window_end,
-        depends_on_draft_ids=list(item.depends_on_draft_ids),
-        fact_refs=list(item.fact_refs),
-        missing_slots=list(item.missing_slots),
-        source_excerpt=item.source_excerpt,
-    )
-
-
-def _proposal_to_dict(p: DraftTaskProposal) -> dict[str, Any]:
-    return {
-        "draft_id": p.draft_id,
-        "title": p.title,
-        "checklist": p.checklist,
-        "deliverable": p.deliverable,
-        "assignee_id": p.assignee_id,
-        "assignee_relation": p.assignee_relation,
-        "time_mode": p.time_mode.value,
-        "exact_datetime": p.exact_datetime.isoformat() if p.exact_datetime else None,
-        "anchor_date": p.anchor_date,
-        "anchor": p.anchor.value if p.anchor else None,
-        "flex_window_end": p.flex_window_end,
-        "duration_minutes": p.duration_minutes,
-        "depends_on_draft_ids": p.depends_on_draft_ids,
-        "depends_on_task_ids": p.depends_on_task_ids,
-        "fact_refs": p.fact_refs,
-        "missing_slots": p.missing_slots,
-        "source_span_id": p.source_span_id,
-        "source_excerpt": p.source_excerpt,
-    }
+def _merge_extraction_output(
+    extracted: IngestExtractionOutput,
+    *,
+    chunk_idx: int,
+    is_batch: bool,
+    seen_titles: set[str],
+    raw_items: list[ExtractedTaskItem],
+    fact_candidates: list[dict[str, Any]],
+    obsolete_notes: list[str],
+) -> None:
+    for item in extracted.tasks:
+        norm_title = re.sub(r"\s+", "", item.title).lower()
+        if norm_title in seen_titles:
+            continue
+        seen_titles.add(norm_title)
+        if is_batch:
+            item.draft_id = f"b_{chunk_idx}_{item.draft_id}"
+        raw_items.append(item)
+    for fc in extracted.fact_candidates:
+        fact_candidates.append(fc.model_dump())
+    obsolete_notes.extend(extracted.obsolete_notes)
 
 
 def _build_source_spans(raw_text: str, drafts: list[DraftTaskProposal]) -> list[dict[str, Any]]:
@@ -241,7 +144,7 @@ def _build_source_spans(raw_text: str, drafts: list[DraftTaskProposal]) -> list[
 
 def build_ingest_graph(
     *,
-    uow_factory: Callable[[], UnitOfWork],
+    uow_factory: UoWFactory,
     clock: Clock,
     id_gen: IdGenerator,
     llm_factory: Callable[[str | None], LLMProvider],
@@ -249,47 +152,17 @@ def build_ingest_graph(
     fact_service: FactService,
     checkpointer: BaseCheckpointSaver[Any],
     event_bus: EventBus | None = None,
-    stage_callback: Callable[[str, str], Any] | None = None,
+    stage_callback: Callable[..., Any] | None = None,
     chunk_size: int = 1600,
     max_chunks: int = 10,
 ) -> Any:
     tools = DomainTools(uow_factory)
     ctx_builder = ContextBuilder()
-    stage_accepts_meta = False
-    if stage_callback is not None:
-        try:
-            sig = inspect.signature(stage_callback)
-            pos_params = [
-                p
-                for p in sig.parameters.values()
-                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-            ]
-            has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
-            stage_accepts_meta = has_varargs or "meta" in sig.parameters or len(pos_params) >= 3
-        except (TypeError, ValueError):
-            stage_accepts_meta = False
-
-    async def _emit_stage(run_id: str, stage: str, meta: dict[str, Any] | None = None) -> None:
-        if stage_callback is None:
-            return
-        if stage_accepts_meta:
-            await stage_callback(run_id, stage, meta)  # type: ignore[call-arg]
-        else:
-            await stage_callback(run_id, stage)
-
-    def _principal_from_state(state: IngestState) -> Principal:
-        allowed = state.get("allowed_scope_ids")
-        return Principal(
-            principal_type="user",
-            user_id=state["actor_id"],
-            token_id=None,
-            permissions=frozenset(state.get("permissions", [])),
-            allowed_scope_ids=frozenset(allowed) if allowed is not None else None,
-        )
+    _emit_stage = build_stage_emitter(stage_callback)
 
     async def prepare_context(state: IngestState) -> dict[str, Any]:
-        await _emit_stage(state["run_id"], "reading_context")
-        principal = _principal_from_state(state)
+        await _emit_stage(state["run_id"], "reading_context", None)
+        principal = principal_from_state(state)
         with uow_factory() as uow:
             ctx = ctx_builder.build_for_scope(uow, principal, state["scope_id"])
 
@@ -339,7 +212,7 @@ def build_ingest_graph(
         return "lookup_archive" if state.get("archive_queries") else "extract_tasks"
 
     async def lookup_archive(state: IngestState) -> dict[str, Any]:
-        principal = _principal_from_state(state)
+        principal = principal_from_state(state)
         hits: list[dict[str, Any]] = list(state.get("archive_hits", []))
         seen_ids = {str(h["task_id"]) for h in hits if "task_id" in h}
         for q in state.get("archive_queries", [])[:3]:
@@ -350,28 +223,16 @@ def build_ingest_graph(
         return {"archive_hits": hits}
 
     async def extract_tasks(state: IngestState) -> dict[str, Any]:
-        await _emit_stage(state["run_id"], "extracting")
+        await _emit_stage(state["run_id"], "extracting", None)
         llm = llm_factory(state["actor_id"])
         raw_text = state["raw_text"]
         mode = state.get("mode", "auto")
-        is_batch = mode == "batch" or len(raw_text) > 2000
+        is_batch = mode == "batch" or len(raw_text) > BATCH_THRESHOLD_CHARS
         chunks = split_ingest_chunks(raw_text, chunk_size=chunk_size)[: max(1, max_chunks)] if is_batch else [raw_text]
         ctx = state.get("context_summary", {})
         now = clock.now()
         tool_round = int(state.get("tool_round", 0))
-
-        persp_raw = state.get("perspective", {})
-        input_mode = str(persp_raw.get("input_mode") or "self_composer")
-        if input_mode not in ("self_composer", "im_dm", "pasted_dm_to_me", "pasted_dm_from_me", "group_chat"):
-            input_mode = "self_composer"
-        persp = PerspectiveMeta(
-            speaker_id=str(persp_raw.get("speaker_id") or state["actor_id"]),
-            addressee_id=persp_raw.get("addressee_id"),
-            input_mode=cast(
-                Literal["self_composer", "im_dm", "pasted_dm_to_me", "pasted_dm_from_me", "group_chat"],
-                input_mode,
-            ),
-        )
+        persp = perspective_from_state(state)
         cal_ref = format_calendar_reference(now)
         roster_text = format_member_roster(list(ctx.get("members", [])))
         archive_context_obj = {
@@ -436,16 +297,15 @@ def build_ingest_graph(
 
             chunk_outputs = await asyncio.gather(*[_extract_one(idx, c) for idx, c in enumerate(chunks)])
             for idx, extracted in enumerate(chunk_outputs):
-                for item in extracted.tasks:
-                    norm_title = re.sub(r"\s+", "", item.title).lower()
-                    if norm_title in seen_titles:
-                        continue
-                    seen_titles.add(norm_title)
-                    item.draft_id = f"b_{idx}_{item.draft_id}"
-                    raw_items.append(item)
-                for fc in extracted.fact_candidates:
-                    fact_candidates.append(fc.model_dump())
-                obsolete_notes.extend(extracted.obsolete_notes)
+                _merge_extraction_output(
+                    extracted,
+                    chunk_idx=idx,
+                    is_batch=True,
+                    seen_titles=seen_titles,
+                    raw_items=raw_items,
+                    fact_candidates=fact_candidates,
+                    obsolete_notes=obsolete_notes,
+                )
         else:
             for idx, chunk in enumerate(chunks):
                 sys_prompt = _render_extract_prompt()
@@ -474,19 +334,17 @@ def build_ingest_graph(
                             "detected_intent": "extract",
                         }
 
-                for item in extracted.tasks:
-                    norm_title = re.sub(r"\s+", "", item.title).lower()
-                    if norm_title in seen_titles:
-                        continue
-                    seen_titles.add(norm_title)
-                    if is_batch:
-                        item.draft_id = f"b_{idx}_{item.draft_id}"
-                    raw_items.append(item)
-                for fc in extracted.fact_candidates:
-                    fact_candidates.append(fc.model_dump())
-                obsolete_notes.extend(extracted.obsolete_notes)
+                _merge_extraction_output(
+                    extracted,
+                    chunk_idx=idx,
+                    is_batch=is_batch,
+                    seen_titles=seen_titles,
+                    raw_items=raw_items,
+                    fact_candidates=fact_candidates,
+                    obsolete_notes=obsolete_notes,
+                )
 
-        await _emit_stage(state["run_id"], "checking_conflicts")
+        await _emit_stage(state["run_id"], "checking_conflicts", None)
 
         with uow_factory() as uow:
             scope = uow.scopes.get_scope(state["scope_id"])
@@ -495,7 +353,7 @@ def build_ingest_graph(
             valid_facts = {f.fact_id for f in uow.facts.list_facts_in_scope(state["scope_id"])}
 
         reconciled = reconcile_draft_proposals(
-            proposals=[_item_to_proposal(it) for it in raw_items],
+            proposals=[item_to_proposal(it) for it in raw_items],
             raw_text=raw_text,
             perspective=persp,
             scope=scope,
@@ -512,15 +370,15 @@ def build_ingest_graph(
             "detected_intent": "extract",
             "handoff_to_planner": False,
             "pending_tool_requests": [],
-            "drafts": [_proposal_to_dict(d) for d in reconciled],
+            "drafts": [proposal_to_dict(d) for d in reconciled],
             "source_spans": spans,
             "fact_candidates": fact_candidates,
             "obsolete_notes": obsolete_notes,
         }
 
     async def execute_tools(state: IngestState) -> dict[str, Any]:
-        await _emit_stage(state["run_id"], "reading_context")
-        principal = _principal_from_state(state)
+        await _emit_stage(state["run_id"], "reading_context", None)
+        principal = principal_from_state(state)
         archive_hits = list(state.get("archive_hits", []))
         seen_task_ids = {str(h["task_id"]) for h in archive_hits if "task_id" in h}
         fact_hits = list(state.get("fact_hits", []))
@@ -576,11 +434,11 @@ def build_ingest_graph(
         return {}
 
     async def commit_approved(state: IngestState) -> dict[str, Any]:
-        principal = _principal_from_state(state)
+        principal = principal_from_state(state)
         scope_id = state["scope_id"]
         default_tz = clock.now().tzinfo
         committed_facts: list[str] = []
-        emitted_events: list[DomainEvent] = []
+        emitted_events = []
         for fc in state.get("fact_candidates", []):
             if not fc.get("label") or not fc.get("value"):
                 continue
@@ -594,64 +452,18 @@ def build_ingest_graph(
             emitted_events.extend(fact_events)
             committed_facts.append(fact.fact_id)
 
-        drafts = list(state.get("drafts", []))
-        draft_to_real_id: dict[str, str] = {}
-        committed_tasks: list[str] = []
-
-        # Create tasks respecting draft dependencies cleanly
-        pending = list(drafts)
-        max_passes = len(pending) + 1
-        for _ in range(max_passes):
-            if not pending:
-                break
-            progressed = False
-            next_pending: list[dict[str, Any]] = []
-            for d in pending:
-                dep_drafts = [str(x) for x in d.get("depends_on_draft_ids", [])]
-                if any(
-                    dd not in draft_to_real_id and any(p.get("draft_id") == dd for p in drafts) for dd in dep_drafts
-                ):
-                    next_pending.append(d)
-                    continue
-                resolved_deps = [draft_to_real_id[dd] for dd in dep_drafts if dd in draft_to_real_id]
-                resolved_deps.extend(str(x) for x in d.get("depends_on_task_ids", []))
-                due_dt = datetime.fromisoformat(d["exact_datetime"]) if d.get("exact_datetime") else None
-                flex_end_dt = parse_flex_window_end_dt(d, default_tz)
-                spans = []
-                if d.get("source_excerpt"):
-                    spans.append(
-                        SourceSpan(
-                            span_id=str(d.get("source_span_id") or id_gen.new_id("sp")),
-                            start_char=0,
-                            end_char=len(str(d["source_excerpt"])),
-                            excerpt=str(d["source_excerpt"]),
-                        )
-                    )
-                created, task_events = task_service.create_task(
-                    principal,
-                    scope_id,
-                    title=str(d["title"]),
-                    checklist=[str(c) for c in d.get("checklist", [])],
-                    deliverable=d.get("deliverable"),
-                    assignee_id=str(d.get("assignee_id") or "UNASSIGNED"),
-                    due_at=due_dt,
-                    duration_minutes=int(d.get("duration_minutes", 60)),
-                    time_mode=TimeMode(str(d.get("time_mode") or "TBD")),
-                    flex_window_end=flex_end_dt,
-                    depends_on=resolved_deps,
-                    fact_refs=[str(fid) for fid in d.get("fact_refs", [])],
-                    missing_slots=[str(ms) for ms in d.get("missing_slots", [])],
-                    source_spans=spans,
-                    source_text=str(d.get("source_excerpt") or state["raw_text"][:400]),
-                    mark_conflict_on_hard_lock=True,
-                )
-                emitted_events.extend(task_events)
-                draft_to_real_id[str(d["draft_id"])] = created.task_id
-                committed_tasks.append(created.task_id)
-                progressed = True
-            pending = next_pending
-            if not progressed:
-                break
+        committed_tasks, task_events = commit_drafts_in_order(
+            task_service=task_service,
+            principal=principal,
+            scope_id=scope_id,
+            drafts=list(state.get("drafts", [])),
+            default_tz=default_tz,
+            fallback_source_text=state["raw_text"],
+            id_gen=id_gen,
+            include_source_spans=True,
+            include_task_deps=True,
+        )
+        emitted_events.extend(task_events)
 
         if event_bus is not None and emitted_events:
             await event_bus.publish(emitted_events)

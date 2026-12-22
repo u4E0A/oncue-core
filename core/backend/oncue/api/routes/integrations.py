@@ -30,8 +30,8 @@ from oncue.domain.errors import DomainError, ForbiddenScopeError, ValidationErro
 from oncue.domain.models import DomainEvent, Principal
 from oncue.domain.ports import ExternalBusySlot, IngestionParser
 from oncue.domain.rules.perspective import needs_perspective_prompt
-from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access
-from oncue.domain.services.common import member_scope_ids_for_shared_links
+from oncue.domain.rules.privacy import ensure_permission
+from oncue.domain.services.common import require_scope_access
 
 router = APIRouter(prefix="/api/v1")
 
@@ -75,12 +75,7 @@ async def stream_scope_events(
 ) -> StreamingResponse:
     ensure_permission(principal, "schedule:read")
     with container.uow_factory() as uow:
-        is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
-        links = uow.scopes.list_links(scope_id)
-        member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
-        ensure_scope_access(
-            principal, scope_id, is_member=is_member, links=links, member_scope_ids=member_scope_ids, write=False
-        )
+        require_scope_access(uow, principal, scope_id, write=False, require_exists=False)
 
     return _sse_response(request, container, principal.user_id, scope_id, after_event_id, last_event_id)
 
