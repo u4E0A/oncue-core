@@ -457,3 +457,109 @@ async def test_api_rebalance_initiate_strips_team_a_details_for_team_b_creator(t
             assert "team_a_task_id" not in rb
             assert "team_a_scope_id" not in rb
             assert "绝密" not in rb_resp.text
+
+
+def test_update_task_due_at_and_assignee_checks_new_assignee_hard_lock(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    """Simultaneous due_at + assignee_id update must check the NEW assignee's hard-lock schedule."""
+    auth, scope_svc, task_svc, _, _, _, _, _ = _setup_services(
+        sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher
+    )
+    alice_user, _ = auth.register_user(username="alice_lock", display_name="Alice", password="password123")
+    bob_user, _ = auth.register_user(username="bob_lock", display_name="Bob", password="password123")
+    alice_p = Principal("user", alice_user.user_id, None, ALL_USER_PERMISSIONS)
+    bob_p = Principal("user", bob_user.user_id, None, ALL_USER_PERMISSIONS)
+    scope = scope_svc.create_scope(alice_p, name="排期冲突组")
+    scope_svc.add_registered_member(alice_p, scope.scope_id, target_username="bob_lock")
+
+    slot_locked = fixed_clock.now() + timedelta(days=1, hours=2)
+    slot_free = fixed_clock.now() + timedelta(days=2, hours=2)
+    bob_task, _ = task_svc.create_task(
+        bob_p,
+        scope.scope_id,
+        title="Bob 硬锁定评审",
+        assignee_id=bob_user.user_id,
+        due_at=slot_locked,
+        duration_minutes=60,
+        time_mode=TimeMode.EXACT,
+        rigidity=Rigidity.HARD_LOCK,
+    )
+    assert bob_task.state == TaskState.READY
+
+    alice_task, _ = task_svc.create_task(
+        alice_p,
+        scope.scope_id,
+        title="待转派任务",
+        assignee_id=alice_user.user_id,
+        due_at=slot_free,
+        duration_minutes=60,
+        time_mode=TimeMode.EXACT,
+    )
+    with pytest.raises(HardLockConflictError):
+        task_svc.update_task(
+            alice_p,
+            alice_task.task_id,
+            due_at=slot_locked,
+            assignee_id=bob_user.user_id,
+        )
+
+
+def test_commit_drafts_in_order_preserves_source_spans_and_breaks_cycles(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    """commit_drafts_in_order preserves matched source_spans offsets and does not drop cyclic drafts."""
+    from oncue.orchestrator.common import commit_drafts_in_order
+
+    auth, scope_svc, task_svc, _, _, _, _, _ = _setup_services(
+        sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher
+    )
+    alice_user, _ = auth.register_user(username="alice_span", display_name="Alice", password="password123")
+    alice_p = Principal("user", alice_user.user_id, None, ALL_USER_PERMISSIONS)
+    scope = scope_svc.create_scope(alice_p, name="纪要提交组")
+
+    raw_text = "开场同步之后，请尽快完成方案终审并发布版本。"
+    excerpt = "完成方案终审"
+    start_idx = raw_text.index(excerpt)
+    end_idx = start_idx + len(excerpt)
+    drafts = [
+        {
+            "draft_id": "d_cyc_a",
+            "title": "草稿A",
+            "depends_on_draft_ids": ["d_cyc_b"],
+            "source_span_id": "sp_a",
+            "source_excerpt": excerpt,
+        },
+        {
+            "draft_id": "d_cyc_b",
+            "title": "草稿B",
+            "depends_on_draft_ids": ["d_cyc_a"],
+        },
+    ]
+    source_spans = [
+        {
+            "span_id": "sp_a",
+            "draft_id": "d_cyc_a",
+            "start_char": start_idx,
+            "end_char": end_idx,
+            "excerpt": excerpt,
+        }
+    ]
+    committed_ids, _ = commit_drafts_in_order(
+        task_service=task_svc,
+        principal=alice_p,
+        scope_id=scope.scope_id,
+        drafts=drafts,
+        default_tz=ZoneInfo("Asia/Shanghai"),
+        fallback_source_text=raw_text,
+        id_gen=id_gen,
+        source_spans=source_spans,
+        include_source_spans=True,
+        include_task_deps=True,
+    )
+    assert len(committed_ids) == 2
+    saved_a = task_svc.get_task(alice_p, committed_ids[0])
+    assert len(saved_a.source_spans) == 1
+    assert saved_a.source_spans[0].start_char == start_idx
+    assert saved_a.source_spans[0].end_char == end_idx
+    assert saved_a.source_spans[0].excerpt == excerpt

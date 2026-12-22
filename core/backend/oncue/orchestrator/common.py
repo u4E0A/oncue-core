@@ -202,6 +202,82 @@ def build_stage_emitter(
     return _emit
 
 
+def _commit_single_draft(
+    d: dict[str, Any],
+    *,
+    task_service: TaskService,
+    principal: Principal,
+    scope_id: str,
+    draft_to_real_id: dict[str, str],
+    spans_by_id: dict[str, dict[str, Any]],
+    spans_by_draft: dict[str, dict[str, Any]],
+    default_tz: tzinfo | None,
+    fallback_source_text: str,
+    id_gen: IdGenerator | None,
+    include_source_spans: bool,
+    include_task_deps: bool,
+) -> tuple[str, list[DomainEvent]]:
+    dep_drafts = [str(x) for x in d.get("depends_on_draft_ids", [])]
+    resolved_deps = [draft_to_real_id[dd] for dd in dep_drafts if dd in draft_to_real_id]
+    if include_task_deps:
+        resolved_deps.extend(str(x) for x in d.get("depends_on_task_ids", []))
+    due_dt = datetime.fromisoformat(d["exact_datetime"]) if d.get("exact_datetime") else None
+    flex_end_dt = parse_flex_window_end_dt(d, default_tz)
+
+    spans: list[SourceSpan] = []
+    if include_source_spans:
+        matched_span = (
+            spans_by_id.get(str(d.get("source_span_id") or ""))
+            or spans_by_draft.get(str(d.get("draft_id") or ""))
+        )
+        excerpt = str(d.get("source_excerpt") or (matched_span or {}).get("excerpt") or "")
+        if excerpt:
+            span_id = str(
+                d.get("source_span_id")
+                or (matched_span or {}).get("span_id")
+                or (id_gen.new_id("sp") if id_gen is not None else "sp")
+            )
+            start_char = matched_span.get("start_char") if matched_span else None
+            end_char = matched_span.get("end_char") if matched_span else None
+            if not isinstance(start_char, int) or not isinstance(end_char, int) or end_char < start_char:
+                found_idx = fallback_source_text.find(excerpt)
+                start_char = found_idx if found_idx >= 0 else 0
+                end_char = start_char + len(excerpt)
+            spans.append(
+                SourceSpan(
+                    span_id=span_id,
+                    start_char=start_char,
+                    end_char=end_char,
+                    excerpt=excerpt,
+                )
+            )
+
+    source_text = (
+        str(d.get("source_excerpt") or fallback_source_text[:400])
+        if include_source_spans
+        else fallback_source_text[:400]
+    )
+    created, task_events = task_service.create_task(
+        principal,
+        scope_id,
+        title=str(d["title"]),
+        checklist=[str(c) for c in d.get("checklist", [])],
+        deliverable=d.get("deliverable"),
+        assignee_id=str(d.get("assignee_id") or "UNASSIGNED"),
+        due_at=due_dt,
+        duration_minutes=int(d.get("duration_minutes", 60)),
+        time_mode=TimeMode(str(d.get("time_mode") or "TBD")),
+        flex_window_end=flex_end_dt,
+        depends_on=resolved_deps,
+        fact_refs=[str(fid) for fid in d.get("fact_refs", [])],
+        missing_slots=[str(ms) for ms in d.get("missing_slots", [])],
+        source_spans=spans,
+        source_text=source_text,
+        mark_conflict_on_hard_lock=True,
+    )
+    return created.task_id, task_events
+
+
 def commit_drafts_in_order(
     *,
     task_service: TaskService,
@@ -211,11 +287,20 @@ def commit_drafts_in_order(
     default_tz: tzinfo | None,
     fallback_source_text: str,
     id_gen: IdGenerator | None = None,
+    source_spans: list[dict[str, Any]] | None = None,
     include_source_spans: bool = False,
     include_task_deps: bool = False,
 ) -> tuple[list[str], list[DomainEvent]]:
     """Create confirmed draft tasks in topological dependency order."""
     known_draft_ids = {str(p["draft_id"]) for p in drafts if p.get("draft_id") is not None}
+    spans_by_id: dict[str, dict[str, Any]] = {}
+    spans_by_draft: dict[str, dict[str, Any]] = {}
+    for sp in source_spans or ():
+        if sp.get("span_id") is not None:
+            spans_by_id[str(sp["span_id"])] = sp
+        if sp.get("draft_id") is not None:
+            spans_by_draft[str(sp["draft_id"])] = sp
+
     draft_to_real_id: dict[str, str] = {}
     committed_tasks: list[str] = []
     emitted_events: list[DomainEvent] = []
@@ -231,52 +316,46 @@ def commit_drafts_in_order(
             if any(dd not in draft_to_real_id and dd in known_draft_ids for dd in dep_drafts):
                 next_pending.append(d)
                 continue
-            resolved_deps = [draft_to_real_id[dd] for dd in dep_drafts if dd in draft_to_real_id]
-            if include_task_deps:
-                resolved_deps.extend(str(x) for x in d.get("depends_on_task_ids", []))
-            due_dt = datetime.fromisoformat(d["exact_datetime"]) if d.get("exact_datetime") else None
-            flex_end_dt = parse_flex_window_end_dt(d, default_tz)
-            spans: list[SourceSpan] = []
-            if include_source_spans and d.get("source_excerpt"):
-                excerpt = str(d["source_excerpt"])
-                span_id = str(d.get("source_span_id") or (id_gen.new_id("sp") if id_gen is not None else "sp"))
-                spans.append(
-                    SourceSpan(
-                        span_id=span_id,
-                        start_char=0,
-                        end_char=len(excerpt),
-                        excerpt=excerpt,
-                    )
-                )
-            source_text = (
-                str(d.get("source_excerpt") or fallback_source_text[:400])
-                if include_source_spans
-                else fallback_source_text[:400]
-            )
-            created, task_events = task_service.create_task(
-                principal,
-                scope_id,
-                title=str(d["title"]),
-                checklist=[str(c) for c in d.get("checklist", [])],
-                deliverable=d.get("deliverable"),
-                assignee_id=str(d.get("assignee_id") or "UNASSIGNED"),
-                due_at=due_dt,
-                duration_minutes=int(d.get("duration_minutes", 60)),
-                time_mode=TimeMode(str(d.get("time_mode") or "TBD")),
-                flex_window_end=flex_end_dt,
-                depends_on=resolved_deps,
-                fact_refs=[str(fid) for fid in d.get("fact_refs", [])],
-                missing_slots=[str(ms) for ms in d.get("missing_slots", [])],
-                source_spans=spans,
-                source_text=source_text,
-                mark_conflict_on_hard_lock=True,
+            task_id, task_events = _commit_single_draft(
+                d,
+                task_service=task_service,
+                principal=principal,
+                scope_id=scope_id,
+                draft_to_real_id=draft_to_real_id,
+                spans_by_id=spans_by_id,
+                spans_by_draft=spans_by_draft,
+                default_tz=default_tz,
+                fallback_source_text=fallback_source_text,
+                id_gen=id_gen,
+                include_source_spans=include_source_spans,
+                include_task_deps=include_task_deps,
             )
             emitted_events.extend(task_events)
-            draft_to_real_id[str(d["draft_id"])] = created.task_id
-            committed_tasks.append(created.task_id)
+            draft_to_real_id[str(d["draft_id"])] = task_id
+            committed_tasks.append(task_id)
             progressed = True
         pending = next_pending
         if not progressed:
             break
+
+    # Break any remaining cyclic dependencies among drafts instead of dropping them silently.
+    for d in pending:
+        task_id, task_events = _commit_single_draft(
+            d,
+            task_service=task_service,
+            principal=principal,
+            scope_id=scope_id,
+            draft_to_real_id=draft_to_real_id,
+            spans_by_id=spans_by_id,
+            spans_by_draft=spans_by_draft,
+            default_tz=default_tz,
+            fallback_source_text=fallback_source_text,
+            id_gen=id_gen,
+            include_source_spans=include_source_spans,
+            include_task_deps=include_task_deps,
+        )
+        emitted_events.extend(task_events)
+        draft_to_real_id[str(d["draft_id"])] = task_id
+        committed_tasks.append(task_id)
 
     return committed_tasks, emitted_events

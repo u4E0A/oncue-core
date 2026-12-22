@@ -460,6 +460,7 @@ def build_ingest_graph(
             default_tz=default_tz,
             fallback_source_text=state["raw_text"],
             id_gen=id_gen,
+            source_spans=list(state.get("source_spans", [])),
             include_source_spans=True,
             include_task_deps=True,
         )

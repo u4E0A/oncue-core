@@ -6,7 +6,6 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from oncue.domain.errors import ForbiddenScopeError, NotFoundError, UnauthorizedError, ValidationError
 from oncue.domain.models import (
@@ -36,6 +35,7 @@ from oncue.domain.services.common import (
     generate_raw_token,
     hash_token_sha256,
     normalize_handle,
+    validate_timezone,
 )
 
 ALL_USER_PERMISSIONS: frozenset[str] = frozenset(
@@ -65,13 +65,6 @@ class RegisterOutcome:
     verification_required: bool
     verification_delivery: Literal["none", "smtp", "manual_required"] = "none"
     message: str | None = None
-
-
-def validate_timezone(tz_name: str) -> None:
-    try:
-        ZoneInfo(tz_name)
-    except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
-        raise ValidationError(f"无效的 IANA 时区: {tz_name}") from exc
 
 
 def issue_user_session(uow: UnitOfWork, id_gen: IdGenerator, user_id: str, now: datetime) -> str:

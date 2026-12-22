@@ -120,9 +120,11 @@ class TaskService:
         existing: dict[str, int] | None = None,
     ) -> dict[str, int]:
         ack_versions = existing if existing is not None else {}
-        for fid in fact_refs:
-            if fid not in ack_versions:
-                f_obj = uow.facts.get_fact(fid)
+        missing_ids = [fid for fid in fact_refs if fid not in ack_versions]
+        if missing_ids:
+            loaded = uow.facts.get_facts_by_ids(missing_ids)
+            for fid in missing_ids:
+                f_obj = loaded.get(fid)
                 if f_obj is not None:
                     ack_versions[fid] = f_obj.semantic_version
         return ack_versions
@@ -538,6 +540,9 @@ class TaskService:
                 external_refs=external_refs,
             )
 
+            effective_assignee_id = (
+                (assignee_id.strip() or "UNASSIGNED") if assignee_id is not None else task.assignee_id
+            )
             schedule_edited = (
                 due_at is not None or clear_due_at or time_mode is not None or duration_minutes is not None
             )
@@ -545,11 +550,11 @@ class TaskService:
                 schedule_edited
                 and task.time_mode == TimeMode.EXACT
                 and task.due_at is not None
-                and task.assignee_id != "UNASSIGNED"
+                and effective_assignee_id != "UNASSIGNED"
             ):
                 hard_overlaps, _ = find_hard_lock_overlaps(
                     uow,
-                    assignee_id=task.assignee_id,
+                    assignee_id=effective_assignee_id,
                     start_at=task.due_at,
                     duration_minutes=task.duration_minutes,
                     exclude_task_id=task.task_id,

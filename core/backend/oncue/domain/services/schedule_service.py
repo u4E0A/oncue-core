@@ -349,6 +349,7 @@ class ScheduleService:
                 horizon_days=7,
             )
         else:
+            prefs = None
             free_slots = ()
         return {
             "scope": scope,
@@ -356,6 +357,7 @@ class ScheduleService:
             "members_with_load": members_with_load,
             "scope_tasks": scope_tasks,
             "target_uid": target_uid,
+            "prefs": prefs,
             "free_slots": free_slots,
             "now": now,
         }
@@ -420,8 +422,7 @@ class ScheduleService:
                 uow, principal, scope_id, assignee_id=assignee_id, write=True
             )
             now: datetime = ctx["now"]
-            prefs = uow.users.get_preferences(ctx["target_uid"]) if ctx["target_uid"] != "UNASSIGNED" else None
-            work_start, work_end, tz_name = resolve_work_window(prefs, ctx["scope"])
+            work_start, work_end, tz_name = resolve_work_window(ctx["prefs"], ctx["scope"])
             return {
                 "scope": ctx["scope"],
                 "members": ctx["members"],
@@ -493,7 +494,7 @@ class ScheduleService:
                 if isinstance(raw_due, str) and raw_due.strip():
                     try:
                         parsed_dt = datetime.fromisoformat(raw_due.strip())
-                        parsed_dt = normalize_utc_or_aware(parsed_dt, datetime.now(ZoneInfo(tz_name)))
+                        parsed_dt = normalize_utc_or_aware(parsed_dt, self._clock.now().astimezone(ZoneInfo(tz_name)))
                         due_iso = parsed_dt.isoformat()
                     except ValueError:
                         due_iso = None

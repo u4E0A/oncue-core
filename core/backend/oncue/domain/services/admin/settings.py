@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from oncue.domain.errors import ForbiddenScopeError, UnauthorizedError, ValidationError
 from oncue.domain.models import (
@@ -27,7 +26,7 @@ from oncue.domain.ports import (
     UoWFactory,
 )
 from oncue.domain.services.admin.audit import append_audit_log
-from oncue.domain.services.common import EMAIL_RE, generate_raw_token, hash_token_sha256
+from oncue.domain.services.common import EMAIL_RE, generate_raw_token, hash_token_sha256, validate_timezone
 
 _REG_LABELS = {"open": "开放注册", "invite_only": "仅限邀请", "closed": "关闭注册"}
 
@@ -241,10 +240,7 @@ def _apply_site_settings(
             site_changed = True
     if default_timezone is not None:
         clean_tz = default_timezone.strip() or "Asia/Shanghai"
-        try:
-            ZoneInfo(clean_tz)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
-            raise ValidationError(f"无效的默认 IANA 时区：{clean_tz}") from exc
+        validate_timezone(clean_tz, message_prefix="无效的默认 IANA 时区")
         if clean_tz != settings.default_timezone:
             settings.default_timezone = clean_tz
             changed_fields.append("default_timezone")
@@ -270,9 +266,7 @@ def _apply_llm_settings(
 ) -> bool:
     llm_changed = False
     if llm_base_url is not None:
-        clean_llm_url = llm_base_url.strip().rstrip("/")
-        if clean_llm_url and not clean_llm_url.startswith(("http://", "https://")):
-            raise ValidationError("模型 Base URL 必须以 http:// 或 https:// 开头。")
+        clean_llm_url = validate_http_url(llm_base_url, "模型 Base URL")
         if clean_llm_url != settings.llm_base_url:
             settings.llm_base_url = clean_llm_url
             changed_fields.append("llm_base_url")

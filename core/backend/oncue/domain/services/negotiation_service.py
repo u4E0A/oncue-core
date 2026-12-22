@@ -65,7 +65,6 @@ class TaskNegotiationService:
             members = uow.scopes.list_members(task.scope_id)
             is_member = any(m.user_id == principal.user_id for m in members)
             ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
-
             allowed, reason = can_negotiate_task(actor_user_id=principal.user_id, task=task)
             if not allowed:
                 raise ForbiddenScopeError(reason or "当前状态不可发起协商。")
@@ -171,7 +170,6 @@ class TaskNegotiationService:
             members = uow.scopes.list_members(task.scope_id)
             is_member = any(m.user_id == principal.user_id for m in members)
             ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
-
             allowed, reason = can_negotiate_task(actor_user_id=principal.user_id, task=task)
             if not allowed:
                 raise ForbiddenScopeError(reason or "当前状态不可发起协商。")
@@ -670,16 +668,17 @@ class TaskNegotiationService:
                 max_suggestions=3,
                 horizon_days=7,
             )
-            scope_tasks = uow.tasks.list_tasks_in_scope(task.scope_id, include_done=False)
+            all_scope_tasks = uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)
+            scope_tasks = [
+                t for t in all_scope_tasks if t.state not in {TaskState.DONE, TaskState.CANCELLED_NOTICE}
+            ]
             members_with_load = [
                 (
                     m,
                     sum(
                         1
                         for t in scope_tasks
-                        if t.assignee_id == m.user_id
-                        and t.task_id != task.task_id
-                        and t.state != TaskState.CANCELLED_NOTICE
+                        if t.assignee_id == m.user_id and t.task_id != task.task_id
                     ),
                 )
                 for m in members
@@ -693,7 +692,7 @@ class TaskNegotiationService:
                 now=now,
             )
             member_names = {m.user_id: m.display_name for m in members}
-            all_tasks_by_id = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
+            all_tasks_by_id = {t.task_id: t for t in all_scope_tasks}
             for item in presets:
                 item["impact_summary"] = self._compute_impact(
                     uow, task=task, changes=item["proposed_changes"], all_tasks=all_tasks_by_id
@@ -731,7 +730,11 @@ class TaskNegotiationService:
                 max_suggestions=4,
                 horizon_days=7,
             )
-            scope_tasks = uow.tasks.list_tasks_in_scope(task.scope_id, include_done=False)
+            scope_tasks = [
+                t
+                for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=False)
+                if t.state != TaskState.CANCELLED_NOTICE
+            ]
             member_loads = {
                 m.user_id: sum(
                     1
@@ -770,6 +773,9 @@ class TaskNegotiationService:
             members = uow.scopes.list_members(task.scope_id)
             is_member = any(m.user_id == principal.user_id for m in members)
             ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
+            allowed, reason = can_negotiate_task(actor_user_id=principal.user_id, task=task)
+            if not allowed:
+                raise ForbiddenScopeError(reason or "当前状态不可发起协商。")
             prefs_by_user = self._load_member_prefs(uow, members)
             member_names = {m.user_id: m.display_name for m in members}
             all_tasks_by_id = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}

@@ -7,8 +7,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request, Response
 
 from oncue.api.deps import AppContainer, enforce_ai_rate_limit, get_container, get_principal
-from oncue.api.hydration import enrich_negotiations_dtos, serialize_tasks
-from oncue.api.routes.ai_helpers import prepare_user_ai_call
+from oncue.api.hydration import build_task_dtos, enrich_negotiations_dtos, load_facts_map
+from oncue.api.routes.ai_helpers import user_ai_call
 from oncue.api.schemas import (
     ParseTaskNegotiationRequest,
     ResolveTaskNegotiationRequest,
@@ -31,20 +31,21 @@ async def parse_task_negotiation(
 ) -> dict[str, Any]:
     enforce_ai_rate_limit(container, request, principal)
     ctx = container.negotiation_service.build_parse_context(principal, task_id)
-    llm, prompt_tpl = prepare_user_ai_call(
+    async with user_ai_call(
         container,
         principal,
+        role="negotiation",
         prompt_key="task_negotiation_parse",
         unconfigured_detail="尚未配置 AI 模型或 API Key，无法自动解析协商内容，请直接填写下方表单。",
-    )
-    parsed = await parse_task_negotiation_message(
-        llm=llm,
-        prompt_template=prompt_tpl,
-        task=ctx["task"],
-        scope_members=ctx["scope_members"],
-        calendar_ref=ctx["calendar_ref"],
-        raw_message=body.message,
-    )
+    ) as (llm, prompt_tpl):
+        parsed = await parse_task_negotiation_message(
+            llm=llm,
+            prompt_template=prompt_tpl,
+            task=ctx["task"],
+            scope_members=ctx["scope_members"],
+            calendar_ref=ctx["calendar_ref"],
+            raw_message=body.message,
+        )
     preview = container.negotiation_service.preview_proposal(
         principal,
         task_id,
@@ -125,9 +126,13 @@ async def resolve_task_negotiation(
     response.headers["ETag"] = f'"v{task.version}"'
     with container.uow_factory() as uow:
         neg_dto = enrich_negotiations_dtos(uow, [neg])[0]
+        facts_map = load_facts_map(uow, [task])
+        task_dto = build_task_dtos(
+            uow, actor_user_id=principal.user_id, tasks=[task], facts_by_id=facts_map
+        )[0]
     return {
         "negotiation": neg_dto,
-        "task": serialize_tasks(container.uow_factory, principal.user_id, [task])[0],
+        "task": task_dto,
     }
 
 
@@ -149,21 +154,22 @@ async def generate_task_negotiation_ai_suggestions(
 ) -> dict[str, Any]:
     enforce_ai_rate_limit(container, request, principal)
     ctx = container.negotiation_service.build_ai_suggest_context(principal, task_id)
-    llm, prompt_tpl = prepare_user_ai_call(
+    async with user_ai_call(
         container,
         principal,
+        role="negotiation",
         prompt_key="task_negotiation_suggest",
         unconfigured_detail="尚未配置 AI 模型，无法生成协商备选方案。",
-    )
-    out = await generate_ai_negotiation_suggestions(
-        llm=llm,
-        prompt_template=prompt_tpl,
-        task=ctx["task"],
-        scope_members=ctx["scope_members"],
-        member_loads=ctx["member_loads"],
-        free_slots=ctx["free_slots"],
-        calendar_ref=ctx["calendar_ref"],
-    )
+    ) as (llm, prompt_tpl):
+        out = await generate_ai_negotiation_suggestions(
+            llm=llm,
+            prompt_template=prompt_tpl,
+            task=ctx["task"],
+            scope_members=ctx["scope_members"],
+            member_loads=ctx["member_loads"],
+            free_slots=ctx["free_slots"],
+            calendar_ref=ctx["calendar_ref"],
+        )
     items = container.negotiation_service.reconcile_ai_suggestions(
         principal,
         task_id,

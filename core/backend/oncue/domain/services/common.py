@@ -7,8 +7,9 @@ import re
 import secrets
 from datetime import datetime
 from typing import Any, overload
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from oncue.domain.errors import NotFoundError
+from oncue.domain.errors import NotFoundError, ValidationError
 from oncue.domain.models import (
     DomainEvent,
     Principal,
@@ -42,6 +43,13 @@ def hash_token_sha256(raw_token: str) -> str:
 
 def generate_raw_token(prefix: str) -> str:
     return f"{prefix}{secrets.token_urlsafe(24)}"
+
+
+def validate_timezone(tz_name: str, *, message_prefix: str = "无效的 IANA 时区") -> None:
+    try:
+        ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+        raise ValidationError(f"{message_prefix}：{tz_name}") from exc
 
 
 def _build_schedule_notification_copy(

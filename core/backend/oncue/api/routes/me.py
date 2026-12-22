@@ -11,6 +11,7 @@ from oncue.api.deps import (
     enforce_ai_rate_limit,
     get_container,
     get_principal,
+    require_user_id,
 )
 from oncue.api.schemas import (
     CreateTokenRequest,
@@ -28,13 +29,6 @@ from oncue.domain.errors import ForbiddenScopeError, UnauthorizedError
 from oncue.domain.models import NotificationCategory, Principal
 
 router = APIRouter(prefix="/api/v1")
-
-
-def _require_user_id(principal: Principal, detail: str, *, allow_pat: bool = False) -> str:
-    allowed_types = {"user", "pat"} if allow_pat else {"user"}
-    if not principal.user_id or principal.principal_type not in allowed_types:
-        raise ForbiddenScopeError(detail)
-    return principal.user_id
 
 
 def _mask_email(email: str | None, query: str) -> str | None:
@@ -77,10 +71,7 @@ async def search_users_directory(
     matches = container.auth_service.search_directory(q, limit=limit)
     active_ids: set[str] = set()
     if scope_id:
-        with container.uow_factory() as uow:
-            active_ids = {
-                m.user_id for m in uow.scopes.list_members(scope_id) if m.status.value == "ACTIVE"
-            }
+        active_ids = container.scope_service.list_active_member_ids(principal, scope_id)
     return {
         "items": [
             {
@@ -100,7 +91,7 @@ async def patch_preferences(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅本人可修改个人作息偏好。", allow_pat=True)
+    uid = require_user_id(principal, "仅本人可修改个人作息偏好。", allow_pat=True)
     user, prefs = container.auth_service.update_preferences(
         uid,
         display_name=body.display_name,
@@ -122,7 +113,7 @@ async def get_llm_config(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅交互式用户会话可查看大模型配置。")
+    uid = require_user_id(principal, "仅交互式用户会话可查看大模型配置。")
     policy, _ = container.auth_service.get_instance_policy_summary()
     quota_dto = quota_to_dto(container.auth_service.get_ai_quota_snapshot(uid))
     llm = container.llm_provider.for_user(uid)
@@ -161,7 +152,7 @@ async def put_llm_config(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅登录用户可配置个人 AI 模型。")
+    uid = require_user_id(principal, "仅登录用户可配置个人 AI 模型。")
     rec = container.auth_service.save_llm_config(
         uid,
         base_url=body.base_url,
@@ -182,7 +173,7 @@ async def delete_llm_config(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, str]:
-    uid = _require_user_id(principal, "仅交互式用户会话可清除模型配置。")
+    uid = require_user_id(principal, "仅交互式用户会话可清除模型配置。")
     container.auth_service.delete_llm_config(uid)
     return {"status": "deleted"}
 
@@ -200,7 +191,7 @@ async def test_llm_config(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅交互式用户会话可执行模型连通测试。")
+    uid = require_user_id(principal, "仅交互式用户会话可执行模型连通测试。")
     enforce_ai_rate_limit(container, request, principal)
     _ensure_user_byok_allowed(container, "当前站点使用统一 AI 服务，不支持个人自定义 API Key 测试。")
     return await container.llm_provider.for_user(uid).test_connection(
@@ -218,7 +209,7 @@ async def fetch_my_llm_models(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅交互式用户会话可拉取模型列表。")
+    uid = require_user_id(principal, "仅交互式用户会话可拉取模型列表。")
     enforce_ai_rate_limit(container, request, principal)
     _ensure_user_byok_allowed(container, "当前站点使用统一 AI 服务，不支持个人自定义模型列表。")
     return await container.llm_provider.for_user(uid).list_models(
@@ -236,7 +227,7 @@ async def list_my_notifications(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅登录账号可查看个人通知中心。", allow_pat=True)
+    uid = require_user_id(principal, "仅登录账号可查看个人通知中心。", allow_pat=True)
     items, unread_count, total = container.notification_service.list_notifications(
         uid,
         category=category,
@@ -257,7 +248,7 @@ async def mark_all_my_notifications_read(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅登录账号可操作通知状态。", allow_pat=True)
+    uid = require_user_id(principal, "仅登录账号可操作通知状态。", allow_pat=True)
     updated, unread_count = container.notification_service.mark_all_read(uid, category=body.category)
     return {"marked_count": updated, "unread_count": unread_count}
 
@@ -268,7 +259,7 @@ async def mark_my_notification_read(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅登录账号可操作通知状态。", allow_pat=True)
+    uid = require_user_id(principal, "仅登录账号可操作通知状态。", allow_pat=True)
     unread_count = container.notification_service.mark_read(uid, notif_id)
     return {"read": True, "unread_count": unread_count}
 
@@ -278,7 +269,7 @@ async def list_tokens(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅本人用户会话可列出访问令牌。")
+    uid = require_user_id(principal, "仅本人用户会话可列出访问令牌。")
     toks = container.auth_service.list_tokens(uid)
     return {"items": [token_to_dto(t) for t in toks]}
 
@@ -289,7 +280,7 @@ async def create_token(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _require_user_id(principal, "仅登录用户可创建访问令牌。")
+    require_user_id(principal, "仅登录用户可创建访问令牌。")
     tok, raw = container.auth_service.create_api_token(
         principal,
         token_type=body.token_type,
@@ -307,6 +298,6 @@ async def revoke_token(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, str]:
-    uid = _require_user_id(principal, "仅令牌持有者可吊销。")
+    uid = require_user_id(principal, "仅令牌持有者可吊销。")
     container.auth_service.revoke_token(token_id, uid)
     return {"status": "revoked"}

@@ -10,12 +10,11 @@ from oncue.domain.ports import UnitOfWork
 from oncue.domain.rules.governance import compute_task_permissions
 
 
-def load_facts_map(uow_factory: Any, tasks: list[TaskCard]) -> dict[str, CanonicalFact]:
+def load_facts_map(uow: UnitOfWork, tasks: list[TaskCard]) -> dict[str, CanonicalFact]:
     fids = list({fid for t in tasks for fid in t.fact_refs})
     if not fids:
         return {}
-    with uow_factory() as uow:
-        return uow.facts.get_facts_by_ids(fids)
+    return uow.facts.get_facts_by_ids(fids)
 
 
 def serialize_tasks(
@@ -27,8 +26,8 @@ def serialize_tasks(
 ) -> list[dict[str, Any]]:
     if not tasks:
         return []
-    fmap = facts_map if facts_map is not None else load_facts_map(uow_factory, tasks)
     with uow_factory() as uow:
+        fmap = facts_map if facts_map is not None else load_facts_map(uow, tasks)
         return build_task_dtos(uow, actor_user_id=actor_user_id, tasks=tasks, facts_by_id=fmap)
 
 

@@ -14,6 +14,7 @@ from oncue.api.deps import (
     get_container,
     get_principal,
     is_https_request,
+    require_user_id,
 )
 from oncue.api.schemas import (
     ChangePasswordRequest,
@@ -27,17 +28,10 @@ from oncue.api.schemas import (
     VerifyEmailRequest,
     user_to_dto,
 )
-from oncue.domain.errors import ForbiddenScopeError
 from oncue.domain.models import Principal, User
 from oncue.domain.services import ALL_USER_PERMISSIONS
 
 router = APIRouter(prefix="/api/v1")
-
-
-def _require_user_id(principal: Principal, detail: str) -> str:
-    if not principal.user_id or principal.principal_type != "user":
-        raise ForbiddenScopeError(detail)
-    return principal.user_id
 
 
 def _clean_invite_code(raw: str | None) -> str | None:
@@ -83,7 +77,6 @@ async def register(
 ) -> dict[str, Any]:
     enforce_rate_limit(
         container,
-        request,
         bucket="auth",
         key=extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers),
         limit=container.settings.auth_rate_limit_per_min,
@@ -129,7 +122,6 @@ async def login(
 ) -> dict[str, Any]:
     enforce_rate_limit(
         container,
-        request,
         bucket="auth",
         key=extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers),
         limit=container.settings.auth_rate_limit_per_min,
@@ -176,7 +168,7 @@ async def logout_all(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅登录用户会话可操作。")
+    uid = require_user_id(principal, "仅登录用户会话可操作。")
     raw = extract_raw_token(request, authorization)
     current_sid = container.auth_service.get_current_session_id(raw) if body.keep_current else None
     revoked = container.auth_service.logout_all(uid, keep_session_id=current_sid)
@@ -193,7 +185,6 @@ async def verify_email(
 ) -> dict[str, Any]:
     enforce_rate_limit(
         container,
-        request,
         bucket="auth",
         key=extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers),
         limit=container.settings.auth_rate_limit_per_min,
@@ -217,7 +208,6 @@ async def resend_verification(
     ip = extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers)
     enforce_rate_limit(
         container,
-        request,
         bucket="email",
         key=f"{ip}:{body.username_or_email.strip().lower()}",
         limit=container.settings.email_rate_limit_per_min,
@@ -238,7 +228,6 @@ async def forgot_password(
     ip = extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers)
     enforce_rate_limit(
         container,
-        request,
         bucket="email",
         key=f"{ip}:{body.username_or_email.strip().lower()}",
         limit=container.settings.email_rate_limit_per_min,
@@ -258,7 +247,6 @@ async def reset_password(
 ) -> dict[str, Any]:
     enforce_rate_limit(
         container,
-        request,
         bucket="auth",
         key=extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers),
         limit=container.settings.auth_rate_limit_per_min,
@@ -277,7 +265,7 @@ async def update_profile(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅登录用户可修改个人资料。")
+    uid = require_user_id(principal, "仅登录用户可修改个人资料。")
     user, prefs = container.auth_service.update_profile(
         uid,
         username=body.username,
@@ -296,7 +284,7 @@ async def change_password(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅交互式登录用户可修改密码。")
+    uid = require_user_id(principal, "仅交互式登录用户可修改密码。")
     raw = extract_raw_token(request, authorization)
     current_sid = container.auth_service.get_current_session_id(raw)
     revoked = container.auth_service.change_password(
@@ -316,7 +304,7 @@ async def list_sessions(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    uid = _require_user_id(principal, "仅登录用户可查看活跃会话。")
+    uid = require_user_id(principal, "仅登录用户可查看活跃会话。")
     raw = extract_raw_token(request, authorization)
     current_sid = container.auth_service.get_current_session_id(raw)
     items = container.auth_service.list_sessions(uid, current_session_id=current_sid)
@@ -329,6 +317,6 @@ async def revoke_session(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, str]:
-    uid = _require_user_id(principal, "仅登录用户可注销会话。")
+    uid = require_user_id(principal, "仅登录用户可注销会话。")
     container.auth_service.revoke_session(uid, session_id)
     return {"status": "revoked"}

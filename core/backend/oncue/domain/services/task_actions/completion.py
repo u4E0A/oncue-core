@@ -101,9 +101,10 @@ def complete_and_relay(ctx: ActionContext) -> None:
         next_due = normalize_utc_or_aware(datetime.fromisoformat(str(data["next_due_at"])), now)
 
     relay_fact_refs = list(task.fact_refs)
+    loaded_facts = uow.facts.get_facts_by_ids(relay_fact_refs)
     relay_fact_acks: dict[str, int] = {}
     for fid in relay_fact_refs:
-        f_obj = uow.facts.get_fact(fid)
+        f_obj = loaded_facts.get(fid)
         if f_obj is not None:
             relay_fact_acks[fid] = f_obj.semantic_version
         elif fid in task.fact_ack_versions:

@@ -10,7 +10,7 @@ from fastapi import Header, Request
 
 from oncue.adapters.registry import PluginRegistry, discover_plugins
 from oncue.domain.commercial import BillingProvider, CommercialExtension
-from oncue.domain.errors import ValidationError
+from oncue.domain.errors import ForbiddenScopeError, ValidationError
 from oncue.domain.models import BlobBackendKind, Principal, User
 from oncue.domain.ports import BlobStorage, UnitOfWork
 from oncue.domain.services import (
@@ -287,6 +287,18 @@ def get_principal(
     return container.auth_service.authenticate_bearer_or_session(raw)
 
 
+def require_user_id(
+    principal: Principal,
+    detail: str,
+    *,
+    allow_pat: bool = False,
+) -> str:
+    allowed_types = {"user", "pat"} if allow_pat else {"user"}
+    if not principal.user_id or principal.principal_type not in allowed_types:
+        raise ForbiddenScopeError(detail)
+    return principal.user_id
+
+
 def extract_raw_admin_token(
     request: Request,
     x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
@@ -347,7 +359,6 @@ def extract_client_ip(request: Request | None, *, trust_proxy_headers: bool) -> 
 
 def enforce_rate_limit(
     container: AppContainer,
-    request: Request | None,
     *,
     bucket: str,
     key: str,
@@ -368,7 +379,6 @@ def enforce_rate_limit(
 
 def check_rate_limit_not_exceeded(
     container: AppContainer,
-    request: Request | None,
     *,
     bucket: str,
     key: str,
@@ -376,7 +386,6 @@ def check_rate_limit_not_exceeded(
     window_seconds: int = 60,
     detail: str = "请求过于频繁，请稍后再试。",
 ) -> None:
-    del request
     if not container.settings.rate_limit_enabled:
         return
     container.rate_limiter.assert_not_limited(
@@ -397,7 +406,6 @@ def enforce_ai_rate_limit(
     key = principal.user_id or f"ip:{ip}"
     enforce_rate_limit(
         container,
-        request,
         bucket="ai",
         key=key,
         limit=container.settings.ai_rate_limit_per_min,

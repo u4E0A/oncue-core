@@ -586,6 +586,16 @@ class ScopeService:
         with self._uow() as uow:
             return uow.scopes.get_scope(scope_id)
 
+    def list_active_member_ids(self, principal: Principal, scope_id: str) -> set[str]:
+        ensure_permission(principal, "schedule:read")
+        with self._uow() as uow:
+            require_scope_access(uow, principal, scope_id, write=False)
+            return {
+                m.user_id
+                for m in uow.scopes.list_members(scope_id)
+                if m.status == MemberStatus.ACTIVE
+            }
+
     def update_scope_with_events(
         self,
         principal: Principal,

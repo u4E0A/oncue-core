@@ -240,7 +240,6 @@ async def parse_uploaded_file(
     ip = extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers)
     enforce_rate_limit(
         container,
-        request,
         bucket="parser_upload",
         key=principal.user_id or f"ip:{ip}",
         limit=container.settings.ai_rate_limit_per_min,

@@ -610,3 +610,100 @@ async def test_p1_rate_limiting_proxy_header_trust_ssrf_and_sse_connection_caps(
                 sse_res = await client.get("/api/v1/me/events", headers=hdr)
                 assert sse_res.status_code == 429
                 assert sse_res.json()["code"] == "RATE_LIMITED"
+
+
+@pytest.mark.asyncio
+async def test_byok_discovery_isolation_and_scope_search_authz(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Custom BYOK base_url never inherits server/other-host keys, and /users/search enforces scope membership."""
+    settings = Settings(
+        data_dir=tmp_path / "sec_byok",
+        llm_base_url="https://1.1.1.1/v1",
+        llm_api_key="sk-server-admin-secret",
+        llm_model="gpt-4o-mini",
+    )
+    app = create_app(settings)
+    captured_auth_headers: list[str] = []
+    captured_chat_calls: list[Any] = []
+
+    class _ModelListTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            captured_auth_headers.append(request.headers.get("authorization", ""))
+            return httpx.Response(200, json={"data": [{"id": "public-model"}]}, request=request)
+
+    class _RecordingChatOpenAI:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            captured_chat_calls.append((args, kwargs))
+
+    async with app.router.lifespan_context(app):
+        asgi_transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=asgi_transport, base_url="http://test") as client:
+            real_client = httpx.AsyncClient
+            monkeypatch.setattr(
+                "oncue.infra.llm.openai_compatible.httpx.AsyncClient",
+                lambda *a, **kw: real_client(
+                    transport=kw.get("transport") or _ModelListTransport(),
+                    **{k: v for k, v in kw.items() if k != "transport"},
+                ),
+            )
+            monkeypatch.setattr("oncue.infra.llm.openai_compatible.ChatOpenAI", _RecordingChatOpenAI)
+
+            _, hdr_alice = await _register(client, "alice_sec_scope", "Alice")
+            _, hdr_bob = await _register(client, "bob_sec_scope", "Bob")
+
+            step = await client.post("/api/v1/admin/auth/step-up", json={"password": "password123"}, headers=hdr_alice)
+            adm_hdr = {**hdr_alice, "X-Admin-Token": step.json()["admin_token"]}
+            assert (
+                await client.patch("/api/v1/admin/settings", json={"allow_user_byok": True}, headers=adm_hdr)
+            ).status_code == 200
+
+            # Save Bob's own BYOK key for https://1.0.0.1/v1
+            save_byok = await client.put(
+                "/api/v1/me/llm-config",
+                json={
+                    "base_url": "https://1.0.0.1/v1",
+                    "model": "gpt-4o-mini",
+                    "api_key": "sk-bob-personal",
+                },
+                headers=hdr_bob,
+            )
+            assert save_byok.status_code == 200
+
+            # Discovering models on a DIFFERENT host must send neither server key nor Bob's saved 1.0.0.1 key
+            res_models = await client.post(
+                "/api/v1/me/llm-config/models",
+                json={"base_url": "https://8.8.8.8/v1", "api_key": ""},
+                headers=hdr_bob,
+            )
+            assert res_models.status_code == 200
+            assert captured_auth_headers == [""]
+
+            # Testing connection on a different host without api_key fails 503 and never falls back to server key
+            res_test = await client.post(
+                "/api/v1/me/llm-config/test",
+                json={"base_url": "https://8.8.8.8/v1", "api_key": "", "model": "gpt-4o-mini"},
+                headers=hdr_bob,
+            )
+            assert res_test.status_code == 503
+            assert res_test.json()["code"] == "LLM_NOT_CONFIGURED"
+            assert captured_chat_calls == []
+
+            # User who is not a member of scope cannot probe membership via /users/search?scope_id=...
+            sc_resp = await client.post("/api/v1/scopes", json={"name": "私有保密组"}, headers=hdr_alice)
+            assert sc_resp.status_code == 201
+            alice_scope_id = sc_resp.json()["scope"]["scope_id"]
+
+            search_denied = await client.get(
+                f"/api/v1/users/search?q=alice&scope_id={alice_scope_id}",
+                headers=hdr_bob,
+            )
+            assert search_denied.status_code == 403
+            assert search_denied.json()["code"] == "FORBIDDEN_SCOPE"
+
+            search_ok = await client.get(
+                f"/api/v1/users/search?q=bob&scope_id={alice_scope_id}",
+                headers=hdr_alice,
+            )
+            assert search_ok.status_code == 200
+            assert any(u["username"] == "bob_sec_scope" for u in search_ok.json()["items"])

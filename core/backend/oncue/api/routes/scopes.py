@@ -8,7 +8,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 
 from oncue.api.deps import AppContainer, enforce_ai_rate_limit, get_container, get_principal
-from oncue.api.routes.ai_helpers import prepare_user_ai_call
+from oncue.api.hydration import build_task_dtos
+from oncue.api.routes.ai_helpers import user_ai_call
 from oncue.api.schemas import (
     AddRegisteredMemberRequest,
     AIScopeSuggestionsRequest,
@@ -20,7 +21,6 @@ from oncue.api.schemas import (
     UpdateMemberRoleRequest,
     UpdateScopeRequest,
     bridge_to_dto,
-    build_task_dtos,
     link_to_dto,
     member_to_dto,
     scope_to_dto,
@@ -103,23 +103,24 @@ async def generate_scope_ai_suggestions(
     ctx = container.schedule_service.build_scope_ai_suggest_context(
         principal, scope_id, assignee_id=body.assignee_id, hint=body.hint
     )
-    llm, prompt_tpl = prepare_user_ai_call(
+    async with user_ai_call(
         container,
         principal,
+        role="extraction",
         prompt_key="task_assign_suggest",
         unconfigured_detail="尚未配置 AI 模型，暂无法生成任务推荐。",
-    )
-    out = await generate_ai_task_suggestions(
-        llm=llm,
-        prompt_template=prompt_tpl,
-        scope=ctx["scope"],
-        scope_members=ctx["members"],
-        member_loads=ctx["member_loads"],
-        free_slots=ctx["free_slots"],
-        recent_tasks=ctx["recent_tasks"],
-        calendar_ref=ctx["calendar_ref"],
-        hint=ctx["hint"],
-    )
+    ) as (llm, prompt_tpl):
+        out = await generate_ai_task_suggestions(
+            llm=llm,
+            prompt_template=prompt_tpl,
+            scope=ctx["scope"],
+            scope_members=ctx["members"],
+            member_loads=ctx["member_loads"],
+            free_slots=ctx["free_slots"],
+            recent_tasks=ctx["recent_tasks"],
+            calendar_ref=ctx["calendar_ref"],
+            hint=ctx["hint"],
+        )
     items = container.schedule_service.reconcile_ai_task_suggestions(
         principal,
         scope_id,

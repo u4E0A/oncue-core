@@ -61,6 +61,7 @@ def update_user_admin_flags_impl(
             raise NotFoundError("目标用户不存在。")
 
         actions: list[str] = []
+        admin_role_changed = False
         if is_disabled is not None and is_disabled != target.is_disabled:
             if target.user_id == actor.user_id and is_disabled:
                 raise ValidationError("不能禁用当前登录的管理员账号。")
@@ -80,6 +81,7 @@ def update_user_admin_flags_impl(
             if not is_instance_admin:
                 uow.admin.delete_admin_sessions_for_user(target.user_id)
             actions.append("授予管理员" if is_instance_admin else "撤销管理员")
+            admin_role_changed = True
 
         if email_verified is not None:
             if email_verified:
@@ -101,7 +103,7 @@ def update_user_admin_flags_impl(
                 actions.append(f"AI 套餐调整为{tier_labels[plan_tier]}")
 
         uow.users.save(target)
-        if is_instance_admin is not None and any(a in {"授予管理员", "撤销管理员"} for a in actions):
+        if admin_role_changed:
             uow.notifications.create_user_notification(
                 UserNotification(
                     notif_id=id_gen.new_id("unot"),

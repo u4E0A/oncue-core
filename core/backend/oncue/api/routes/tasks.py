@@ -33,8 +33,8 @@ async def get_my_schedule(
         principal, scope_id=scope_id, include_done=include_done, include_flex=include_flex
     )
     all_t = [*res["scheduled_tasks"], *res["flex_tasks"]]
-    facts_map = load_facts_map(container.uow_factory, all_t)
     with container.uow_factory() as uow:
+        facts_map = load_facts_map(uow, all_t)
         team_a_ids = [r.team_a_task_id for r in res["rebalance_requests"] if r.team_a_task_id]
         team_a_map = uow.tasks.get_tasks_by_ids(team_a_ids)
         reb_dtos = [
@@ -70,8 +70,8 @@ async def get_my_inbox(
         *inbox["pending_confirm"],
         *inbox["slot_requests"],
     ]
-    facts_map = load_facts_map(container.uow_factory, all_t)
     with container.uow_factory() as uow:
+        facts_map = load_facts_map(uow, all_t)
         team_a_ids = [
             r.team_a_task_id
             for r in (*inbox["my_rebalances"], *inbox["team_a_approvals"])
@@ -119,9 +119,13 @@ async def global_search(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     res = container.schedule_service.search(principal, q, include_archive=include_archive, limit=limit)
-    facts_map = load_facts_map(container.uow_factory, res["tasks"])
+    with container.uow_factory() as uow:
+        facts_map = load_facts_map(uow, res["tasks"])
+        task_dtos = build_task_dtos(
+            uow, actor_user_id=principal.user_id, tasks=res["tasks"], facts_by_id=facts_map
+        )
     return {
-        "tasks": serialize_tasks(container.uow_factory, principal.user_id, res["tasks"], facts_map=facts_map),
+        "tasks": task_dtos,
         "facts": [fact_to_dto(f) for f in res["facts"]],
         "members": res["members"],
     }

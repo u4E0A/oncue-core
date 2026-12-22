@@ -80,7 +80,6 @@ async def admin_step_up(
     ip = extract_client_ip(request, trust_proxy_headers=container.settings.trust_proxy_headers)
     enforce_rate_limit(
         container,
-        request,
         bucket="admin_step_up",
         key=f"{ip}:{principal.user_id}",
         limit=container.settings.auth_rate_limit_per_min,

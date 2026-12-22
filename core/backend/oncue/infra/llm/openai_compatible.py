@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Any, Literal, TypeVar, cast
 from urllib.parse import urlparse
 
@@ -22,6 +23,16 @@ from oncue.infra.net_guard import validate_outbound_url
 TModel = TypeVar("TModel")
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedEndpoint:
+    base_url: str
+    api_key: str
+    model: str
+    origin: Literal["user_byok", "admin_db", "env"]
+    allow_loopback: bool
 
 
 def _coerce_content_text(content: Any) -> str:
@@ -50,6 +61,19 @@ def _extract_json_payload(raw_text: str) -> str:
     if 0 <= start < end:
         candidate = candidate[start : end + 1].strip()
     return candidate
+
+
+def _pick_role_model(
+    role: LLMRole,
+    primary: str,
+    planning: str = "",
+    negotiation: str = "",
+) -> str:
+    if role == "planning" and planning.strip():
+        return planning.strip()
+    if role == "negotiation" and negotiation.strip():
+        return negotiation.strip()
+    return primary.strip()
 
 
 class OpenAICompatibleLLMProvider:
@@ -92,41 +116,41 @@ class OpenAICompatibleLLMProvider:
 
     def is_configured(self, role: LLMRole = "extraction") -> bool:
         try:
-            self._resolve_endpoint_with_origin(role)
+            self._resolve_endpoint_spec(role=role)
             return True
         except LLMNotConfiguredError:
             return False
 
     def resolve_source(self, role: LLMRole = "extraction") -> Literal["user_byok", "managed_official", "none"]:
         try:
-            _, _, _, origin = self._resolve_endpoint_with_origin(role)
-            return "user_byok" if origin == "user_byok" else "managed_official"
+            ep = self._resolve_endpoint_spec(role=role)
+            return "user_byok" if ep.origin == "user_byok" else "managed_official"
         except LLMNotConfiguredError:
             return "none"
 
     def resolve_admin_source(self, role: LLMRole = "extraction") -> Literal["admin_db", "env", "none"]:
         try:
-            _, _, _, origin = self.for_instance()._resolve_endpoint_with_origin(role)
-            if origin == "admin_db":
-                return "admin_db"
-            if origin == "env":
-                return "env"
-            return "none"
+            ep = self.for_instance()._resolve_endpoint_spec(role=role)
+            return ep.origin if ep.origin in {"admin_db", "env"} else "none"
         except LLMNotConfiguredError:
             return "none"
 
-    def _resolve_endpoint(self, role: LLMRole) -> tuple[str, str, str]:
-        base_url, api_key, model, _ = self._resolve_endpoint_with_origin(role)
-        return base_url, api_key, model
+    def _resolve_endpoint(self, role: LLMRole = "extraction") -> tuple[str, str, str]:
+        ep = self._resolve_endpoint_spec(role=role)
+        return ep.base_url, ep.api_key, ep.model
 
-    def _resolve_endpoint_with_origin(
-        self, role: LLMRole
-    ) -> tuple[str, str, str, Literal["user_byok", "admin_db", "env"]]:
-        base_url = ""
-        api_key = ""
-        model = ""
-        origin: Literal["user_byok", "admin_db", "env"] = "env"
-
+    def _resolve_endpoint_spec(
+        self,
+        *,
+        role: LLMRole = "extraction",
+        base_url_override: str = "",
+        api_key_override: str = "",
+        model_override: str = "",
+        allow_override_mode: bool = False,
+        validate_url: bool = True,
+        require_model: bool = True,
+        require_api_key: bool = True,
+    ) -> _ResolvedEndpoint:
         with self._uow_factory() as uow:
             inst = uow.admin.get_settings()
             rec = (
@@ -135,73 +159,139 @@ class OpenAICompatibleLLMProvider:
                 else None
             )
 
-        if rec is not None:
-            origin = "user_byok"
-            base_url = rec.base_url.strip().rstrip("/")
-            api_key = self._cipher.decrypt(rec.api_key_encrypted)
-            if role == "planning" and rec.planning_model:
-                model = rec.planning_model.strip()
-            elif role == "negotiation" and rec.negotiation_model:
-                model = rec.negotiation_model.strip()
+        clean_base_override = base_url_override.strip().rstrip("/")
+        clean_key_override = api_key_override.strip()
+        clean_model_override = model_override.strip()
+
+        if allow_override_mode:
+            if not self._force_instance:
+                # Security: never leak or fall back to admin/env credentials for user-side tests or model discovery.
+                origin: Literal["user_byok", "admin_db", "env"] = "user_byok"
+                allow_loopback = False
+                saved_base = rec.base_url.strip().rstrip("/") if rec else ""
+                base_url = clean_base_override or saved_base
+                same_endpoint = rec is not None and (not clean_base_override or clean_base_override == saved_base)
+                if clean_key_override:
+                    api_key = clean_key_override
+                elif same_endpoint and rec is not None and rec.api_key_encrypted:
+                    api_key = self._cipher.decrypt(rec.api_key_encrypted)
+                else:
+                    api_key = ""
+                saved_model = (
+                    _pick_role_model(role, rec.model, rec.planning_model or "", rec.negotiation_model or "")
+                    if rec is not None
+                    else ""
+                )
+                model = clean_model_override or saved_model
             else:
-                model = rec.model.strip()
-        elif inst.llm_base_url.strip() and inst.llm_model.strip():
-            origin = "admin_db"
-            base_url = inst.llm_base_url.strip().rstrip("/")
-            api_key = self._cipher.decrypt(inst.llm_api_key_encrypted) if inst.llm_api_key_encrypted else ""
-            if role == "planning" and inst.llm_planning_model.strip():
-                model = inst.llm_planning_model.strip()
-            elif role == "negotiation" and inst.llm_negotiation_model.strip():
-                model = inst.llm_negotiation_model.strip()
-            else:
-                model = inst.llm_model.strip()
+                has_admin_db = bool(inst.llm_base_url.strip() and inst.llm_model.strip())
+                origin = "admin_db" if has_admin_db else "env"
+                allow_loopback = True
+                saved_base = inst.llm_base_url.strip().rstrip("/") or self._settings.llm_base_url.strip().rstrip("/")
+                base_url = clean_base_override or saved_base
+                same_endpoint = not clean_base_override or clean_base_override == saved_base
+                if clean_key_override:
+                    api_key = clean_key_override
+                elif same_endpoint and inst.llm_api_key_encrypted:
+                    api_key = self._cipher.decrypt(inst.llm_api_key_encrypted)
+                elif same_endpoint:
+                    api_key = self._settings.llm_api_key.strip()
+                else:
+                    api_key = ""
+                saved_model = (
+                    _pick_role_model(role, inst.llm_model, inst.llm_planning_model, inst.llm_negotiation_model)
+                    if has_admin_db
+                    else _pick_role_model(
+                        role,
+                        self._settings.llm_model,
+                        self._settings.llm_planning_model,
+                        self._settings.llm_negotiation_model,
+                    )
+                )
+                model = clean_model_override or saved_model
         else:
-            origin = "env"
-            base_url = self._settings.llm_base_url.strip().rstrip("/")
-            api_key = self._settings.llm_api_key.strip()
-            if role == "planning" and self._settings.llm_planning_model.strip():
-                model = self._settings.llm_planning_model.strip()
-            elif role == "negotiation" and self._settings.llm_negotiation_model.strip():
-                model = self._settings.llm_negotiation_model.strip()
+            if rec is not None:
+                origin = "user_byok"
+                base_url = rec.base_url.strip().rstrip("/")
+                api_key = self._cipher.decrypt(rec.api_key_encrypted) if rec.api_key_encrypted else ""
+                model = _pick_role_model(role, rec.model, rec.planning_model or "", rec.negotiation_model or "")
+            elif inst.llm_base_url.strip() and inst.llm_model.strip():
+                origin = "admin_db"
+                base_url = inst.llm_base_url.strip().rstrip("/")
+                api_key = self._cipher.decrypt(inst.llm_api_key_encrypted) if inst.llm_api_key_encrypted else ""
+                model = _pick_role_model(role, inst.llm_model, inst.llm_planning_model, inst.llm_negotiation_model)
             else:
-                model = self._settings.llm_model.strip()
+                origin = "env"
+                base_url = self._settings.llm_base_url.strip().rstrip("/")
+                api_key = self._settings.llm_api_key.strip()
+                model = _pick_role_model(
+                    role,
+                    self._settings.llm_model,
+                    self._settings.llm_planning_model,
+                    self._settings.llm_negotiation_model,
+                )
+            allow_loopback = origin != "user_byok"
 
-        if not base_url or not model:
-            raise LLMNotConfiguredError(
-                "尚未配置可用 AI 模型，请联系管理员在系统后台配置，或使用「直接创建」。"
+        if not base_url or (require_model and not model):
+            msg = (
+                "请先填写模型接口 Base URL 与模型名称。"
+                if allow_override_mode
+                else "尚未配置可用 AI 模型，请联系管理员在系统后台配置，或使用「直接创建」。"
             )
+            raise LLMNotConfiguredError(msg)
 
-        validate_outbound_url(
-            base_url,
-            allow_private=self._settings.allow_private_outbound_urls,
-            allow_loopback=(origin != "user_byok"),
-            field_label="AI 模型接口地址",
-        )
+        if validate_url:
+            base_url = validate_outbound_url(
+                base_url,
+                allow_private=self._settings.allow_private_outbound_urls,
+                allow_loopback=allow_loopback,
+                field_label="AI 模型接口地址",
+            ).rstrip("/")
 
         host = (urlparse(base_url).hostname or "").lower()
-        is_local = host in {"127.0.0.1", "localhost", "::1"}
-        if not api_key:
-            if is_local:
-                api_key = "ollama"
-            else:
-                raise LLMNotConfiguredError(
-                    "尚未配置 AI 模型 API Key，请联系管理员在系统后台完善配置。"
-                )
+        if not api_key and allow_loopback and host in _LOOPBACK_HOSTS:
+            api_key = "ollama"
+        if require_api_key and not api_key:
+            msg = (
+                "请填写 AI 模型 API Key。"
+                if allow_override_mode
+                else "尚未配置 AI 模型 API Key，请联系管理员在系统后台完善配置。"
+            )
+            raise LLMNotConfiguredError(msg)
 
-        return base_url, api_key, model, origin
-
-    def _build_client(self, role: LLMRole, temperature: float, timeout_seconds: float) -> tuple[ChatOpenAI, str]:
-        base_url, api_key, model = self._resolve_endpoint(role)
-        client = ChatOpenAI(
+        return _ResolvedEndpoint(
             base_url=base_url,
-            api_key=SecretStr(api_key),
+            api_key=api_key,
             model=model,
+            origin=origin,
+            allow_loopback=allow_loopback,
+        )
+
+    def _chat_client_from_endpoint(
+        self,
+        ep: _ResolvedEndpoint,
+        *,
+        temperature: float,
+        timeout_seconds: float,
+    ) -> ChatOpenAI:
+        return ChatOpenAI(
+            base_url=ep.base_url,
+            api_key=SecretStr(ep.api_key),
+            model=ep.model,
             temperature=temperature,
             timeout=timeout_seconds,
             max_retries=1,
             max_completion_tokens=self._settings.llm_max_output_tokens,
         )
-        return client, model
+
+    def _build_client(
+        self,
+        role: LLMRole,
+        temperature: float,
+        timeout_seconds: float,
+    ) -> tuple[ChatOpenAI, str]:
+        ep = self._resolve_endpoint_spec(role=role)
+        return self._chat_client_from_endpoint(ep, temperature=temperature, timeout_seconds=timeout_seconds), ep.model
 
     async def generate_structured(
         self,
@@ -213,12 +303,12 @@ class OpenAICompatibleLLMProvider:
         timeout_seconds: float = 60.0,
     ) -> TModel:
         client, _ = self._build_client(role, temperature, timeout_seconds)
-        lc_messages: list[SystemMessage | HumanMessage] = []
-        for msg in messages:
-            if msg.get("role") == "system":
-                lc_messages.append(SystemMessage(content=msg.get("content", "")))
-            else:
-                lc_messages.append(HumanMessage(content=msg.get("content", "")))
+        lc_messages: list[SystemMessage | HumanMessage] = [
+            SystemMessage(content=msg.get("content", ""))
+            if msg.get("role") == "system"
+            else HumanMessage(content=msg.get("content", ""))
+            for msg in messages
+        ]
 
         schema_cls = cast(type[BaseModel], output_schema)
         last_exc: Exception | None = None
@@ -269,94 +359,6 @@ class OpenAICompatibleLLMProvider:
             meta={"role": role},
         ) from last_exc
 
-    def _build_override_client(
-        self,
-        *,
-        role: LLMRole,
-        base_url_override: str,
-        api_key_override: str,
-        model_override: str,
-        timeout_seconds: float,
-    ) -> tuple[ChatOpenAI, str]:
-        with self._uow_factory() as uow:
-            inst = uow.admin.get_settings()
-            rec = (
-                uow.users.get_llm_config(self._user_id)
-                if (self._user_id and not self._force_instance and inst.allow_user_byok)
-                else None
-            )
-
-        clean_base_override = base_url_override.strip().rstrip("/")
-        clean_key_override = api_key_override.strip()
-        clean_model_override = model_override.strip()
-
-        def _pick_model(primary: str, planning: str, negotiation: str) -> str:
-            if role == "planning" and planning.strip():
-                return planning.strip()
-            if role == "negotiation" and negotiation.strip():
-                return negotiation.strip()
-            return primary.strip()
-
-        if not self._force_instance:
-            # Security: never fall back to admin/env credentials when testing user-supplied base_url overrides.
-            base_url = clean_base_override or (rec.base_url.strip().rstrip("/") if rec else "")
-            if clean_key_override:
-                api_key = clean_key_override
-            elif not clean_base_override or (rec and clean_base_override == rec.base_url.strip().rstrip("/")):
-                api_key = self._cipher.decrypt(rec.api_key_encrypted) if (rec and rec.api_key_encrypted) else ""
-            else:
-                api_key = ""
-            saved_model = _pick_model(rec.model, rec.planning_model or "", rec.negotiation_model or "") if rec else ""
-            model = clean_model_override or saved_model
-        else:
-            saved_base = inst.llm_base_url.strip().rstrip("/") or self._settings.llm_base_url.strip().rstrip("/")
-            base_url = clean_base_override or saved_base
-            same_endpoint = not clean_base_override or clean_base_override == saved_base
-            if clean_key_override:
-                api_key = clean_key_override
-            elif same_endpoint and inst.llm_api_key_encrypted:
-                api_key = self._cipher.decrypt(inst.llm_api_key_encrypted)
-            elif same_endpoint:
-                api_key = self._settings.llm_api_key.strip()
-            else:
-                api_key = ""
-            if inst.llm_base_url.strip() and inst.llm_model.strip():
-                saved_model = _pick_model(inst.llm_model, inst.llm_planning_model, inst.llm_negotiation_model)
-            else:
-                saved_model = _pick_model(
-                    self._settings.llm_model,
-                    self._settings.llm_planning_model,
-                    self._settings.llm_negotiation_model,
-                )
-            model = clean_model_override or saved_model
-
-        if not base_url or not model:
-            raise LLMNotConfiguredError("请先填写模型接口 Base URL 与模型名称。")
-
-        validate_outbound_url(
-            base_url,
-            allow_private=self._settings.allow_private_outbound_urls,
-            allow_loopback=bool(self._force_instance),
-            field_label="AI 模型接口地址",
-        )
-        host = (urlparse(base_url).hostname or "").lower()
-        if not api_key:
-            if self._force_instance and host in {"127.0.0.1", "localhost", "::1"}:
-                api_key = "ollama"
-            else:
-                raise LLMNotConfiguredError("请填写 AI 模型 API Key。")
-
-        client = ChatOpenAI(
-            base_url=base_url,
-            api_key=SecretStr(api_key),
-            model=model,
-            temperature=0.0,
-            timeout=timeout_seconds,
-            max_retries=1,
-            max_completion_tokens=self._settings.llm_max_output_tokens,
-        )
-        return client, model
-
     async def test_connection(
         self,
         *,
@@ -365,76 +367,35 @@ class OpenAICompatibleLLMProvider:
         api_key_override: str = "",
         model_override: str = "",
     ) -> dict[str, Any]:
-        if base_url_override.strip() or api_key_override.strip() or model_override.strip():
-            client, model = self._build_override_client(
-                role=role,
-                base_url_override=base_url_override,
-                api_key_override=api_key_override,
-                model_override=model_override,
-                timeout_seconds=30.0,
-            )
-        else:
-            client, model = self._build_client(role, temperature=0.0, timeout_seconds=30.0)
+        has_override = bool(base_url_override.strip() or api_key_override.strip() or model_override.strip())
+        ep = self._resolve_endpoint_spec(
+            role=role,
+            base_url_override=base_url_override,
+            api_key_override=api_key_override,
+            model_override=model_override,
+            allow_override_mode=has_override,
+        )
+        client = self._chat_client_from_endpoint(ep, temperature=0.0, timeout_seconds=30.0)
         t0 = time.perf_counter()
         try:
             resp = await client.ainvoke([HumanMessage(content="Reply with just: OK")])
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
-            content_text = str(resp.content or "").strip()
+            content_text = _coerce_content_text(resp.content).strip()
             reasoning_text = str(resp.additional_kwargs.get("reasoning_content") or "").strip()
             if not content_text and not reasoning_text:
                 raise ValueError("Model returned an empty response body.")
             preview = content_text[:80] if content_text else "OK (reasoning model)"
             return {
                 "ok": True,
-                "model": model,
+                "model": ep.model,
                 "latency_ms": elapsed_ms,
                 "preview": preview,
             }
         except Exception as exc:
             raise LLMUpstreamError(
                 f"模型连通性测试失败：{exc}",
-                meta={"model": model},
+                meta={"model": ep.model},
             ) from exc
-
-    def _resolve_base_and_key_for_discovery(
-        self,
-        *,
-        base_url_override: str = "",
-        api_key_override: str = "",
-    ) -> tuple[str, str]:
-        with self._uow_factory() as uow:
-            inst = uow.admin.get_settings()
-            rec = (
-                uow.users.get_llm_config(self._user_id)
-                if (self._user_id and not self._force_instance and inst.allow_user_byok)
-                else None
-            )
-
-        clean_base_override = base_url_override.strip().rstrip("/")
-        clean_key_override = api_key_override.strip()
-
-        if clean_base_override:
-            base_url = clean_base_override
-        elif rec is not None and rec.base_url.strip():
-            base_url = rec.base_url.strip().rstrip("/")
-        elif inst.llm_base_url.strip():
-            base_url = inst.llm_base_url.strip().rstrip("/")
-        else:
-            base_url = self._settings.llm_base_url.strip().rstrip("/")
-
-        if clean_key_override:
-            api_key = clean_key_override
-        elif rec is not None and rec.api_key_encrypted:
-            api_key = self._cipher.decrypt(rec.api_key_encrypted)
-        elif inst.llm_api_key_encrypted:
-            api_key = self._cipher.decrypt(inst.llm_api_key_encrypted)
-        else:
-            api_key = self._settings.llm_api_key.strip()
-
-        host = (urlparse(base_url).hostname or "").lower()
-        if not api_key and host in {"127.0.0.1", "localhost", "::1"}:
-            api_key = "ollama"
-        return base_url, api_key
 
     async def list_models(
         self,
@@ -442,10 +403,23 @@ class OpenAICompatibleLLMProvider:
         base_url_override: str = "",
         api_key_override: str = "",
     ) -> dict[str, Any]:
-        base_url, api_key = self._resolve_base_and_key_for_discovery(
-            base_url_override=base_url_override,
-            api_key_override=api_key_override,
-        )
+        try:
+            ep = self._resolve_endpoint_spec(
+                base_url_override=base_url_override,
+                api_key_override=api_key_override,
+                allow_override_mode=True,
+                validate_url=False,
+                require_model=False,
+                require_api_key=False,
+            )
+            base_url = ep.base_url
+            api_key = ep.api_key
+            allow_loopback = ep.allow_loopback
+        except LLMNotConfiguredError:
+            base_url = ""
+            api_key = ""
+            allow_loopback = bool(self._force_instance)
+
         parsed = urlparse(base_url)
         if not base_url or parsed.scheme not in {"http", "https"} or not parsed.netloc:
             return {
@@ -458,7 +432,7 @@ class OpenAICompatibleLLMProvider:
             base_url = validate_outbound_url(
                 base_url,
                 allow_private=self._settings.allow_private_outbound_urls,
-                allow_loopback=bool(self._force_instance),
+                allow_loopback=allow_loopback,
                 field_label="AI 模型接口地址",
             ).rstrip("/")
         except ValidationError as exc:
@@ -518,27 +492,23 @@ class OpenAICompatibleLLMProvider:
     @staticmethod
     def _extract_model_ids(payload: Any) -> list[str]:
         found: set[str] = set()
-        if isinstance(payload, dict):
-            data = payload.get("data")
-            if isinstance(data, list):
-                for item in data:
-                    if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
-                        found.add(item["id"].strip())
-                    elif isinstance(item, str) and item.strip():
-                        found.add(item.strip())
-            models_list = payload.get("models")
-            if isinstance(models_list, list):
-                for item in models_list:
-                    if isinstance(item, dict):
-                        val = item.get("name") or item.get("model") or item.get("id")
-                        if isinstance(val, str) and val.strip():
-                            found.add(val.strip())
-                    elif isinstance(item, str) and item.strip():
-                        found.add(item.strip())
-        elif isinstance(payload, list):
-            for item in payload:
+
+        def _collect(items: Iterable[Any], keys: tuple[str, ...]) -> None:
+            for item in items:
                 if isinstance(item, str) and item.strip():
                     found.add(item.strip())
-                elif isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
-                    found.add(item["id"].strip())
+                elif isinstance(item, dict):
+                    for key in keys:
+                        val = item.get(key)
+                        if isinstance(val, str) and val.strip():
+                            found.add(val.strip())
+                            break
+
+        if isinstance(payload, dict):
+            if isinstance(payload.get("data"), list):
+                _collect(payload["data"], ("id",))
+            if isinstance(payload.get("models"), list):
+                _collect(payload["models"], ("name", "model", "id"))
+        elif isinstance(payload, list):
+            _collect(payload, ("id",))
         return sorted(found)
