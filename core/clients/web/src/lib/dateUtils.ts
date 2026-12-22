@@ -138,13 +138,40 @@ export function formatShortDateTime(iso: string | null): string {
   ).padStart(2, "0")}`;
 }
 
-export function toDatetimeLocalValue(iso: string | null): string {
-  if (!iso) return "";
-  const d = new Date(iso);
+export function formatDatetimeLocalFromDate(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(
     d.getMinutes()
   )}`;
+}
+
+export function getTodayAtHourLocal(hour = 18, minute = 0): string {
+  const d = new Date();
+  d.setHours(hour, minute, 0, 0);
+  return formatDatetimeLocalFromDate(d);
+}
+
+export function getTomorrowAtHourDate(hour = 10, minute = 0): Date {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(hour, minute, 0, 0);
+  return d;
+}
+
+export function getTomorrowAtHourLocal(hour = 10, minute = 0): string {
+  return formatDatetimeLocalFromDate(getTomorrowAtHourDate(hour, minute));
+}
+
+export function getNextWholeHourLocal(): string {
+  const d = new Date();
+  d.setMinutes(0, 0, 0);
+  d.setHours(d.getHours() + 1);
+  return formatDatetimeLocalFromDate(d);
+}
+
+export function toDatetimeLocalValue(iso: string | null): string {
+  if (!iso) return "";
+  return formatDatetimeLocalFromDate(new Date(iso));
 }
 
 export function fromDatetimeLocalValue(val: string): string | null {
@@ -305,7 +332,7 @@ export function getQuickTimePresetDates(currentDueAt: string | null): {
   plusOneHour.setSeconds(0, 0);
 
   const todayEvening = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 18, 0, 0, 0);
-  const tomorrowMorning = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10, 0, 0, 0);
+  const tomorrowMorning = getTomorrowAtHourDate(10, 0);
   return { plusOneHour, todayEvening, tomorrowMorning };
 }
 

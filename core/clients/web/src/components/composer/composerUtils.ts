@@ -1,4 +1,4 @@
-import { visualWidth } from "../../lib/textWidth";
+export { clipToVisualWidth } from "../../lib/textWidth";
 
 export const SLASH_COMMANDS = [
   { id: "assign", en: "/assign", zh: "/安排", label: "安排任务", desc: "指派给成员并检查排期冲突" },
@@ -19,13 +19,3 @@ export const STAGE_LABEL: Record<string, string> = {
 
 export const SPEAKER_HEADER_RE =
   /(^|\n)\s*[\w\u4e00-\u9fff\u3040-\u30ff]+(?:\s+(?!\d{1,2}:\d{2})[\w\u4e00-\u9fff\u3040-\u30ff]+)?(?:\s+\d{1,2}:\d{2})?\s*[:：]/m;
-
-export function clipToVisualWidth(input: string, maxUnits: number): string {
-  let out = "";
-  for (const ch of input) {
-    const candidate = out + ch;
-    if (visualWidth(candidate) > maxUnits) break;
-    out = candidate;
-  }
-  return out.trim();
-}

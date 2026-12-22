@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "../lib/api";
 import { computeDayLanes, getWeekDays, toLocalDateKey } from "../lib/dateUtils";
@@ -56,7 +57,17 @@ export function WeekGridView({
     setComposerPrefill,
     setQuickCreateSlot,
     pushToast,
-  } = useUIStore();
+  } = useUIStore(
+    useShallow((s) => ({
+      weekOffset: s.weekOffset,
+      shiftWeek: s.shiftWeek,
+      resetWeek: s.resetWeek,
+      openInspector: s.openInspector,
+      setComposerPrefill: s.setComposerPrefill,
+      setQuickCreateSlot: s.setQuickCreateSlot,
+      pushToast: s.pushToast,
+    }))
+  );
   const days = useMemo(() => getWeekDays(weekOffset), [weekOffset]);
   const [drag, setDrag] = useState<DragSession | null>(null);
   const [pendingMove, setPendingMove] = useState<{
@@ -353,15 +364,23 @@ export function WeekGridView({
 
   const probeBlockedDrag = (e: React.PointerEvent, task: TaskCard) => {
     e.stopPropagation();
+    dragCleanupRef.current?.();
     const ox = e.clientX;
     const oy = e.clientY;
     let triedDrag = false;
     const onMove = (mv: PointerEvent) => {
       if (Math.hypot(mv.clientX - ox, mv.clientY - oy) > 8) triedDrag = true;
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      if (dragCleanupRef.current === cleanup) {
+        dragCleanupRef.current = null;
+      }
+    };
+    const onUp = () => {
+      cleanup();
       if (triedDrag) {
         suppressClickTaskRef.current = task.task_id;
         window.setTimeout(() => {
@@ -373,6 +392,7 @@ export function WeekGridView({
         otherCardCoach.recordFailure();
       }
     };
+    dragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp, { once: true });
     window.addEventListener("pointercancel", onUp, { once: true });

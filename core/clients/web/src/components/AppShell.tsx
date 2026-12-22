@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { AnimatePresence, motion } from "motion/react";
 import { HelpCircle, Menu, Search, WifiOff, X } from "lucide-react";
 import { WEEKDAY_SHORT } from "../lib/constants";
@@ -59,7 +60,17 @@ export function AppShell({
     setShortcutsOpen,
     mobileSidebarOpen,
     setMobileSidebarOpen,
-  } = useUIStore();
+  } = useUIStore(
+    useShallow((s) => ({
+      activeNav: s.activeNav,
+      setActiveNav: s.setActiveNav,
+      calMode: s.calMode,
+      setCommandOpen: s.setCommandOpen,
+      setShortcutsOpen: s.setShortcutsOpen,
+      mobileSidebarOpen: s.mobileSidebarOpen,
+      setMobileSidebarOpen: s.setMobileSidebarOpen,
+    }))
+  );
 
   const [accountMenuSide, setAccountMenuSide] = useState<"desktop" | "mobile" | null>(null);
   const [dismissedBanner, setDismissedBanner] = useState<string>("");

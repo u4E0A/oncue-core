@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, MotionConfig } from "motion/react";
-import { clearInMemoryAdminToken } from "./lib/adminApi";
+import { clearInMemoryAdminToken } from "./lib/adminToken";
 import {
   api,
   ApiProblemError,
@@ -18,6 +18,7 @@ import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useTodayDateKey } from "./hooks/useMinuteClock";
 import { useWorkspaceActions } from "./hooks/useWorkspaceActions";
 import { useWorkspaceUrlSync } from "./hooks/useWorkspaceUrlSync";
+import { useShallow } from "zustand/react/shallow";
 import { useUIStore } from "./store/uiStore";
 import { AppShell } from "./components/AppShell";
 import { AuthScreen } from "./components/AuthScreen";
@@ -135,7 +136,37 @@ function Workspace() {
     setComposerDraft,
     setHighlightedFactId,
     pushToast,
-  } = useUIStore();
+  } = useUIStore(
+    useShallow((s) => ({
+      activeNav: s.activeNav,
+      setActiveNav: s.setActiveNav,
+      calMode: s.calMode,
+      setCalMode: s.setCalMode,
+      scopeFilter: s.scopeFilter,
+      setScopeFilter: s.setScopeFilter,
+      hideWaiting: s.hideWaiting,
+      toggleHideWaiting: s.toggleHideWaiting,
+      showCompletedBoard: s.showCompletedBoard,
+      toggleShowCompletedBoard: s.toggleShowCompletedBoard,
+      teamMemberFilter: s.teamMemberFilter,
+      setTeamMemberFilter: s.setTeamMemberFilter,
+      inspectedTaskId: s.inspectedTaskId,
+      openInspector: s.openInspector,
+      closeInspector: s.closeInspector,
+      activeRun: s.activeRun,
+      setActiveRun: s.setActiveRun,
+      commandOpen: s.commandOpen,
+      setCommandOpen: s.setCommandOpen,
+      shortcutsOpen: s.shortcutsOpen,
+      setShortcutsOpen: s.setShortcutsOpen,
+      settingsOpen: s.settingsOpen,
+      openSettings: s.openSettings,
+      closeSettings: s.closeSettings,
+      setComposerDraft: s.setComposerDraft,
+      setHighlightedFactId: s.setHighlightedFactId,
+      pushToast: s.pushToast,
+    }))
+  );
 
   useEffect(() => initTheme(), []);
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { buildWorkspaceSearch, parseWorkspaceUrl } from "../lib/urlState";
-import type { CalMode, NavTarget } from "../lib/types";
+import type { NavTarget } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 
 interface UseWorkspaceUrlSyncOptions {
@@ -19,7 +20,19 @@ export function useWorkspaceUrlSync({ authenticated, siteName }: UseWorkspaceUrl
     inspectedTaskId,
     openInspector,
     closeInspector,
-  } = useUIStore();
+  } = useUIStore(
+    useShallow((s) => ({
+      activeNav: s.activeNav,
+      setActiveNav: s.setActiveNav,
+      calMode: s.calMode,
+      setCalMode: s.setCalMode,
+      weekOffset: s.weekOffset,
+      setWeekOffset: s.setWeekOffset,
+      inspectedTaskId: s.inspectedTaskId,
+      openInspector: s.openInspector,
+      closeInspector: s.closeInspector,
+    }))
+  );
 
   const [pathname, setPathname] = useState<string>(() =>
     typeof window !== "undefined" ? window.location.pathname : "/"
@@ -79,10 +92,12 @@ export function useWorkspaceUrlSync({ authenticated, siteName }: UseWorkspaceUrl
     );
     const nextUrl = `/${nextSearch}`;
     const curUrl = `${window.location.pathname}${window.location.search}`;
-    if (nextUrl !== curUrl) {
-      if (applyingPopStateRef.current) {
-        applyingPopStateRef.current = false;
-      } else if (
+    const wasPopState = applyingPopStateRef.current;
+    if (wasPopState) {
+      applyingPopStateRef.current = false;
+    }
+    if (nextUrl !== curUrl && !wasPopState) {
+      if (
         prevNavForUrlRef.current !== activeNav ||
         prevTaskForUrlRef.current !== inspectedTaskId
       ) {
@@ -103,5 +118,3 @@ export function useWorkspaceUrlSync({ authenticated, siteName }: UseWorkspaceUrl
 
   return { pathname, setPathname, navigateTo };
 }
-
-export type WorkspaceCalMode = CalMode;

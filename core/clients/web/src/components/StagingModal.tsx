@@ -3,8 +3,11 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../lib/dateUtils";
 import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
+import { validateTaskFields } from "../lib/taskValidation";
 import type { DraftProposal, RunRecord, ScopeMember, TimeMode } from "../lib/types";
+import { useAsyncRunner } from "../hooks/useAsyncRunner";
 import { CueSelect } from "./ui/CueSelect";
+import { InlineConfirm } from "./ui/InlineConfirm";
 
 interface StagingModalProps {
   run: RunRecord;
@@ -37,7 +40,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
   );
   const [expandedExcerpts, setExpandedExcerpts] = useState<Set<string>>(() => new Set());
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const { busy: submitting, run: runCommit } = useAsyncRunner("提交导入失败");
 
   const memberOptions = [
     { value: "UNASSIGNED", label: "待指定" },
@@ -81,7 +84,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
 
   const selectedDrafts = draftItems.filter((d) => selectedDraftIds.has(d.draft_id));
   const hasInvalidTitle = selectedDrafts.some(
-    (d) => !d.title.trim() || visualWidth(d.title.trim()) > MAX_TITLE_VISUAL_UNITS
+    (d) => validateTaskFields({ title: d.title }) !== null
   );
   const nothingSelected = selectedDraftIds.size === 0 && selectedFactIdx.size === 0;
   const allDraftsSelected = draftItems.length > 0 && selectedDraftIds.size === draftItems.length;
@@ -352,24 +355,21 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
               已勾选 {selectedDraftIds.size} 项任务 · {selectedFactIdx.size} 条资料
             </span>
             {confirmDiscard ? (
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-medium text-[#B45309]">放弃本次导入结果？</span>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => void onCancel()}
-                  className="rounded-lg bg-[#DC2626] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#B91C1C]"
-                >
-                  确认放弃
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDiscard(false)}
-                  className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] text-[#475569]"
-                >
-                  继续确认
-                </button>
-              </div>
+              <InlineConfirm
+                confirming
+                onConfirmingChange={setConfirmDiscard}
+                busy={submitting}
+                tone="danger"
+                size="xs"
+                promptText="放弃本次导入结果？"
+                promptClassName="text-[11px] font-medium text-[#B45309]"
+                triggerLabel="取消"
+                confirmLabel="确认放弃"
+                cancelLabel="继续确认"
+                confirmClassName="rounded-lg bg-[#DC2626] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#B91C1C]"
+                cancelClassName="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] text-[#475569]"
+                onConfirm={onCancel}
+              />
             ) : (
               <div className="flex gap-2">
                 <button
@@ -382,17 +382,16 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                 <button
                   type="button"
                   disabled={submitting || nothingSelected || hasInvalidTitle}
-                  onClick={async () => {
-                    setSubmitting(true);
-                    try {
-                      await onCommit({
-                        approved_tasks: selectedDrafts,
-                        approved_facts: facts.filter((_, i) => selectedFactIdx.has(i)),
-                      });
-                    } finally {
-                      setSubmitting(false);
-                    }
-                  }}
+                  onClick={() =>
+                    void runCommit(
+                      () =>
+                        onCommit({
+                          approved_tasks: selectedDrafts,
+                          approved_facts: facts.filter((_, i) => selectedFactIdx.has(i)),
+                        }),
+                      { rethrow: true }
+                    )
+                  }
                   className="rounded-lg bg-[#0F172A] px-3.5 py-1.5 font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
                 >
                   {submitting ? "导入中…" : "确认导入"}

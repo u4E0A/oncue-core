@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { formatFriendlyError } from "../lib/api";
 import { useUIStore } from "../store/uiStore";
 
@@ -15,36 +15,45 @@ export function useKeyboardShortcuts({
   orderedTaskIds,
   enabled = true,
 }: ShortcutHandlers) {
-  const {
-    activeNav,
-    setActiveNav,
-    calMode,
-    setCalMode,
-    shiftWeek,
-    resetWeek,
-    focusedTaskId,
-    setFocusedTaskId,
-    inspectedTaskId,
-    openInspector,
-    toggleHideWaiting,
-    commandOpen,
-    setCommandOpen,
-    shortcutsOpen,
-    setShortcutsOpen,
-    settingsOpen,
-    closeSettings,
-    mobileSidebarOpen,
-    setMobileSidebarOpen,
-    toasts,
-    dismissToast,
-    pushToast,
-  } = useUIStore();
+  const handlersRef = useRef({ onFocusComposer, onToggleLock, orderedTaskIds, enabled });
+  handlersRef.current = { onFocusComposer, onToggleLock, orderedTaskIds, enabled };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const {
+        onFocusComposer: focusComposer,
+        onToggleLock: toggleLock,
+        orderedTaskIds: taskIds,
+        enabled: isEnabled,
+      } = handlersRef.current;
       // Never intercept during CJK IME composition
       if (e.isComposing || e.keyCode === 229) return;
-      if (!enabled) return;
+      if (!isEnabled) return;
+
+      const {
+        activeNav,
+        setActiveNav,
+        calMode,
+        setCalMode,
+        shiftWeek,
+        resetWeek,
+        focusedTaskId,
+        setFocusedTaskId,
+        inspectedTaskId,
+        openInspector,
+        toggleHideWaiting,
+        commandOpen,
+        setCommandOpen,
+        shortcutsOpen,
+        setShortcutsOpen,
+        settingsOpen,
+        closeSettings,
+        mobileSidebarOpen,
+        setMobileSidebarOpen,
+        toasts,
+        dismissToast,
+        pushToast,
+      } = useUIStore.getState();
 
       const target = e.target as HTMLElement | null;
       const inEditable =
@@ -110,7 +119,7 @@ export function useKeyboardShortcuts({
       const lower = e.key.toLowerCase();
       if (lower === "c") {
         e.preventDefault();
-        onFocusComposer();
+        focusComposer();
       } else if (e.key === "1") {
         if (activeNav === "inbox" || activeNav === "facts") setActiveNav("me");
         setCalMode("timeline");
@@ -133,15 +142,15 @@ export function useKeyboardShortcuts({
         shiftWeek(1);
       } else if (calMode === "week" && lower === "t") {
         resetWeek();
-      } else if (lower === "j" && orderedTaskIds.length > 0) {
+      } else if (lower === "j" && taskIds.length > 0) {
         e.preventDefault();
-        const idx = focusedTaskId ? orderedTaskIds.indexOf(focusedTaskId) : -1;
-        const next = orderedTaskIds[Math.min(orderedTaskIds.length - 1, idx + 1)];
+        const idx = focusedTaskId ? taskIds.indexOf(focusedTaskId) : -1;
+        const next = taskIds[Math.min(taskIds.length - 1, idx + 1)];
         setFocusedTaskId(next);
-      } else if (lower === "k" && orderedTaskIds.length > 0) {
+      } else if (lower === "k" && taskIds.length > 0) {
         e.preventDefault();
-        const idx = focusedTaskId ? orderedTaskIds.indexOf(focusedTaskId) : orderedTaskIds.length;
-        const prev = orderedTaskIds[Math.max(0, idx - 1)];
+        const idx = focusedTaskId ? taskIds.indexOf(focusedTaskId) : taskIds.length;
+        const prev = taskIds[Math.max(0, idx - 1)];
         setFocusedTaskId(prev);
       } else if ((e.key === "Enter" || e.key === " ") && focusedTaskId && !inspectedTaskId) {
         const onInteractive = !!target?.closest(
@@ -152,38 +161,11 @@ export function useKeyboardShortcuts({
         openInspector(focusedTaskId);
       } else if (lower === "l" && (inspectedTaskId || focusedTaskId)) {
         e.preventDefault();
-        onToggleLock((inspectedTaskId || focusedTaskId)!);
+        toggleLock((inspectedTaskId || focusedTaskId)!);
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    activeNav,
-    calMode,
-    commandOpen,
-    enabled,
-    focusedTaskId,
-    inspectedTaskId,
-    mobileSidebarOpen,
-    orderedTaskIds,
-    settingsOpen,
-    shortcutsOpen,
-    toasts,
-    closeSettings,
-    dismissToast,
-    onFocusComposer,
-    onToggleLock,
-    openInspector,
-    pushToast,
-    resetWeek,
-    setActiveNav,
-    setCalMode,
-    setCommandOpen,
-    setFocusedTaskId,
-    setMobileSidebarOpen,
-    setShortcutsOpen,
-    shiftWeek,
-    toggleHideWaiting,
-  ]);
+  }, []);
 }

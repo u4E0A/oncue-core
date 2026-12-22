@@ -42,7 +42,7 @@ export function InboxPendingConfirmSection({
   onOpenNegotiate,
   onRebalanceTeamARespond,
 }: InboxPendingConfirmSectionProps) {
-  const { openInspector } = useUIStore();
+  const openInspector = useUIStore((s) => s.openInspector);
   const [slotDrafts, setSlotDrafts] = useState<Record<string, Record<string, string>>>({});
 
   const getMemberName = (uid: string) =>

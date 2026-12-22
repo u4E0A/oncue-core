@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import {
   ArrowUpRight,
@@ -82,18 +82,6 @@ const DETAIL_KEY_LABELS: Record<string, string> = {
   reason: "原因说明",
 };
 
-const ALLOWED_DETAIL_KEYS = new Set([
-  "sender",
-  "actor",
-  "source",
-  "trigger_kind",
-  "scope_id",
-  "due_at",
-  "label",
-  "task_title",
-  "reason",
-]);
-
 function formatNotifTime(iso: string | null): string {
   if (!iso) return "";
   const dt = new Date(iso);
@@ -142,6 +130,7 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
   const [desktopEnabled, setDesktopEnabled] = useState(() => getDesktopNotificationEnabled());
   const [desktopPerm, setDesktopPerm] = useState(() => getDesktopNotificationPermission());
   const desktopSupported = isDesktopNotificationSupported();
+  const fetchSeqRef = useRef(0);
 
   const scopesById = useMemo(() => {
     const map: Record<string, Scope> = {};
@@ -150,9 +139,11 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
   }, [scopes]);
 
   const fetchNotifications = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       const res = await api.listNotifications({ limit: 50 });
+      if (seq !== fetchSeqRef.current) return;
       if (res && Array.isArray(res.items)) {
         setItems(res.items);
         setUnreadCount(res.unread_count ?? res.items.filter((x) => !x.read).length);
@@ -160,7 +151,7 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
     } catch {
       // Safe no-op when unauthenticated or rendered in standalone shell tests
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   }, []);
 
@@ -425,7 +416,7 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
                 const actionMeta = getActionMeta(item);
                 const detailEntries = Object.entries(item.detail || {}).filter(
                   ([k, v]) =>
-                    ALLOWED_DETAIL_KEYS.has(k) &&
+                    Object.hasOwn(DETAIL_KEY_LABELS, k) &&
                     v !== null &&
                     v !== undefined &&
                     typeof v !== "object" &&

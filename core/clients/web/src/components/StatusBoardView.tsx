@@ -1,5 +1,6 @@
 import { Lock } from "lucide-react";
 import { motion } from "motion/react";
+import { useShallow } from "zustand/react/shallow";
 import { canAcceptTask, formatShortDateTime } from "../lib/dateUtils";
 import { SPRING_SNAPPY } from "../lib/motion";
 import type { Scope, ScopeMember, TaskAction, TaskCard } from "../lib/types";
@@ -22,7 +23,12 @@ export function StatusBoardView({
   showAssignee,
   onAction,
 }: StatusBoardViewProps) {
-  const { showCompletedBoard, openInspector } = useUIStore();
+  const { showCompletedBoard, openInspector } = useUIStore(
+    useShallow((s) => ({
+      showCompletedBoard: s.showCompletedBoard,
+      openInspector: s.openInspector,
+    }))
+  );
 
   const hasConflicts = tasks.some((t) => t.state === "CONFLICT");
 

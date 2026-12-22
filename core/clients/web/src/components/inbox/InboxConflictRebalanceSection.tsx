@@ -48,7 +48,7 @@ export function InboxConflictRebalanceSection({
   onRebalanceDecide,
   onRebalanceWithdraw,
 }: InboxConflictRebalanceSectionProps) {
-  const { openInspector } = useUIStore();
+  const openInspector = useUIStore((s) => s.openInspector);
   const [handoffTargets, setHandoffTargets] = useState<Record<string, string>>({});
   const [declineReasons, setDeclineReasons] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);

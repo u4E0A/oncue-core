@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { Copy, KeyRound, X } from "lucide-react";
 import { adminApi } from "../../lib/adminApi";
-import { formatFriendlyError } from "../../lib/api";
 import { copyTextWithToast } from "../../lib/clipboard";
 import type { AdminUser, PlanTier } from "../../lib/types";
+import { useAsyncRunner } from "../../hooks/useAsyncRunner";
 import { useUIStore } from "../../store/uiStore";
 import { CueSelect } from "../ui/CueSelect";
+import { CueSwitch } from "../ui/CueSwitch";
+import { InlineConfirm } from "../ui/InlineConfirm";
 import { PLAN_LABELS, formatDateTime } from "./adminShared";
 
 interface UserDrawerProps {
@@ -23,18 +25,16 @@ export function UserDrawer({
   onClose,
   onMutated,
 }: UserDrawerProps) {
-  const { pushToast } = useUIStore();
-  const [busyAction, setBusyAction] = useState(false);
+  const pushToast = useUIStore((s) => s.pushToast);
+  const { busy: busyAction, run } = useAsyncRunner("操作失败");
   const [resetOpen, setResetOpen] = useState(false);
   const [resetPasswordVal, setResetPasswordVal] = useState("");
-  const [pendingConfirm, setPendingConfirm] = useState<"admin" | "sessions" | "disable" | null>(
-    null
-  );
+  const [confirmAdmin, setConfirmAdmin] = useState(false);
 
   useEffect(() => {
     setResetOpen(false);
     setResetPasswordVal("");
-    setPendingConfirm(null);
+    setConfirmAdmin(false);
   }, [selectedUser?.user_id]);
 
   useEffect(() => {
@@ -114,25 +114,15 @@ export function UserDrawer({
                     <div className="font-medium text-[#111827]">系统管理员</div>
                     <div className="text-[11px] text-[#6B7280]">允许进入 /admin 并修改实例配置</div>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={selectedUser.is_instance_admin}
-                    aria-label="系统管理员开关"
+                  <CueSwitch
+                    checked={selectedUser.is_instance_admin}
+                    ariaLabel="系统管理员开关"
+                    tone="ink"
                     disabled={busyAction || selectedUser.user_id === currentUserId}
-                    onClick={() => setPendingConfirm((p) => (p === "admin" ? null : "admin"))}
-                    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40 ${
-                      selectedUser.is_instance_admin ? "bg-[#111827]" : "bg-[#D1D5DB]"
-                    }`}
-                  >
-                    <span
-                      className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow-2xs transition-transform ${
-                        selectedUser.is_instance_admin ? "translate-x-4.5" : "translate-x-0.5"
-                      }`}
-                    />
-                  </button>
+                    onCheckedChange={() => setConfirmAdmin((v) => !v)}
+                  />
                 </div>
-                {pendingConfirm === "admin" && (
+                {confirmAdmin && (
                   <div className="flex items-center justify-between gap-2 rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1.5 text-[11px] text-[#78350F]">
                     <span>
                       {selectedUser.is_instance_admin
@@ -143,36 +133,28 @@ export function UserDrawer({
                       <button
                         type="button"
                         disabled={busyAction}
-                        onClick={async () => {
-                          setBusyAction(true);
-                          try {
+                        onClick={() =>
+                          void run(async () => {
                             await adminApi.patchUser(selectedUser.user_id, {
                               is_instance_admin: !selectedUser.is_instance_admin,
                             });
                             await onMutated();
-                            setPendingConfirm(null);
+                            setConfirmAdmin(false);
                             pushToast({
                               message: selectedUser.is_instance_admin
                                 ? "已撤销管理员权限"
                                 : "已设为管理员",
                               tone: "success",
                             });
-                          } catch (err) {
-                            pushToast({
-                              message: formatFriendlyError(err, "操作失败"),
-                              tone: "warn",
-                            });
-                          } finally {
-                            setBusyAction(false);
-                          }
-                        }}
+                          })
+                        }
                         className="rounded bg-[#111827] px-2 py-0.5 font-medium text-white disabled:opacity-40"
                       >
                         确认
                       </button>
                       <button
                         type="button"
-                        onClick={() => setPendingConfirm(null)}
+                        onClick={() => setConfirmAdmin(false)}
                         className="rounded px-1.5 py-0.5 text-[#78350F] hover:bg-[#FEF3C7]"
                       >
                         取消
@@ -189,42 +171,24 @@ export function UserDrawer({
                     {selectedUser.email ? "管理员人工核验状态覆盖" : "该账号未绑定邮箱"}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={selectedUser.email_verified}
-                  aria-label="邮箱已验证开关"
+                <CueSwitch
+                  checked={selectedUser.email_verified}
+                  ariaLabel="邮箱已验证开关"
+                  tone="ink"
                   disabled={busyAction || !selectedUser.email}
-                  onClick={async () => {
-                    setBusyAction(true);
-                    try {
+                  onCheckedChange={(checked) =>
+                    void run(async () => {
                       await adminApi.patchUser(selectedUser.user_id, {
-                        email_verified: !selectedUser.email_verified,
+                        email_verified: checked,
                       });
                       await onMutated();
                       pushToast({
-                        message: selectedUser.email_verified ? "已重置为未验证" : "已标记邮箱已验证",
+                        message: checked ? "已标记邮箱已验证" : "已重置为未验证",
                         tone: "success",
                       });
-                    } catch (err) {
-                      pushToast({
-                        message: formatFriendlyError(err, "操作失败"),
-                        tone: "warn",
-                      });
-                    } finally {
-                      setBusyAction(false);
-                    }
-                  }}
-                  className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40 ${
-                    selectedUser.email_verified ? "bg-[#111827]" : "bg-[#D1D5DB]"
-                  }`}
-                >
-                  <span
-                    className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow-2xs transition-transform ${
-                      selectedUser.email_verified ? "translate-x-4.5" : "translate-x-0.5"
-                    }`}
-                  />
-                </button>
+                    })
+                  }
+                />
               </div>
 
               {quotaEnabled && (
@@ -238,9 +202,8 @@ export function UserDrawer({
                     size="sm"
                     disabled={busyAction}
                     value={(selectedUser.plan_tier || "free") as PlanTier}
-                    onValueChange={async (nextTier) => {
-                      setBusyAction(true);
-                      try {
+                    onValueChange={(nextTier) =>
+                      void run(async () => {
                         await adminApi.patchUser(selectedUser.user_id, {
                           plan_tier: nextTier,
                         });
@@ -249,15 +212,8 @@ export function UserDrawer({
                           message: `已将 AI 套餐调整为「${PLAN_LABELS[nextTier]}」`,
                           tone: "success",
                         });
-                      } catch (err) {
-                        pushToast({
-                          message: formatFriendlyError(err, "操作失败"),
-                          tone: "warn",
-                        });
-                      } finally {
-                        setBusyAction(false);
-                      }
-                    }}
+                      })
+                    }
                     options={[
                       { value: "free", label: "免费版" },
                       { value: "pro", label: "专业版" },
@@ -274,53 +230,30 @@ export function UserDrawer({
           <section className="border-t border-[#E5E7EB] py-4">
             <h3 className="mb-3 font-semibold text-[#111827]">会话与安全</h3>
             <div className="flex flex-wrap gap-2">
-              {pendingConfirm === "sessions" ? (
-                <div className="flex items-center gap-1.5 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1">
-                  <span className="text-[11px] text-[#991B1B]">确认注销全部会话？</span>
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={async () => {
-                      setBusyAction(true);
-                      try {
-                        const res = await adminApi.revokeUserSessions(selectedUser.user_id);
-                        await onMutated();
-                        setPendingConfirm(null);
-                        pushToast({
-                          message: `已注销 ${res.revoked_sessions} 个活跃会话`,
-                          tone: "success",
-                        });
-                      } catch (err) {
-                        pushToast({
-                          message: formatFriendlyError(err, "操作失败"),
-                          tone: "warn",
-                        });
-                      } finally {
-                        setBusyAction(false);
-                      }
-                    }}
-                    className="rounded bg-[#DC2626] px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-40"
-                  >
-                    确认注销
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingConfirm(null)}
-                    className="rounded px-1.5 py-0.5 text-[11px] text-[#4B5563] hover:bg-white"
-                  >
-                    取消
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  onClick={() => setPendingConfirm("sessions")}
-                  className="rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 font-medium text-[#374151] hover:bg-[#F9FAFB]"
-                >
-                  注销全部会话
-                </button>
-              )}
+              <InlineConfirm
+                key={`${selectedUser.user_id}:sessions`}
+                tone="danger"
+                size="xs"
+                variant="banner"
+                busy={busyAction}
+                triggerLabel="注销全部会话"
+                triggerClassName="rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 font-medium text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-40"
+                promptText="确认注销全部会话？"
+                confirmLabel="确认注销"
+                onConfirm={async () => {
+                  let ok = false;
+                  await run(async () => {
+                    const res = await adminApi.revokeUserSessions(selectedUser.user_id);
+                    await onMutated();
+                    pushToast({
+                      message: `已注销 ${res.revoked_sessions} 个活跃会话`,
+                      tone: "success",
+                    });
+                    ok = true;
+                  });
+                  return ok;
+                }}
+              />
               <button
                 type="button"
                 onClick={() => {
@@ -346,29 +279,24 @@ export function UserDrawer({
                 <button
                   type="button"
                   disabled={busyAction || resetPasswordVal.length < 6}
-                  onClick={async () => {
-                    setBusyAction(true);
-                    try {
-                      const res = await adminApi.resetUserPassword(
-                        selectedUser.user_id,
-                        resetPasswordVal
-                      );
-                      setResetOpen(false);
-                      setResetPasswordVal("");
-                      await onMutated();
-                      pushToast({
-                        message: `密码已重置并吊销 ${res.revoked_sessions} 个会话`,
-                        tone: "success",
-                      });
-                    } catch (err) {
-                      pushToast({
-                        message: formatFriendlyError(err, "重置失败"),
-                        tone: "warn",
-                      });
-                    } finally {
-                      setBusyAction(false);
-                    }
-                  }}
+                  onClick={() =>
+                    void run(
+                      async () => {
+                        const res = await adminApi.resetUserPassword(
+                          selectedUser.user_id,
+                          resetPasswordVal
+                        );
+                        setResetOpen(false);
+                        setResetPasswordVal("");
+                        await onMutated();
+                        pushToast({
+                          message: `密码已重置并吊销 ${res.revoked_sessions} 个会话`,
+                          tone: "success",
+                        });
+                      },
+                      { errorFallback: "重置失败" }
+                    )
+                  }
                   className="rounded bg-[#111827] px-3 py-1 text-[11px] font-medium text-white disabled:opacity-40"
                 >
                   确认
@@ -383,72 +311,44 @@ export function UserDrawer({
               <button
                 type="button"
                 disabled={busyAction || selectedUser.user_id === currentUserId}
-                onClick={async () => {
-                  setBusyAction(true);
-                  try {
+                onClick={() =>
+                  void run(async () => {
                     await adminApi.patchUser(selectedUser.user_id, {
                       is_disabled: false,
                     });
                     await onMutated();
                     pushToast({ message: "已恢复该账号", tone: "success" });
-                  } catch (err) {
-                    pushToast({
-                      message: formatFriendlyError(err, "操作失败"),
-                      tone: "warn",
-                    });
-                  } finally {
-                    setBusyAction(false);
-                  }
-                }}
+                  })
+                }
                 className="rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
               >
                 恢复此账号
               </button>
-            ) : pendingConfirm === "disable" ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[11px]">
-                <span className="font-medium text-[#991B1B]">确认禁用该账号并阻断登录？</span>
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  onClick={async () => {
-                    setBusyAction(true);
-                    try {
-                      await adminApi.patchUser(selectedUser.user_id, {
-                        is_disabled: true,
-                      });
-                      await onMutated();
-                      setPendingConfirm(null);
-                      pushToast({ message: "已禁用该账号", tone: "success" });
-                    } catch (err) {
-                      pushToast({
-                        message: formatFriendlyError(err, "操作失败"),
-                        tone: "warn",
-                      });
-                    } finally {
-                      setBusyAction(false);
-                    }
-                  }}
-                  className="rounded bg-[#DC2626] px-2.5 py-1 font-medium text-white disabled:opacity-40"
-                >
-                  确认禁用
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPendingConfirm(null)}
-                  className="rounded px-2 py-1 text-[#4B5563] hover:bg-white"
-                >
-                  取消
-                </button>
-              </div>
             ) : (
-              <button
-                type="button"
-                disabled={busyAction || selectedUser.user_id === currentUserId}
-                onClick={() => setPendingConfirm("disable")}
-                className="rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 font-medium text-[#B91C1C] hover:bg-[#FEE2E2] disabled:opacity-40"
-              >
-                禁用此账号
-              </button>
+              <InlineConfirm
+                key={`${selectedUser.user_id}:disable`}
+                tone="danger"
+                size="xs"
+                variant="banner"
+                disabled={selectedUser.user_id === currentUserId}
+                busy={busyAction}
+                triggerLabel="禁用此账号"
+                triggerClassName="rounded-md border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 font-medium text-[#B91C1C] hover:bg-[#FEE2E2] disabled:opacity-40"
+                promptText="确认禁用该账号并阻断登录？"
+                confirmLabel="确认禁用"
+                onConfirm={async () => {
+                  let ok = false;
+                  await run(async () => {
+                    await adminApi.patchUser(selectedUser.user_id, {
+                      is_disabled: true,
+                    });
+                    await onMutated();
+                    pushToast({ message: "已禁用该账号", tone: "success" });
+                    ok = true;
+                  });
+                  return ok;
+                }}
+              />
             )}
           </section>
         </div>

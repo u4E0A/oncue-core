@@ -31,7 +31,7 @@ export function InboxNegotiationsSection({
   membersByScope,
   onResolveNegotiation,
 }: InboxNegotiationsSectionProps) {
-  const { openInspector } = useUIStore();
+  const openInspector = useUIStore((s) => s.openInspector);
   const [negReplies, setNegReplies] = useState<Record<string, string>>({});
   const [negReassignTargets, setNegReassignTargets] = useState<Record<string, string>>({});
   const [expandedNegRaw, setExpandedNegRaw] = useState<Record<string, boolean>>({});

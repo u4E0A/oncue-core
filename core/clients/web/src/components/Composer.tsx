@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { AnimatePresence, motion } from "motion/react";
 import { Loader2, Paperclip, Sparkles } from "lucide-react";
 import { api, ApiProblemError, formatFriendlyError, formatLimitBytes } from "../lib/api";
 import { toDatetimeLocalValue } from "../lib/dateUtils";
 import { formatModShortcut } from "../lib/platform";
-import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
+import { notifyQuotaOrError } from "../lib/quotaToast";
+import { getTaskLimits, normalizeChecklistLines, validateTaskFields } from "../lib/taskValidation";
 import type {
   Capabilities,
   LiveStageInfo,
@@ -66,7 +68,20 @@ export function Composer({
     setQuickCreateSlot,
     openSettings,
     pushToast,
-  } = useUIStore();
+  } = useUIStore(
+    useShallow((s) => ({
+      targetScope: s.targetScope,
+      setTargetScope: s.setTargetScope,
+      composerDraft: s.composerDraft,
+      setComposerDraft: s.setComposerDraft,
+      composerPrefill: s.composerPrefill,
+      setComposerPrefill: s.setComposerPrefill,
+      quickCreateSlot: s.quickCreateSlot,
+      setQuickCreateSlot: s.setQuickCreateSlot,
+      openSettings: s.openSettings,
+      pushToast: s.pushToast,
+    }))
+  );
 
   const text = composerDraft;
   const setText = (next: string | ((prev: string) => string)) => {
@@ -312,15 +327,19 @@ export function Composer({
       setRadarData(null);
       return;
     }
+    let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
         const snap = await api.radar(targetScope, matched.user_id);
-        setRadarData({ member: matched, snapshot: snap });
+        if (!cancelled) setRadarData({ member: matched, snapshot: snap });
       } catch {
-        setRadarData(null);
+        if (!cancelled) setRadarData(null);
       }
     }, 150);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [text, targetScope, scopeMembers]);
 
   const applyAcItem = (idx: number) => {
@@ -462,19 +481,13 @@ export function Composer({
       }
       if (err instanceof ApiProblemError && err.code === "LLM_NOT_CONFIGURED") {
         setLlmPromptVisible(true);
-      } else if (
-        err instanceof ApiProblemError &&
-        (err.code === "AI_QUOTA_EXCEEDED" || err.code === "PLAN_LIMIT_EXCEEDED") &&
-        Boolean(capabilities?.commercial?.billing_enabled)
-      ) {
-        pushToast({
-          message: err.userMessage,
-          tone: "warn",
-          actionLabel: "查看套餐",
-          onAction: () => openSettings("billing"),
-        });
       } else {
-        pushToast({ message: formatFriendlyError(err, "提交失败，请稍后重试"), tone: "warn" });
+        notifyQuotaOrError(err, {
+          fallback: "提交失败，请稍后重试",
+          capabilities,
+          pushToast,
+          openSettings,
+        });
       }
     } finally {
       if (ingestAbortRef.current === controller) {
@@ -515,7 +528,7 @@ export function Composer({
         cleaned = cleaned.replace(mention[0], "").trim();
       }
     }
-    const maxTitleUnits = capabilities?.limits?.max_task_title_chars ?? MAX_TITLE_VISUAL_UNITS;
+    const { maxTitleUnits } = getTaskLimits(capabilities);
     setQTitle(clipToVisualWidth(cleaned, maxTitleUnits));
     setQAssignee(matchedMemberId);
     setQuickOpen(true);
@@ -523,34 +536,16 @@ export function Composer({
 
   const handleQuickCreate = async () => {
     const title = qTitle.trim();
-    const maxTitleUnits = capabilities?.limits?.max_task_title_chars ?? MAX_TITLE_VISUAL_UNITS;
-    const maxChecklistItems = capabilities?.limits?.max_checklist_items ?? 3;
-    const maxChecklistItemChars = capabilities?.limits?.max_checklist_item_chars ?? 25;
-    if (!title) {
-      pushToast({ message: "请输入任务标题", tone: "warn" });
+    const validationErr = validateTaskFields(
+      { title: qTitle, checklist: qChecklist, deliverable: qDeliverable },
+      capabilities
+    );
+    if (validationErr) {
+      pushToast({ message: validationErr, tone: "warn" });
       return;
     }
-    if (visualWidth(title) > maxTitleUnits) {
-      pushToast({
-        message: `标题过长，请精简至 ${Math.floor(maxTitleUnits / 2)} 个汉字或 ${maxTitleUnits} 个英文字符以内`,
-        tone: "warn",
-      });
-      return;
-    }
-    const rawLines = qChecklist.split("\n").map((s) => s.trim()).filter(Boolean);
-    if (rawLines.length > maxChecklistItems) {
-      pushToast({ message: `执行步骤最多 ${maxChecklistItems} 项`, tone: "warn" });
-      return;
-    }
-    if (rawLines.some((line) => line.length > maxChecklistItemChars)) {
-      pushToast({ message: `每项执行步骤不能超过 ${maxChecklistItemChars} 个字`, tone: "warn" });
-      return;
-    }
+    const rawLines = normalizeChecklistLines(qChecklist);
     const cleanDeliverable = qDeliverable.trim();
-    if (cleanDeliverable.length > 500) {
-      pushToast({ message: "交付物说明不可超过 500 字", tone: "warn" });
-      return;
-    }
     try {
       await api.createTask(targetScope, {
         title,
@@ -641,8 +636,7 @@ export function Composer({
   const activeStage = liveStage?.stage || (submitting ? "starting" : null);
   const isWaitingStage = Boolean(activeStage);
   const llmDisabledUpfront = capabilities?.llm_configured === false;
-  const maxChecklistItems = capabilities?.limits?.max_checklist_items ?? 3;
-  const maxChecklistItemChars = capabilities?.limits?.max_checklist_item_chars ?? 25;
+  const { maxChecklistItems, maxChecklistItemChars } = getTaskLimits(capabilities);
 
   useEffect(() => {
     if (!isWaitingStage) {

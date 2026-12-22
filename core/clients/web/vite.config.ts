@@ -9,16 +9,15 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes("node_modules")) return undefined;
+          if (id.includes("@tanstack") || id.includes("zustand")) return "vendor-state";
           if (
             id.includes("react-dom") ||
-            /[/\\]react[/\\]/.test(id) ||
-            /[/\\]scheduler[/\\]/.test(id)
+            /[/\\]node_modules[/\\](?:react|scheduler)[/\\]/.test(id)
           ) {
             return "vendor-react";
           }
           if (id.includes("framer-motion") || id.includes("motion")) return "vendor-motion";
           if (id.includes("@radix-ui")) return "vendor-radix";
-          if (id.includes("@tanstack") || id.includes("zustand")) return "vendor-state";
           if (id.includes("lucide-react")) return "vendor-icons";
           return undefined;
         },

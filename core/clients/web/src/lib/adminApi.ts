@@ -1,4 +1,9 @@
 import { getStoredToken, parseApiProblemResponse } from "./api";
+import {
+  clearInMemoryAdminToken,
+  getInMemoryAdminToken,
+  setInMemoryAdminToken,
+} from "./adminToken";
 import type {
   AdminAuditLogItem,
   AdminPromptItem,
@@ -11,16 +16,19 @@ import type {
   PlanTier,
 } from "./types";
 
-// Keep short-lived admin Step-up token strictly in JS memory (paired with HttpOnly SameSite=Strict cookie on /api/v1/admin).
-let inMemoryAdminToken: string | null = null;
 let adminUnauthorizedHandler: (() => void) | null = null;
-
-export function clearInMemoryAdminToken(): void {
-  inMemoryAdminToken = null;
-}
 
 export function setAdminUnauthorizedHandler(fn: (() => void) | null): void {
   adminUnauthorizedHandler = fn;
+}
+
+function handleAdminAuthFailure(status: number, notifyUnauthorized: boolean): void {
+  if (status === 401 || status === 403) {
+    clearInMemoryAdminToken();
+    if (status === 401 && notifyUnauthorized) {
+      adminUnauthorizedHandler?.();
+    }
+  }
 }
 
 export async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -32,8 +40,9 @@ export async function adminRequest<T>(path: string, init: RequestInit = {}): Pro
   if (userToken && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${userToken}`);
   }
-  if (inMemoryAdminToken && !headers.has("X-Admin-Token")) {
-    headers.set("X-Admin-Token", inMemoryAdminToken);
+  const adminToken = getInMemoryAdminToken();
+  if (adminToken && !headers.has("X-Admin-Token")) {
+    headers.set("X-Admin-Token", adminToken);
   }
   const resp = await fetch(`/api/v1/admin${path}`, {
     ...init,
@@ -41,12 +50,7 @@ export async function adminRequest<T>(path: string, init: RequestInit = {}): Pro
     credentials: "include",
   });
   if (!resp.ok) {
-    if (resp.status === 401 || resp.status === 403) {
-      inMemoryAdminToken = null;
-      if (resp.status === 401 && path !== "/auth/step-up") {
-        adminUnauthorizedHandler?.();
-      }
-    }
+    handleAdminAuthFailure(resp.status, path !== "/auth/step-up");
     throw await parseApiProblemResponse(resp, "管理请求失败");
   }
   return (await resp.json()) as T;
@@ -61,14 +65,14 @@ export const adminApi = {
         body: JSON.stringify({ password }),
       }
     );
-    inMemoryAdminToken = res.admin_token;
+    setInMemoryAdminToken(res.admin_token);
     return res;
   },
   logout: async () => {
     try {
       await adminRequest<{ status: string }>("/auth/logout", { method: "POST" });
     } finally {
-      inMemoryAdminToken = null;
+      clearInMemoryAdminToken();
     }
   },
   overview: () =>
@@ -157,8 +161,9 @@ export const adminApi = {
     if (userToken) {
       headers.set("Authorization", `Bearer ${userToken}`);
     }
-    if (inMemoryAdminToken) {
-      headers.set("X-Admin-Token", inMemoryAdminToken);
+    const adminToken = getInMemoryAdminToken();
+    if (adminToken) {
+      headers.set("X-Admin-Token", adminToken);
     }
     const resp = await fetch("/api/v1/admin/backup", {
       method: "GET",
@@ -166,9 +171,7 @@ export const adminApi = {
       credentials: "include",
     });
     if (!resp.ok) {
-      if (resp.status === 401 || resp.status === 403) {
-        inMemoryAdminToken = null;
-      }
+      handleAdminAuthFailure(resp.status, true);
       throw await parseApiProblemResponse(resp, "下载数据库备份失败");
     }
     const cd = resp.headers.get("Content-Disposition") || "";

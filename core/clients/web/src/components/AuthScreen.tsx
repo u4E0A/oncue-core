@@ -33,7 +33,7 @@ export function AuthScreen({
   onResetHandled,
   onAuthenticated,
 }: AuthScreenProps) {
-  const { pushToast } = useUIStore();
+  const pushToast = useUIStore((s) => s.pushToast);
   const initialUrlInvite =
     typeof window !== "undefined"
       ? new URLSearchParams(window.location.search).get("invite") || ""
@@ -126,20 +126,26 @@ export function AuthScreen({
       setInviteError(null);
       return;
     }
+    let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
         const info = await api.previewInvite(code);
+        if (cancelled) return;
         setInvitePreview(info);
         setInviteError(null);
         if (info.shadow_display_name) {
           setDisplayName((prev) => (prev.trim() ? prev : info.shadow_display_name || ""));
         }
       } catch (err) {
+        if (cancelled) return;
         setInvitePreview(null);
         setInviteError(formatFriendlyError(err, "邀请码无效或已过期"));
       }
     }, 200);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [inviteCode]);
 
   const regMode = capabilities?.registration_mode || "open";

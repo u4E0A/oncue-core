@@ -1,5 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
 import { ChevronsUpDown, CreditCard, LogOut, Settings, Shield, Users } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import type { User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 
@@ -21,7 +22,14 @@ export function AccountMenuPopover({
   onOpenAdmin,
   onLogout,
 }: AccountMenuPopoverProps) {
-  const { openSettings, setMobileSidebarOpen, themePref, setThemePref } = useUIStore();
+  const { openSettings, setMobileSidebarOpen, themePref, setThemePref } = useUIStore(
+    useShallow((s) => ({
+      openSettings: s.openSettings,
+      setMobileSidebarOpen: s.setMobileSidebarOpen,
+      themePref: s.themePref,
+      setThemePref: s.setThemePref,
+    }))
+  );
 
   const closeMenus = () => {
     onOpenChange(false);

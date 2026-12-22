@@ -69,20 +69,26 @@ export function CommandPalette({
       setSearchError(null);
       return;
     }
+    let cancelled = false;
     const timer = window.setTimeout(async () => {
       setSearching(true);
       setSearchError(null);
       try {
         const res = await api.search(trimmed, includeArchive);
+        if (cancelled) return;
         setSearchResults(res);
       } catch (err) {
+        if (cancelled) return;
         setSearchResults({ tasks: [], facts: [], members: [] });
         setSearchError(formatFriendlyError(err, "搜索失败，请稍后重试"));
       } finally {
-        setSearching(false);
+        if (!cancelled) setSearching(false);
       }
     }, 180);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [open, query, includeArchive]);
 
   const localCommands = useMemo<PaletteItem[]>(

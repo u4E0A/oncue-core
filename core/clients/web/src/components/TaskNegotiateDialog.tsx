@@ -3,6 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, CheckCircle2, MessageSquare, Sparkles, X } from "lucide-react";
 import { api, formatFriendlyError } from "../lib/api";
 import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../lib/dateUtils";
+import { getTaskLimits, normalizeChecklistLines } from "../lib/taskValidation";
 import type {
   RippleImpact,
   ScopeMember,
@@ -144,10 +145,12 @@ export function TaskNegotiateDialog({
     const iso = fromDatetimeLocalValue(dueLocal);
     if (!iso) return;
     const parsedDur = Number(durationMin) || task.duration_minutes;
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       void api
         .ripplePreview(task.task_id, iso, parsedDur)
         .then((r: RippleImpact) => {
+          if (cancelled) return;
           setImpact({
             has_hard_conflict: r.has_hard_conflict,
             has_negotiable_conflict: r.has_negotiable_conflict,
@@ -161,7 +164,10 @@ export function TaskNegotiateDialog({
         })
         .catch(() => {});
     }, 220);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [open, task, previewReady, dueLocal, durationMin]);
 
   if (!task) return null;
@@ -232,24 +238,22 @@ export function TaskNegotiateDialog({
       if (durationMin && !Number.isNaN(parsedDur) && parsedDur !== task.duration_minutes) {
         changes.duration_minutes = Math.max(15, Math.min(480, Math.round(parsedDur)));
       }
+      const limits = getTaskLimits();
       const cleanDeliv = deliverable.trim();
-      if (cleanDeliv.length > 500) {
-        pushToast({ message: "交付物说明不能超过 500 个字", tone: "warn" });
+      if (cleanDeliv.length > limits.maxDeliverableChars) {
+        pushToast({ message: `交付物说明不能超过 ${limits.maxDeliverableChars} 个字`, tone: "warn" });
         return;
       }
       if (cleanDeliv && cleanDeliv !== (task.deliverable || "")) {
         changes.deliverable = cleanDeliv;
       }
-      const rawChecklistLines = checklistText
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (rawChecklistLines.length > 3) {
-        pushToast({ message: "执行步骤最多 3 项", tone: "warn" });
+      const rawChecklistLines = normalizeChecklistLines(checklistText);
+      if (rawChecklistLines.length > limits.maxChecklistItems) {
+        pushToast({ message: `执行步骤最多 ${limits.maxChecklistItems} 项`, tone: "warn" });
         return;
       }
-      if (rawChecklistLines.some((line) => line.length > 25)) {
-        pushToast({ message: "每项执行步骤不能超过 25 个字", tone: "warn" });
+      if (rawChecklistLines.some((line) => line.length > limits.maxChecklistItemChars)) {
+        pushToast({ message: `每项执行步骤不能超过 ${limits.maxChecklistItemChars} 个字`, tone: "warn" });
         return;
       }
       const cleanChecklist = rawChecklistLines;

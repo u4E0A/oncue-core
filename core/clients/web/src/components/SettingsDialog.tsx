@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { api, resolvePublicBaseUrl } from "../lib/api";
@@ -47,7 +48,13 @@ export function SettingsDialog({
   onChanged,
   onOpenAdmin,
 }: SettingsDialogProps) {
-  const { settingsTab, openSettings, pushToast } = useUIStore();
+  const { settingsTab, openSettings, pushToast } = useUIStore(
+    useShallow((s) => ({
+      settingsTab: s.settingsTab,
+      openSettings: s.openSettings,
+      pushToast: s.pushToast,
+    }))
+  );
 
   const [sessions, setSessions] = useState<AuthSessionInfo[]>([]);
   const [llmConfigured, setLlmConfigured] = useState<boolean>(Boolean(capabilities?.llm_configured));
@@ -74,11 +81,19 @@ export function SettingsDialog({
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
     if (settingsTab === "account") {
-      api.listSessions().then((r) => setSessions(r.items)).catch(() => {});
+      api
+        .listSessions()
+        .then((r) => {
+          if (!cancelled) setSessions(r.items);
+        })
+        .catch(() => {});
     } else if (settingsTab === "llm") {
-      api.getLLMConfig()
+      api
+        .getLLMConfig()
         .then((cfg) => {
+          if (cancelled) return;
           setLlmConfigured(cfg.configured);
           setLlmSource(cfg.source);
           setLlmAllowByok(Boolean(cfg.allow_user_byok ?? capabilities?.allow_user_byok));
@@ -91,10 +106,23 @@ export function SettingsDialog({
         })
         .catch(() => {});
     } else if (settingsTab === "dev") {
-      api.listTokens().then((r) => setTokens(r.items)).catch(() => {});
-      api.listWebhooks().then((r) => setWebhooks(r.items)).catch(() => {});
+      api
+        .listTokens()
+        .then((r) => {
+          if (!cancelled) setTokens(r.items);
+        })
+        .catch(() => {});
+      api
+        .listWebhooks()
+        .then((r) => {
+          if (!cancelled) setWebhooks(r.items);
+        })
+        .catch(() => {});
     }
-  }, [open, settingsTab, capabilities]);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, settingsTab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const copyText = async (txt: string, label: string) => {
     await copyTextWithToast(txt, label, pushToast);

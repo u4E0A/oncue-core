@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { AnimatePresence, LayoutGroup } from "motion/react";
 import { Plus, PlusCircle } from "lucide-react";
 import {
@@ -48,7 +49,12 @@ export function TimelineView({
   onMoveToFlexible,
   onBatchMigrateOverdue,
 }: TimelineViewProps) {
-  const { setQuickCreateSlot, openInspector } = useUIStore();
+  const { setQuickCreateSlot, openInspector } = useUIStore(
+    useShallow((s) => ({
+      setQuickCreateSlot: s.setQuickCreateSlot,
+      openInspector: s.openInspector,
+    }))
+  );
   const nowMs = useMinuteClock(true, { alignToMinute: true });
   const todayRef = useRef<HTMLDivElement | null>(null);
   const prevSplitRef = useRef<number | null>(null);

@@ -48,7 +48,7 @@ export function MailTab({
   onSaveMail,
   onNavigate,
 }: MailTabProps) {
-  const { pushToast } = useUIStore();
+  const pushToast = useUIStore((s) => s.pushToast);
   const [testEmailTo, setTestEmailTo] = useState("");
   const [testingSmtp, setTestingSmtp] = useState(false);
 

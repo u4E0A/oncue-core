@@ -1,7 +1,12 @@
 import type { RefObject } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { PlusCircle, X } from "lucide-react";
-import { toDatetimeLocalValue } from "../../lib/dateUtils";
+import {
+  getTodayAtHourLocal,
+  getTomorrowAtHourLocal,
+  toDatetimeLocalValue,
+} from "../../lib/dateUtils";
+import { normalizeChecklistLines } from "../../lib/taskValidation";
 import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../../lib/textWidth";
 import type {
   ScopeMember,
@@ -80,7 +85,7 @@ export function QuickCreatePopover({
   setQDeliverable,
   onSubmit,
 }: QuickCreatePopoverProps) {
-  const qChecklistLines = qChecklist.split("\n").map((s) => s.trim()).filter(Boolean);
+  const qChecklistLines = normalizeChecklistLines(qChecklist);
   const qHasChecklistErr =
     qChecklistLines.length > maxChecklistItems ||
     qChecklistLines.some((l) => l.length > maxChecklistItemChars);
@@ -224,12 +229,7 @@ export function QuickCreatePopover({
                 onValueChange={(nextMode) => {
                   setQTimeMode(nextMode);
                   if (nextMode === "EXACT" && !qDueLocal) {
-                    const d = new Date();
-                    d.setDate(d.getDate() + 1);
-                    const p = (n: number) => String(n).padStart(2, "0");
-                    setQDueLocal(
-                      `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T10:00`
-                    );
+                    setQDueLocal(getTomorrowAtHourLocal(10, 0));
                   }
                 }}
                 options={[
@@ -277,13 +277,7 @@ export function QuickCreatePopover({
                     ))}
                     <button
                       type="button"
-                      onClick={() => {
-                        const d = new Date();
-                        const p = (n: number) => String(n).padStart(2, "0");
-                        setQDueLocal(
-                          `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T18:00`
-                        );
-                      }}
+                      onClick={() => setQDueLocal(getTodayAtHourLocal(18, 0))}
                       className="text-[#0E7490] hover:underline"
                     >
                       今天 18:00
@@ -291,14 +285,7 @@ export function QuickCreatePopover({
                     <span className="text-[#CBD5E1]">·</span>
                     <button
                       type="button"
-                      onClick={() => {
-                        const d = new Date();
-                        d.setDate(d.getDate() + 1);
-                        const p = (n: number) => String(n).padStart(2, "0");
-                        setQDueLocal(
-                          `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T10:00`
-                        );
-                      }}
+                      onClick={() => setQDueLocal(getTomorrowAtHourLocal(10, 0))}
                       className="text-[#0E7490] hover:underline"
                     >
                       明天 10:00

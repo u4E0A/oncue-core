@@ -1,11 +1,17 @@
 import { useRef, useState } from "react";
 import { motion } from "motion/react";
 import { ChevronDown, ChevronUp, Plus } from "lucide-react";
-import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../lib/dateUtils";
+import {
+  fromDatetimeLocalValue,
+  getTomorrowAtHourDate,
+  toDatetimeLocalValue,
+} from "../lib/dateUtils";
 import { useGestureCoach } from "../lib/gestureCoach";
 import { SPRING_GENTLE } from "../lib/motion";
-import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
+import { validateTaskFields } from "../lib/taskValidation";
+import { clipToVisualWidth, MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
 import type { DraftProposal, RunRecord, ScopeMember } from "../lib/types";
+import { useAsyncRunner } from "../hooks/useAsyncRunner";
 import { useUIStore } from "../store/uiStore";
 import { GestureCoachPopover } from "./GestureCoach";
 import { CueSelect } from "./ui/CueSelect";
@@ -20,15 +26,6 @@ interface ReviewPanelProps {
   onCancel: () => Promise<void>;
 }
 
-function clipVisualTitle(input: string, maxUnits: number): string {
-  let out = "";
-  for (const ch of input) {
-    if (visualWidth(out + ch) > maxUnits) break;
-    out += ch;
-  }
-  return out.trim();
-}
-
 export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelProps) {
   const payload = run.interrupt_payload;
   const pushToast = useUIStore((s) => s.pushToast);
@@ -39,7 +36,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
   );
   const [expandedDetailIds, setExpandedDetailIds] = useState<Set<string>>(() => new Set());
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const [committing, setCommitting] = useState(false);
+  const { busy: committing, run: runCommit } = useAsyncRunner("提交确认失败，请稍后重试");
   const spanRefs = useRef<Record<string, HTMLSpanElement | null>>({});
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const reviewCoach = useGestureCoach("review_bidirectional_link");
@@ -81,7 +78,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
       ...prev,
       {
         draft_id: newId,
-        title: clipVisualTitle(excerpt, MAX_TITLE_VISUAL_UNITS) || "补录任务",
+        title: clipToVisualWidth(excerpt, MAX_TITLE_VISUAL_UNITS) || "补录任务",
         checklist: [],
         deliverable: null,
         assignee_id: "UNASSIGNED",
@@ -121,31 +118,28 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
     return `${m.display_name}${handleText}${aliasText}${shadowText}`;
   };
 
-  const hasInvalidDraft = drafts.some((d) => {
-    const t = d.title.trim();
-    if (!t || visualWidth(t) > MAX_TITLE_VISUAL_UNITS) return true;
-    if (d.checklist.length > 3 || d.checklist.some((step) => step.length > 25)) return true;
-    return false;
-  });
+  const hasInvalidDraft = drafts.some(
+    (d) => validateTaskFields({ title: d.title, checklist: d.checklist }) !== null
+  );
 
   const handleConfirmSubmit = async () => {
     for (const d of drafts) {
-      const t = d.title.trim();
-      if (!t || visualWidth(t) > MAX_TITLE_VISUAL_UNITS) {
+      const err = validateTaskFields({ title: d.title, checklist: d.checklist });
+      if (err) {
         pushToast({
-          message: `任务标题「${d.title || "未命名"}」不能为空，请精简至 ${Math.floor(MAX_TITLE_VISUAL_UNITS / 2)} 个汉字或 ${MAX_TITLE_VISUAL_UNITS} 个英文字符以内`,
+          message: `任务「${d.title.trim() || "未命名"}」：${err}`,
           tone: "warn",
         });
         return;
       }
     }
-    setCommitting(true);
-    try {
-      const approvedFacts = facts.filter((_, idx) => selectedFactIdx.has(idx));
-      await onConfirm(drafts, approvedFacts);
-    } finally {
-      setCommitting(false);
-    }
+    await runCommit(
+      async () => {
+        const approvedFacts = facts.filter((_, idx) => selectedFactIdx.has(idx));
+        await onConfirm(drafts, approvedFacts);
+      },
+      { rethrow: true }
+    );
   };
 
   return (
@@ -316,10 +310,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                       onValueChange={(mode) => {
                         let dt = d.exact_datetime;
                         if (mode === "EXACT" && !dt) {
-                          const tmr = new Date();
-                          tmr.setDate(tmr.getDate() + 1);
-                          tmr.setHours(10, 0, 0, 0);
-                          dt = tmr.toISOString();
+                          dt = getTomorrowAtHourDate(10, 0).toISOString();
                         }
                         updateDraft(d.draft_id, { time_mode: mode, exact_datetime: dt });
                       }}

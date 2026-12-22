@@ -113,10 +113,10 @@ export function useRealtimeEvents(userId: string | undefined) {
           ) {
             setLiveStage(null);
           } else if (parsed.event_type === "instance.settings_updated") {
-            refresh("capabilities", "billing-plans", "billing-me", "admin");
+            refresh("capabilities", "admin");
             return;
           } else if (parsed.event_type === "billing.updated") {
-            refresh("capabilities", "me", "billing-me", "billing-plans", "billing-orders", "admin", "notifications");
+            refresh("capabilities", "me", "admin", "notifications");
             return;
           } else if (parsed.event_type === "scope.updated" || parsed.event_type.startsWith("member.")) {
             refresh("scopes", "members-all");

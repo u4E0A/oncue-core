@@ -1,6 +1,7 @@
 import { AlertTriangle, Calendar, CheckCircle2, Clock } from "lucide-react";
 import {
   fromDatetimeLocalValue,
+  getNextWholeHourLocal,
   getQuickTimePresetDates,
   toDatetimeLocalValue,
 } from "../../lib/dateUtils";
@@ -53,10 +54,7 @@ export function InspectorScheduleSection({
           const nextMode = next as "EXACT" | "FLEXIBLE" | "TBD";
           setTimeMode(nextMode);
           if (nextMode === "EXACT" && !dueLocal) {
-            const d = new Date();
-            d.setMinutes(0, 0, 0);
-            d.setHours(d.getHours() + 1);
-            setDueLocal(toDatetimeLocalValue(d.toISOString()));
+            setDueLocal(getNextWholeHourLocal());
           }
         }}
         options={[

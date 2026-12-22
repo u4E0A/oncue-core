@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Download, Loader2, Paperclip, Trash2, Upload, X } from "lucide-react";
-import { api, ApiProblemError, formatFriendlyError, formatLimitBytes } from "../../lib/api";
+import { api, formatLimitBytes } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import type { Capabilities, TaskAttachmentItem, TaskCard } from "../../lib/types";
+import { useAsyncRunner } from "../../hooks/useAsyncRunner";
 import { useUIStore } from "../../store/uiStore";
+import { InlineConfirm } from "../ui/InlineConfirm";
 import { useTaskItems } from "./useTaskItems";
 
 const SAFE_IMAGE_PREVIEW_TYPES = new Set([
@@ -26,15 +28,15 @@ interface TaskAttachmentsProps {
 }
 
 export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmentsProps) {
-  const { pushToast, openSettings } = useUIStore();
+  const pushToast = useUIStore((s) => s.pushToast);
   const {
     items: attachments,
     loading: attachmentsLoading,
     updateItems: setAttachments,
   } = useTaskItems(task, api.listTaskAttachments);
-  const [uploadingAttachment, setUploadingAttachment] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const { busyKey, run } = useAsyncRunner("附件操作失败");
+  const uploadingAttachment = busyKey === "upload";
+  const deleting = busyKey === "delete";
   const [attachmentDragOver, setAttachmentDragOver] = useState(false);
   const [previewUrls, setPreviewUrls] = useState<Record<string, string>>({});
   const [lightboxAtt, setLightboxAtt] = useState<TaskAttachmentItem | null>(null);
@@ -107,33 +109,27 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
   }, [attachments]);
 
   async function download(att: TaskAttachmentItem) {
-    try {
-      await api.downloadTaskAttachment(att);
-    } catch (err) {
-      pushToast({
-        message: formatFriendlyError(err, "下载附件失败"),
-        tone: "warn",
-      });
-    }
+    await run(() => api.downloadTaskAttachment(att), {
+      key: "download",
+      errorFallback: "下载附件失败",
+    });
   }
 
   async function remove(att: TaskAttachmentItem) {
-    setDeleting(true);
-    try {
-      await api.deleteTaskAttachment(att.attachment_id);
-      setAttachments((prev) =>
-        prev.filter((x) => x.attachment_id !== att.attachment_id)
-      );
-      onChanged();
-      pushToast({ message: `已删除「${att.filename}」`, tone: "info" });
-    } catch (err) {
-      pushToast({
-        message: formatFriendlyError(err, "删除附件失败"),
-        tone: "warn",
-      });
-    } finally {
-      setDeleting(false);
-    }
+    let ok = false;
+    await run(
+      async () => {
+        await api.deleteTaskAttachment(att.attachment_id);
+        setAttachments((prev) =>
+          prev.filter((x) => x.attachment_id !== att.attachment_id)
+        );
+        onChanged();
+        pushToast({ message: `已删除「${att.filename}」`, tone: "info" });
+        ok = true;
+      },
+      { key: "delete", errorFallback: "删除附件失败" }
+    );
+    return ok;
   }
 
   const uploadFiles = useCallback(
@@ -164,44 +160,29 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
         }
       }
       let changed = false;
-      setUploadingAttachment(true);
-      try {
-        for (const f of files) {
-          const res = await api.uploadTaskAttachment(task.task_id, f);
-          changed = true;
-          setAttachments((prev) =>
-            prev.some((item) => item.attachment_id === res.attachment.attachment_id)
-              ? prev
-              : [...prev, res.attachment]
-          );
-        }
-        pushToast({
-          message:
-            files.length > 1 ? `已上传 ${files.length} 个附件` : `已上传「${files[0].name}」`,
-          tone: "info",
-        });
-      } catch (err) {
-        if (
-          err instanceof ApiProblemError &&
-          err.isPlanLimitExceeded &&
-          Boolean(capabilities?.commercial?.billing_enabled)
-        ) {
-          pushToast({
-            message: err.userMessage,
-            tone: "warn",
-            actionLabel: "查看套餐",
-            onAction: () => openSettings("billing"),
-          });
-        } else {
-          pushToast({
-            message: formatFriendlyError(err, "上传附件失败"),
-            tone: "warn",
-          });
-        }
-      } finally {
-        if (changed) onChanged();
-        setUploadingAttachment(false);
-      }
+      await run(
+        async () => {
+          try {
+            for (const f of files) {
+              const res = await api.uploadTaskAttachment(task.task_id, f);
+              changed = true;
+              setAttachments((prev) =>
+                prev.some((item) => item.attachment_id === res.attachment.attachment_id)
+                  ? prev
+                  : [...prev, res.attachment]
+              );
+            }
+            pushToast({
+              message:
+                files.length > 1 ? `已上传 ${files.length} 个附件` : `已上传「${files[0].name}」`,
+              tone: "info",
+            });
+          } finally {
+            if (changed) onChanged();
+          }
+        },
+        { key: "upload", errorFallback: "上传附件失败", capabilities }
+      );
     },
     [
       attachments.length,
@@ -212,7 +193,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
       setAttachments,
       onChanged,
       pushToast,
-      openSettings,
+      run,
     ]
   );
 
@@ -382,40 +363,19 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
                   >
                     <Download className="h-3.5 w-3.5" />
                   </button>
-                  {confirmDeleteId === att.attachment_id ? (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={deleting}
-                        onClick={async () => {
-                          await remove(att);
-                          setConfirmDeleteId(null);
-                        }}
-                        className="rounded-md bg-[#DC2626] px-2 py-0.5 text-[10px] font-medium text-white hover:bg-[#B91C1C] disabled:opacity-40"
-                      >
-                        确认删除
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deleting}
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="rounded-md px-1.5 py-0.5 text-[10px] text-[#64748B] hover:bg-[#F1F5F9]"
-                      >
-                        取消
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      aria-label={`删除附件 ${att.filename}`}
-                      title="删除附件"
-                      disabled={deleting}
-                      onClick={() => setConfirmDeleteId(att.attachment_id)}
-                      className="rounded-md p-1 text-[#94A3B8] transition-colors hover:bg-[#FEF2F2] hover:text-[#DC2626] disabled:opacity-40"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                  <InlineConfirm
+                    variant="icon"
+                    size="xs"
+                    disabled={deleting}
+                    busy={deleting}
+                    triggerAriaLabel={`删除附件 ${att.filename}`}
+                    triggerTitle="删除附件"
+                    triggerLabel=""
+                    triggerIcon={<Trash2 className="h-3.5 w-3.5" />}
+                    confirmLabel="确认删除"
+                    confirmWrapperClassName="flex items-center gap-1"
+                    onConfirm={() => remove(att)}
+                  />
                 </div>
               </li>
               );

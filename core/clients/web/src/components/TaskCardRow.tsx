@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { motion } from "motion/react";
 import { Lock, Unlock } from "lucide-react";
 import {
@@ -52,7 +53,12 @@ export function TaskCardRow({
   onQuickReschedule,
   onMoveToFlexible,
 }: TaskCardRowProps) {
-  const { openInspector, focusedTaskId } = useUIStore();
+  const { openInspector, focusedTaskId } = useUIStore(
+    useShallow((s) => ({
+      openInspector: s.openInspector,
+      focusedTaskId: s.focusedTaskId,
+    }))
+  );
   const [lockPulse, setLockPulse] = useState(0);
   const [pendingAction, setPendingAction] = useState<TaskAction | null>(null);
   const actionInFlightRef = useRef(false);

@@ -66,7 +66,7 @@ export function SiteSettingsTab({
   onDownloadBackup,
   onBroadcastDone,
 }: SiteSettingsTabProps) {
-  const { pushToast } = useUIStore();
+  const pushToast = useUIStore((s) => s.pushToast);
   const [noticeTitle, setNoticeTitle] = useState("");
   const [noticeBody, setNoticeBody] = useState("");
   const [noticeCategory, setNoticeCategory] = useState<NotificationCategory>("platform");

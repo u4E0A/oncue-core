@@ -302,31 +302,43 @@ export function useAdminConsoleState({
   // Silent SSE broadcast sync (no polling, no manual refresh button)
   useEffect(() => {
     if (adminSyncTick === 0 || !stats) return;
+    let cancelled = false;
     void loadConsoleData({ preserveDirty: true });
     if (nav === "prompts") {
       void adminApi
         .listPrompts()
-        .then((res) => setPrompts(res.items))
+        .then((res) => {
+          if (!cancelled) setPrompts(res.items);
+        })
         .catch(() => {});
     }
+    return () => {
+      cancelled = true;
+    };
   }, [adminSyncTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!stats) return;
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       adminApi
         .listUsers(userQuery, userStatus, USER_PAGE_SIZE, userPage * USER_PAGE_SIZE)
         .then((res) => {
+          if (cancelled) return;
           setUsers(res.items);
           setUserTotal(res.total);
         })
         .catch(() => {});
     }, 180);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [userQuery, userStatus, userPage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!stats) return;
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       adminApi
         .auditLogs(
@@ -336,12 +348,16 @@ export function useAdminConsoleState({
           auditPage * AUDIT_PAGE_SIZE
         )
         .then((res) => {
+          if (cancelled) return;
           setAuditLogs(res.items);
           setAuditTotal(res.total ?? res.items.length);
         })
         .catch(() => {});
     }, 180);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [auditFilter, auditQuery, auditPage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadPrompts = useCallback(async () => {

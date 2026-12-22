@@ -1,7 +1,9 @@
 import { useCallback } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type { QueryClient } from "@tanstack/react-query";
-import { api, ApiProblemError, formatFriendlyError } from "../lib/api";
+import { api, ApiProblemError } from "../lib/api";
 import { planSlotsAfterNow } from "../lib/dateUtils";
+import { notifyQuotaOrError } from "../lib/quotaToast";
 import type {
   Capabilities,
   TaskAction,
@@ -21,7 +23,12 @@ export function useWorkspaceActions({
   capabilities,
   rawViewTasks,
 }: UseWorkspaceActionsOptions) {
-  const { openSettings, pushToast } = useUIStore();
+  const { openSettings, pushToast } = useUIStore(
+    useShallow((s) => ({
+      openSettings: s.openSettings,
+      pushToast: s.pushToast,
+    }))
+  );
 
   const invalidateAll = useCallback(() => {
     void qc.invalidateQueries({ queryKey: ["capabilities"] });
@@ -49,48 +56,23 @@ export function useWorkspaceActions({
 
   const handleApiError = useCallback(
     (err: unknown) => {
-      if (err instanceof ApiProblemError) {
-        if (err.status === 409) {
-          pushToast({
-            message:
-              err.code === "HARD_LOCK_CONFLICT" ? err.userMessage : "日程已更新，已自动同步",
-            tone: "warn",
-          });
-          invalidateAll();
-          return;
-        }
-        let message = err.userMessage;
-        if (err.isAiQuotaExceeded) {
-          const used = err.meta?.used_today;
-          const limit = err.meta?.daily_limit;
-          const reqUnits = err.meta?.required_units;
-          if (
-            typeof used === "number" &&
-            typeof limit === "number" &&
-            !/\d+\s*\/\s*\d+/.test(message)
-          ) {
-            const base = `${message.replace(/[。．.]+$/, "")}（今日已用 ${used} / ${limit} 次`;
-            message =
-              typeof reqUnits === "number" && reqUnits > 1
-                ? `${base} · 本次预计消耗 ${reqUnits} 次）`
-                : `${base}）`;
-          }
-        }
-        if (Boolean(capabilities?.commercial?.billing_enabled) && err.isQuotaOrPlanError) {
-          pushToast({
-            message,
-            tone: "warn",
-            actionLabel: "查看套餐",
-            onAction: () => openSettings("billing"),
-          });
-          return;
-        }
-        pushToast({ message, tone: "warn" });
+      if (err instanceof ApiProblemError && err.status === 409) {
+        pushToast({
+          message:
+            err.code === "HARD_LOCK_CONFLICT" ? err.userMessage : "日程已更新，已自动同步",
+          tone: "warn",
+        });
+        invalidateAll();
         return;
       }
-      pushToast({ message: formatFriendlyError(err, "操作未完成，请重试"), tone: "warn" });
+      notifyQuotaOrError(err, {
+        fallback: "操作未完成，请重试",
+        capabilities,
+        pushToast,
+        openSettings,
+      });
     },
-    [capabilities?.commercial?.billing_enabled, invalidateAll, openSettings, pushToast]
+    [capabilities, invalidateAll, openSettings, pushToast]
   );
 
   const handleTaskAction = async (

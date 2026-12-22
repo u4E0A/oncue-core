@@ -23,3 +23,13 @@ export function visualWidth(text: string): number {
   }
   return total;
 }
+
+export function clipToVisualWidth(input: string, maxUnits: number): string {
+  let out = "";
+  for (const ch of input) {
+    const candidate = out + ch;
+    if (visualWidth(candidate) > maxUnits) break;
+    out = candidate;
+  }
+  return out.trim();
+}

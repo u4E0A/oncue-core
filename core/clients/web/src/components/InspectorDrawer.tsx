@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Popover from "@radix-ui/react-popover";
 import { AnimatePresence, motion } from "motion/react";
@@ -28,7 +29,8 @@ import {
 import { formatDiffValue } from "../lib/format";
 import { SPRING_DRAWER } from "../lib/motion";
 import { formatModShortcut } from "../lib/platform";
-import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
+import { getTaskLimits, validateTaskFields } from "../lib/taskValidation";
+import { visualWidth } from "../lib/textWidth";
 import type {
   Capabilities,
   RadarSnapshot,
@@ -97,7 +99,14 @@ export function InspectorDrawer({
   onOpenNegotiate,
   onResolveNegotiation,
 }: InspectorDrawerProps) {
-  const { inspectedTaskId, openInspector, closeInspector, pushToast } = useUIStore();
+  const { inspectedTaskId, openInspector, closeInspector, pushToast } = useUIStore(
+    useShallow((s) => ({
+      inspectedTaskId: s.inspectedTaskId,
+      openInspector: s.openInspector,
+      closeInspector: s.closeInspector,
+      pushToast: s.pushToast,
+    }))
+  );
 
   const [title, setTitle] = useState("");
   const [checklist, setChecklist] = useState<string[]>([]);
@@ -195,15 +204,19 @@ export function InspectorDrawer({
     }
     const iso = fromDatetimeLocalValue(dueLocal);
     if (!iso) return;
+    let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
         const res = await api.ripplePreview(task.task_id, iso, durationMin);
-        setRipple(res);
+        if (!cancelled) setRipple(res);
       } catch {
-        setRipple(null);
+        if (!cancelled) setRipple(null);
       }
     }, 200);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [task?.task_id, timeMode, dueLocal, durationMin]);
 
   const taskIdForRadar = task?.task_id;
@@ -220,10 +233,18 @@ export function InspectorDrawer({
       setHandoffRadar(null);
       return;
     }
+    let cancelled = false;
     api
       .radar(taskScopeIdForRadar, handoffTarget)
-      .then(setHandoffRadar)
-      .catch(() => setHandoffRadar(null));
+      .then((res) => {
+        if (!cancelled) setHandoffRadar(res);
+      })
+      .catch(() => {
+        if (!cancelled) setHandoffRadar(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [taskIdForRadar, taskScopeIdForRadar, taskAssigneeForRadar, handoffTarget]);
 
   const isOpen = !!inspectedTaskId && (!!task || loading);
@@ -239,9 +260,7 @@ export function InspectorDrawer({
   const meta = (task && STATE_META[task.state]) || STATE_META.READY;
   const accent = scope?.accent_color || "#0E7490";
 
-  const maxTitleUnits = capabilities?.limits?.max_task_title_chars ?? MAX_TITLE_VISUAL_UNITS;
-  const maxChecklistItems = capabilities?.limits?.max_checklist_items ?? 3;
-  const maxChecklistItemChars = capabilities?.limits?.max_checklist_item_chars ?? 25;
+  const { maxTitleUnits, maxChecklistItems, maxChecklistItemChars } = getTaskLimits(capabilities);
 
   const effectiveChecklist = useMemo(() => {
     const merged = [...checklist, ...(draftStep.trim() ? [draftStep.trim()] : [])];
@@ -272,38 +291,20 @@ export function InspectorDrawer({
 
   const saveEdits = async (): Promise<boolean> => {
     if (!task || busyAction) return false;
+    const validationErr = validateTaskFields(
+      { title, checklist: effectiveChecklist, deliverable },
+      capabilities
+    );
+    if (validationErr) {
+      pushToast({ message: validationErr, tone: "warn" });
+      return false;
+    }
     const cleanTitle = title.trim();
-    if (!cleanTitle) {
-      pushToast({ message: "请输入任务标题", tone: "warn" });
-      return false;
-    }
-    if (visualWidth(cleanTitle) > maxTitleUnits) {
-      pushToast({
-        message: `标题过长（最多约 ${Math.floor(maxTitleUnits / 2)} 个汉字或 ${maxTitleUnits} 个英文字符）`,
-        tone: "warn",
-      });
-      return false;
-    }
-    if (effectiveChecklist.length > maxChecklistItems) {
-      pushToast({ message: `执行步骤最多 ${maxChecklistItems} 项`, tone: "warn" });
-      return false;
-    }
-    if (effectiveChecklist.some((step) => step.length > maxChecklistItemChars)) {
-      pushToast({
-        message: `每项执行步骤不能超过 ${maxChecklistItemChars} 个字`,
-        tone: "warn",
-      });
-      return false;
-    }
     if (timeMode === "EXACT" && !dueLocal) {
       pushToast({ message: "请选择指定的开始时间", tone: "warn" });
       return false;
     }
     const cleanDeliverable = deliverable.trim();
-    if (cleanDeliverable.length > 500) {
-      pushToast({ message: "交付物说明不可超过 500 字", tone: "warn" });
-      return false;
-    }
     const cleanDue = timeMode === "EXACT" ? fromDatetimeLocalValue(dueLocal) : null;
     const patchPayload: Record<string, unknown> = {
       title: cleanTitle,
