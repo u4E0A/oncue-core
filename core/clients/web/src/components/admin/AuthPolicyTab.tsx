@@ -1,5 +1,6 @@
 import { Check } from "lucide-react";
 import type { AdminSettings } from "../../lib/types";
+import { CueSwitch } from "../ui/CueSwitch";
 import type { AdminNav } from "./adminShared";
 
 interface AuthPolicyTabProps {
@@ -91,23 +92,13 @@ export function AuthPolicyTab({
               </div>
             )}
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={emailVerifReq}
-            aria-label="开启注册邮箱验证"
+          <CueSwitch
+            checked={emailVerifReq}
+            onCheckedChange={(checked) => setEmailVerifReq(checked)}
             disabled={!settings.smtp_configured && !emailVerifReq}
-            onClick={() => setEmailVerifReq((v) => !v)}
-            className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-              emailVerifReq ? "bg-[#111827]" : "bg-[#D1D5DB]"
-            }`}
-          >
-            <span
-              className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow-2xs transition-transform ${
-                emailVerifReq ? "translate-x-4.5" : "translate-x-0.5"
-              }`}
-            />
-          </button>
+            ariaLabel="开启注册邮箱验证"
+            tone="ink"
+          />
         </div>
       </section>
 

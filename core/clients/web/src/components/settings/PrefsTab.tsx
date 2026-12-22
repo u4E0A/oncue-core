@@ -11,11 +11,7 @@ import {
   setDesktopNotificationEnabled,
   showDesktopNotification,
 } from "../../lib/desktopNotifications";
-import {
-  getThemePreference,
-  setThemePreference,
-  type ThemePreference,
-} from "../../lib/theme";
+import { type ThemePreference } from "../../lib/theme";
 import type { User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { CueSegmented } from "../ui/CueSegmented";
@@ -43,6 +39,8 @@ function timeToMins(t: string): number | null {
 
 export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
   const pushToast = useUIStore((s) => s.pushToast);
+  const themePref = useUIStore((s) => s.themePref);
+  const setThemePref = useUIStore((s) => s.setThemePref);
 
   const [preset, setPreset] = useState(user.preferences.work_preset);
   const [workStart, setWorkStart] = useState(minsToTime(user.preferences.work_start_min));
@@ -56,7 +54,6 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
   const [desktopPerm, setDesktopPerm] = useState<DesktopPermissionState>(() =>
     getDesktopNotificationPermission()
   );
-  const [themePref, setThemePref] = useState<ThemePreference>(() => getThemePreference());
 
   useEffect(() => {
     if (!open) return;
@@ -70,7 +67,6 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
     setDueSoonMinutes(user.preferences.due_soon_minutes ?? 120);
     setDesktopEnabled(getDesktopNotificationEnabled());
     setDesktopPerm(getDesktopNotificationPermission());
-    setThemePref(getThemePreference());
   }, [open, user.preferences]);
 
   return (
@@ -304,10 +300,7 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
           ariaLabel="界面外观"
           size="sm"
           value={themePref}
-          onValueChange={(next) => {
-            setThemePreference(next);
-            setThemePref(next);
-          }}
+          onValueChange={setThemePref}
           options={[
             { value: "light", label: "浅色" },
             { value: "dark", label: "深色" },

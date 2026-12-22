@@ -676,4 +676,19 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
       setStoredToken(null);
     }
   });
+
+  it("does not reload admin billing overview when changing grant plan selection", async () => {
+    const { overview } = mockAdminBilling();
+    render(<AdminBillingTab syncTick={0} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "订单与订阅" }));
+    const planSelect = await screen.findByLabelText("目标套餐");
+    expect(overview).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(planSelect, { target: { value: "free" } });
+    await waitFor(() => {
+      expect((planSelect as HTMLSelectElement).value).toBe("free");
+    });
+    expect(overview).toHaveBeenCalledTimes(1);
+  });
 });

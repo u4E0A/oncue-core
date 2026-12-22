@@ -1,15 +1,11 @@
 import { useState } from "react";
 import { Cpu, ExternalLink, ListFilter } from "lucide-react";
-import { api, ApiProblemError, formatFriendlyError, validateHttpUrlInput } from "../../lib/api";
+import { useLlmModelDiscovery } from "../../hooks/useLlmModelDiscovery";
+import { api, formatFriendlyError, validateHttpUrlInput } from "../../lib/api";
+import { PLAN_TIER_LABELS, USER_PROVIDER_PRESETS } from "../../lib/constants";
 import type { AIQuotaInfo, PlanTier, User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { ModelCombobox } from "../ui/ModelCombobox";
-
-const PLAN_LABELS: Record<PlanTier, string> = {
-  free: "免费版",
-  pro: "专业版",
-  unlimited: "无限额",
-};
 
 interface AiServiceTabProps {
   user: User;
@@ -38,12 +34,6 @@ interface AiServiceTabProps {
   onOpenAdmin?: () => void;
   onOpenBilling?: () => void;
 }
-
-const BYOK_PROVIDER_PRESETS: Array<{ label: string; baseUrl: string; model: string }> = [
-  { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-  { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-  { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
-];
 
 export function AiServiceTab({
   user,
@@ -76,9 +66,11 @@ export function AiServiceTab({
 
   const [llmTestResult, setLlmTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [testingLlm, setTestingLlm] = useState(false);
-  const [fetchingModels, setFetchingModels] = useState(false);
-  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
-  const [modelsHint, setModelsHint] = useState<{ ok: boolean; text: string } | null>(null);
+  const { fetchingModels, fetchedModels, modelsHint, discoverModels } = useLlmModelDiscovery({
+    fetchModels: (params) => api.fetchLLMModels(params),
+    pushToast,
+    validateUrl: true,
+  });
 
   const tier: PlanTier = aiQuota?.plan_tier ?? user.plan_tier ?? "free";
   const dailyLimit = aiQuota?.daily_limit ?? null;
@@ -99,43 +91,7 @@ export function AiServiceTab({
       : "未配置";
 
   const handleFetchModels = async () => {
-    const cleanedUrl = baseUrl.trim();
-    if (cleanedUrl) {
-      const urlErr = validateHttpUrlInput(cleanedUrl, "AI 模型接口地址");
-      if (urlErr) {
-        setModelsHint({ ok: false, text: urlErr });
-        pushToast({ message: urlErr, tone: "warn" });
-        return;
-      }
-    }
-    setFetchingModels(true);
-    setModelsHint(null);
-    try {
-      const res = await api.fetchLLMModels({
-        base_url: cleanedUrl || undefined,
-        api_key: apiKey.trim() || undefined,
-      });
-      if (res.ok && res.models.length > 0) {
-        setFetchedModels(res.models);
-        setModelsHint({
-          ok: true,
-          text: `已获取 ${res.models.length} 个可用模型（${res.latency_ms} ms），可下拉选择或直接手动输入。`,
-        });
-      } else {
-        setModelsHint({
-          ok: false,
-          text: res.error || "未能获取模型列表，可直接在模型输入框中手动填写。",
-        });
-      }
-    } catch (err) {
-      const msg = formatFriendlyError(err, "获取模型列表失败");
-      setModelsHint({
-        ok: false,
-        text: err instanceof ApiProblemError ? `${msg}，可继续手动填写模型名称。` : `${msg}，可直接在输入框中手动填写模型名称。`,
-      });
-    } finally {
-      setFetchingModels(false);
-    }
+    await discoverModels(baseUrl, apiKey);
   };
 
   return (
@@ -169,7 +125,7 @@ export function AiServiceTab({
             <div>
               <div className="text-[11px] text-[#64748B]">当前方案</div>
               <div className="mt-1 flex items-center gap-2">
-                <span className="text-sm font-semibold text-[#0F172A]">{PLAN_LABELS[tier]}</span>
+                <span className="text-sm font-semibold text-[#0F172A]">{PLAN_TIER_LABELS[tier]}</span>
                 {aiQuota?.unlimited_reason === "admin" && (
                   <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
                     管理员无限制
@@ -305,7 +261,7 @@ export function AiServiceTab({
 
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             <span className="text-[#64748B]">常用预设：</span>
-            {BYOK_PROVIDER_PRESETS.map((p) => (
+            {USER_PROVIDER_PRESETS.map((p) => (
               <button
                 key={p.label}
                 type="button"

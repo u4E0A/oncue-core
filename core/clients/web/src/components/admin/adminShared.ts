@@ -1,4 +1,5 @@
-import type { AdminSettings, PlanTier } from "../../lib/types";
+import type { AdminSettings } from "../../lib/types";
+export { PLAN_TIER_LABELS as PLAN_LABELS } from "../../lib/constants";
 export { formatBytes } from "../../lib/format";
 
 export type AdminNav =
@@ -16,12 +17,6 @@ export const REG_LABELS: Record<AdminSettings["registration_mode"], string> = {
   open: "开放注册",
   invite_only: "仅限邀请",
   closed: "关闭注册",
-};
-
-export const PLAN_LABELS: Record<PlanTier, string> = {
-  free: "免费版",
-  pro: "专业版",
-  unlimited: "无限额",
 };
 
 export const ACTION_LABELS: Record<string, string> = {

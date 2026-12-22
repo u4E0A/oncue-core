@@ -1,0 +1,267 @@
+import { useState } from "react";
+import type { BillingCurrency, BillingSettings } from "../../../lib/types";
+import { CueSwitch } from "../../ui/CueSwitch";
+
+interface BillingCurrenciesPanelProps {
+  settingsDraft: BillingSettings;
+  setSettingsDraft: (next: BillingSettings) => void;
+  currencies: BillingCurrency[];
+  enabledCurrencies: BillingCurrency[];
+  savingSettings: boolean;
+  onSaveSettings: () => Promise<void>;
+}
+
+export function BillingCurrenciesPanel({
+  settingsDraft,
+  setSettingsDraft,
+  currencies,
+  enabledCurrencies,
+  savingSettings,
+  onSaveSettings,
+}: BillingCurrenciesPanelProps) {
+  const [newCurCode, setNewCurCode] = useState("");
+  const [newCurSymbol, setNewCurSymbol] = useState("");
+  const [newCurName, setNewCurName] = useState("");
+  const [newCurMinor, setNewCurMinor] = useState("2");
+
+  return (
+    <div className="flex max-w-3xl flex-col gap-5">
+      <section className="rounded-lg border border-[#E5E7EB] bg-white p-4">
+        <h2 className="mb-3 text-sm font-semibold text-[#111827]">结算币种配置</h2>
+        <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="text-[#374151]">
+            默认结算币种
+            <select
+              aria-label="默认结算币种"
+              value={settingsDraft.default_currency}
+              onChange={(e) =>
+                setSettingsDraft({ ...settingsDraft, default_currency: e.target.value })
+              }
+              className="mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
+            >
+              {enabledCurrencies.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code} · {c.name} ({c.symbol})
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="divide-y divide-[#E5E7EB] rounded-md border border-[#E5E7EB]">
+          {currencies.map((c, idx) => (
+            <div
+              key={c.code}
+              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+            >
+              <div className="flex items-center gap-3">
+                <span className="font-mono-num w-12 font-semibold text-[#111827]">{c.code}</span>
+                <span className="w-8 text-[#4B5563]">{c.symbol}</span>
+                <span className="text-[#111827]">{c.name}</span>
+                <span className="text-[11px] text-[#6B7280]">小数位: {c.minor_unit}</span>
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-1.5 text-[11px] text-[#374151]">
+                  <input
+                    type="checkbox"
+                    checked={c.enabled}
+                    disabled={c.code === settingsDraft.default_currency && c.enabled}
+                    onChange={(e) => {
+                      const next = [...currencies];
+                      next[idx] = { ...c, enabled: e.target.checked };
+                      setSettingsDraft({ ...settingsDraft, enabled_currencies: next });
+                    }}
+                  />
+                  启用
+                </label>
+                {c.code !== settingsDraft.default_currency && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        enabled_currencies: currencies.filter((item) => item.code !== c.code),
+                      })
+                    }
+                    className="text-[#9CA3AF] hover:text-[#DC2626]"
+                  >
+                    移除
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-end gap-2 rounded-md border border-dashed border-[#D1D5DB] p-2.5">
+          <label className="text-[11px] text-[#4B5563]">
+            代码
+            <input
+              type="text"
+              value={newCurCode}
+              onChange={(e) => setNewCurCode(e.target.value.toUpperCase())}
+              placeholder="JPY"
+              className="font-mono-num mt-0.5 block w-20 rounded border border-[#D1D5DB] px-2 py-1 text-xs"
+            />
+          </label>
+          <label className="text-[11px] text-[#4B5563]">
+            符号
+            <input
+              type="text"
+              value={newCurSymbol}
+              onChange={(e) => setNewCurSymbol(e.target.value)}
+              placeholder="¥"
+              className="mt-0.5 block w-16 rounded border border-[#D1D5DB] px-2 py-1 text-xs"
+            />
+          </label>
+          <label className="text-[11px] text-[#4B5563]">
+            名称
+            <input
+              type="text"
+              value={newCurName}
+              onChange={(e) => setNewCurName(e.target.value)}
+              placeholder="日元"
+              className="mt-0.5 block w-24 rounded border border-[#D1D5DB] px-2 py-1 text-xs"
+            />
+          </label>
+          <label className="text-[11px] text-[#4B5563]">
+            小数位
+            <select
+              value={newCurMinor}
+              onChange={(e) => setNewCurMinor(e.target.value)}
+              className="font-mono-num mt-0.5 block w-16 rounded border border-[#D1D5DB] px-2 py-1 text-xs"
+            >
+              {[0, 1, 2, 3, 4].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={!newCurCode.trim()}
+            onClick={() => {
+              const code = newCurCode.trim().toUpperCase();
+              if (currencies.some((c) => c.code === code)) return;
+              setSettingsDraft({
+                ...settingsDraft,
+                enabled_currencies: [
+                  ...currencies,
+                  {
+                    code,
+                    symbol: newCurSymbol.trim() || code,
+                    name: newCurName.trim() || code,
+                    minor_unit: Number(newCurMinor),
+                    enabled: true,
+                  },
+                ],
+              });
+              setNewCurCode("");
+              setNewCurSymbol("");
+              setNewCurName("");
+              setNewCurMinor("2");
+            }}
+            className="rounded border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
+          >
+            + 添加币种
+          </button>
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-[#E5E7EB] bg-white p-4">
+        <h2 className="mb-3 text-sm font-semibold text-[#111827]">履约、宽限期与权益拦截规则</h2>
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-4 border-b border-[#F3F4F6] pb-3">
+            <div>
+              <div className="font-medium text-[#111827]">开启商业配额与权益拦截</div>
+              <div className="text-[11px] text-[#6B7280]">
+                开启后按套餐限制每日 AI 次数、工作区人数及附件空间；关闭时保留计费下单但全员不限额。
+              </div>
+            </div>
+            <CueSwitch
+              checked={settingsDraft.enforcement_enabled}
+              onCheckedChange={(checked) =>
+                setSettingsDraft({
+                  ...settingsDraft,
+                  enforcement_enabled: checked,
+                })
+              }
+              ariaLabel="开启商业配额与权益拦截"
+              tone="ink"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="text-[#374151]">
+              订单超时时间（分钟）
+              <input
+                type="number"
+                min={5}
+                max={1440}
+                value={settingsDraft.order_expire_minutes}
+                onChange={(e) =>
+                  setSettingsDraft({
+                    ...settingsDraft,
+                    order_expire_minutes: Number(e.target.value) || 30,
+                  })
+                }
+                className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
+              />
+            </label>
+            <label className="text-[#374151]">
+              订阅到期宽限期（天）
+              <input
+                type="number"
+                min={0}
+                max={30}
+                value={settingsDraft.grace_period_days}
+                onChange={(e) =>
+                  setSettingsDraft({
+                    ...settingsDraft,
+                    grace_period_days: Number(e.target.value) || 0,
+                  })
+                }
+                className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
+              />
+            </label>
+            <label className="text-[#374151]">
+              商业支持联系邮箱
+              <input
+                type="email"
+                value={settingsDraft.contact_email}
+                onChange={(e) =>
+                  setSettingsDraft({ ...settingsDraft, contact_email: e.target.value })
+                }
+                placeholder="billing@example.com"
+                className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
+              />
+            </label>
+            <label className="text-[#374151]">
+              发票 / 收据备注说明
+              <input
+                type="text"
+                value={settingsDraft.invoice_note}
+                onChange={(e) =>
+                  setSettingsDraft({ ...settingsDraft, invoice_note: e.target.value })
+                }
+                className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="mt-4 flex justify-end">
+          <button
+            type="button"
+            disabled={savingSettings}
+            onClick={() => void onSaveSettings()}
+            className="rounded-md bg-[#111827] px-4 py-1.5 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
+          >
+            {savingSettings ? "保存中…" : "保存规则与币种"}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}

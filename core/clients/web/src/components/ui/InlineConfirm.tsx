@@ -12,9 +12,12 @@ interface InlineConfirmProps {
   busy?: boolean;
   triggerIcon?: ReactNode;
   confirmIcon?: ReactNode;
+  triggerAriaLabel?: string;
+  triggerTitle?: string;
   triggerClassName?: string;
   confirmClassName?: string;
   cancelClassName?: string;
+  promptClassName?: string;
   wrapperClassName?: string;
   confirmWrapperClassName?: string;
 }
@@ -31,9 +34,12 @@ export function InlineConfirm({
   busy = false,
   triggerIcon,
   confirmIcon,
+  triggerAriaLabel,
+  triggerTitle,
   triggerClassName = "rounded-lg border border-[#FECACA] bg-white px-2.5 py-1 text-xs font-medium text-[#DC2626] hover:bg-[#FEF2F2] disabled:opacity-45",
   confirmClassName = "rounded-lg bg-[#DC2626] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#B91C1C] disabled:opacity-45",
   cancelClassName = "rounded-lg px-2 py-1 text-xs text-[#64748B] hover:bg-[#F1F5F9] disabled:opacity-45",
+  promptClassName = "text-[11px] text-[#991B1B]",
   wrapperClassName = "",
   confirmWrapperClassName = "inline-flex items-center gap-1.5",
 }: InlineConfirmProps) {
@@ -65,7 +71,7 @@ export function InlineConfirm({
   if (isConfirming) {
     return (
       <div className={`${wrapperClassName} ${confirmWrapperClassName}`.trim()}>
-        {promptText && <span className="text-[11px] text-[#991B1B]">{promptText}</span>}
+        {promptText && <span className={promptClassName}>{promptText}</span>}
         <button
           type="button"
           disabled={disabled || isBusy}
@@ -90,6 +96,8 @@ export function InlineConfirm({
   return (
     <button
       type="button"
+      aria-label={triggerAriaLabel}
+      title={triggerTitle}
       disabled={disabled || isBusy}
       onClick={() => setConfirming(true)}
       className={`${wrapperClassName} ${triggerClassName}`.trim()}

@@ -6,6 +6,7 @@ import { IANA_TIMEZONE_OPTIONS } from "../../lib/dateUtils";
 import type { AdminStats, NotificationCategory } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { CueSelect } from "../ui/CueSelect";
+import { InlineConfirm } from "../ui/InlineConfirm";
 import { formatBytes } from "./adminShared";
 
 interface SiteSettingsTabProps {
@@ -313,43 +314,24 @@ export function SiteSettingsTab({
             />
           </label>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {confirmBroadcast ? (
-              <>
-                <span className="text-[11px] text-[#78350F]">
-                  确认向全体活跃用户推送此通知？
-                </span>
-                <button
-                  type="button"
-                  disabled={sendingNotice}
-                  onClick={() => setConfirmBroadcast(false)}
-                  className="rounded-md px-2.5 py-1.5 text-xs text-[#4B5563] hover:bg-[#F3F4F6]"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  disabled={!noticeTitle.trim() || sendingNotice}
-                  onClick={async () => {
-                    await handleBroadcast();
-                    setConfirmBroadcast(false);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-3.5 py-1.5 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {sendingNotice ? "发送中…" : "确认推送"}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                disabled={!noticeTitle.trim() || sendingNotice}
-                onClick={() => setConfirmBroadcast(true)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-3.5 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
-              >
-                <Send className="h-3.5 w-3.5" />
-                {sendingNotice ? "发送中…" : "推送站内通知"}
-              </button>
-            )}
+            <InlineConfirm
+              confirming={confirmBroadcast}
+              onConfirmingChange={setConfirmBroadcast}
+              onConfirm={handleBroadcast}
+              disabled={!noticeTitle.trim() || sendingNotice}
+              busy={sendingNotice}
+              promptText="确认向全体活跃用户推送此通知？"
+              promptClassName="text-[11px] text-[#78350F]"
+              cancelLabel="取消"
+              cancelClassName="rounded-md px-2.5 py-1.5 text-xs text-[#4B5563] hover:bg-[#F3F4F6]"
+              confirmLabel={sendingNotice ? "发送中…" : "确认推送"}
+              confirmIcon={<Send className="h-3.5 w-3.5" />}
+              confirmClassName="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-3.5 py-1.5 font-medium text-white hover:bg-[#1F2937] disabled:opacity-40"
+              confirmWrapperClassName="contents"
+              triggerLabel={sendingNotice ? "发送中…" : "推送站内通知"}
+              triggerIcon={<Send className="h-3.5 w-3.5" />}
+              triggerClassName="inline-flex items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-3.5 py-1.5 font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
+            />
           </div>
         </div>
       </section>

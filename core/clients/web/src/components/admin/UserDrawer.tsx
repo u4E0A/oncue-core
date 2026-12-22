@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy, KeyRound, X } from "lucide-react";
 import { adminApi } from "../../lib/adminApi";
 import { formatFriendlyError } from "../../lib/api";
+import { copyTextWithToast } from "../../lib/clipboard";
 import type { AdminUser, PlanTier } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { CueSelect } from "../ui/CueSelect";
@@ -82,10 +83,7 @@ export function UserDrawer({
                   <button
                     type="button"
                     aria-label="复制内部 ID"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(selectedUser.user_id);
-                      pushToast({ message: "已复制内部 ID", tone: "info" });
-                    }}
+                    onClick={() => void copyTextWithToast(selectedUser.user_id, "内部 ID", pushToast)}
                     className="rounded p-1 text-[#9CA3AF] hover:bg-[#F3F4F6] hover:text-[#111827]"
                   >
                     <Copy className="h-3 w-3" />

@@ -1,8 +1,10 @@
-import { useState } from "react";
 import { Check, ListFilter } from "lucide-react";
+import { useLlmModelDiscovery } from "../../hooks/useLlmModelDiscovery";
 import { adminApi } from "../../lib/adminApi";
-import { ApiProblemError, formatFriendlyError } from "../../lib/api";
+import { formatFriendlyError } from "../../lib/api";
+import { ADMIN_PROVIDER_PRESETS } from "../../lib/constants";
 import type { AdminSettings } from "../../lib/types";
+import { CueSwitch } from "../ui/CueSwitch";
 import { ModelCombobox } from "../ui/ModelCombobox";
 
 interface AiConfigTabProps {
@@ -35,13 +37,6 @@ interface AiConfigTabProps {
   onSaveAi: () => Promise<void>;
 }
 
-const ADMIN_PROVIDER_PRESETS: Array<{ label: string; baseUrl: string; model: string }> = [
-  { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-  { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-  { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
-  { label: "Ollama 本机", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b" },
-];
-
 export function AiConfigTab({
   settings,
   quotaEnabled,
@@ -71,43 +66,11 @@ export function AiConfigTab({
   setAiTestResult,
   onSaveAi,
 }: AiConfigTabProps) {
-  const [fetchingModels, setFetchingModels] = useState(false);
-  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
-  const [modelsHint, setModelsHint] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const handleFetchModels = async () => {
-    setFetchingModels(true);
-    setModelsHint(null);
-    try {
-      const res = await adminApi.fetchLlmModels({
-        base_url: llmBaseUrl.trim() || undefined,
-        api_key: llmApiKey.trim() || undefined,
-      });
-      if (res.ok && res.models.length > 0) {
-        setFetchedModels(res.models);
-        setModelsHint({
-          ok: true,
-          text: `已获取 ${res.models.length} 个模型（${res.latency_ms} ms），可点击输入框右侧下拉选择或手动填写。`,
-        });
-      } else {
-        setModelsHint({
-          ok: false,
-          text: res.error || "未能获取模型列表，可直接在模型输入框中手动填写。",
-        });
-      }
-    } catch (err) {
-      const msg = formatFriendlyError(err, "获取模型列表失败");
-      setModelsHint({
-        ok: false,
-        text:
-          err instanceof ApiProblemError
-            ? `${msg}，可继续手动填写模型名称。`
-            : `${msg}，可直接在输入框中手动填写模型名称。`,
-      });
-    } finally {
-      setFetchingModels(false);
-    }
-  };
+  const { fetchingModels, fetchedModels, modelsHint, discoverModels } = useLlmModelDiscovery({
+    fetchModels: (params) => adminApi.fetchLlmModels(params),
+    modelNoun: "模型",
+    successHintSuffix: "可点击输入框右侧下拉选择或手动填写。",
+  });
 
   return (
     <div className="flex max-w-2xl flex-col gap-6 text-xs">
@@ -157,7 +120,7 @@ export function AiConfigTab({
               <button
                 type="button"
                 disabled={fetchingModels || (!llmBaseUrl.trim() && !settings.llm_base_url)}
-                onClick={() => void handleFetchModels()}
+                onClick={() => void discoverModels(llmBaseUrl, llmApiKey)}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#111827] hover:bg-[#F9FAFB] disabled:opacity-40"
               >
                 <ListFilter className="h-3.5 w-3.5 text-[#6B7280]" />
@@ -315,22 +278,12 @@ export function AiConfigTab({
                 关闭后网页端仅可使用站点默认模型；开启后可在个人设置中填写自有接口。
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={allowUserByok}
-              aria-label="允许用户自定义个人 API Key"
-              onClick={() => setAllowUserByok((v) => !v)}
-              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                allowUserByok ? "bg-[#111827]" : "bg-[#D1D5DB]"
-              }`}
-            >
-              <span
-                className={`block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow-2xs transition-transform ${
-                  allowUserByok ? "translate-x-4.5" : "translate-x-0.5"
-                }`}
-              />
-            </button>
+            <CueSwitch
+              checked={allowUserByok}
+              onCheckedChange={(checked) => setAllowUserByok(checked)}
+              ariaLabel="允许用户自定义个人 API Key"
+              tone="ink"
+            />
           </div>
 
           {quotaEnabled ? (

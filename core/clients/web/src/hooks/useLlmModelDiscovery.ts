@@ -11,6 +11,7 @@ interface UseLlmModelDiscoveryOptions {
   fetchModels: (payload: { base_url?: string; api_key?: string }) => Promise<LLMModelsResponse>;
   pushToast?: PushToastFn;
   validateUrl?: boolean;
+  modelNoun?: string;
   successHintSuffix?: string;
 }
 
@@ -18,6 +19,7 @@ export function useLlmModelDiscovery({
   fetchModels,
   pushToast,
   validateUrl = false,
+  modelNoun = "可用模型",
   successHintSuffix = "可下拉选择或直接手动输入。",
 }: UseLlmModelDiscoveryOptions) {
   const [fetchingModels, setFetchingModels] = useState(false);
@@ -50,7 +52,7 @@ export function useLlmModelDiscovery({
           setFetchedModels(res.models);
           setModelsHint({
             ok: true,
-            text: `已获取 ${res.models.length} 个可用模型（${res.latency_ms} ms），${successHintSuffix}`,
+            text: `已获取 ${res.models.length} 个${modelNoun}（${res.latency_ms} ms），${successHintSuffix}`,
           });
         } else {
           setModelsHint({
@@ -71,7 +73,7 @@ export function useLlmModelDiscovery({
         setFetchingModels(false);
       }
     },
-    [validateUrl, successHintSuffix]
+    [validateUrl, modelNoun, successHintSuffix]
   );
 
   return {

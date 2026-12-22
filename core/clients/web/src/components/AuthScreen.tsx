@@ -1,9 +1,18 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { CheckCircle2, Eye, EyeOff, Link2, MailCheck, Sparkles, UserCheck } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, Link2, Sparkles, UserCheck } from "lucide-react";
 import { api, ApiProblemError, formatFriendlyError, setStoredToken } from "../lib/api";
 import type { Capabilities, InvitePreview } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueMark } from "./CueMark";
+import { AuthForgotForm } from "./auth/AuthForgotForm";
+import { AuthResetForm } from "./auth/AuthResetForm";
+import {
+  EMAIL_RE,
+  USERNAME_RE,
+  getPasswordStrength,
+  suggestHandleFromEmail,
+} from "./auth/authHelpers";
+import { PendingVerifyBanner, type PendingVerifyState } from "./auth/PendingVerifyBanner";
 
 interface AuthScreenProps {
   initialized: boolean;
@@ -13,27 +22,6 @@ interface AuthScreenProps {
   onVerifyHandled?: () => void;
   onResetHandled?: () => void;
   onAuthenticated: () => void;
-}
-
-const USERNAME_RE = /^[a-zA-Z0-9_.-]{2,32}$/;
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-
-function suggestHandleFromEmail(emailValue: string): string {
-  const local = emailValue.split("@")[0] || "";
-  return local.replace(/[^a-zA-Z0-9_.-]+/g, "_").replace(/^[._-]+|[._-]+$/g, "").slice(0, 28);
-}
-
-function getPasswordStrength(pw: string): { label: string; color: string; pct: number } {
-  if (pw.length === 0) return { label: "", color: "bg-[#E2E8F0]", pct: 0 };
-  let score = 0;
-  if (pw.length >= 6) score += 1;
-  if (pw.length >= 10) score += 1;
-  if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score += 1;
-  if (/\d/.test(pw)) score += 1;
-  if (/[^a-zA-Z0-9]/.test(pw)) score += 1;
-  if (score <= 2) return { label: "弱", color: "bg-[#F59E0B]", pct: 33 };
-  if (score <= 3) return { label: "中", color: "bg-[#0E7490]", pct: 66 };
-  return { label: "强", color: "bg-[#10B981]", pct: 100 };
 }
 
 export function AuthScreen({
@@ -47,7 +35,9 @@ export function AuthScreen({
 }: AuthScreenProps) {
   const { pushToast } = useUIStore();
   const initialUrlInvite =
-    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("invite") || "" : "";
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("invite") || ""
+      : "";
 
   const [mode, setMode] = useState<"login" | "register">(
     !initialized || initialUrlInvite ? "register" : "login"
@@ -69,11 +59,7 @@ export function AuthScreen({
   const [invitePreview, setInvitePreview] = useState<InvitePreview | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
 
-  const [pendingVerify, setPendingVerify] = useState<{
-    ident: string;
-    email: string;
-    message: string;
-  } | null>(null);
+  const [pendingVerify, setPendingVerify] = useState<PendingVerifyState | null>(null);
   const [manualVerifyToken, setManualVerifyToken] = useState("");
   const [verifyingManualToken, setVerifyingManualToken] = useState(false);
   const [verifyingUrlToken, setVerifyingUrlToken] = useState(false);
@@ -190,6 +176,19 @@ export function AuthScreen({
       setError(formatFriendlyError(err, "验证令牌无效或已过期"));
     } finally {
       setVerifyingManualToken(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!pendingVerify) return;
+    setResendingVerif(true);
+    try {
+      const res = await api.resendVerification(pendingVerify.ident);
+      setPendingVerify((cur) => (cur ? { ...cur, message: res.message } : null));
+    } catch (err) {
+      setError(formatFriendlyError(err, "重发失败"));
+    } finally {
+      setResendingVerif(false);
     }
   };
 
@@ -388,90 +387,18 @@ export function AuthScreen({
           </div>
         )}
 
-        {pendingVerify && (
-          <div className="mb-4 rounded-xl border border-[#FCD34D] bg-[#FFFBEB] p-3.5 text-xs text-[#92400E]">
-            <div className="flex items-start gap-2">
-              <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold">请验证邮箱</div>
-                <p className="mt-1 text-[11px] leading-relaxed">{pendingVerify.message}</p>
-                <div className="mt-2.5 flex gap-1.5">
-                  <input
-                    type="text"
-                    value={manualVerifyToken}
-                    onChange={(e) => setManualVerifyToken(e.target.value)}
-                    placeholder="或粘贴邮件中的验证令牌（oc_evf_…）"
-                    aria-label="手动输入验证令牌"
-                    className="font-mono-num min-w-0 flex-1 rounded-md border border-[#FDE68A] bg-white px-2 py-1 text-[11px] text-[#0F172A] outline-none"
-                  />
-                  <button
-                    type="button"
-                    disabled={verifyingManualToken || !manualVerifyToken.trim()}
-                    onClick={() => void submitManualVerifyToken()}
-                    className="shrink-0 rounded-md bg-[#92400E] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#78350F] disabled:opacity-45"
-                  >
-                    {verifyingManualToken ? "验证中…" : "提交验证"}
-                  </button>
-                </div>
-                <div className="mt-2.5 flex items-center justify-between text-[11px]">
-                  <button
-                    type="button"
-                    disabled={resendingVerif}
-                    onClick={async () => {
-                      setResendingVerif(true);
-                      try {
-                        const res = await api.resendVerification(pendingVerify.ident);
-                        setPendingVerify((cur) => (cur ? { ...cur, message: res.message } : null));
-                      } catch (err) {
-                        setError(formatFriendlyError(err, "重发失败"));
-                      } finally {
-                        setResendingVerif(false);
-                      }
-                    }}
-                    className="font-medium text-[#92400E] underline hover:text-[#78350F] disabled:opacity-50"
-                  >
-                    {resendingVerif ? "发送中…" : "重新发送验证邮件"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingVerify(null)}
-                    className="text-[#B45309] hover:text-[#78350F]"
-                  >
-                    返回登录
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {typeof window !== "undefined" &&
-          window.location.pathname === "/verify-email" &&
-          !verifyingUrlToken &&
-          !pendingVerify &&
-          !verifyBanner && (
-            <div className="mb-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs">
-              <div className="font-medium text-[#0F172A]">手动输入邮箱验证令牌</div>
-              <div className="mt-2 flex gap-1.5">
-                <input
-                  type="text"
-                  value={manualVerifyToken}
-                  onChange={(e) => setManualVerifyToken(e.target.value)}
-                  placeholder="oc_evf_..."
-                  aria-label="手动输入验证令牌"
-                  className="cue-field font-mono-num min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs"
-                />
-                <button
-                  type="button"
-                  disabled={verifyingManualToken || !manualVerifyToken.trim()}
-                  onClick={() => void submitManualVerifyToken()}
-                  className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-45"
-                >
-                  {verifyingManualToken ? "验证中…" : "提交验证"}
-                </button>
-              </div>
-            </div>
-          )}
+        <PendingVerifyBanner
+          pendingVerify={pendingVerify}
+          verifyingUrlToken={verifyingUrlToken}
+          verifyBanner={verifyBanner}
+          manualVerifyToken={manualVerifyToken}
+          setManualVerifyToken={setManualVerifyToken}
+          verifyingManualToken={verifyingManualToken}
+          resendingVerif={resendingVerif}
+          onSubmitManualToken={submitManualVerifyToken}
+          onResendVerification={handleResendVerification}
+          onDismissPending={() => setPendingVerify(null)}
+        />
 
         {invitePreview && (
           <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5]/80 p-3 text-xs text-[#065F46]">
@@ -484,7 +411,8 @@ export function AuthScreen({
                 <div className="mt-0.5 flex items-center gap-1 text-[11px]">
                   <UserCheck className="h-3.5 w-3.5" />
                   <span>
-                    将关联「{invitePreview.shadow_display_name}」及其 {invitePreview.shadow_task_count} 项待办
+                    将关联「{invitePreview.shadow_display_name}」及其{" "}
+                    {invitePreview.shadow_task_count} 项待办
                   </span>
                 </div>
               )}
@@ -499,133 +427,41 @@ export function AuthScreen({
         )}
 
         {authView === "forgot" ? (
-          <form onSubmit={handleForgotSubmit} className="flex flex-col gap-3 text-xs">
-            <div className="flex items-center justify-between">
-              <h2 className="m-0 text-sm font-semibold text-[#0F172A]">找回密码</h2>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthView("auth");
-                  setError(null);
-                  setForgotResult(null);
-                }}
-                className="text-xs text-[#64748B] hover:text-[#0F172A]"
-              >
-                返回登录
-              </button>
-            </div>
-            {capabilities?.smtp_configured === false ? (
-              <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 text-xs leading-relaxed text-[#92400E]">
-                当前站点尚未配置邮件发送服务，无法通过邮箱自助找回密码。请联系系统管理员在管理后台为您重设密码。
-              </div>
-            ) : (
-              <>
-                <p className="text-[11px] leading-relaxed text-[#64748B]">
-                  输入账号 ID 或绑定邮箱，系统将发送密码重置链接（1 小时内有效）。
-                </p>
-                <label className="text-[#475569]">
-                  <span>用户名或绑定邮箱</span>
-                  <input
-                    required
-                    type="text"
-                    value={forgotIdent}
-                    onChange={(e) => setForgotIdent(e.target.value)}
-                    placeholder="linxi 或 you@company.com"
-                    className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
-                  />
-                </label>
-                {forgotResult && (
-                  <div className="rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-xs text-[#065F46]">
-                    {forgotResult}
-                  </div>
-                )}
-                {error && (
-                  <div role="alert" className="rounded-lg bg-[#FEF2F2] px-3 py-2 text-xs text-[#DC2626]">
-                    {error}
-                  </div>
-                )}
-                <button
-                  type="submit"
-                  disabled={submitting || !forgotIdent.trim()}
-                  className="rounded-lg bg-[#0F172A] py-2.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-50"
-                >
-                  {submitting ? "发送中…" : "发送重置邮件"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthView("reset");
-                    setError(null);
-                  }}
-                  className="text-center text-[11px] text-[#0E7490] hover:underline"
-                >
-                  已收到重置令牌？去设置新密码
-                </button>
-              </>
-            )}
-          </form>
+          <AuthForgotForm
+            smtpConfigured={capabilities?.smtp_configured}
+            forgotIdent={forgotIdent}
+            setForgotIdent={setForgotIdent}
+            forgotResult={forgotResult}
+            error={error}
+            submitting={submitting}
+            onSubmit={handleForgotSubmit}
+            onBackLogin={() => {
+              setAuthView("auth");
+              setError(null);
+              setForgotResult(null);
+            }}
+            onGoReset={() => {
+              setAuthView("reset");
+              setError(null);
+            }}
+          />
         ) : authView === "reset" ? (
-          <form onSubmit={handleResetSubmit} className="flex flex-col gap-3 text-xs">
-            <div className="flex items-center justify-between">
-              <h2 className="m-0 text-sm font-semibold text-[#0F172A]">重设密码</h2>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthView("auth");
-                  setError(null);
-                  onResetHandled?.();
-                }}
-                className="text-xs text-[#64748B] hover:text-[#0F172A]"
-              >
-                返回登录
-              </button>
-            </div>
-            <label className="text-[#475569]">
-              <span>重置令牌</span>
-              <input
-                required
-                type="text"
-                value={resetTokenInput}
-                onChange={(e) => setResetTokenInput(e.target.value)}
-                placeholder="oc_rst_..."
-                className="font-mono-num mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs text-[#0F172A] outline-none focus:border-[#0E7490]"
-              />
-            </label>
-            <label className="text-[#475569]">
-              <span>新密码</span>
-              <input
-                required
-                type="password"
-                value={resetNewPassword}
-                onChange={(e) => setResetNewPassword(e.target.value)}
-                placeholder="至少 6 位"
-                className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
-              />
-            </label>
-            <label className="text-[#475569]">
-              <span>确认新密码</span>
-              <input
-                required
-                type="password"
-                value={resetConfirmPassword}
-                onChange={(e) => setResetConfirmPassword(e.target.value)}
-                placeholder="再次输入新密码"
-                className="mt-1 w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#0E7490]"
-              />
-            </label>
-            {error && (
-              <div role="alert" className="rounded-lg bg-[#FEF2F2] px-3 py-2 text-xs text-[#DC2626]">
-                {error}
-              </div>
-            )}
-            <button
-              type="submit"
-              disabled={submitting}
-              className="rounded-lg bg-[#0F172A] py-2.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-50"
-            >
-              {submitting ? "提交中…" : "确认重设密码"}
-            </button>
-          </form>
+          <AuthResetForm
+            resetTokenInput={resetTokenInput}
+            setResetTokenInput={setResetTokenInput}
+            resetNewPassword={resetNewPassword}
+            setResetNewPassword={setResetNewPassword}
+            resetConfirmPassword={resetConfirmPassword}
+            setResetConfirmPassword={setResetConfirmPassword}
+            error={error}
+            submitting={submitting}
+            onSubmit={handleResetSubmit}
+            onBackLogin={() => {
+              setAuthView("auth");
+              setError(null);
+              onResetHandled?.();
+            }}
+          />
         ) : (
           <>
             <div className="mb-4 flex rounded-xl bg-[#F1F5F9] p-1 text-xs font-medium">
@@ -688,7 +524,7 @@ export function AuthScreen({
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="flex flex-col gap-3 text-xs">
+            <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3 text-xs">
               {mode === "login" ? (
                 <label className="text-[#475569]">
                   <span>用户名或邮箱</span>

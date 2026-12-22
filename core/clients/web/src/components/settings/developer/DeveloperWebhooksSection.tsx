@@ -1,0 +1,234 @@
+import { useState } from "react";
+import { Copy, RotateCw, Trash2, Webhook } from "lucide-react";
+import { api, formatFriendlyError, validateHttpUrlInput } from "../../../lib/api";
+import type { WebhookDeliveryItem } from "../../../lib/types";
+import { useUIStore } from "../../../store/uiStore";
+import { InlineConfirm } from "../../ui/InlineConfirm";
+import type { DeveloperWebhookItem } from "../DeveloperTab";
+
+interface DeveloperWebhooksSectionProps {
+  webhooks: DeveloperWebhookItem[];
+  setWebhooks: (items: DeveloperWebhookItem[]) => void;
+  onCopyText: (txt: string, label: string) => Promise<void>;
+}
+
+export function DeveloperWebhooksSection({
+  webhooks,
+  setWebhooks,
+  onCopyText,
+}: DeveloperWebhooksSectionProps) {
+  const pushToast = useUIStore((s) => s.pushToast);
+
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookError, setWebhookError] = useState<string | null>(null);
+  const [revealedWebhookSecret, setRevealedWebhookSecret] = useState<string | null>(null);
+  const [confirmDeleteWebhookId, setConfirmDeleteWebhookId] = useState<string | null>(null);
+  const [expandedWebhookId, setExpandedWebhookId] = useState<string | null>(null);
+  const [deliveriesByWebhook, setDeliveriesByWebhook] = useState<
+    Record<string, WebhookDeliveryItem[]>
+  >({});
+  const [loadingDeliveriesId, setLoadingDeliveriesId] = useState<string | null>(null);
+
+  const loadDeliveries = async (webhookId: string) => {
+    setLoadingDeliveriesId(webhookId);
+    try {
+      const res = await api.listWebhookDeliveries(webhookId);
+      setDeliveriesByWebhook((prev) => ({ ...prev, [webhookId]: res.items }));
+    } catch (err) {
+      pushToast({ message: formatFriendlyError(err, "加载投递日志失败"), tone: "warn" });
+    } finally {
+      setLoadingDeliveriesId(null);
+    }
+  };
+
+  return (
+    <div className="border-t border-[#E2E8F0] pt-4">
+      <div className="mb-2 flex items-center gap-1.5 font-semibold text-[#0F172A]">
+        <Webhook className="h-3.5 w-3.5" />
+        <span>出站 Webhook 订阅（HMAC-SHA256 签名）</span>
+      </div>
+      <div className="flex gap-2">
+        <input
+          type="url"
+          value={webhookUrl}
+          onChange={(e) => {
+            setWebhookUrl(e.target.value);
+            if (webhookError) setWebhookError(null);
+          }}
+          placeholder="https://your-service.example.com/hooks/oncue"
+          className="cue-field font-mono-num flex-1 rounded-lg px-2.5 py-1.5"
+        />
+        <button
+          type="button"
+          disabled={!webhookUrl.trim()}
+          onClick={async () => {
+            const cleanedUrl = webhookUrl.trim();
+            const urlErr = validateHttpUrlInput(cleanedUrl, "Webhook 地址");
+            if (urlErr) {
+              setWebhookError(urlErr);
+              pushToast({ message: urlErr, tone: "warn" });
+              return;
+            }
+            setWebhookError(null);
+            try {
+              const res = await api.createWebhook({
+                url: cleanedUrl,
+                events: ["*"],
+              });
+              setRevealedWebhookSecret(res.secret);
+              setWebhookUrl("");
+              const list = await api.listWebhooks();
+              setWebhooks(list.items);
+              pushToast({ message: "Webhook 订阅已添加", tone: "success" });
+            } catch (err) {
+              const msg = formatFriendlyError(err, "添加 Webhook 订阅失败");
+              setWebhookError(msg);
+              pushToast({ message: msg, tone: "warn" });
+            }
+          }}
+          className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-medium hover:border-[#0E7490]"
+        >
+          添加订阅
+        </button>
+      </div>
+      {webhookError && (
+        <div role="alert" className="mt-2 rounded-lg bg-[#FEF2F2] px-3 py-2 text-[11px] text-[#DC2626]">
+          {webhookError}
+        </div>
+      )}
+      {revealedWebhookSecret && (
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-[#FFFBEB] px-3 py-2 font-mono-num text-[11px] text-[#92400E]">
+          <span className="truncate">签名密钥：{revealedWebhookSecret}</span>
+          <button
+            type="button"
+            onClick={() => void onCopyText(revealedWebhookSecret, "Webhook 签名密钥")}
+            className="inline-flex shrink-0 items-center gap-1 rounded bg-white px-2 py-0.5 text-[11px] font-medium text-[#0F172A]"
+          >
+            <Copy className="h-3 w-3" />
+            复制密钥
+          </button>
+        </div>
+      )}
+      {webhooks.length > 0 && (
+        <div className="mt-2 flex flex-col gap-1.5">
+          {webhooks.map((w) => {
+            const isExpanded = expandedWebhookId === w.webhook_id;
+            const deliveries = deliveriesByWebhook[w.webhook_id] || [];
+            return (
+              <div key={w.webhook_id} className="rounded-lg border border-[#E2E8F0] px-3 py-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 flex-1 truncate font-mono-num text-[11px] text-[#0F172A]">
+                    {w.url}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isExpanded) {
+                          setExpandedWebhookId(null);
+                        } else {
+                          setExpandedWebhookId(w.webhook_id);
+                          void loadDeliveries(w.webhook_id);
+                        }
+                      }}
+                      className="text-[11px] text-[#0E7490] hover:underline"
+                    >
+                      {isExpanded ? "收起日志" : "投递记录"}
+                    </button>
+                    <InlineConfirm
+                      confirming={confirmDeleteWebhookId === w.webhook_id}
+                      onConfirmingChange={(next) =>
+                        setConfirmDeleteWebhookId(next ? w.webhook_id : null)
+                      }
+                      onConfirm={async () => {
+                        try {
+                          await api.deleteWebhook(w.webhook_id);
+                          const list = await api.listWebhooks();
+                          setWebhooks(list.items);
+                          pushToast({ message: "已移除 Webhook 订阅", tone: "info" });
+                        } catch (err) {
+                          pushToast({
+                            message: formatFriendlyError(err, "删除 Webhook 订阅失败"),
+                            tone: "warn",
+                          });
+                          return false;
+                        }
+                      }}
+                      triggerLabel=""
+                      triggerAriaLabel={`删除 ${w.url}`}
+                      triggerIcon={<Trash2 className="h-3.5 w-3.5" />}
+                      triggerClassName="text-[#94A3B8] hover:text-[#DC2626]"
+                      confirmLabel="确认删除"
+                      cancelLabel="取消"
+                      confirmClassName="rounded bg-[#DC2626] px-2 py-0.5 text-[11px] font-medium text-white"
+                      cancelClassName="text-[11px] text-[#64748B]"
+                      confirmWrapperClassName="contents"
+                    />
+                  </div>
+                </div>
+                {isExpanded && (
+                  <div className="mt-2 border-t border-[#F1F5F9] pt-2 text-[11px]">
+                    {loadingDeliveriesId === w.webhook_id ? (
+                      <div className="text-[#94A3B8]">加载投递记录中…</div>
+                    ) : deliveries.length === 0 ? (
+                      <div className="text-[#94A3B8]">暂无投递记录</div>
+                    ) : (
+                      <div className="flex flex-col gap-1">
+                        {deliveries.slice(0, 10).map((d) => (
+                          <div
+                            key={d.delivery_id}
+                            className="flex items-center justify-between gap-2 rounded bg-[#F8FAFC] px-2 py-1"
+                          >
+                            <div className="min-w-0">
+                              <span
+                                className={`mr-1.5 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  d.status === "DELIVERED"
+                                    ? "bg-[#ECFDF5] text-[#047857]"
+                                    : d.status === "FAILED" || d.status === "DEAD"
+                                      ? "bg-[#FEF2F2] text-[#B91C1C]"
+                                      : "bg-[#FFFBEB] text-[#B45309]"
+                                }`}
+                              >
+                                {d.status}
+                              </span>
+                              <span className="font-mono-num text-[#475569]">
+                                #{d.event_id} · 尝试 {d.attempt_count} 次
+                                {d.last_status_code ? ` · HTTP ${d.last_status_code}` : ""}
+                              </span>
+                              {d.last_error && (
+                                <span className="ml-1.5 text-[#DC2626]">{d.last_error}</span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await api.replayWebhookDelivery(w.webhook_id, d.delivery_id);
+                                  pushToast({ message: "已加入重放队列", tone: "success" });
+                                  await loadDeliveries(w.webhook_id);
+                                } catch (err) {
+                                  pushToast({
+                                    message: formatFriendlyError(err, "重放失败"),
+                                    tone: "warn",
+                                  });
+                                }
+                              }}
+                              className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-[#0E7490] hover:underline"
+                            >
+                              <RotateCw className="h-3 w-3" />
+                              重放
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { api, resolvePublicBaseUrl } from "../lib/api";
+import { copyTextWithToast } from "../lib/clipboard";
 import type {
   AIQuotaInfo,
   AuthSessionInfo,
@@ -96,12 +97,7 @@ export function SettingsDialog({
   }, [open, settingsTab, capabilities]);
 
   const copyText = async (txt: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(txt);
-      pushToast({ message: `已复制${label}`, tone: "success" });
-    } catch {
-      pushToast({ message: "请手动复制下方内容", tone: "info" });
-    }
+    await copyTextWithToast(txt, label, pushToast);
   };
 
   const billingEnabled = Boolean(capabilities?.commercial?.billing_enabled);
