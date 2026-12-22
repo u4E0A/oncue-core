@@ -1,5 +1,28 @@
 @import "tailwindcss";
 
+@theme {
+  --color-sidebar: var(--sidebar);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-hair: var(--hair);
+  --color-hair-strong: var(--hair-strong);
+  --color-ink: var(--ink);
+  --color-ink-sec: var(--ink-sec);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-faint: var(--ink-faint);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-border: var(--brand-border);
+  --color-confirm: var(--confirm);
+  --color-ready: var(--ready);
+  --color-warn: var(--warn);
+  --color-personal: var(--personal);
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
+}
+
 :root {
   --sidebar: #F1F5F9;
   --canvas: #F8FAFC;
@@ -254,6 +277,44 @@
 .dark .bg-\[\#EEF2FF\],
 .dark .bg-\[\#EEF2FF\]\/70 {
   background-color: rgba(59, 91, 219, 0.22) !important;
+}
+
+.dark .bg-\[\#FFF1F2\],
+.dark .bg-\[\#FFF1F2\]\/70,
+.dark .bg-\[\#FFF1F2\]\/75,
+.dark .bg-\[\#FFE4E6\],
+.dark .bg-\[\#FFE4E6\]\/60 {
+  background-color: rgba(190, 18, 60, 0.22) !important;
+}
+
+.dark .bg-\[\#F5F3FF\] {
+  background-color: rgba(124, 58, 237, 0.2) !important;
+}
+
+.dark .bg-\[\#FEF3C7\] {
+  background-color: rgba(180, 83, 9, 0.28) !important;
+}
+
+.dark .text-\[\#BE123C\],
+.dark .text-\[\#9F1239\],
+.dark .text-\[\#991B1B\] {
+  color: #FDA4AF !important;
+}
+
+.dark .border-\[\#A5F3FC\] {
+  border-color: #155E75 !important;
+}
+
+.dark .border-\[\#FECACA\] {
+  border-color: rgba(244, 63, 94, 0.45) !important;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: #334155;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #475569;
 }
 
 .dark .text-\[\#0F172A\],

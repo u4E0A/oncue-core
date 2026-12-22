@@ -1,5 +1,5 @@
 import { adminRequest } from "./adminApi";
-import { getStoredToken, parseApiProblemResponse } from "./api";
+import { getStoredToken, notifyUnauthorized, parseApiProblemResponse } from "./api";
 import { toMajorString } from "./billingPrice";
 import type {
   AdminBillingOrderItem,
@@ -32,6 +32,9 @@ async function billingRequest<T>(path: string, init: RequestInit = {}): Promise<
     credentials: "include",
   });
   if (!resp.ok) {
+    if (resp.status === 401) {
+      notifyUnauthorized();
+    }
     throw await parseApiProblemResponse(resp, "计费请求失败");
   }
   return (await resp.json()) as T;

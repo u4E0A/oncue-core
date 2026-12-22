@@ -5,7 +5,7 @@ import { BillingTab as AdminBillingTab } from "../src/components/admin/BillingTa
 import { AppShell } from "../src/components/AppShell";
 import { SettingsDialog } from "../src/components/SettingsDialog";
 import { adminApi } from "../src/lib/adminApi";
-import { api } from "../src/lib/api";
+import { api, getStoredToken, setStoredToken, setUnauthorizedHandler } from "../src/lib/api";
 import { adminBillingApi, billingApi, formatBillingPrice } from "../src/lib/billingApi";
 import type {
   AdminBillingOverview,
@@ -653,5 +653,27 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
       expect(qrImg).toBeInTheDocument();
       expect(qrImg.src).toContain("data:image/svg+xml;base64,");
     });
+  });
+
+  it("clears token and triggers unauthorizedHandler on billingApi 401", async () => {
+    setStoredToken("stale_tok_123");
+    const onUnauthorized = vi.fn();
+    setUnauthorizedHandler(onUnauthorized);
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: "UNAUTHORIZED", detail: "登录已失效" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    try {
+      await expect(billingApi.getMe()).rejects.toMatchObject({ status: 401 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(getStoredToken()).toBeNull();
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    } finally {
+      setUnauthorizedHandler(null);
+      setStoredToken(null);
+    }
   });
 });

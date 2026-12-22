@@ -1,4 +1,9 @@
 import { create } from "zustand";
+import {
+  getThemePreference,
+  setThemePreference,
+  type ThemePreference,
+} from "../lib/theme";
 import type { CalMode, NavTarget, RunRecord } from "../lib/types";
 
 const COMPOSER_DRAFT_KEY = "oncue_composer_draft";
@@ -47,6 +52,7 @@ interface UIState {
   toasts: ToastItem[];
   adminSyncTick: number;
   notifSyncTick: number;
+  themePref: ThemePreference;
 
   setActiveNav: (nav: NavTarget) => void;
   setCalMode: (mode: CalMode) => void;
@@ -75,6 +81,7 @@ interface UIState {
   dismissToast: (id: string) => void;
   bumpAdminSync: () => void;
   bumpNotifSync: () => void;
+  setThemePref: (pref: ThemePreference) => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -101,6 +108,7 @@ export const useUIStore = create<UIState>((set) => ({
   toasts: [],
   adminSyncTick: 0,
   notifSyncTick: 0,
+  themePref: getThemePreference(),
 
   setActiveNav: (nav) =>
     set((s) => ({
@@ -170,4 +178,8 @@ export const useUIStore = create<UIState>((set) => ({
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   bumpAdminSync: () => set((s) => ({ adminSyncTick: s.adminSyncTick + 1 })),
   bumpNotifSync: () => set((s) => ({ notifSyncTick: s.notifSyncTick + 1 })),
+  setThemePref: (themePref) => {
+    setThemePreference(themePref);
+    set({ themePref });
+  },
 }));
