@@ -104,6 +104,8 @@ async def patch_preferences(
         clear_quiet_hours=body.clear_quiet_hours,
         cooldown_minutes=body.cooldown_minutes,
         due_soon_minutes=body.due_soon_minutes,
+        locale=body.locale,
+        locale_provided=("locale" in body.model_fields_set),
     )
     return {"user": user_to_dto(user, prefs)}
 

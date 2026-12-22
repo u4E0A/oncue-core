@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useUIStore } from "../store/uiStore";
+import { getAcceptLanguage } from "../i18n";
 import { getStoredToken, parseApiProblemResponse, setStoredToken } from "./api";
 import { showDesktopNotification } from "./desktopNotifications";
 import type { LiveStageInfo } from "./types";
@@ -242,6 +243,7 @@ export function useRealtimeEvents(userId: string | undefined) {
           try {
             const resp = await fetch(url, {
               method: "GET",
+              headers: { "Accept-Language": getAcceptLanguage() },
               credentials: "include",
               signal: probeController?.signal,
             });

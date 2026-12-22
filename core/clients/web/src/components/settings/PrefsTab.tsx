@@ -16,6 +16,8 @@ import type { User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { CueSegmented } from "../ui/CueSegmented";
 import { CueSelect } from "../ui/CueSelect";
+import { LanguageSwitcher } from "../ui/LanguageSwitcher";
+import { useT } from "../../i18n";
 
 interface PrefsTabProps {
   user: User;
@@ -38,6 +40,7 @@ function timeToMins(t: string): number | null {
 }
 
 export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
+  const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
   const themePref = useUIStore((s) => s.themePref);
   const setThemePref = useUIStore((s) => s.setThemePref);
@@ -289,7 +292,7 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
         <div>
           <div className="font-semibold text-[#0F172A]">界面外观</div>
           <div className="mt-0.5 text-[11px] text-[#64748B]">
@@ -306,6 +309,23 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
             { value: "dark", label: "深色" },
             { value: "system", label: "跟随系统" },
           ]}
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+        <div>
+          <div className="font-semibold text-[#0F172A]">{t("common.language.label")}</div>
+        </div>
+        <LanguageSwitcher
+          variant="select"
+          onLocaleSynced={async (effectiveLocale) => {
+            try {
+              await api.patchPreferences({ locale: effectiveLocale });
+              onChanged();
+            } catch {
+              // ignore offline sync errors; local preference is saved
+            }
+          }}
         />
       </div>
 

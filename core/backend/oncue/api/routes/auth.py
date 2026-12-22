@@ -94,6 +94,7 @@ async def register(
         confirm_password=body.confirm_password,
         email=body.email,
         timezone=body.timezone,
+        locale=body.locale,
         create_default_workspace=(invite_code is None),
         has_valid_invite=(invite_code is not None),
         base_url_fallback=str(request.base_url).rstrip("/"),

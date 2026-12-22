@@ -29,6 +29,7 @@ class AdminSettingsPatchRequest(BaseModel):
     icp_number: str | None = None
     icp_url: str | None = None
     default_timezone: str | None = None
+    default_locale: str | None = None
     notify_users_on_banner: bool = False
     llm_base_url: str | None = None
     llm_model: str | None = None

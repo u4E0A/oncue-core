@@ -1,3 +1,4 @@
+import { getAcceptLanguage } from "../i18n";
 import { getStoredToken, parseApiProblemResponse } from "./api";
 import {
   clearInMemoryAdminToken,
@@ -43,6 +44,9 @@ export async function adminRequest<T>(path: string, init: RequestInit = {}): Pro
   const adminToken = getInMemoryAdminToken();
   if (adminToken && !headers.has("X-Admin-Token")) {
     headers.set("X-Admin-Token", adminToken);
+  }
+  if (!headers.has("Accept-Language")) {
+    headers.set("Accept-Language", getAcceptLanguage());
   }
   const resp = await fetch(`/api/v1/admin${path}`, {
     ...init,
@@ -165,6 +169,7 @@ export const adminApi = {
     if (adminToken) {
       headers.set("X-Admin-Token", adminToken);
     }
+    headers.set("Accept-Language", getAcceptLanguage());
     const resp = await fetch("/api/v1/admin/backup", {
       method: "GET",
       headers,

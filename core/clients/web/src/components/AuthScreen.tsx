@@ -13,6 +13,7 @@ import {
   suggestHandleFromEmail,
 } from "./auth/authHelpers";
 import { PendingVerifyBanner, type PendingVerifyState } from "./auth/PendingVerifyBanner";
+import { LanguageSwitcher } from "./ui/LanguageSwitcher";
 import { PasswordInput } from "./ui/PasswordInput";
 
 interface AuthScreenProps {
@@ -357,8 +358,13 @@ export function AuthScreen({
       <div className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
         <div className="mb-4 flex items-center gap-2.5">
           <CueMark className="h-6 w-6 shrink-0" />
-          <span className="text-base font-semibold tracking-tight text-[#0F172A]">{siteName}</span>
-          <span className="ml-auto text-xs text-[#64748B]">{siteSubtitle}</span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-base font-semibold tracking-tight text-[#0F172A]">
+              {siteName}
+            </div>
+            <div className="truncate text-[11px] text-[#64748B]">{siteSubtitle}</div>
+          </div>
+          <LanguageSwitcher variant="compact" className="shrink-0" />
         </div>
 
         {announcementBanner && (

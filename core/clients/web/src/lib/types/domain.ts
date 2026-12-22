@@ -44,6 +44,7 @@ export interface UserPreferences {
   quiet_end_min: number | null;
   cooldown_minutes: number;
   due_soon_minutes: number;
+  locale?: string | null;
 }
 
 export interface User {

@@ -8,7 +8,7 @@ from datetime import datetime
 
 from oncue.domain.models import AuthSession, LLMConfigRecord, User, UserPreferences, WorkPreset
 from oncue.infra.sql.dialect import escape_like_pattern
-from oncue.infra.sql.repositories.base import SQLRepository
+from oncue.infra.sql.repositories.base import SQLRepository, row_get
 from oncue.infra.sql.repositories.mapping import decode_datetime, encode_datetime, user_from_row
 
 
@@ -151,6 +151,8 @@ class SQLUserRepository(SQLRepository):
         row = self._conn.execute("SELECT * FROM user_preferences WHERE user_id = ?", (user_id,)).fetchone()
         if not row:
             return None
+        cols = set(row.keys())
+        raw_locale = row_get(row, cols, "locale", None)
         return UserPreferences(
             user_id=str(row["user_id"]),
             work_preset=WorkPreset(row["work_preset"]),
@@ -161,6 +163,7 @@ class SQLUserRepository(SQLRepository):
             quiet_end_min=int(row["quiet_end_min"]) if row["quiet_end_min"] is not None else None,
             cooldown_minutes=int(row["cooldown_minutes"]),
             due_soon_minutes=int(row["due_soon_minutes"]),
+            locale=str(raw_locale) if raw_locale else None,
         )
 
     def save_preferences(self, prefs: UserPreferences) -> None:
@@ -177,6 +180,7 @@ class SQLUserRepository(SQLRepository):
                 "quiet_end_min": prefs.quiet_end_min,
                 "cooldown_minutes": prefs.cooldown_minutes,
                 "due_soon_minutes": prefs.due_soon_minutes,
+                "locale": prefs.locale,
             },
             ("user_id",),
         )

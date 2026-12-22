@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
+from oncue.domain.i18n import get_request_locale, resolve_locale, resolve_site_subtitle
 from oncue.domain.models import (
     AdminAuditLog,
     AIQuotaSnapshot,
@@ -60,20 +61,23 @@ def user_to_dto(user: User, prefs: UserPreferences) -> dict[str, Any]:
             "quiet_end_min": prefs.quiet_end_min,
             "cooldown_minutes": prefs.cooldown_minutes,
             "due_soon_minutes": prefs.due_soon_minutes,
+            "locale": prefs.locale,
         },
     }
 
 
 def site_config_to_dto(settings: InstanceSettings) -> dict[str, Any]:
+    active_locale = get_request_locale()
     return {
         "site_name": settings.site_name or "OnCue",
-        "site_subtitle": settings.site_subtitle,
+        "site_subtitle": resolve_site_subtitle(settings.site_subtitle, locale=active_locale),
         "public_base_url": settings.public_base_url,
         "announcement_banner": settings.announcement_banner,
         "footer_text": settings.footer_text,
         "icp_number": settings.icp_number,
         "icp_url": settings.icp_url,
         "default_timezone": settings.default_timezone or "Asia/Shanghai",
+        "default_locale": resolve_locale(settings.default_locale),
     }
 
 
@@ -119,6 +123,7 @@ def admin_settings_to_dto(
         "icp_number": settings.icp_number,
         "icp_url": settings.icp_url,
         "default_timezone": settings.default_timezone or "Asia/Shanghai",
+        "default_locale": resolve_locale(settings.default_locale),
         "llm_base_url": settings.llm_base_url,
         "llm_model": settings.llm_model,
         "llm_planning_model": settings.llm_planning_model,

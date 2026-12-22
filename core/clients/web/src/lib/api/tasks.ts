@@ -13,6 +13,7 @@ import type {
   TaskNegotiationStance,
   TaskNegotiationSuggestionsResponse,
 } from "../types";
+import { getAcceptLanguage } from "../../i18n";
 import {
   getStoredToken,
   parseApiProblemResponse,
@@ -28,6 +29,7 @@ async function fetchAttachmentBlob(
   if (tok) {
     headers.set("Authorization", `Bearer ${tok}`);
   }
+  headers.set("Accept-Language", getAcceptLanguage());
   const url =
     att.download_url || `/api/v1/attachments/${encodeURIComponent(att.attachment_id)}/download`;
   const resp = await fetch(url, {

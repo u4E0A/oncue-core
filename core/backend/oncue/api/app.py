@@ -34,7 +34,29 @@ from oncue.api.routes import (
     tasks,
 )
 from oncue.domain.errors import DomainError
+from oncue.domain.i18n import (
+    get_request_locale,
+    parse_accept_language,
+    reset_request_locale,
+    resolve_locale,
+    set_request_locale,
+    t,
+)
 from oncue.infra.config import Settings
+
+
+def _append_vary_header(response: Response, header_name: str) -> None:
+    existing = response.headers.get("Vary", "")
+    parts = [p.strip() for p in existing.split(",") if p.strip()]
+    if not any(p.lower() == header_name.lower() for p in parts):
+        parts.append(header_name)
+        response.headers["Vary"] = ", ".join(parts)
+
+
+def _stamp_locale_headers(response: Response) -> Response:
+    response.headers["Content-Language"] = get_request_locale()
+    _append_vary_header(response, "Accept-Language")
+    return response
 
 
 def _problem_response(
@@ -54,7 +76,11 @@ def _problem_response(
     return JSONResponse(
         status_code=status,
         media_type="application/problem+json",
-        headers=headers,
+        headers={
+            "Content-Language": get_request_locale(),
+            "Vary": "Accept-Language",
+            **headers,
+        },
         content={
             "type": f"https://oncue.dev/errors/{code}",
             "title": title,
@@ -73,7 +99,7 @@ def _body_too_large_response(max_bytes: int, path: str, req_id: str) -> JSONResp
         status=413,
         code="REQUEST_TOO_LARGE",
         title="Request body exceeds maximum allowed size",
-        detail=f"请求体大小超出上限（最大 {max_bytes} 字节）。",
+        detail=t("error.request_too_large", max_bytes=max_bytes),
         instance=path,
         request_id=req_id,
         meta={"max_bytes": max_bytes},
@@ -90,7 +116,7 @@ async def _enforce_json_body_limit(request: Request, cfg: Settings, req_id: str)
                 status=400,
                 code="VALIDATION_ERROR",
                 title="Invalid Content-Length header",
-                detail="请求 Content-Length 头格式无效。",
+                detail=t("error.invalid_content_length"),
                 instance=request.url.path,
                 request_id=req_id,
             )
@@ -114,7 +140,7 @@ def _register_middleware(app: FastAPI, cfg: Settings, container: AppContainer) -
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["ETag", "Content-Disposition", "X-Request-ID", "Idempotent-Replayed"],
+        expose_headers=["ETag", "Content-Disposition", "X-Request-ID", "Idempotent-Replayed", "Content-Language"],
     )
 
     @app.middleware("http")
@@ -125,83 +151,109 @@ def _register_middleware(app: FastAPI, cfg: Settings, container: AppContainer) -
         req_id = request.headers.get("X-Request-ID") or container.id_gen.new_id("req")
         request.state.request_id = req_id
 
-        content_type = (request.headers.get("content-type") or "").lower()
-        is_multipart = content_type.startswith("multipart/form-data")
-        if (
-            not is_multipart
-            and request.method in {"POST", "PATCH", "PUT", "DELETE"}
-            and request.url.path.startswith("/api/v1/")
-        ):
-            limit_err = await _enforce_json_body_limit(request, cfg, req_id)
-            if limit_err is not None:
-                return limit_err
+        header_locale = parse_accept_language(request.headers.get("Accept-Language"))
+        request.state.has_accept_language = header_locale is not None
+        if header_locale is not None:
+            initial_locale = header_locale
+        elif request.url.path.startswith("/api/"):
+            try:
+                policy, _ = container.auth_service.get_instance_policy_summary()
+                inst_default = policy.default_locale
+            except Exception:
+                inst_default = cfg.default_locale
+            initial_locale = resolve_locale(inst_default, cfg.default_locale)
+        else:
+            initial_locale = resolve_locale(cfg.default_locale)
 
-        idem_key = request.headers.get("Idempotency-Key")
-        if (
-            idem_key
-            and not is_multipart
-            and request.method in {"POST", "PATCH", "DELETE"}
-            and request.url.path.startswith("/api/v1/")
-        ):
-            raw_body = await request.body()
-            if len(raw_body) <= cfg.max_idempotency_body_bytes:
-                body_sha = hashlib.sha256(raw_body).hexdigest()
-                raw_tok = extract_raw_token(request, request.headers.get("Authorization"))
-                principal_key = hashlib.sha256(raw_tok.encode()).hexdigest()[:24] if raw_tok else "anonymous"
-                now = container.clock.now()
-                with container.uow_factory() as uow:
-                    cached = uow.idempotency.get(principal_key, request.method, request.url.path, idem_key, now)
-                if cached is not None:
-                    prev_sha, prev_status, prev_body = cached
-                    if prev_sha != body_sha:
-                        return _problem_response(
-                            status=409,
-                            code="IDEMPOTENCY_CONFLICT",
-                            title="Idempotency key reused with a different request payload",
-                            detail="重复提交的请求内容与此前不一致，请刷新后重试。",
-                            instance=request.url.path,
-                            request_id=req_id,
-                        )
-                    return Response(
-                        content=prev_body,
-                        status_code=prev_status,
-                        media_type="application/json",
-                        headers={"X-Request-ID": req_id, "Idempotent-Replayed": "true"},
-                    )
+        request.state.locale = initial_locale
+        locale_token = set_request_locale(initial_locale)
 
-                response = await call_next(request)
-                if 200 <= response.status_code < 500:
-                    resp_chunks = [chunk async for chunk in response.body_iterator]  # type: ignore[attr-defined]
-                    resp_bytes = b"".join(resp_chunks)
-                    if len(resp_bytes) <= cfg.max_idempotency_body_bytes:
-                        resp_text = resp_bytes.decode("utf-8", errors="replace")
-                        with container.uow_factory() as uow:
-                            uow.idempotency.save(
-                                principal_key=principal_key,
-                                method=request.method,
-                                path=request.url.path,
-                                idempotency_key=idem_key,
-                                request_sha256=body_sha,
-                                response_status=response.status_code,
-                                response_body=resp_text,
-                                expires_at=now + timedelta(hours=24),
+        try:
+            content_type = (request.headers.get("content-type") or "").lower()
+            is_multipart = content_type.startswith("multipart/form-data")
+            if (
+                not is_multipart
+                and request.method in {"POST", "PATCH", "PUT", "DELETE"}
+                and request.url.path.startswith("/api/v1/")
+            ):
+                limit_err = await _enforce_json_body_limit(request, cfg, req_id)
+                if limit_err is not None:
+                    return _stamp_locale_headers(limit_err)
+
+            idem_key = request.headers.get("Idempotency-Key")
+            if (
+                idem_key
+                and not is_multipart
+                and request.method in {"POST", "PATCH", "DELETE"}
+                and request.url.path.startswith("/api/v1/")
+            ):
+                raw_body = await request.body()
+                if len(raw_body) <= cfg.max_idempotency_body_bytes:
+                    body_sha = hashlib.sha256(raw_body).hexdigest()
+                    raw_tok = extract_raw_token(request, request.headers.get("Authorization"))
+                    principal_key = hashlib.sha256(raw_tok.encode()).hexdigest()[:24] if raw_tok else "anonymous"
+                    now = container.clock.now()
+                    with container.uow_factory() as uow:
+                        cached = uow.idempotency.get(principal_key, request.method, request.url.path, idem_key, now)
+                    if cached is not None:
+                        prev_sha, prev_status, prev_body = cached
+                        if prev_sha != body_sha:
+                            return _stamp_locale_headers(
+                                _problem_response(
+                                    status=409,
+                                    code="IDEMPOTENCY_CONFLICT",
+                                    title="Idempotency key reused with a different request payload",
+                                    detail=t("error.idempotency_conflict"),
+                                    instance=request.url.path,
+                                    request_id=req_id,
+                                )
                             )
-                            uow.commit()
-                    out_headers = dict(response.headers)
-                    out_headers["X-Request-ID"] = req_id
-                    out_headers.pop("content-length", None)
-                    return Response(
-                        content=resp_bytes,
-                        status_code=response.status_code,
-                        media_type=response.media_type,
-                        headers=out_headers,
-                    )
-                response.headers["X-Request-ID"] = req_id
-                return response
+                        return _stamp_locale_headers(
+                            Response(
+                                content=prev_body,
+                                status_code=prev_status,
+                                media_type="application/json",
+                                headers={"X-Request-ID": req_id, "Idempotent-Replayed": "true"},
+                            )
+                        )
 
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = req_id
-        return response
+                    response = await call_next(request)
+                    if 200 <= response.status_code < 500:
+                        resp_chunks = [chunk async for chunk in response.body_iterator]  # type: ignore[attr-defined]
+                        resp_bytes = b"".join(resp_chunks)
+                        if len(resp_bytes) <= cfg.max_idempotency_body_bytes:
+                            resp_text = resp_bytes.decode("utf-8", errors="replace")
+                            with container.uow_factory() as uow:
+                                uow.idempotency.save(
+                                    principal_key=principal_key,
+                                    method=request.method,
+                                    path=request.url.path,
+                                    idempotency_key=idem_key,
+                                    request_sha256=body_sha,
+                                    response_status=response.status_code,
+                                    response_body=resp_text,
+                                    expires_at=now + timedelta(hours=24),
+                                )
+                                uow.commit()
+                        out_headers = dict(response.headers)
+                        out_headers["X-Request-ID"] = req_id
+                        out_headers.pop("content-length", None)
+                        return _stamp_locale_headers(
+                            Response(
+                                content=resp_bytes,
+                                status_code=response.status_code,
+                                media_type=response.media_type,
+                                headers=out_headers,
+                            )
+                        )
+                    response.headers["X-Request-ID"] = req_id
+                    return _stamp_locale_headers(response)
+
+            response = await call_next(request)
+            response.headers["X-Request-ID"] = req_id
+            return _stamp_locale_headers(response)
+        finally:
+            reset_request_locale(locale_token)
 
 
 def _register_exception_handlers(app: FastAPI, container: AppContainer) -> None:
@@ -231,7 +283,7 @@ def _register_exception_handlers(app: FastAPI, container: AppContainer) -> None:
             status=422,
             code="VALIDATION_ERROR",
             title="Request validation failed",
-            detail="请求参数格式校验未通过。",
+            detail=t("error.validation_failed"),
             instance=request.url.path,
             request_id=req_id,
             meta={"fields": exc.errors()},
@@ -245,7 +297,7 @@ def _register_exception_handlers(app: FastAPI, container: AppContainer) -> None:
                 status=404,
                 code="NOT_FOUND",
                 title="Endpoint not found",
-                detail=f"接口 {request.url.path} 不存在。",
+                detail=t("error.endpoint_not_found", path=request.url.path),
                 instance=request.url.path,
                 request_id=req_id,
             )

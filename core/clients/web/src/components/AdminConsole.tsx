@@ -18,8 +18,13 @@ import {
   useAdminConsoleState,
 } from "./admin/useAdminConsoleState";
 
+import { ensureOptionalNamespace } from "../i18n";
+
 const LazyBillingTab = lazy(() =>
-  import("./admin/BillingTab").then((m) => ({ default: m.BillingTab }))
+  Promise.all([
+    ensureOptionalNamespace("billing"),
+    import("./admin/BillingTab"),
+  ]).then(([, m]) => ({ default: m.BillingTab }))
 );
 
 interface AdminConsoleProps {

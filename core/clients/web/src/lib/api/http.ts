@@ -1,3 +1,5 @@
+import { getAcceptLanguage, getActiveLocale, runErrorLocalizers } from "../../i18n";
+
 export function parseRetryAfterSeconds(
   metaValue?: unknown,
   headerValue?: string | null
@@ -173,20 +175,12 @@ export class ApiProblemError extends Error {
       case "EMAIL_NOT_VERIFIED":
         return cleanDetail || "账号尚未完成邮箱验证，请查收验证邮件后再登录";
       case "PLAN_LIMIT_EXCEEDED":
-        return cleanDetail || "已达到当前套餐额度上限";
+        return cleanDetail || "已达到当前额度上限";
       case "AI_QUOTA_EXCEEDED":
-        return cleanDetail || "今日 AI 额度已用完，请明日再试或升级套餐";
-      case "BILLING_CONFIG_ERROR":
-        return cleanDetail || "支付渠道或计费配置异常，请联系管理员";
-      case "PAYMENT_CHANNEL_DISABLED":
-        return cleanDetail || "当前支付渠道暂未启用，请选择其他支付方式";
-      case "PAYMENT_GATEWAY_ERROR":
-        return cleanDetail || "支付服务请求失败，请稍后重试";
-      case "CURRENCY_MISMATCH":
-        return cleanDetail || "当前套餐或支付渠道不支持所选结算币种";
-      case "BILLING_NOT_FOUND":
-        return cleanDetail || "未找到对应的套餐或支付订单";
-      default:
+        return cleanDetail || "今日 AI 调用额度已用完，请明日再试";
+      default: {
+        const extMessage = runErrorLocalizers(this.code, this.meta, getActiveLocale());
+        if (extMessage) return cleanDetail || extMessage;
         if (cleanDetail) return cleanDetail;
         if (this.status === 401) return "登录状态已失效，请重新登录";
         if (this.status === 403) return "无权执行此操作";
@@ -201,6 +195,7 @@ export class ApiProblemError extends Error {
           return "服务暂时不可用，请稍后重试";
         }
         return this.status > 0 ? `请求失败（${this.status}）` : "请求失败，请稍后重试";
+      }
     }
   }
 }
@@ -331,6 +326,9 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   const tok = getStoredToken();
   if (tok && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${tok}`);
+  }
+  if (!headers.has("Accept-Language")) {
+    headers.set("Accept-Language", getAcceptLanguage());
   }
   const resp = await fetch(path, {
     ...init,

@@ -1,6 +1,7 @@
 import type { FormEvent } from "react";
 import { ArrowLeft } from "lucide-react";
 import type { User } from "../../lib/types";
+import { LanguageSwitcher } from "../ui/LanguageSwitcher";
 
 interface AdminStepUpScreenProps {
   user: User | null;
@@ -88,9 +89,12 @@ export function AdminStepUpScreen({
     <div className="flex min-h-screen items-center justify-center bg-[#F8F9FA] px-4">
       <div className="w-full max-w-[360px] rounded-xl border border-[#E5E7EB] bg-white p-6 shadow-xs">
         <div className="mb-5">
-          <div className="flex items-center gap-2 text-xs font-medium text-[#6B7280]">
-            <span className="h-2 w-2 rounded-full bg-[#111827]" />
-            <span>OnCue Admin</span>
+          <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#6B7280]">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-[#111827]" />
+              <span>OnCue Admin</span>
+            </div>
+            <LanguageSwitcher variant="compact" />
           </div>
           <h1 className="mt-2 text-base font-semibold tracking-tight text-[#111827]">
             确认管理员身份

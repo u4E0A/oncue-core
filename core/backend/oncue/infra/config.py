@@ -39,8 +39,9 @@ class Settings(BaseSettings):
     llm_planning_model: str = ""
     llm_negotiation_model: str = ""
 
-    # Runtime timezone default
+    # Runtime timezone and locale defaults
     default_timezone: str = Field(default="Asia/Shanghai")
+    default_locale: str = Field(default="en")
 
     # Isolated instance administration console
     admin_enabled: bool = Field(default=True)

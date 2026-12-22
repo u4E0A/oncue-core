@@ -9,6 +9,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 from oncue.domain.errors import ForbiddenScopeError, UnauthorizedError, ValidationError
+from oncue.domain.i18n import (
+    SUPPORTED_LOCALES,
+    is_builtin_default_subtitle,
+    normalize_locale,
+    t,
+)
 from oncue.domain.models import (
     DomainEvent,
     InstanceSettings,
@@ -53,6 +59,7 @@ class InstanceSettingsPatch:
     icp_number: str | None = None
     icp_url: str | None = None
     default_timezone: str | None = None
+    default_locale: str | None = None
     notify_users_on_banner: bool = False
     llm_base_url: str | None = None
     llm_model: str | None = None
@@ -144,7 +151,10 @@ def _apply_site_settings(
     if patch.site_name is not None:
         site_changed |= tracker.set_if_changed("site_name", (patch.site_name.strip() or "OnCue")[:40])
     if patch.site_subtitle is not None:
-        site_changed |= tracker.set_if_changed("site_subtitle", patch.site_subtitle.strip()[:80])
+        cleaned_subtitle = patch.site_subtitle.strip()[:80]
+        if is_builtin_default_subtitle(cleaned_subtitle):
+            cleaned_subtitle = ""
+        site_changed |= tracker.set_if_changed("site_subtitle", cleaned_subtitle)
     if patch.announcement_banner is not None:
         site_changed |= tracker.set_if_changed("announcement_banner", patch.announcement_banner.strip()[:240])
     if patch.footer_text is not None:
@@ -159,6 +169,22 @@ def _apply_site_settings(
         clean_tz = patch.default_timezone.strip() or "Asia/Shanghai"
         validate_timezone(clean_tz, message_prefix="无效的默认 IANA 时区")
         site_changed |= tracker.set_if_changed("default_timezone", clean_tz)
+    if patch.default_locale is not None:
+        raw_locale = patch.default_locale.strip()
+        if not raw_locale:
+            normalized_loc = "en"
+        else:
+            parsed_loc = normalize_locale(raw_locale)
+            if parsed_loc is None:
+                raise ValidationError(
+                    t(
+                        "error.invalid_locale",
+                        locale=raw_locale,
+                        supported=", ".join(SUPPORTED_LOCALES),
+                    )
+                )
+            normalized_loc = parsed_loc
+        site_changed |= tracker.set_if_changed("default_locale", normalized_loc)
     return site_changed
 
 
@@ -334,6 +360,7 @@ class AdminSettingsMixin:
         icp_number: str | None = None,
         icp_url: str | None = None,
         default_timezone: str | None = None,
+        default_locale: str | None = None,
         notify_users_on_banner: bool = False,
         llm_base_url: str | None = None,
         llm_model: str | None = None,
@@ -364,6 +391,7 @@ class AdminSettingsMixin:
                 icp_number=icp_number,
                 icp_url=icp_url,
                 default_timezone=default_timezone,
+                default_locale=default_locale,
                 notify_users_on_banner=notify_users_on_banner,
                 llm_base_url=llm_base_url,
                 llm_model=llm_model,

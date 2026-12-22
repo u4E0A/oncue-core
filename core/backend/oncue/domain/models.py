@@ -165,6 +165,7 @@ class UserPreferences:
     quiet_end_min: int | None = 9 * 60
     cooldown_minutes: int = DEFAULT_COOLDOWN_MINUTES
     due_soon_minutes: int = DEFAULT_DUE_SOON_MINUTES
+    locale: str | None = None
 
 
 @dataclass(slots=True)
@@ -565,12 +566,13 @@ class InstanceSettings:
     smtp_use_tls: bool = True
     public_base_url: str = ""
     site_name: str = "OnCue"
-    site_subtitle: str = "团队协作与日程协调系统"
+    site_subtitle: str = ""
     announcement_banner: str = ""
     footer_text: str = ""
     icp_number: str = ""
     icp_url: str = ""
     default_timezone: str = "Asia/Shanghai"
+    default_locale: str = "en"
     llm_base_url: str = ""
     llm_model: str = ""
     llm_planning_model: str = ""

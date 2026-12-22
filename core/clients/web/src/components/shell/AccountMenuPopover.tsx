@@ -1,8 +1,10 @@
 import * as Popover from "@radix-ui/react-popover";
 import { ChevronsUpDown, CreditCard, LogOut, Settings, Shield, Users } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
+import { api } from "../../lib/api";
 import type { User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
+import { LanguageSwitcher } from "../ui/LanguageSwitcher";
 
 interface AccountMenuPopoverProps {
   side: "desktop" | "mobile";
@@ -70,7 +72,7 @@ export function AccountMenuPopover({
             side="top"
             align="start"
             sideOffset={8}
-            className="z-50 w-[212px] rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-lg"
+            className="z-50 w-[236px] rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-xs shadow-lg"
           >
             <div className="mb-1 border-b border-[#F1F5F9] px-2.5 py-1.5">
               <div className="flex items-center justify-between gap-2">
@@ -161,6 +163,18 @@ export function AccountMenuPopover({
                     {opt.label}
                   </button>
                 ))}
+              </div>
+              <div className="mt-2">
+                <LanguageSwitcher
+                  variant="segmented"
+                  onLocaleSynced={async (effectiveLocale) => {
+                    try {
+                      await api.patchPreferences({ locale: effectiveLocale });
+                    } catch {
+                      // ignore offline sync errors; local preference is saved
+                    }
+                  }}
+                />
               </div>
             </div>
 

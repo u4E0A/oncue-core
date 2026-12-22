@@ -27,8 +27,13 @@ import { ToastStack } from "./components/ToastStack";
 import { InviteAcceptDialog } from "./components/workspace/InviteAcceptDialog";
 import { WorkspaceToolbar } from "./components/workspace/WorkspaceToolbar";
 
+import { ensureOptionalNamespace, syncLocaleFromUserPreference } from "./i18n";
+
 const LazyAdminConsole = lazy(() =>
-  import("./components/AdminConsole").then((m) => ({ default: m.AdminConsole }))
+  Promise.all([
+    ensureOptionalNamespace("admin"),
+    import("./components/AdminConsole"),
+  ]).then(([, m]) => ({ default: m.AdminConsole }))
 );
 const LazyCommandPalette = lazy(() =>
   import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette }))
@@ -773,6 +778,12 @@ function AppGate() {
   const authenticated = meQuery.isSuccess;
   const user = meQuery.data?.user;
   const capabilities = capQuery.data;
+
+  useEffect(() => {
+    if (user?.preferences?.locale) {
+      void syncLocaleFromUserPreference(user.preferences.locale);
+    }
+  }, [user?.preferences?.locale]);
 
   const { pathname, setPathname, navigateTo } = useWorkspaceUrlSync({
     authenticated,

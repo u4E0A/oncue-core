@@ -29,6 +29,12 @@ export interface SiteConfig {
   icp_number: string;
   icp_url: string;
   default_timezone: string;
+  default_locale?: string;
+}
+
+export interface CapabilitiesI18n {
+  default_locale: string;
+  supported_locales: string[];
 }
 
 export interface Capabilities {
@@ -43,6 +49,7 @@ export interface Capabilities {
   allow_user_byok?: boolean;
   quota_enforcement_enabled?: boolean;
   site?: SiteConfig;
+  i18n?: CapabilitiesI18n;
   commercial?: CommercialInfo;
   storage_backend: string;
   blob_backend?: "local" | "s3";
@@ -61,8 +68,10 @@ export interface Capabilities {
     max_json_body_bytes?: number;
     batch_threshold_chars?: number;
     max_task_title_chars?: number;
+    max_task_title_visual_units?: number;
     max_checklist_items?: number;
     max_checklist_item_chars?: number;
+    max_checklist_item_visual_units?: number;
     max_missing_slots?: number;
     max_extensions_bytes?: number;
   };

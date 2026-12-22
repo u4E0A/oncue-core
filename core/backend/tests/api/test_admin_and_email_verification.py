@@ -599,6 +599,7 @@ async def test_site_settings_https_cookies_and_sqlite_backup(tmp_path: Path) -> 
                 "icp_number": "沪ICP备2026000001号",
                 "icp_url": "https://beian.miit.gov.cn",
                 "default_timezone": "Asia/Tokyo",
+                "default_locale": "en",
             }
 
             # 6. New user registration omitting timezone inherits site default_timezone (Asia/Tokyo)

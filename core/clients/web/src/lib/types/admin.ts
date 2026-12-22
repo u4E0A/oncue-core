@@ -31,6 +31,7 @@ export interface AdminSettings {
   icp_number?: string;
   icp_url?: string;
   default_timezone?: string;
+  default_locale?: string;
   llm_base_url?: string;
   llm_model?: string;
   llm_planning_model?: string;

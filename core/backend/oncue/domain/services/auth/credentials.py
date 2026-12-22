@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from oncue.domain.errors import ForbiddenScopeError, NotFoundError, UnauthorizedError, ValidationError
+from oncue.domain.i18n import SUPPORTED_LOCALES, get_request_locale, normalize_locale, t
 from oncue.domain.models import (
     InstanceSettings,
     MemberStatus,
@@ -198,6 +199,7 @@ class AuthCredentialsMixin:
         confirm_password: str | None = None,
         email: str | None = None,
         timezone: str | None = None,
+        locale: str | None = None,
         create_default_workspace: bool = True,
     ) -> tuple[User, str]:
         outcome = self.register_user_with_policy(
@@ -207,6 +209,7 @@ class AuthCredentialsMixin:
             confirm_password=confirm_password,
             email=email,
             timezone=timezone,
+            locale=locale,
             create_default_workspace=create_default_workspace,
         )
         if outcome.session_token is None:
@@ -225,6 +228,7 @@ class AuthCredentialsMixin:
         confirm_password: str | None = None,
         email: str | None = None,
         timezone: str | None = None,
+        locale: str | None = None,
         create_default_workspace: bool = True,
         has_valid_invite: bool = False,
         base_url_fallback: str = "",
@@ -241,6 +245,17 @@ class AuthCredentialsMixin:
         explicit_tz = timezone.strip() if timezone and timezone.strip() else None
         if explicit_tz is not None:
             validate_timezone(explicit_tz)
+        explicit_locale: str | None = None
+        if locale is not None and locale.strip():
+            explicit_locale = normalize_locale(locale)
+            if explicit_locale is None:
+                raise ValidationError(
+                    t(
+                        "error.invalid_locale",
+                        locale=locale.strip(),
+                        supported=", ".join(SUPPORTED_LOCALES),
+                    )
+                )
 
         settings_snapshot: InstanceSettings
         pending_verif_token: str | None = None
@@ -286,7 +301,10 @@ class AuthCredentialsMixin:
                 email_verified_at=email_verified_at,
             )
             uow.users.save(user)
-            uow.users.save_preferences(UserPreferences(user_id=user.user_id, timezone=resolved_tz))
+            resolved_locale = explicit_locale or get_request_locale()
+            uow.users.save_preferences(
+                UserPreferences(user_id=user.user_id, timezone=resolved_tz, locale=resolved_locale)
+            )
             _provision_initial_scopes(
                 uow,
                 user=user,

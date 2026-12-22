@@ -11,6 +11,7 @@ from fastapi import Header, Request
 from oncue.adapters.registry import PluginRegistry, discover_plugins
 from oncue.domain.commercial import BillingProvider, CommercialExtension
 from oncue.domain.errors import ForbiddenScopeError, ValidationError
+from oncue.domain.i18n import normalize_locale, set_request_locale
 from oncue.domain.models import BlobBackendKind, Principal, User
 from oncue.domain.ports import BlobStorage, UnitOfWork
 from oncue.domain.services import (
@@ -284,7 +285,17 @@ def get_principal(
 ) -> Principal:
     container = get_container(request)
     raw = extract_raw_token(request, authorization)
-    return container.auth_service.authenticate_bearer_or_session(raw)
+    principal = container.auth_service.authenticate_bearer_or_session(raw)
+    if not getattr(request.state, "has_accept_language", False) and principal.user_id:
+        try:
+            _, prefs = container.auth_service.get_user_and_prefs(principal.user_id)
+            normalized = normalize_locale(prefs.locale)
+            if normalized is not None:
+                set_request_locale(normalized)
+                request.state.locale = normalized
+        except Exception:
+            pass
+    return principal
 
 
 def require_user_id(

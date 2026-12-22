@@ -12,6 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import type { User } from "../../lib/types";
+import { LanguageSwitcher } from "../ui/LanguageSwitcher";
 import type { AdminNav } from "./adminShared";
 
 export interface AdminNavItem {
@@ -130,7 +131,8 @@ export function AdminSidebar({
           <div className="truncate font-medium text-[#111827]">{user.display_name}</div>
           <div className="font-mono-num truncate text-[11px] text-[#6B7280]">@{user.username}</div>
         </div>
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-1">
+          <LanguageSwitcher variant="compact" className="mb-1 w-full justify-between" />
           <button
             type="button"
             onClick={onBackWorkspace}

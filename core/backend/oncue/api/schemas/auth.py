@@ -16,6 +16,7 @@ class RegisterRequest(BaseModel):
     confirm_password: str | None = None
     email: str | None = None
     timezone: str | None = None
+    locale: str | None = None
     invite_code: str | None = None
 
 
@@ -53,6 +54,7 @@ class PreferencesPatchRequest(BaseModel):
     clear_quiet_hours: bool = False
     cooldown_minutes: int | None = None
     due_soon_minutes: int | None = Field(default=None, ge=0, le=1440)
+    locale: str | None = None
 
 
 class LLMConfigPutRequest(BaseModel):

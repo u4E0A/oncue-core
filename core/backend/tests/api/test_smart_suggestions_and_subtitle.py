@@ -104,10 +104,15 @@ async def test_two_tier_suggestions_for_negotiation_decline_and_assignment(tmp_p
         container = app.state.container
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            # 0. Capabilities reports formal default subtitle cleanly
+            # 0. Capabilities reports localized default subtitle cleanly (default en + zh-CN)
             caps = await client.get("/api/v1/capabilities")
             assert caps.status_code == 200
-            assert caps.json()["site"]["site_subtitle"] == "团队协作与日程协调系统"
+            assert caps.json()["site"]["site_subtitle"] == "Team collaboration and schedule coordination"
+            assert caps.headers.get("Content-Language") == "en"
+            caps_zh = await client.get("/api/v1/capabilities", headers={"Accept-Language": "zh-CN"})
+            assert caps_zh.status_code == 200
+            assert caps_zh.json()["site"]["site_subtitle"] == "团队协作与日程协调系统"
+            assert caps_zh.headers.get("Content-Language") == "zh-CN"
 
             _, leader_hdr = await _register(client, "boss", "张组长")
             dev_id, dev_hdr = await _register(client, "dev1", "李研发")

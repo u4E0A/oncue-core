@@ -123,6 +123,20 @@ def _extract_tables_and_columns(sql_text: str) -> tuple[dict[str, list[str]], di
             cols.append(col_name)
         tables[tbl] = cols
         pos = i
+
+    # Apply ALTER TABLE ... ADD [COLUMN] statements so incremental migrations stay in parity.
+    alter_pattern = re.compile(
+        r"ALTER\s+TABLE\s+([a-zA-Z0-9_]+)\s+ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+([^;]+);",
+        re.IGNORECASE,
+    )
+    for m_alt in alter_pattern.finditer(sql_text):
+        tbl = m_alt.group(1).lower()
+        col = m_alt.group(2).strip('"`').lower()
+        col_def = m_alt.group(3).strip()
+        if tbl in tables and col not in tables[tbl]:
+            tables[tbl].append(col)
+        if tbl in bodies:
+            bodies[tbl] = f"{bodies[tbl]}\n{col} {col_def}"
     return tables, bodies
 
 
@@ -258,6 +272,12 @@ def test_schema_parity_across_sqlite_postgres_and_mysql(tmp_path: Path) -> None:
             byte_len = sum(col_widths.get(c, 255) * 4 for c in pk_cols)
             assert byte_len <= 3072, f"MySQL utf8mb4 PK exceeds 3072B on {tbl}: {byte_len}B"
 
+    assert "default_locale" in pg_tables["instance_settings"]
+    assert "default_locale" in my_tables["instance_settings"]
+    assert "locale" in pg_tables["user_preferences"]
+    assert "locale" in my_tables["user_preferences"]
+    assert "DEFAULT 'en'" in pg_sql
+    assert "DEFAULT 'en'" in my_sql
     assert "团队协作与日程协调系统" in pg_sql
     assert "团队协作与日程协调系统" in my_sql
 

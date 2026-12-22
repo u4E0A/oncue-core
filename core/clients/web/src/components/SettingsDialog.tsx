@@ -12,8 +12,13 @@ import { DeveloperTab } from "./settings/DeveloperTab";
 import { PrefsTab } from "./settings/PrefsTab";
 import { ScopesTab } from "./settings/ScopesTab";
 
+import { ensureOptionalNamespace } from "../i18n";
+
 const LazyBillingSettingsTab = lazy(() =>
-  import("./settings/BillingTab").then((m) => ({ default: m.BillingTab }))
+  Promise.all([
+    ensureOptionalNamespace("billing"),
+    import("./settings/BillingTab"),
+  ]).then(([, m]) => ({ default: m.BillingTab }))
 );
 
 interface SettingsDialogProps {

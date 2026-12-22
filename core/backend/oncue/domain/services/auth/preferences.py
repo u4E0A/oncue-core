@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from oncue.domain.commercial import BillingProvider
 from oncue.domain.errors import AIQuotaExceededError, ForbiddenScopeError, NotFoundError, ValidationError
+from oncue.domain.i18n import SUPPORTED_LOCALES, normalize_locale, t
 from oncue.domain.models import AIQuotaSnapshot, InstanceSettings, LLMConfigRecord, User, UserPreferences, WorkPreset
 from oncue.domain.ports import Clock, SecretCipher, UnitOfWork, UoWFactory
 from oncue.domain.rules.time_resolver import preset_bounds
@@ -100,9 +101,25 @@ class AuthPreferencesMixin:
         clear_quiet_hours: bool = False,
         cooldown_minutes: int | None = None,
         due_soon_minutes: int | None = None,
+        locale: str | None = None,
+        locale_provided: bool = False,
     ) -> tuple[User, UserPreferences]:
         if timezone is not None:
             validate_timezone(timezone)
+        normalized_locale: str | None = None
+        if locale_provided or locale is not None:
+            if locale is None or not locale.strip():
+                normalized_locale = None
+            else:
+                normalized_locale = normalize_locale(locale)
+                if normalized_locale is None:
+                    raise ValidationError(
+                        t(
+                            "error.invalid_locale",
+                            locale=locale.strip(),
+                            supported=", ".join(SUPPORTED_LOCALES),
+                        )
+                    )
         with self._uow_factory() as uow:
             user = uow.users.get_by_id(user_id)
             if user is None:
@@ -136,6 +153,8 @@ class AuthPreferencesMixin:
                 prefs.cooldown_minutes = max(0, min(24 * 60, cooldown_minutes))
             if due_soon_minutes is not None:
                 prefs.due_soon_minutes = 0 if due_soon_minutes <= 0 else max(5, min(24 * 60, due_soon_minutes))
+            if locale_provided or locale is not None:
+                prefs.locale = normalized_locale
             uow.users.save_preferences(prefs)
             uow.commit()
             return user, prefs

@@ -10,13 +10,16 @@ from oncue import __version__
 from oncue.api.deps import AppContainer, extract_raw_token, get_container
 from oncue.api.schemas import commercial_to_dto, quota_to_dto, site_config_to_dto
 from oncue.domain.errors import ForbiddenScopeError, UnauthorizedError
+from oncue.domain.i18n import SUPPORTED_LOCALES, normalize_locale, resolve_locale, set_request_locale
 from oncue.domain.models import (
     BATCH_THRESHOLD_CHARS,
     MAX_CHECKLIST_ITEM_CHARS,
+    MAX_CHECKLIST_ITEM_VISUAL_UNITS,
     MAX_CHECKLIST_ITEMS,
     MAX_EXTENSIONS_BYTES,
     MAX_MISSING_SLOTS,
     MAX_TITLE_CHARS,
+    MAX_TITLE_VISUAL_UNITS,
 )
 
 router = APIRouter()
@@ -52,6 +55,16 @@ async def capabilities(
     except (UnauthorizedError, ForbiddenScopeError):
         user_id = None
 
+    if user_id is not None and not getattr(request.state, "has_accept_language", False):
+        try:
+            _, prefs = container.auth_service.get_user_and_prefs(user_id)
+            normalized = normalize_locale(prefs.locale)
+            if normalized is not None:
+                set_request_locale(normalized)
+                request.state.locale = normalized
+        except Exception:
+            pass
+
     llm = container.llm_provider.for_user(user_id)
     policy, smtp_configured = container.auth_service.get_instance_policy_summary()
     quota_dto = (
@@ -71,6 +84,10 @@ async def capabilities(
         "allow_user_byok": policy.allow_user_byok,
         "quota_enforcement_enabled": container.settings.quota_enforcement_enabled,
         "site": site_config_to_dto(policy),
+        "i18n": {
+            "default_locale": resolve_locale(policy.default_locale),
+            "supported_locales": list(SUPPORTED_LOCALES),
+        },
         "storage_backend": container.storage_backend,
         "blob_backend": container.blob_backend,
         "max_attachment_bytes": container.settings.attachment_max_bytes,
@@ -105,8 +122,10 @@ async def capabilities(
             "max_json_body_bytes": container.settings.max_json_body_bytes,
             "batch_threshold_chars": BATCH_THRESHOLD_CHARS,
             "max_task_title_chars": MAX_TITLE_CHARS,
+            "max_task_title_visual_units": MAX_TITLE_VISUAL_UNITS,
             "max_checklist_items": MAX_CHECKLIST_ITEMS,
             "max_checklist_item_chars": MAX_CHECKLIST_ITEM_CHARS,
+            "max_checklist_item_visual_units": MAX_CHECKLIST_ITEM_VISUAL_UNITS,
             "max_missing_slots": MAX_MISSING_SLOTS,
             "max_extensions_bytes": MAX_EXTENSIONS_BYTES,
         },

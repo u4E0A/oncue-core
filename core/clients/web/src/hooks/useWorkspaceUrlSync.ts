@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { useT } from "../i18n";
 import { buildWorkspaceSearch, parseWorkspaceUrl } from "../lib/urlState";
 import type { NavTarget } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
@@ -110,11 +111,15 @@ export function useWorkspaceUrlSync({ authenticated, siteName }: UseWorkspaceUrl
     prevTaskForUrlRef.current = inspectedTaskId;
   }, [authenticated, pathname, activeNav, calMode, weekOffset, inspectedTaskId]);
 
+  const { t, locale } = useT();
   useEffect(() => {
     if (typeof document === "undefined") return;
     const baseName = siteName?.trim() || "OnCue";
-    document.title = pathname === "/admin" ? `${baseName} · 管理后台` : baseName;
-  }, [siteName, pathname]);
+    document.title =
+      pathname === "/admin"
+        ? t("common.document.adminTitle", { siteName: baseName })
+        : baseName;
+  }, [siteName, pathname, locale, t]);
 
   return { pathname, setPathname, navigateTo };
 }
