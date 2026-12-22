@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
@@ -118,7 +118,10 @@ def _register_middleware(app: FastAPI, cfg: Settings, container: AppContainer) -
     )
 
     @app.middleware("http")
-    async def request_id_and_idempotency_middleware(request: Request, call_next: Callable[[Request], Any]) -> Response:
+    async def request_id_and_idempotency_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
         req_id = request.headers.get("X-Request-ID") or container.id_gen.new_id("req")
         request.state.request_id = req_id
 
@@ -166,7 +169,7 @@ def _register_middleware(app: FastAPI, cfg: Settings, container: AppContainer) -
                         headers={"X-Request-ID": req_id, "Idempotent-Replayed": "true"},
                     )
 
-                response: Response = await call_next(request)
+                response = await call_next(request)
                 if 200 <= response.status_code < 500:
                     resp_chunks = [chunk async for chunk in response.body_iterator]  # type: ignore[attr-defined]
                     resp_bytes = b"".join(resp_chunks)
