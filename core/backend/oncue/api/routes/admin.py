@@ -55,6 +55,17 @@ def _ensure_admin_enabled(container: AppContainer) -> None:
         raise NotFoundError("系统管理后台未启用。")
 
 
+def _require_enabled_admin(
+    admin_user: User = Depends(require_admin_session),
+    container: AppContainer = Depends(get_container),
+) -> User:
+    _ensure_admin_enabled(container)
+    return admin_user
+
+
+protected_router = APIRouter(dependencies=[Depends(_require_enabled_admin)])
+
+
 @router.post("/auth/step-up")
 async def admin_step_up(
     body: AdminStepUpRequest,
@@ -109,12 +120,10 @@ async def admin_logout(
     return {"status": "admin_logged_out"}
 
 
-@router.get("/auth/session")
+@protected_router.get("/auth/session")
 async def admin_session_status(
     admin_user: User = Depends(require_admin_session),
-    container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     return {"admin": admin_user_to_dto(admin_user)}
 
 
@@ -129,12 +138,11 @@ def _settings_dto(container: AppContainer, settings: Any, smtp_configured: bool)
     )
 
 
-@router.get("/overview")
+@protected_router.get("/overview")
 async def admin_overview(
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     stats, settings, smtp_configured = container.admin_service.get_overview()
     return {
         "admin": admin_user_to_dto(admin_user),
@@ -148,23 +156,20 @@ async def admin_overview(
     }
 
 
-@router.get("/settings")
+@protected_router.get("/settings")
 async def admin_get_settings(
-    _admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     settings, smtp_configured = container.admin_service.get_settings()
     return {"settings": _settings_dto(container, settings, smtp_configured)}
 
 
-@router.patch("/settings")
+@protected_router.patch("/settings")
 async def admin_patch_settings(
     body: AdminSettingsPatchRequest,
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     prev_settings, _ = container.admin_service.get_settings()
     settings, smtp_configured = container.admin_service.update_settings(
         admin_user,
@@ -225,13 +230,12 @@ async def admin_patch_settings(
     return {"settings": _settings_dto(container, settings, smtp_configured)}
 
 
-@router.post("/settings/test-smtp")
+@protected_router.post("/settings/test-smtp")
 async def admin_test_smtp(
     body: AdminTestSmtpRequest,
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     return container.admin_service.test_smtp(
         admin_user,
         to_email=body.to_email,
@@ -245,13 +249,12 @@ async def admin_test_smtp(
     )
 
 
-@router.post("/settings/test-llm")
+@protected_router.post("/settings/test-llm")
 async def admin_test_llm(
     body: LLMTestRequest = Body(default_factory=LLMTestRequest),
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     try:
         res = await container.llm_provider.for_instance().test_connection(
             role=body.role,
@@ -293,26 +296,23 @@ async def admin_test_llm(
     return res
 
 
-@router.post("/settings/llm-models")
+@protected_router.post("/settings/llm-models")
 async def admin_fetch_llm_models(
     body: LLMModelsFetchRequest,
-    _admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     return await container.llm_provider.for_instance().list_models(
         base_url_override=body.base_url,
         api_key_override=body.api_key,
     )
 
 
-@router.post("/notifications/broadcast")
+@protected_router.post("/notifications/broadcast")
 async def admin_broadcast_notification(
     body: AdminBroadcastNotificationRequest,
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     sent_count, ev = container.notification_service.broadcast_platform_notification(
         admin_user,
         title=body.title,
@@ -332,16 +332,14 @@ async def admin_broadcast_notification(
     return {"sent_count": sent_count}
 
 
-@router.get("/users")
+@protected_router.get("/users")
 async def admin_list_users(
     q: str = Query(default=""),
     status: Literal["all", "active", "disabled", "unverified", "admin"] = Query(default="all"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    _admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     users, total = container.admin_service.list_users(
         query=q, status_filter=status, limit=limit, offset=offset
     )
@@ -351,14 +349,13 @@ async def admin_list_users(
     }
 
 
-@router.patch("/users/{user_id}")
+@protected_router.patch("/users/{user_id}")
 async def admin_patch_user(
     user_id: str,
     body: AdminUserPatchRequest,
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     updated = container.admin_service.update_user_admin_flags(
         admin_user,
         user_id,
@@ -385,14 +382,13 @@ async def admin_patch_user(
     return {"user": admin_user_to_dto(updated)}
 
 
-@router.post("/users/{user_id}/reset-password")
+@protected_router.post("/users/{user_id}/reset-password")
 async def admin_reset_password(
     user_id: str,
     body: AdminResetPasswordRequest,
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     revoked = container.admin_service.force_reset_password(
         admin_user, user_id, body.new_password
     )
@@ -409,50 +405,44 @@ async def admin_reset_password(
     return {"reset": True, "revoked_sessions": revoked}
 
 
-@router.post("/users/{user_id}/revoke-sessions")
+@protected_router.post("/users/{user_id}/revoke-sessions")
 async def admin_revoke_user_sessions(
     user_id: str,
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     revoked = container.admin_service.revoke_user_sessions(admin_user, user_id)
     return {"revoked_sessions": revoked}
 
 
-@router.get("/audit-logs")
+@protected_router.get("/audit-logs")
 async def admin_list_audit_logs(
     action: str | None = Query(default=None),
     q: str = Query(default=""),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    _admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     logs, total = container.admin_service.list_audit_logs(
         action=action, query=q, limit=limit, offset=offset
     )
     return {"items": [admin_audit_to_dto(item) for item in logs], "total": total}
 
 
-@router.get("/prompts")
+@protected_router.get("/prompts")
 async def admin_list_prompts(
-    _admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     return {"items": container.admin_service.list_prompts()}
 
 
-@router.put("/prompts/{prompt_key}")
+@protected_router.put("/prompts/{prompt_key}")
 async def admin_update_prompt(
     prompt_key: str,
     body: AdminPromptUpdateRequest,
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     prompt = container.admin_service.update_prompt(
         admin_user,
         prompt_key,
@@ -476,12 +466,11 @@ def _safe_unlink(path: str) -> None:
         os.unlink(path)
 
 
-@router.get("/backup")
+@protected_router.get("/backup")
 async def admin_download_backup(
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> FileResponse:
-    _ensure_admin_enabled(container)
     if container.storage_backend != "sqlite":
         raise DomainError(
             "当前运行于外部数据库（"
@@ -509,14 +498,13 @@ async def admin_download_backup(
     )
 
 
-@router.post("/prompts/{prompt_key}/rollback")
+@protected_router.post("/prompts/{prompt_key}/rollback")
 async def admin_rollback_prompt(
     prompt_key: str,
     body: AdminPromptRollbackRequest,
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    _ensure_admin_enabled(container)
     prompt = container.admin_service.rollback_prompt(
         admin_user,
         prompt_key,
@@ -532,3 +520,6 @@ async def admin_rollback_prompt(
         ]
     )
     return {"prompt": prompt}
+
+
+router.include_router(protected_router)

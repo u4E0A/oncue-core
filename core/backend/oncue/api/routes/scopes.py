@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 
 from oncue.api.deps import AppContainer, enforce_ai_rate_limit, get_container, get_principal
+from oncue.api.routes.ai_helpers import prepare_user_ai_call
 from oncue.api.schemas import (
     AddRegisteredMemberRequest,
     AIScopeSuggestionsRequest,
@@ -25,9 +26,7 @@ from oncue.api.schemas import (
     scope_to_dto,
     task_to_dto,
 )
-from oncue.domain.errors import LLMNotConfiguredError
 from oncue.domain.models import Principal
-from oncue.domain.prompts import PROMPT_SPECS
 from oncue.orchestrator.task_suggestions import generate_ai_task_suggestions
 
 router = APIRouter(prefix="/api/v1")
@@ -104,18 +103,12 @@ async def generate_scope_ai_suggestions(
     ctx = container.schedule_service.build_scope_ai_suggest_context(
         principal, scope_id, assignee_id=body.assignee_id, hint=body.hint
     )
-    llm = container.llm_provider.for_user(principal.user_id)
-    if not llm.is_configured():
-        raise LLMNotConfiguredError("尚未配置 AI 模型，暂无法生成任务推荐。")
-    if principal.user_id:
-        container.auth_service.consume_ai_quota_or_raise(principal.user_id)
-
-    with container.uow_factory() as uow:
-        override = uow.admin.get_active_prompt("task_assign_suggest")
-        prompt_tpl = (
-            override.content if override is not None else PROMPT_SPECS["task_assign_suggest"].default_content
-        )
-
+    llm, prompt_tpl = prepare_user_ai_call(
+        container,
+        principal,
+        prompt_key="task_assign_suggest",
+        unconfigured_detail="尚未配置 AI 模型，暂无法生成任务推荐。",
+    )
     out = await generate_ai_task_suggestions(
         llm=llm,
         prompt_template=prompt_tpl,
@@ -373,4 +366,4 @@ async def get_scope(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     entry = container.scope_service.get_visible_scope(principal, scope_id)
-    return {"scope": scope_to_dto(entry["scope"], effective_tier=str(entry["effective_tier"]))}  # type: ignore[arg-type]
+    return {"scope": scope_to_dto(entry["scope"], effective_tier=entry["effective_tier"])}

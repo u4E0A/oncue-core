@@ -95,6 +95,86 @@ class TaskService:
             load_readable_task(uow, principal, task_id)
             return uow.tasks.list_audits(task_id)
 
+    @staticmethod
+    def _validate_scope_dependencies(
+        uow: UnitOfWork,
+        *,
+        task_id: str,
+        scope_id: str,
+        depends_on: list[str],
+    ) -> dict[str, TaskCard]:
+        dep_ids = list(dict.fromkeys(depends_on))
+        all_scope_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(scope_id, include_done=True)}
+        for dep_id in dep_ids:
+            if dep_id not in all_scope_tasks:
+                raise NotFoundError(f"前置任务 '{dep_id}' 不存在。")
+        if dep_ids:
+            detect_dependency_cycle(task_id, dep_ids, all_scope_tasks)
+        return all_scope_tasks
+
+    @staticmethod
+    def _acknowledge_fact_versions(
+        uow: UnitOfWork,
+        fact_refs: list[str],
+        *,
+        existing: dict[str, int] | None = None,
+    ) -> dict[str, int]:
+        ack_versions = existing if existing is not None else {}
+        for fid in fact_refs:
+            if fid not in ack_versions:
+                f_obj = uow.facts.get_fact(fid)
+                if f_obj is not None:
+                    ack_versions[fid] = f_obj.semantic_version
+        return ack_versions
+
+    @staticmethod
+    def _ensure_create_schedule_slot(
+        uow: UnitOfWork,
+        *,
+        scope_id: str,
+        assignee_id: str,
+        due_at: datetime,
+        duration_minutes: int,
+        mark_conflict_on_hard_lock: bool,
+        fallback_state: TaskState,
+    ) -> TaskState:
+        hard_overlaps, blocks = find_hard_lock_overlaps(
+            uow,
+            assignee_id=assignee_id,
+            start_at=due_at,
+            duration_minutes=duration_minutes,
+        )
+        if not hard_overlaps:
+            return fallback_state
+        if mark_conflict_on_hard_lock:
+            return TaskState.CONFLICT
+        prefs = uow.users.get_preferences(assignee_id)
+        scope = uow.scopes.get_scope(scope_id)
+        suggestions = suggest_free_slots(
+            search_from=due_at,
+            duration_minutes=duration_minutes,
+            blocks=blocks,
+            prefs=prefs,
+            scope=scope,
+        )
+        raise HardLockConflictError(
+            "目标时段已有锁定日程，无法直接排入。",
+            meta={
+                "conflicting_blocks": [
+                    {
+                        "start_at": b.start_at.isoformat(),
+                        "end_at": b.end_at.isoformat(),
+                        "rigidity": b.rigidity.value,
+                    }
+                    for b in sanitize_time_blocks(hard_overlaps)
+                ],
+                "suggested_slots": [
+                    {"start_at": s.start_at.isoformat(), "end_at": s.end_at.isoformat()}
+                    for s in suggestions
+                ],
+            },
+        )
+
     def create_task(
         self,
         principal: Principal,
@@ -136,74 +216,35 @@ class TaskService:
 
             task_id = self._id_gen.new_id("task")
             dep_ids = list(dict.fromkeys(depends_on or []))
-            all_scope_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(scope_id, include_done=True)}
-            for dep_id in dep_ids:
-                if dep_id not in all_scope_tasks:
-                    raise NotFoundError(f"前置任务 '{dep_id}' 不存在。")
-            if dep_ids:
-                detect_dependency_cycle(task_id, dep_ids, all_scope_tasks)
+            all_scope_tasks = self._validate_scope_dependencies(
+                uow, task_id=task_id, scope_id=scope_id, depends_on=dep_ids
+            )
 
-            # Determine initial state cleanly
             is_shadow = assignee_member is not None and assignee_member.status == MemberStatus.SHADOW
             is_self_or_personal = is_personal_scope(scope_id) or (
                 target_assignee == actor_id and target_assignee != "UNASSIGNED"
             )
             all_deps_done = all(all_scope_tasks[d].state == TaskState.DONE for d in dep_ids)
+            initial_state = (
+                (TaskState.READY if all_deps_done else TaskState.WAITING)
+                if (is_self_or_personal or is_shadow)
+                else TaskState.PENDING_CONFIRM
+            )
 
-            if is_self_or_personal or is_shadow:
-                initial_state = TaskState.READY if all_deps_done else TaskState.WAITING
-            else:
-                initial_state = TaskState.PENDING_CONFIRM
-
-            # Check hard lock conflict when assigning exact slot to a real user
             if time_mode == TimeMode.EXACT and due_at is not None and target_assignee != "UNASSIGNED" and not is_shadow:
                 due_at = normalize_utc_or_aware(due_at, now)
-                hard_overlaps, blocks = find_hard_lock_overlaps(
+                initial_state = self._ensure_create_schedule_slot(
                     uow,
+                    scope_id=scope_id,
                     assignee_id=target_assignee,
-                    start_at=due_at,
+                    due_at=due_at,
                     duration_minutes=duration_minutes,
+                    mark_conflict_on_hard_lock=mark_conflict_on_hard_lock,
+                    fallback_state=initial_state,
                 )
-                if hard_overlaps:
-                    if mark_conflict_on_hard_lock:
-                        initial_state = TaskState.CONFLICT
-                    else:
-                        prefs = uow.users.get_preferences(target_assignee)
-                        scope = uow.scopes.get_scope(scope_id)
-                        suggestions = suggest_free_slots(
-                            search_from=due_at,
-                            duration_minutes=duration_minutes,
-                            blocks=blocks,
-                            prefs=prefs,
-                            scope=scope,
-                        )
-                        raise HardLockConflictError(
-                            "目标时段已有锁定日程，无法直接排入。",
-                            meta={
-                                "conflicting_blocks": [
-                                    {
-                                        "start_at": b.start_at.isoformat(),
-                                        "end_at": b.end_at.isoformat(),
-                                        "rigidity": b.rigidity.value,
-                                    }
-                                    for b in sanitize_time_blocks(hard_overlaps)
-                                ],
-                                "suggested_slots": [
-                                    {
-                                        "start_at": s.start_at.isoformat(),
-                                        "end_at": s.end_at.isoformat(),
-                                    }
-                                    for s in suggestions
-                                ],
-                            },
-                        )
 
             clean_fact_refs = list(dict.fromkeys(fact_refs or []))
-            fact_ack_versions: dict[str, int] = {}
-            for fid in clean_fact_refs:
-                f_obj = uow.facts.get_fact(fid)
-                if f_obj is not None:
-                    fact_ack_versions[fid] = f_obj.semantic_version
+            fact_ack_versions = self._acknowledge_fact_versions(uow, clean_fact_refs)
 
             slots = [
                 MissingSlot(slot_id=self._id_gen.new_id("ms"), label=lbl.strip()[:24])
@@ -273,6 +314,170 @@ class TaskService:
             uow.commit()
             return task, [evt]
 
+    def _apply_update_fields(
+        self,
+        uow: UnitOfWork,
+        task: TaskCard,
+        now: datetime,
+        *,
+        title: str | None,
+        checklist: list[str] | None,
+        deliverable: str | None,
+        clear_deliverable: bool,
+        due_at: datetime | None,
+        clear_due_at: bool,
+        duration_minutes: int | None,
+        time_mode: TimeMode | None,
+        flex_window_end: datetime | None,
+        depends_on: list[str] | None,
+        fact_refs: list[str] | None,
+        unlock_fields: list[str] | None,
+        extensions: dict[str, dict[str, Any]] | None,
+        external_refs: dict[str, str] | None,
+    ) -> dict[str, Any] | None:
+        if title is not None:
+            task.title = title.strip()
+            task.locked_fields.add("title")
+        if checklist is not None:
+            task.checklist = [c.strip() for c in checklist if c.strip()]
+            task.locked_fields.add("checklist")
+        if clear_deliverable:
+            task.deliverable = None
+            task.locked_fields.add("deliverable")
+        elif deliverable is not None:
+            task.deliverable = deliverable.strip() or None
+            task.locked_fields.add("deliverable")
+        if time_mode is not None:
+            task.time_mode = time_mode
+            task.locked_fields.add("time_mode")
+        if clear_due_at:
+            task.due_at = None
+            task.locked_fields.add("due_at")
+        elif due_at is not None:
+            task.due_at = normalize_utc_or_aware(due_at, now)
+            if task.time_mode == TimeMode.TBD:
+                task.time_mode = TimeMode.EXACT
+            task.locked_fields.add("due_at")
+        if duration_minutes is not None:
+            task.duration_minutes = duration_minutes
+            task.locked_fields.add("duration_minutes")
+        if flex_window_end is not None:
+            task.flex_window_end = flex_window_end
+        cached_all_tasks: dict[str, TaskCard] | None = None
+        if depends_on is not None:
+            cached_all_tasks = self._validate_scope_dependencies(
+                uow, task_id=task.task_id, scope_id=task.scope_id, depends_on=depends_on
+            )
+            task.depends_on = list(dict.fromkeys(depends_on))
+            task.locked_fields.add("depends_on")
+        if fact_refs is not None:
+            clean_refs = list(dict.fromkeys(fact_refs))
+            self._acknowledge_fact_versions(uow, clean_refs, existing=task.fact_ack_versions)
+            task.fact_refs = clean_refs
+        if extensions is not None:
+            task.extensions = extensions
+        if external_refs is not None:
+            task.external_refs = external_refs
+        if unlock_fields:
+            for uf in unlock_fields:
+                task.locked_fields.discard(uf)
+        return cached_all_tasks
+
+    @staticmethod
+    def _recompute_post_update_state(
+        uow: UnitOfWork,
+        task: TaskCard,
+        actor_user_id: str | None,
+        *,
+        previous_state: TaskState,
+        schedule_edited: bool,
+        diffs: list[Any],
+        all_tasks: dict[str, TaskCard] | None,
+    ) -> dict[str, TaskCard] | None:
+        if (
+            task.state == TaskState.READY
+            and diffs
+            and actor_user_id != task.assignee_id
+            and not is_personal_scope(task.scope_id)
+            and task.assignee_id != "UNASSIGNED"
+        ):
+            member = uow.scopes.get_member(task.scope_id, task.assignee_id)
+            if member is None or member.status != MemberStatus.SHADOW:
+                task.state = TaskState.PENDING_CONFIRM
+                task.pending_diff = diffs
+
+        if task.state == TaskState.CONFLICT and schedule_edited:
+            is_self_or_shadow = (
+                is_personal_scope(task.scope_id)
+                or actor_user_id == task.assignee_id
+                or task.assignee_id == "UNASSIGNED"
+            )
+            if not is_self_or_shadow:
+                member = uow.scopes.get_member(task.scope_id, task.assignee_id)
+                is_self_or_shadow = member is not None and member.status == MemberStatus.SHADOW
+            if not is_self_or_shadow and diffs:
+                task.state = TaskState.PENDING_CONFIRM
+                task.pending_diff = diffs
+            else:
+                all_tasks = all_tasks or {
+                    t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)
+                }
+                task.state = resolve_ready_or_waiting(task, all_tasks)
+        elif task.state in {TaskState.READY, TaskState.WAITING}:
+            all_tasks = all_tasks or {
+                t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)
+            }
+            resolved_state = resolve_ready_or_waiting(task, all_tasks)
+            if resolved_state == TaskState.WAITING or previous_state == TaskState.WAITING:
+                task.state = resolved_state
+        return all_tasks
+
+    @staticmethod
+    def _apply_task_reassignment(
+        uow: UnitOfWork,
+        task: TaskCard,
+        principal: Principal,
+        *,
+        assignee_id: str,
+        now: datetime,
+        all_tasks: dict[str, TaskCard] | None,
+    ) -> None:
+        clean_assignee = assignee_id.strip() or "UNASSIGNED"
+        ensure_can_assign(
+            uow,
+            actor_id=principal.user_id or task.creator_id,
+            scope_id=task.scope_id,
+            target_user_id=clean_assignee,
+        )
+        target_member = None
+        if clean_assignee != "UNASSIGNED":
+            target_member = uow.scopes.get_member(task.scope_id, clean_assignee)
+            if target_member is None:
+                raise NotFoundError("指派对象不在当前工作区内。")
+        if clean_assignee == task.assignee_id:
+            return
+        task.assignee_id = clean_assignee
+        task.pending_handoff_to = None
+        if clean_assignee == "UNASSIGNED":
+            task.state = TaskState.CONFLICT
+        elif clean_assignee == principal.user_id or (
+            target_member is not None and target_member.status == MemberStatus.SHADOW
+        ):
+            scope_tasks = all_tasks or {
+                t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)
+            }
+            task.state = resolve_ready_or_waiting(task, scope_tasks)
+        else:
+            task.state = TaskState.PENDING_CONFIRM
+        uow.negotiations.close_open_for_task(
+            task.task_id,
+            status="ACCEPTED",
+            decision="reassign",
+            actor_id=principal.user_id,
+            decided_at=now,
+            kinds=("direct_decline",),
+        )
+
     def update_task(
         self,
         principal: Principal,
@@ -313,61 +518,26 @@ class TaskService:
                 "due_at": task.due_at.isoformat() if task.due_at else None,
                 "depends_on": list(task.depends_on),
             }
+            all_tasks = self._apply_update_fields(
+                uow,
+                task,
+                now,
+                title=title,
+                checklist=checklist,
+                deliverable=deliverable,
+                clear_deliverable=clear_deliverable,
+                due_at=due_at,
+                clear_due_at=clear_due_at,
+                duration_minutes=duration_minutes,
+                time_mode=time_mode,
+                flex_window_end=flex_window_end,
+                depends_on=depends_on,
+                fact_refs=fact_refs,
+                unlock_fields=unlock_fields,
+                extensions=extensions,
+                external_refs=external_refs,
+            )
 
-            if title is not None:
-                task.title = title.strip()
-                task.locked_fields.add("title")
-            if checklist is not None:
-                task.checklist = [c.strip() for c in checklist if c.strip()]
-                task.locked_fields.add("checklist")
-            if clear_deliverable:
-                task.deliverable = None
-                task.locked_fields.add("deliverable")
-            elif deliverable is not None:
-                task.deliverable = deliverable.strip() or None
-                task.locked_fields.add("deliverable")
-            if time_mode is not None:
-                task.time_mode = time_mode
-                task.locked_fields.add("time_mode")
-            if clear_due_at:
-                task.due_at = None
-                task.locked_fields.add("due_at")
-            elif due_at is not None:
-                due_at = normalize_utc_or_aware(due_at, now)
-                task.due_at = due_at
-                if task.time_mode == TimeMode.TBD:
-                    task.time_mode = TimeMode.EXACT
-                task.locked_fields.add("due_at")
-            if duration_minutes is not None:
-                task.duration_minutes = duration_minutes
-                task.locked_fields.add("duration_minutes")
-            if flex_window_end is not None:
-                task.flex_window_end = flex_window_end
-            if depends_on is not None:
-                all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
-                for dep_id in depends_on:
-                    if dep_id not in all_tasks:
-                        raise NotFoundError(f"前置任务 '{dep_id}' 不存在。")
-                detect_dependency_cycle(task.task_id, depends_on, all_tasks)
-                task.depends_on = list(dict.fromkeys(depends_on))
-                task.locked_fields.add("depends_on")
-            if fact_refs is not None:
-                clean_refs = list(dict.fromkeys(fact_refs))
-                for fid in clean_refs:
-                    if fid not in task.fact_ack_versions:
-                        f_obj = uow.facts.get_fact(fid)
-                        if f_obj is not None:
-                            task.fact_ack_versions[fid] = f_obj.semantic_version
-                task.fact_refs = clean_refs
-            if extensions is not None:
-                task.extensions = extensions
-            if external_refs is not None:
-                task.external_refs = external_refs
-            if unlock_fields:
-                for uf in unlock_fields:
-                    task.locked_fields.discard(uf)
-
-            # Check hard lock conflict when changing scheduled time or restoring EXACT schedule
             schedule_edited = (
                 due_at is not None or clear_due_at or time_mode is not None or duration_minutes is not None
             )
@@ -408,79 +578,19 @@ class TaskService:
             }
             diffs = compute_substantive_diff(before_snapshot, after_snapshot)
             previous_state = task.state
-
-            # READY substantive changes by non-assignee trigger re-confirmation with Diff
-            if (
-                task.state == TaskState.READY
-                and diffs
-                and principal.user_id != task.assignee_id
-                and not is_personal_scope(task.scope_id)
-                and task.assignee_id != "UNASSIGNED"
-            ):
-                member = uow.scopes.get_member(task.scope_id, task.assignee_id)
-                if member is None or member.status != MemberStatus.SHADOW:
-                    task.state = TaskState.PENDING_CONFIRM
-                    task.pending_diff = diffs
-
-            # Recover from CONFLICT when schedule fields were updated cleanly past hard-lock checks
-            if task.state == TaskState.CONFLICT and schedule_edited:
-                is_self_or_shadow = (
-                    is_personal_scope(task.scope_id)
-                    or principal.user_id == task.assignee_id
-                    or task.assignee_id == "UNASSIGNED"
-                )
-                if not is_self_or_shadow:
-                    member = uow.scopes.get_member(task.scope_id, task.assignee_id)
-                    is_self_or_shadow = member is not None and member.status == MemberStatus.SHADOW
-                if not is_self_or_shadow and diffs:
-                    task.state = TaskState.PENDING_CONFIRM
-                    task.pending_diff = diffs
-                else:
-                    all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
-                    task.state = resolve_ready_or_waiting(task, all_tasks)
-
-            # Recompute READY vs WAITING if deps changed while active
-            elif task.state in {TaskState.READY, TaskState.WAITING}:
-                all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
-                resolved_state = resolve_ready_or_waiting(task, all_tasks)
-                if resolved_state == TaskState.WAITING or previous_state == TaskState.WAITING:
-                    task.state = resolved_state
-
+            all_tasks = self._recompute_post_update_state(
+                uow,
+                task,
+                principal.user_id,
+                previous_state=previous_state,
+                schedule_edited=schedule_edited,
+                diffs=diffs,
+                all_tasks=all_tasks,
+            )
             if assignee_id is not None:
-                clean_assignee = assignee_id.strip() or "UNASSIGNED"
-                ensure_can_assign(
-                    uow,
-                    actor_id=principal.user_id or task.creator_id,
-                    scope_id=task.scope_id,
-                    target_user_id=clean_assignee,
+                self._apply_task_reassignment(
+                    uow, task, principal, assignee_id=assignee_id, now=now, all_tasks=all_tasks
                 )
-                target_member = None
-                if clean_assignee != "UNASSIGNED":
-                    target_member = uow.scopes.get_member(task.scope_id, clean_assignee)
-                    if target_member is None:
-                        raise NotFoundError("指派对象不在当前工作区内。")
-                if clean_assignee != task.assignee_id:
-                    task.assignee_id = clean_assignee
-                    task.pending_handoff_to = None
-                    if clean_assignee == "UNASSIGNED":
-                        task.state = TaskState.CONFLICT
-                    elif clean_assignee == principal.user_id or (
-                        target_member is not None and target_member.status == MemberStatus.SHADOW
-                    ):
-                        all_tasks = {
-                            t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)
-                        }
-                        task.state = resolve_ready_or_waiting(task, all_tasks)
-                    else:
-                        task.state = TaskState.PENDING_CONFIRM
-                    uow.negotiations.close_open_for_task(
-                        task.task_id,
-                        status="ACCEPTED",
-                        decision="reassign",
-                        actor_id=principal.user_id,
-                        decided_at=now,
-                        kinds=("direct_decline",),
-                    )
 
             validate_task_invariants(task)
             task.version += 1

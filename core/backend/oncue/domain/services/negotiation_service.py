@@ -20,7 +20,7 @@ from oncue.domain.models import (
     UserPreferences,
 )
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork, UoWFactory
-from oncue.domain.rules.dag import are_all_upstream_done, simulate_ripple
+from oncue.domain.rules.dag import simulate_ripple
 from oncue.domain.rules.governance import can_assign_to_member, can_negotiate_task
 from oncue.domain.rules.negotiation_reconcile import reconcile_negotiation_proposal
 from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access
@@ -315,62 +315,41 @@ class TaskNegotiationService:
                     explicit_assignee_id=assignee_id,
                 )
                 neg.status = "ACCEPTED"
-
             elif decision == "counter":
-                if deliverable is not None:
-                    task.deliverable = deliverable.strip() or None
-                if checklist is not None:
-                    task.checklist = [c.strip() for c in checklist if c.strip()]
-                if duration_minutes is not None:
-                    task.duration_minutes = max(15, min(480, duration_minutes))
-                if time_mode is not None:
-                    task.time_mode = time_mode
-                if due_at is not None:
-                    task.due_at = normalize_utc_or_aware(due_at, now)
-                    if time_mode is None:
-                        task.time_mode = TimeMode.EXACT
-                if task.assignee_id == "UNASSIGNED" and neg.initiator_id in members_map:
-                    task.assignee_id = neg.initiator_id
-                task.state = TaskState.PENDING_CONFIRM
-                neg.status = "COUNTERED"
-
+                self._apply_counter_terms(
+                    task,
+                    neg,
+                    members_map=members_map,
+                    now=now,
+                    deliverable=deliverable,
+                    checklist=checklist,
+                    duration_minutes=duration_minutes,
+                    time_mode=time_mode,
+                    due_at=due_at,
+                )
             elif decision == "reject":
                 neg.status = "REJECTED"
-
             elif decision == "reassign":
-                target_uid = (assignee_id or str(neg.proposed_changes.get("suggested_assignee_id") or "")).strip()
-                if not target_uid or target_uid == "UNASSIGNED":
-                    raise ValidationError("改派必须指定一位有效的团队成员。")
-                if target_uid not in members_map:
-                    raise NotFoundError("目标成员不在当前工作区内。")
-                ok, block_reason = can_assign_to_member(
+                self._apply_negotiation_reassignment(
+                    task,
+                    neg,
+                    actor_id=principal.user_id,
                     scope=scope,
-                    actor_user_id=principal.user_id,
-                    target_user_id=target_uid,
-                    members_by_user=members_map,
+                    members_map=members_map,
+                    all_tasks=all_tasks,
+                    assignee_id=assignee_id,
                 )
-                if not ok:
-                    raise ForbiddenScopeError(block_reason or "无权指派给目标成员。")
-                task.assignee_id = target_uid
-                task.pending_handoff_to = None
-                task.state = (
-                    (TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING)
-                    if target_uid == principal.user_id
-                    else TaskState.PENDING_CONFIRM
-                )
-                neg.status = "ACCEPTED"
-
             elif decision == "release_unassigned":
                 task.assignee_id = "UNASSIGNED"
                 task.pending_handoff_to = None
                 task.state = TaskState.CONFLICT
                 neg.status = "ACCEPTED"
-
             elif decision == "cancel_task":
-                if task.state in {TaskState.PENDING_CONFIRM, TaskState.WAITING, TaskState.CONFLICT}:
-                    task.state = TaskState.DONE
-                else:
-                    task.state = TaskState.CANCELLED_NOTICE
+                task.state = (
+                    TaskState.DONE
+                    if task.state in {TaskState.PENDING_CONFIRM, TaskState.WAITING, TaskState.CONFLICT}
+                    else TaskState.CANCELLED_NOTICE
+                )
                 task.pending_handoff_to = None
                 uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
                 neg.status = "ACCEPTED"
@@ -388,62 +367,142 @@ class TaskNegotiationService:
             neg.updated_at = now
             uow.negotiations.update(neg)
 
-            uow.tasks.append_audit(
-                TaskAuditEntry(
-                    audit_id=self._id_gen.new_id("aud"),
-                    task_id=task.task_id,
-                    actor_id=principal.user_id,
-                    action=f"negotiation_{decision}",
-                    diff={
-                        "negotiation_id": neg.negotiation_id,
-                        "decision": decision,
-                        "reply": clean_reply,
-                        "new_state": task.state.value,
-                        "assignee_id": task.assignee_id,
-                    },
-                    created_at=now,
-                )
-            )
-
-            decision_label = {
-                "accept": "已采纳你的协商建议",
-                "counter": "发起人提出了调整方案，请重新确认",
-                "reject": "发起人维持原安排，未采纳此次调整建议",
-                "reassign": "任务已改派给其他成员接手",
-                "release_unassigned": "任务已释放至待认领池",
-                "cancel_task": "任务已取消归档",
-            }[decision]
-            summary = f"{decision_label}{('：' + clean_reply) if clean_reply else ''}"
-
-            targets = tuple(
-                sorted(
-                    {
-                        uid
-                        for uid in (task.creator_id, task.assignee_id, neg.initiator_id, neg.recipient_id)
-                        if uid and uid != "UNASSIGNED"
-                    }
-                )
-            )
-            ev = emit_domain_event(
+            ev = self._record_negotiation_resolution(
                 uow,
-                self._id_gen,
-                self._clock,
-                event_type="task.negotiation_resolved",
-                scope_id=task.scope_id,
+                task=task,
+                neg=neg,
                 actor_id=principal.user_id,
-                target_user_ids=targets,
-                payload={
-                    "task_id": task.task_id,
-                    "scope_id": task.scope_id,
-                    "title": task.title,
-                    "negotiation_id": neg.negotiation_id,
-                    "decision": decision,
-                    "summary": summary,
-                    "version": task.version,
-                },
+                decision=decision,
+                clean_reply=clean_reply,
+                now=now,
             )
             uow.commit()
             return neg, task, [ev]
+
+    @staticmethod
+    def _apply_counter_terms(
+        task: TaskCard,
+        neg: TaskNegotiation,
+        *,
+        members_map: dict[str, Any],
+        now: datetime,
+        deliverable: str | None,
+        checklist: list[str] | None,
+        duration_minutes: int | None,
+        time_mode: TimeMode | None,
+        due_at: datetime | None,
+    ) -> None:
+        if deliverable is not None:
+            task.deliverable = deliverable.strip() or None
+        if checklist is not None:
+            task.checklist = [c.strip() for c in checklist if c.strip()]
+        if duration_minutes is not None:
+            task.duration_minutes = max(15, min(480, duration_minutes))
+        if time_mode is not None:
+            task.time_mode = time_mode
+        if due_at is not None:
+            task.due_at = normalize_utc_or_aware(due_at, now)
+            if time_mode is None:
+                task.time_mode = TimeMode.EXACT
+        if task.assignee_id == "UNASSIGNED" and neg.initiator_id in members_map:
+            task.assignee_id = neg.initiator_id
+        task.state = TaskState.PENDING_CONFIRM
+        neg.status = "COUNTERED"
+
+    @staticmethod
+    def _apply_negotiation_reassignment(
+        task: TaskCard,
+        neg: TaskNegotiation,
+        *,
+        actor_id: str,
+        scope: Any,
+        members_map: dict[str, Any],
+        all_tasks: dict[str, TaskCard],
+        assignee_id: str | None,
+    ) -> None:
+        target_uid = (assignee_id or str(neg.proposed_changes.get("suggested_assignee_id") or "")).strip()
+        if not target_uid or target_uid == "UNASSIGNED":
+            raise ValidationError("改派必须指定一位有效的团队成员。")
+        if target_uid not in members_map:
+            raise NotFoundError("目标成员不在当前工作区内。")
+        ok, block_reason = can_assign_to_member(
+            scope=scope,
+            actor_user_id=actor_id,
+            target_user_id=target_uid,
+            members_by_user=members_map,
+        )
+        if not ok:
+            raise ForbiddenScopeError(block_reason or "无权指派给目标成员。")
+        task.assignee_id = target_uid
+        task.pending_handoff_to = None
+        task.state = (
+            resolve_ready_or_waiting(task, all_tasks) if target_uid == actor_id else TaskState.PENDING_CONFIRM
+        )
+        neg.status = "ACCEPTED"
+
+    def _record_negotiation_resolution(
+        self,
+        uow: UnitOfWork,
+        *,
+        task: TaskCard,
+        neg: TaskNegotiation,
+        actor_id: str,
+        decision: TaskNegotiationLeaderDecision,
+        clean_reply: str,
+        now: datetime,
+    ) -> DomainEvent:
+        uow.tasks.append_audit(
+            TaskAuditEntry(
+                audit_id=self._id_gen.new_id("aud"),
+                task_id=task.task_id,
+                actor_id=actor_id,
+                action=f"negotiation_{decision}",
+                diff={
+                    "negotiation_id": neg.negotiation_id,
+                    "decision": decision,
+                    "reply": clean_reply,
+                    "new_state": task.state.value,
+                    "assignee_id": task.assignee_id,
+                },
+                created_at=now,
+            )
+        )
+        decision_label = {
+            "accept": "已采纳你的协商建议",
+            "counter": "发起人提出了调整方案，请重新确认",
+            "reject": "发起人维持原安排，未采纳此次调整建议",
+            "reassign": "任务已改派给其他成员接手",
+            "release_unassigned": "任务已释放至待认领池",
+            "cancel_task": "任务已取消归档",
+        }[decision]
+        summary = f"{decision_label}{('：' + clean_reply) if clean_reply else ''}"
+        targets = tuple(
+            sorted(
+                {
+                    uid
+                    for uid in (task.creator_id, task.assignee_id, neg.initiator_id, neg.recipient_id)
+                    if uid and uid != "UNASSIGNED"
+                }
+            )
+        )
+        return emit_domain_event(
+            uow,
+            self._id_gen,
+            self._clock,
+            event_type="task.negotiation_resolved",
+            scope_id=task.scope_id,
+            actor_id=actor_id,
+            target_user_ids=targets,
+            payload={
+                "task_id": task.task_id,
+                "scope_id": task.scope_id,
+                "title": task.title,
+                "negotiation_id": neg.negotiation_id,
+                "decision": decision,
+                "summary": summary,
+                "version": task.version,
+            },
+        )
 
     def _apply_proposal_to_task(
         self,

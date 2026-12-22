@@ -35,6 +35,12 @@ from oncue.domain.services.common import (
     normalize_utc_or_aware,
     require_scope_access,
 )
+from oncue.domain.services.types import (
+    InboxSnapshotDict,
+    ScheduleOverviewDict,
+    SearchMemberHit,
+    SearchResultDict,
+)
 
 
 class ScheduleService:
@@ -52,7 +58,7 @@ class ScheduleService:
         scope_id: str | None = None,
         include_done: bool = False,
         include_flex: bool = True,
-    ) -> dict[str, Any]:
+    ) -> ScheduleOverviewDict:
         ensure_permission(principal, "schedule:read")
         if not principal.user_id:
             raise ForbiddenScopeError("个人聚合视图需要用户身份。")
@@ -122,7 +128,7 @@ class ScheduleService:
                 tasks = [t for t in tasks if t.assignee_id == assignee_id]
             return tasks
 
-    def get_my_inbox(self, principal: Principal) -> dict[str, Any]:
+    def get_my_inbox(self, principal: Principal) -> InboxSnapshotDict:
         ensure_permission(principal, "schedule:read")
         if not principal.user_id:
             raise ForbiddenScopeError("待处理视图需要用户身份。")
@@ -241,7 +247,7 @@ class ScheduleService:
         *,
         include_archive: bool = False,
         limit: int = 20,
-    ) -> dict[str, Any]:
+    ) -> SearchResultDict:
         ensure_permission(principal, "tasks:read")
         q = query.strip()
         if not q:
@@ -265,7 +271,7 @@ class ScheduleService:
                 for f in uow.facts.list_all_accessible_facts([s for s in scope_ids if not is_personal_scope(s)])
                 if q.lower() in f.label.lower() or q.lower() in f.definition.lower() or q.lower() in f.value.lower()
             ][:10]
-            seen_members: dict[str, dict[str, Any]] = {}
+            seen_members: dict[str, SearchMemberHit] = {}
             q_member = q.lstrip("@").lower()
             for sid in scope_ids:
                 if is_personal_scope(sid):

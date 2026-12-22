@@ -43,6 +43,7 @@ from oncue.domain.services.common import (
     resolve_scope_quota_owner_id,
 )
 from oncue.domain.services.task_support import sync_time_block
+from oncue.domain.services.types import VisibleScopeEntry
 
 
 class ScopeService:
@@ -89,10 +90,10 @@ class ScopeService:
                 },
             )
 
-    def list_visible_scopes(self, principal: Principal) -> list[dict[str, object]]:
+    def list_visible_scopes(self, principal: Principal) -> list[VisibleScopeEntry]:
         ensure_permission(principal, "schedule:read")
         with self._uow() as uow:
-            results: list[dict[str, object]] = []
+            results: list[VisibleScopeEntry] = []
             if principal.user_id and principal.principal_type in {"user", "pat"}:
                 p_scope = uow.scopes.get_scope(f"personal/{principal.user_id}")
                 if p_scope and (principal.allowed_scope_ids is None or p_scope.scope_id in principal.allowed_scope_ids):
@@ -127,7 +128,7 @@ class ScopeService:
             return ScopeTier.SCOPED.value
         return ScopeTier.SHARED.value
 
-    def get_visible_scope(self, principal: Principal, scope_id: str) -> dict[str, object]:
+    def get_visible_scope(self, principal: Principal, scope_id: str) -> VisibleScopeEntry:
         """Load a single scope if visible to principal (without scanning links of all scopes)."""
         ensure_permission(principal, "schedule:read")
         if principal.allowed_scope_ids is not None and scope_id not in principal.allowed_scope_ids:
