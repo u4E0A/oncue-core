@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Sequence
 from copy import deepcopy
 from datetime import datetime, timedelta
 from typing import Any, TypedDict
@@ -16,23 +16,23 @@ from oncue.domain.context_builder import ContextBuilder
 from oncue.domain.models import PerspectiveMeta
 from oncue.domain.ports import Clock, EventBus, LLMProvider, UoWFactory
 from oncue.domain.rules.perspective import (
-    _has_ambiguous_name_reference,
+    has_ambiguous_name_reference,
     resolve_deterministic_assignee,
 )
-from oncue.domain.rules.reconcile import reconcile_draft_proposals
 from oncue.domain.services import TaskService
 from oncue.orchestrator.common import (
+    StageCallback,
     build_stage_emitter,
     commit_drafts_in_order,
     format_calendar_reference,
     format_member_roster,
-    item_to_proposal,
     load_rendered_prompt,
     perspective_from_state,
     principal_from_state,
     proposal_to_dict,
+    reconcile_scope_drafts,
 )
-from oncue.orchestrator.schemas import IngestExtractionOutput, PlannerFixOutput
+from oncue.orchestrator.schemas import ExtractedTaskItem, IngestExtractionOutput, PlannerFixOutput
 from oncue.orchestrator.tools import DomainTools
 
 
@@ -91,73 +91,68 @@ def enforce_dag_chronology(drafts: list[dict[str, Any]]) -> list[dict[str, Any]]
     return items
 
 
-def build_planner_graph(
-    *,
-    uow_factory: UoWFactory,
-    clock: Clock,
-    llm_factory: Callable[[str | None], LLMProvider],
-    task_service: TaskService,
-    checkpointer: BaseCheckpointSaver[Any],
-    event_bus: EventBus | None = None,
-    stage_callback: Callable[..., Any] | None = None,
-) -> Any:
-    tools = DomainTools(uow_factory)
-    ctx_builder = ContextBuilder()
-    _emit_stage = build_stage_emitter(stage_callback)
+class _PlannerNodes:
+    """Stateless node implementations for PlannerGraph."""
 
-    def _reconcile_items(state: PlannerState, items: list[Any]) -> list[dict[str, Any]]:
-        now = clock.now()
+    def __init__(
+        self,
+        *,
+        uow_factory: UoWFactory,
+        clock: Clock,
+        llm_factory: Callable[[str | None], LLMProvider],
+        task_service: TaskService,
+        event_bus: EventBus | None,
+        emit_stage: Callable[[str, str, dict[str, Any] | None], Awaitable[None]],
+    ) -> None:
+        self._uow_factory = uow_factory
+        self._clock = clock
+        self._llm_factory = llm_factory
+        self._task_service = task_service
+        self._event_bus = event_bus
+        self._emit_stage = emit_stage
+        self._tools = DomainTools(uow_factory)
+        self._ctx_builder = ContextBuilder()
+
+    def _reconcile_items(self, state: PlannerState, items: Sequence[ExtractedTaskItem]) -> list[dict[str, Any]]:
         persp = perspective_from_state(state)
-        with uow_factory() as uow:
-            scope = uow.scopes.get_scope(state["scope_id"])
-            members = uow.scopes.list_members(state["scope_id"])
-            prefs_map = {m.user_id: p for m in members if (p := uow.users.get_preferences(m.user_id)) is not None}
-            valid_facts = {f.fact_id for f in uow.facts.list_facts_in_scope(state["scope_id"])}
-
         # Reconcile under group_chat rules first so explicit member assignments (even without literal excerpt name)
         # stay intact; then promote unattributed self_composer items ('self'/'unspecified') unless outsider/ambiguous.
-        reconciled = reconcile_draft_proposals(
-            proposals=[item_to_proposal(it) for it in items],
+        _, members, reconciled = reconcile_scope_drafts(
+            self._uow_factory,
+            scope_id=state["scope_id"],
+            items=items,
             raw_text=state["goal_text"],
             perspective=PerspectiveMeta(persp.speaker_id, persp.addressee_id, "group_chat"),
-            scope=scope,
-            scope_members=members,
-            prefs_by_user=prefs_map,
-            is_personal_scope=state["scope_id"].startswith("personal/"),
-            valid_fact_ids=valid_facts,
-            now=now,
+            now=self._clock.now(),
         )
         if persp.input_mode == "self_composer":
+            is_personal = state["scope_id"].startswith("personal/")
             for d in reconciled:
-                if d.assignee_id != "UNASSIGNED":
-                    continue
-                if d.assignee_relation in ("outsider", "ambiguous", "addressee"):
+                if d.assignee_id != "UNASSIGNED" or d.assignee_relation in ("outsider", "ambiguous", "addressee"):
                     continue
                 slice_text = d.source_excerpt or state["goal_text"]
-                if _has_ambiguous_name_reference(slice_text, members):
+                if has_ambiguous_name_reference(slice_text, members):
                     continue
                 d.assignee_id = resolve_deterministic_assignee(
                     text=slice_text,
                     candidate_assignee="UNASSIGNED",
                     perspective=persp,
                     scope_members=members,
-                    is_personal_scope=state["scope_id"].startswith("personal/"),
+                    is_personal_scope=is_personal,
                     full_raw_text=state["goal_text"],
                     assignee_relation=d.assignee_relation,
                 )
         return enforce_dag_chronology([proposal_to_dict(p) for p in reconciled])
 
-    async def generate_plan(state: PlannerState) -> dict[str, Any]:
-        await _emit_stage(state["run_id"], "planning", None)
+    async def generate_plan(self, state: PlannerState) -> dict[str, Any]:
+        await self._emit_stage(state["run_id"], "planning", None)
         principal = principal_from_state(state)
         persp = perspective_from_state(state)
-        with uow_factory() as uow:
-            ctx = ctx_builder.build_for_scope(uow, principal, state["scope_id"])
-        llm = llm_factory(state["actor_id"])
-        now = clock.now()
-        cal_ref = format_calendar_reference(now)
-        roster_text = format_member_roster(list(ctx.members))
-        radar = tools.get_member_radar(
+        with self._uow_factory() as uow:
+            ctx = self._ctx_builder.build_for_scope(uow, principal, state["scope_id"])
+        llm = self._llm_factory(state["actor_id"])
+        now = self._clock.now()
+        radar = self._tools.get_member_radar(
             state["scope_id"],
             persp.speaker_id,
             from_at=now,
@@ -165,15 +160,15 @@ def build_planner_graph(
         )
         hard_locks = [b for b in radar.get("blocks", []) if b.get("rigidity") == "HARD_LOCK"]
         sys_prompt = load_rendered_prompt(
-            uow_factory,
+            self._uow_factory,
             "planner_generate",
             {
-                "calendar_ref": cal_ref,
+                "calendar_ref": format_calendar_reference(now),
                 "scope_id": state["scope_id"],
                 "input_mode": persp.input_mode,
                 "speaker_id": persp.speaker_id,
                 "addressee_id": str(persp.addressee_id or "None"),
-                "roster_text": roster_text,
+                "roster_text": format_member_roster(list(ctx.members)),
                 "canonical_facts": json.dumps(list(ctx.facts), ensure_ascii=False),
                 "hot_tasks": json.dumps(list(ctx.hot_tasks), ensure_ascii=False),
                 "hard_locks": json.dumps(hard_locks, ensure_ascii=False),
@@ -190,27 +185,26 @@ def build_planner_graph(
         return {
             "stage": "verifying",
             "context_summary": {"members": list(ctx.members), "facts": list(ctx.facts)},
-            "drafts": _reconcile_items(state, out.tasks),
+            "drafts": self._reconcile_items(state, out.tasks),
             "fix_attempts": 0,
         }
 
-    async def verify_conflicts(state: PlannerState) -> dict[str, Any]:
-        await _emit_stage(state["run_id"], "checking_conflicts", None)
-        conflicts = tools.check_conflicts(state["scope_id"], state.get("drafts", []))
-        return {"conflicts": conflicts}
+    async def verify_conflicts(self, state: PlannerState) -> dict[str, Any]:
+        await self._emit_stage(state["run_id"], "checking_conflicts", None)
+        return {"conflicts": self._tools.check_conflicts(state["scope_id"], state.get("drafts", []))}
 
+    @staticmethod
     def route_after_verify(state: PlannerState) -> str:
         if state.get("conflicts") and state.get("fix_attempts", 0) < 3:
             return "fix_conflicts"
         return "human_confirm"
 
-    async def fix_conflicts(state: PlannerState) -> dict[str, Any]:
-        llm = llm_factory(state["actor_id"])
-        cal_ref = format_calendar_reference(clock.now())
+    async def fix_conflicts(self, state: PlannerState) -> dict[str, Any]:
+        llm = self._llm_factory(state["actor_id"])
         sys_prompt = load_rendered_prompt(
-            uow_factory,
+            self._uow_factory,
             "planner_fix",
-            {"calendar_ref": cal_ref},
+            {"calendar_ref": format_calendar_reference(self._clock.now())},
         )
         out = await llm.generate_structured(
             role="planning",
@@ -224,11 +218,11 @@ def build_planner_graph(
             output_schema=PlannerFixOutput,
         )
         return {
-            "drafts": _reconcile_items(state, out.tasks),
+            "drafts": self._reconcile_items(state, out.tasks),
             "fix_attempts": state.get("fix_attempts", 0) + 1,
         }
 
-    async def human_confirm(state: PlannerState) -> dict[str, Any]:
+    async def human_confirm(self, state: PlannerState) -> dict[str, Any]:
         resume_val = interrupt(
             {
                 "kind": "planner_dag",
@@ -242,34 +236,53 @@ def build_planner_graph(
             return {"drafts": resume_val["approved_tasks"]}
         return {}
 
-    async def commit_plan(state: PlannerState) -> dict[str, Any]:
+    async def commit_plan(self, state: PlannerState) -> dict[str, Any]:
         principal = principal_from_state(state)
         committed, emitted_events = commit_drafts_in_order(
-            task_service=task_service,
+            task_service=self._task_service,
             principal=principal,
             scope_id=state["scope_id"],
             drafts=list(state.get("drafts", [])),
-            default_tz=clock.now().tzinfo,
+            default_tz=self._clock.now().tzinfo,
             fallback_source_text=state["goal_text"],
             include_source_spans=False,
             include_task_deps=False,
         )
-        if event_bus is not None and emitted_events:
-            await event_bus.publish(emitted_events)
+        if self._event_bus is not None and emitted_events:
+            await self._event_bus.publish(emitted_events)
         return {"stage": "completed", "committed_task_ids": committed}
 
+
+def build_planner_graph(
+    *,
+    uow_factory: UoWFactory,
+    clock: Clock,
+    llm_factory: Callable[[str | None], LLMProvider],
+    task_service: TaskService,
+    checkpointer: BaseCheckpointSaver[Any],
+    event_bus: EventBus | None = None,
+    stage_callback: StageCallback | None = None,
+) -> Any:
+    nodes = _PlannerNodes(
+        uow_factory=uow_factory,
+        clock=clock,
+        llm_factory=llm_factory,
+        task_service=task_service,
+        event_bus=event_bus,
+        emit_stage=build_stage_emitter(stage_callback),
+    )
     builder = StateGraph(PlannerState)
-    builder.add_node("generate_plan", generate_plan)
-    builder.add_node("verify_conflicts", verify_conflicts)
-    builder.add_node("fix_conflicts", fix_conflicts)
-    builder.add_node("human_confirm", human_confirm)
-    builder.add_node("commit_plan", commit_plan)
+    builder.add_node("generate_plan", nodes.generate_plan)
+    builder.add_node("verify_conflicts", nodes.verify_conflicts)
+    builder.add_node("fix_conflicts", nodes.fix_conflicts)
+    builder.add_node("human_confirm", nodes.human_confirm)
+    builder.add_node("commit_plan", nodes.commit_plan)
 
     builder.add_edge(START, "generate_plan")
     builder.add_edge("generate_plan", "verify_conflicts")
     builder.add_conditional_edges(
         "verify_conflicts",
-        route_after_verify,
+        nodes.route_after_verify,
         {"fix_conflicts": "fix_conflicts", "human_confirm": "human_confirm"},
     )
     builder.add_edge("fix_conflicts", "verify_conflicts")

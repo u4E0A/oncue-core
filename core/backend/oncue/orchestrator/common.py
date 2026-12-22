@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import calendar
-import inspect
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any, Literal, cast
 
@@ -14,12 +13,15 @@ from oncue.domain.models import (
     PerspectiveMeta,
     Principal,
     PromptKey,
+    Scope,
+    ScopeMember,
     SourceSpan,
     TimeAnchor,
     TimeMode,
 )
 from oncue.domain.ports import IdGenerator, UoWFactory
 from oncue.domain.prompts import PROMPT_SPECS, render_prompt_template
+from oncue.domain.rules.reconcile import reconcile_draft_proposals
 from oncue.domain.services import TaskService
 from oncue.orchestrator.schemas import ExtractedTaskItem
 
@@ -173,31 +175,47 @@ def proposal_to_dict(p: DraftTaskProposal) -> dict[str, Any]:
     }
 
 
+StageCallback = Callable[[str, str, dict[str, Any] | None], Awaitable[None]]
+
+
+def reconcile_scope_drafts(
+    uow_factory: UoWFactory,
+    *,
+    scope_id: str,
+    items: Sequence[ExtractedTaskItem],
+    raw_text: str,
+    perspective: PerspectiveMeta,
+    now: datetime,
+) -> tuple[Scope | None, list[ScopeMember], list[DraftTaskProposal]]:
+    """Load scope metadata/preferences/facts and run deterministic draft reconciliation."""
+    with uow_factory() as uow:
+        scope = uow.scopes.get_scope(scope_id)
+        members = uow.scopes.list_members(scope_id)
+        prefs_map = {m.user_id: p for m in members if (p := uow.users.get_preferences(m.user_id)) is not None}
+        valid_facts = {f.fact_id for f in uow.facts.list_facts_in_scope(scope_id)}
+
+    reconciled = reconcile_draft_proposals(
+        proposals=[item_to_proposal(it) for it in items],
+        raw_text=raw_text,
+        perspective=perspective,
+        scope=scope,
+        scope_members=members,
+        prefs_by_user=prefs_map,
+        is_personal_scope=scope_id.startswith("personal/"),
+        valid_fact_ids=valid_facts,
+        now=now,
+    )
+    return scope, members, reconciled
+
+
 def build_stage_emitter(
-    stage_callback: Callable[..., Any] | None,
+    stage_callback: StageCallback | None,
 ) -> Callable[[str, str, dict[str, Any] | None], Awaitable[None]]:
-    """Build an async stage emitter compatible with both 2-arg and 3-arg callbacks."""
-    accepts_meta = False
-    if stage_callback is not None:
-        try:
-            sig = inspect.signature(stage_callback)
-            pos_params = [
-                p
-                for p in sig.parameters.values()
-                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-            ]
-            has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
-            accepts_meta = has_varargs or "meta" in sig.parameters or len(pos_params) >= 3
-        except (TypeError, ValueError):
-            accepts_meta = False
+    """Build a uniform async stage progress emitter."""
 
     async def _emit(run_id: str, stage: str, meta: dict[str, Any] | None = None) -> None:
-        if stage_callback is None:
-            return
-        if accepts_meta:
+        if stage_callback is not None:
             await stage_callback(run_id, stage, meta)
-        else:
-            await stage_callback(run_id, stage)
 
     return _emit
 

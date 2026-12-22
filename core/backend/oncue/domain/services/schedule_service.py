@@ -120,7 +120,7 @@ class ScheduleService:
     ) -> list[TaskCard]:
         ensure_permission(principal, "schedule:read")
         with self._uow() as uow:
-            _, is_member, links = require_scope_access(uow, principal, scope_id, write=False)
+            _, is_member, links, _ = require_scope_access(uow, principal, scope_id, write=False)
             tasks = uow.tasks.list_tasks_in_scope(scope_id, include_done=include_done)
             if not is_member and any(lk.tier == ScopeTier.FEDERATED for lk in links):
                 tasks = [t for t in tasks if t.contract_bridge_id is not None]
@@ -190,7 +190,7 @@ class ScheduleService:
         end = normalize_utc_or_aware(to_at or (start + timedelta(days=7)), now)
 
         with self._uow() as uow:
-            scope, is_member, links = require_scope_access(uow, principal, scope_id, write=False)
+            scope, is_member, links, _ = require_scope_access(uow, principal, scope_id, write=False)
             assert scope is not None  # require_exists=True raises NotFoundError if missing
             if not is_member and any(lk.tier == ScopeTier.FEDERATED for lk in links):
                 raise ForbiddenScopeError("当前关联模式不支持查看对方成员日程。")
@@ -308,7 +308,7 @@ class ScheduleService:
         assignee_id: str | None = None,
         write: bool = False,
     ) -> dict[str, Any]:
-        scope, _, _ = require_scope_access(uow, principal, scope_id, write=write)
+        scope, _, _, _ = require_scope_access(uow, principal, scope_id, write=write)
         members = uow.scopes.list_members(scope_id)
         scope_tasks = uow.tasks.list_tasks_in_scope(scope_id, include_done=False)
         members_with_load: list[tuple[ScopeMember, int]] = [
@@ -461,7 +461,7 @@ class ScheduleService:
     ) -> list[dict[str, Any]]:
         ensure_permission(principal, "tasks:write")
         with self._uow() as uow:
-            scope, _, _ = require_scope_access(uow, principal, scope_id, write=True)
+            scope, _, _, _ = require_scope_access(uow, principal, scope_id, write=True)
             members = uow.scopes.list_members(scope_id)
             valid_ids = {m.user_id for m in members}
             member_names = {m.user_id: m.display_name for m in members}

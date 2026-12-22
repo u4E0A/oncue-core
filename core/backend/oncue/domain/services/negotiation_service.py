@@ -52,22 +52,33 @@ class TaskNegotiationService:
     def _uow(self) -> UnitOfWork:
         return self._uow_factory()
 
+    @staticmethod
+    def _load_negotiable_task(
+        uow: UnitOfWork,
+        principal: Principal,
+        task_id: str,
+    ) -> tuple[TaskCard, Any, list[Any]]:
+        if not principal.user_id:
+            raise ForbiddenScopeError("任务协商需要明确的用户身份。")
+        task = uow.tasks.get_task(task_id)
+        if task is None:
+            raise NotFoundError("任务不存在。")
+        scope = uow.scopes.get_scope(task.scope_id)
+        members = uow.scopes.list_members(task.scope_id)
+        is_member = any(m.user_id == principal.user_id for m in members)
+        ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
+        allowed, reason = can_negotiate_task(actor_user_id=principal.user_id, task=task)
+        if not allowed:
+            raise ForbiddenScopeError(reason or "当前状态不可发起协商。")
+        return task, scope, members
+
     def build_parse_context(self, principal: Principal, task_id: str) -> dict[str, Any]:
         ensure_permission(principal, "tasks:act")
         if not principal.user_id:
             raise ForbiddenScopeError("任务协商需要明确的用户身份。")
         now = self._clock.now()
         with self._uow() as uow:
-            task = uow.tasks.get_task(task_id)
-            if task is None:
-                raise NotFoundError("任务不存在。")
-            scope = uow.scopes.get_scope(task.scope_id)
-            members = uow.scopes.list_members(task.scope_id)
-            is_member = any(m.user_id == principal.user_id for m in members)
-            ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
-            allowed, reason = can_negotiate_task(actor_user_id=principal.user_id, task=task)
-            if not allowed:
-                raise ForbiddenScopeError(reason or "当前状态不可发起协商。")
+            task, scope, members = self._load_negotiable_task(uow, principal, task_id)
 
             prefs = uow.users.get_preferences(principal.user_id)
             work_start, work_end, tz_name = resolve_work_window(prefs, scope)
@@ -108,16 +119,7 @@ class TaskNegotiationService:
         if not principal.user_id:
             raise ForbiddenScopeError("任务协商需要明确的用户身份。")
         with self._uow() as uow:
-            task = uow.tasks.get_task(task_id)
-            if task is None:
-                raise NotFoundError("任务不存在。")
-            scope = uow.scopes.get_scope(task.scope_id)
-            members = uow.scopes.list_members(task.scope_id)
-            is_member = any(m.user_id == principal.user_id for m in members)
-            ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
-            allowed, reason = can_negotiate_task(actor_user_id=principal.user_id, task=task)
-            if not allowed:
-                raise ForbiddenScopeError(reason or "当前状态不可发起协商。")
+            task, scope, members = self._load_negotiable_task(uow, principal, task_id)
 
             prefs_by_user = self._load_member_prefs(uow, members)
             clean_stance, clean_summary, changes = reconcile_negotiation_proposal(
@@ -163,16 +165,7 @@ class TaskNegotiationService:
         pc = proposed_changes or {}
 
         with self._uow() as uow:
-            task = uow.tasks.get_task(task_id)
-            if task is None:
-                raise NotFoundError("任务不存在。")
-            scope = uow.scopes.get_scope(task.scope_id)
-            members = uow.scopes.list_members(task.scope_id)
-            is_member = any(m.user_id == principal.user_id for m in members)
-            ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
-            allowed, reason = can_negotiate_task(actor_user_id=principal.user_id, task=task)
-            if not allowed:
-                raise ForbiddenScopeError(reason or "当前状态不可发起协商。")
+            task, scope, members = self._load_negotiable_task(uow, principal, task_id)
 
             prefs_by_user = self._load_member_prefs(uow, members)
             clean_stance, clean_summary, clean_changes = reconcile_negotiation_proposal(
@@ -766,16 +759,7 @@ class TaskNegotiationService:
         if not principal.user_id:
             raise ForbiddenScopeError("任务协商需要明确的用户身份。")
         with self._uow() as uow:
-            task = uow.tasks.get_task(task_id)
-            if task is None:
-                raise NotFoundError("任务不存在。")
-            scope = uow.scopes.get_scope(task.scope_id)
-            members = uow.scopes.list_members(task.scope_id)
-            is_member = any(m.user_id == principal.user_id for m in members)
-            ensure_scope_access(principal, task.scope_id, is_member=is_member, write=True)
-            allowed, reason = can_negotiate_task(actor_user_id=principal.user_id, task=task)
-            if not allowed:
-                raise ForbiddenScopeError(reason or "当前状态不可发起协商。")
+            task, scope, members = self._load_negotiable_task(uow, principal, task_id)
             prefs_by_user = self._load_member_prefs(uow, members)
             member_names = {m.user_id: m.display_name for m in members}
             all_tasks_by_id = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}

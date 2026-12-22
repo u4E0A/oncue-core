@@ -7,6 +7,7 @@ from datetime import datetime
 
 from oncue.domain.models import PlanTier, User
 from oncue.infra.sql.dialect import RowMapping
+from oncue.infra.sql.repositories.base import row_get
 
 
 def encode_datetime(dt: datetime | None) -> str | None:
@@ -26,7 +27,7 @@ def decode_required_datetime(val: object) -> datetime:
 
 def user_from_row(row: RowMapping) -> User:
     cols = set(row.keys())
-    raw_tier = str(row["plan_tier"] or "free") if "plan_tier" in cols else "free"
+    raw_tier = str(row_get(row, cols, "plan_tier", "free") or "free")
     plan_tier: PlanTier = "pro" if raw_tier == "pro" else ("unlimited" if raw_tier == "unlimited" else "free")
     return User(
         user_id=str(row["user_id"]),
@@ -36,8 +37,8 @@ def user_from_row(row: RowMapping) -> User:
         password_hash=str(row["password_hash"]),
         platform_uids=json.loads(row["platform_uids_json"]),
         created_at=decode_datetime(row["created_at"]),
-        is_instance_admin=bool(row["is_instance_admin"]) if "is_instance_admin" in cols else False,
-        is_disabled=bool(row["is_disabled"]) if "is_disabled" in cols else False,
-        email_verified_at=(decode_datetime(row["email_verified_at"]) if "email_verified_at" in cols else None),
+        is_instance_admin=bool(row_get(row, cols, "is_instance_admin", False)),
+        is_disabled=bool(row_get(row, cols, "is_disabled", False)),
+        email_verified_at=decode_datetime(row_get(row, cols, "email_verified_at")),
         plan_tier=plan_tier,
     )

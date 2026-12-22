@@ -3,7 +3,6 @@
 from oncue.infra.sql.checkpointer import (
     ManagedCheckpointer,
     ManagedDatabaseCheckpointer,
-    ManagedSQLCheckpointer,
     SQLCheckpointer,
 )
 from oncue.infra.sql.dialect import (
@@ -29,7 +28,6 @@ __all__ = [
     "DBConnection",
     "ManagedCheckpointer",
     "ManagedDatabaseCheckpointer",
-    "ManagedSQLCheckpointer",
     "MySQLDialect",
     "PostgreSQLDialect",
     "RowMapping",

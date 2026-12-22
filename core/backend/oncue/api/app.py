@@ -68,32 +68,46 @@ def _problem_response(
     )
 
 
-def create_app(
-    settings: Settings | None = None,
-    *,
-    container_override: AppContainer | None = None,
-) -> FastAPI:
-    cfg = settings or Settings()
-    container = container_override or AppContainer.build(cfg)
-
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        app.state.container = container
-        await container.startup()
-        try:
-            yield
-        finally:
-            await container.shutdown()
-
-    app = FastAPI(
-        title="OnCue API",
-        version=__version__,
-        openapi_url="/api/v1/openapi.json",
-        docs_url="/api/v1/docs",
-        lifespan=lifespan,
+def _body_too_large_response(max_bytes: int, path: str, req_id: str) -> JSONResponse:
+    return _problem_response(
+        status=413,
+        code="REQUEST_TOO_LARGE",
+        title="Request body exceeds maximum allowed size",
+        detail=f"请求体大小超出上限（最大 {max_bytes} 字节）。",
+        instance=path,
+        request_id=req_id,
+        meta={"max_bytes": max_bytes},
     )
-    app.state.container = container
 
+
+async def _enforce_json_body_limit(request: Request, cfg: Settings, req_id: str) -> JSONResponse | None:
+    raw_cl = request.headers.get("content-length")
+    if raw_cl:
+        try:
+            cl_val = int(raw_cl)
+        except ValueError:
+            return _problem_response(
+                status=400,
+                code="VALIDATION_ERROR",
+                title="Invalid Content-Length header",
+                detail="请求 Content-Length 头格式无效。",
+                instance=request.url.path,
+                request_id=req_id,
+            )
+        if cl_val > cfg.max_json_body_bytes:
+            return _body_too_large_response(cfg.max_json_body_bytes, request.url.path, req_id)
+    body_chunks: list[bytes] = []
+    total_bytes = 0
+    async for chunk in request.stream():
+        total_bytes += len(chunk)
+        if total_bytes > cfg.max_json_body_bytes:
+            return _body_too_large_response(cfg.max_json_body_bytes, request.url.path, req_id)
+        body_chunks.append(chunk)
+    request._body = b"".join(body_chunks)
+    return None
+
+
+def _register_middleware(app: FastAPI, cfg: Settings, container: AppContainer) -> None:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origin_list,
@@ -115,45 +129,9 @@ def create_app(
             and request.method in {"POST", "PATCH", "PUT", "DELETE"}
             and request.url.path.startswith("/api/v1/")
         ):
-            raw_cl = request.headers.get("content-length")
-            if raw_cl:
-                try:
-                    cl_val = int(raw_cl)
-                except ValueError:
-                    return _problem_response(
-                        status=400,
-                        code="VALIDATION_ERROR",
-                        title="Invalid Content-Length header",
-                        detail="请求 Content-Length 头格式无效。",
-                        instance=request.url.path,
-                        request_id=req_id,
-                    )
-                if cl_val > cfg.max_json_body_bytes:
-                    return _problem_response(
-                        status=413,
-                        code="REQUEST_TOO_LARGE",
-                        title="Request body exceeds maximum allowed size",
-                        detail=f"请求体大小超出上限（最大 {cfg.max_json_body_bytes} 字节）。",
-                        instance=request.url.path,
-                        request_id=req_id,
-                        meta={"max_bytes": cfg.max_json_body_bytes},
-                    )
-            body_chunks: list[bytes] = []
-            total_bytes = 0
-            async for chunk in request.stream():
-                total_bytes += len(chunk)
-                if total_bytes > cfg.max_json_body_bytes:
-                    return _problem_response(
-                        status=413,
-                        code="REQUEST_TOO_LARGE",
-                        title="Request body exceeds maximum allowed size",
-                        detail=f"请求体大小超出上限（最大 {cfg.max_json_body_bytes} 字节）。",
-                        instance=request.url.path,
-                        request_id=req_id,
-                        meta={"max_bytes": cfg.max_json_body_bytes},
-                    )
-                body_chunks.append(chunk)
-            request._body = b"".join(body_chunks)
+            limit_err = await _enforce_json_body_limit(request, cfg, req_id)
+            if limit_err is not None:
+                return limit_err
 
         idem_key = request.headers.get("Idempotency-Key")
         if (
@@ -222,6 +200,8 @@ def create_app(
         response.headers["X-Request-ID"] = req_id
         return response
 
+
+def _register_exception_handlers(app: FastAPI, container: AppContainer) -> None:
     @app.exception_handler(DomainError)
     async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
         req_id = getattr(request.state, "request_id", container.id_gen.new_id("req"))
@@ -268,51 +248,87 @@ def create_app(
             )
         return await http_exception_handler(request, exc)
 
-    app.include_router(system.router)
-    app.include_router(auth.router)
-    app.include_router(me.router)
-    app.include_router(admin.router)
-    app.include_router(tasks.router)
-    app.include_router(negotiations.router)
-    app.include_router(attachments.router)
-    app.include_router(facts.router)
-    app.include_router(orchestration.router)
-    app.include_router(integrations.router)
-    app.include_router(mcp_server.router)
-    app.include_router(scopes.router)
-    app.include_router(scopes.catchall_router)
-    for ext in container.commercial_extensions:
-        ext_router = ext.get_api_router(container)
-        if ext_router is not None:
-            app.include_router(ext_router)
 
-    # Serve built React SPA if present
+def _mount_spa(app: FastAPI, cfg: Settings, container: AppContainer) -> None:
     dist_dir = (
         Path(cfg.static_dist_dir)
         if cfg.static_dist_dir.strip()
         else Path(__file__).resolve().parents[3] / "clients" / "web" / "dist"
     )
-    if dist_dir.exists() and (dist_dir / "index.html").exists():
-        dist_root = dist_dir.resolve()
-        assets_dir = dist_dir / "assets"
-        if assets_dir.exists():
-            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="spa_assets")
+    if not (dist_dir.exists() and (dist_dir / "index.html").exists()):
+        return
 
-        @app.get("/{full_path:path}", include_in_schema=False)
-        async def serve_spa(full_path: str) -> Response:
-            if full_path == "api" or full_path.startswith("api/"):
-                return _problem_response(
-                    status=404,
-                    code="NOT_FOUND",
-                    title="Endpoint not found",
-                    detail=f"接口 /{full_path} 不存在。",
-                    instance=f"/{full_path}",
-                    request_id=container.id_gen.new_id("req"),
-                )
-            if full_path:
-                candidate = (dist_root / full_path).resolve()
-                if candidate.is_relative_to(dist_root) and candidate.is_file():
-                    return FileResponse(candidate)
-            return FileResponse(dist_root / "index.html")
+    dist_root = dist_dir.resolve()
+    assets_dir = dist_dir / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="spa_assets")
 
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str) -> Response:
+        if full_path == "api" or full_path.startswith("api/"):
+            return _problem_response(
+                status=404,
+                code="NOT_FOUND",
+                title="Endpoint not found",
+                detail=f"接口 /{full_path} 不存在。",
+                instance=f"/{full_path}",
+                request_id=container.id_gen.new_id("req"),
+            )
+        if full_path:
+            candidate = (dist_root / full_path).resolve()
+            if candidate.is_relative_to(dist_root) and candidate.is_file():
+                return FileResponse(candidate)
+        return FileResponse(dist_root / "index.html")
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    container_override: AppContainer | None = None,
+) -> FastAPI:
+    cfg = settings or Settings()
+    container = container_override or AppContainer.build(cfg)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.container = container
+        await container.startup()
+        try:
+            yield
+        finally:
+            await container.shutdown()
+
+    app = FastAPI(
+        title="OnCue API",
+        version=__version__,
+        openapi_url="/api/v1/openapi.json",
+        docs_url="/api/v1/docs",
+        lifespan=lifespan,
+    )
+    app.state.container = container
+    _register_middleware(app, cfg, container)
+    _register_exception_handlers(app, container)
+
+    for router in (
+        system.router,
+        auth.router,
+        me.router,
+        admin.router,
+        tasks.router,
+        negotiations.router,
+        attachments.router,
+        facts.router,
+        orchestration.router,
+        integrations.router,
+        mcp_server.router,
+        scopes.router,
+        scopes.catchall_router,
+    ):
+        app.include_router(router)
+    for ext in container.commercial_extensions:
+        ext_router = ext.get_api_router(container)
+        if ext_router is not None:
+            app.include_router(ext_router)
+
+    _mount_spa(app, cfg, container)
     return app

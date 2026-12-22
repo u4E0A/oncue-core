@@ -47,110 +47,113 @@ def build_prompt_view(
     }
 
 
-def list_prompts_impl(uow_factory: UoWFactory) -> list[PromptViewDict]:
-    with uow_factory() as uow:
-        active_map = {rec.prompt_key: rec for rec in uow.admin.list_active_prompts()}
-        out: list[PromptViewDict] = []
-        for key in PROMPT_KEY_ORDER:
-            spec = PROMPT_SPECS[key]
+class AdminPromptsMixin:
+    """Prompt template version management methods mixed into AdminService."""
+
+    _uow_factory: UoWFactory
+    _clock: Clock
+    _id_gen: IdGenerator
+
+    def list_prompts(self) -> list[PromptViewDict]:
+        with self._uow_factory() as uow:
+            active_map = {rec.prompt_key: rec for rec in uow.admin.list_active_prompts()}
+            return [
+                build_prompt_view(
+                    PROMPT_SPECS[key],
+                    active_map.get(key),
+                    uow.admin.list_prompt_versions(key, limit=20),
+                )
+                for key in PROMPT_KEY_ORDER
+            ]
+
+    def update_prompt(
+        self,
+        actor: User,
+        prompt_key: str,
+        *,
+        content: str,
+        change_note: str = "",
+    ) -> PromptViewDict:
+        spec = validate_prompt_key(prompt_key)
+        clean_content = content.strip()
+        if not clean_content:
+            raise ValidationError("Prompt 模板内容不能为空。")
+        if len(clean_content) > 16000:
+            raise ValidationError("Prompt 模板内容不得超过 16000 字符。")
+        clean_note = change_note.strip()[:200]
+        now = self._clock.now()
+        actor_label = f"@{actor.username}"
+        key: PromptKey = spec.key
+        with self._uow_factory() as uow:
+            rec = uow.admin.save_prompt_version(
+                prompt_key=key,
+                content=clean_content,
+                change_note=clean_note,
+                updated_by=actor_label,
+                created_at=now,
+            )
+            append_audit_log(
+                uow,
+                self._id_gen,
+                self._clock,
+                actor_user_id=actor.user_id,
+                actor_label=actor_label,
+                action="prompt.updated",
+                target_type="prompt_template",
+                target_id=key,
+                summary=f"更新 Prompt 策略 {key}（v{rec.version}）" + (f"：{clean_note}" if clean_note else ""),
+                meta={"prompt_key": key, "version": rec.version, "change_note": clean_note},
+                now=now,
+            )
             versions = uow.admin.list_prompt_versions(key, limit=20)
-            out.append(build_prompt_view(spec, active_map.get(key), versions))
-        return out
+            uow.commit()
+            return build_prompt_view(spec, rec, versions)
 
-
-def update_prompt_impl(
-    uow_factory: UoWFactory,
-    clock: Clock,
-    id_gen: IdGenerator,
-    actor: User,
-    prompt_key: str,
-    *,
-    content: str,
-    change_note: str = "",
-) -> PromptViewDict:
-    spec = validate_prompt_key(prompt_key)
-    clean_content = content.strip()
-    if not clean_content:
-        raise ValidationError("Prompt 模板内容不能为空。")
-    if len(clean_content) > 16000:
-        raise ValidationError("Prompt 模板内容不得超过 16000 字符。")
-    clean_note = change_note.strip()[:200]
-    now = clock.now()
-    actor_label = f"@{actor.username}"
-    key: PromptKey = spec.key
-    with uow_factory() as uow:
-        rec = uow.admin.save_prompt_version(
-            prompt_key=key,
-            content=clean_content,
-            change_note=clean_note,
-            updated_by=actor_label,
-            created_at=now,
-        )
-        append_audit_log(
-            uow,
-            id_gen,
-            clock,
-            actor_user_id=actor.user_id,
-            actor_label=actor_label,
-            action="prompt.updated",
-            target_type="prompt_template",
-            target_id=key,
-            summary=f"更新 Prompt 策略 {key}（v{rec.version}）" + (f"：{clean_note}" if clean_note else ""),
-            meta={"prompt_key": key, "version": rec.version, "change_note": clean_note},
-            now=now,
-        )
-        versions = uow.admin.list_prompt_versions(key, limit=20)
-        uow.commit()
-        return build_prompt_view(spec, rec, versions)
-
-
-def rollback_prompt_impl(
-    uow_factory: UoWFactory,
-    clock: Clock,
-    id_gen: IdGenerator,
-    actor: User,
-    prompt_key: str,
-    *,
-    version: int | None = None,
-) -> PromptViewDict:
-    spec = validate_prompt_key(prompt_key)
-    now = clock.now()
-    actor_label = f"@{actor.username}"
-    key: PromptKey = spec.key
-    with uow_factory() as uow:
-        if version is None or version == 0:
-            uow.admin.deactivate_prompt_overrides(key)
-            active: PromptTemplateRecord | None = None
-            append_audit_log(
-                uow,
-                id_gen,
-                clock,
-                actor_user_id=actor.user_id,
-                actor_label=actor_label,
-                action="prompt.reset_default",
-                target_type="prompt_template",
-                target_id=key,
-                summary=f"将 Prompt 策略 {key} 恢复为内置默认模板",
-                meta={"prompt_key": key},
-                now=now,
-            )
-        else:
-            active = uow.admin.activate_prompt_version(key, version)
-            if active is None:
-                raise NotFoundError(f"未找到 Prompt {key} 的第 {version} 版记录。")
-            append_audit_log(
-                uow,
-                id_gen,
-                clock,
-                actor_user_id=actor.user_id,
-                actor_label=actor_label,
-                action="prompt.rolled_back",
-                target_type="prompt_template",
-                target_id=key,
-                summary=f"将 Prompt 策略 {key} 回滚至 v{version}",
-                meta={"prompt_key": key, "version": version},
-                now=now,
-            )
-        versions = uow.admin.list_prompt_versions(key, limit=20)
-        uow.commit()
-        return build_prompt_view(spec, active, versions)
+    def rollback_prompt(
+        self,
+        actor: User,
+        prompt_key: str,
+        *,
+        version: int | None = None,
+    ) -> PromptViewDict:
+        spec = validate_prompt_key(prompt_key)
+        now = self._clock.now()
+        actor_label = f"@{actor.username}"
+        key: PromptKey = spec.key
+        with self._uow_factory() as uow:
+            if version is None or version == 0:
+                uow.admin.deactivate_prompt_overrides(key)
+                active: PromptTemplateRecord | None = None
+                append_audit_log(
+                    uow,
+                    self._id_gen,
+                    self._clock,
+                    actor_user_id=actor.user_id,
+                    actor_label=actor_label,
+                    action="prompt.reset_default",
+                    target_type="prompt_template",
+                    target_id=key,
+                    summary=f"将 Prompt 策略 {key} 恢复为内置默认模板",
+                    meta={"prompt_key": key},
+                    now=now,
+                )
+            else:
+                active = uow.admin.activate_prompt_version(key, version)
+                if active is None:
+                    raise NotFoundError(f"未找到 Prompt {key} 的第 {version} 版记录。")
+                append_audit_log(
+                    uow,
+                    self._id_gen,
+                    self._clock,
+                    actor_user_id=actor.user_id,
+                    actor_label=actor_label,
+                    action="prompt.rolled_back",
+                    target_type="prompt_template",
+                    target_id=key,
+                    summary=f"将 Prompt 策略 {key} 回滚至 v{version}",
+                    meta={"prompt_key": key, "version": version},
+                    now=now,
+                )
+            versions = uow.admin.list_prompt_versions(key, limit=20)
+            uow.commit()
+            return build_prompt_view(spec, active, versions)

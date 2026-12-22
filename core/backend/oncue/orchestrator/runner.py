@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -56,7 +55,7 @@ class GraphRunner:
         id_gen: IdGenerator,
         llm_factory: Callable[[str | None], LLMProvider],
         llm_configured_fn: Callable[[str | None], bool],
-        quota_check_fn: Callable[[str], Any] | None = None,
+        quota_check_fn: Callable[[str, int], Any] | None = None,
         quota_refund_fn: Callable[[str, int], Any] | None = None,
         task_service: TaskService,
         fact_service: FactService,
@@ -76,20 +75,6 @@ class GraphRunner:
         self._llm_configured_fn = llm_configured_fn
         self._quota_check_fn = quota_check_fn
         self._quota_refund_fn = quota_refund_fn
-        self._quota_accepts_units = False
-        if quota_check_fn is not None:
-            try:
-                sig = inspect.signature(quota_check_fn)
-                params = [
-                    p
-                    for p in sig.parameters.values()
-                    if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-                ]
-                has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
-                has_units_kw = "units" in sig.parameters
-                self._quota_accepts_units = has_varargs or has_units_kw or len(params) >= 2
-            except (TypeError, ValueError):
-                self._quota_accepts_units = False
         self._event_bus = event_bus
         self._runs: dict[str, RunRecord] = {}
         self._active_runs_by_user: dict[str, int] = {}
@@ -131,6 +116,11 @@ class GraphRunner:
             checkpointer=checkpointer,
             stage_callback=self._on_stage,
         )
+        self._graphs: dict[str, Any] = {
+            "ingest": self._ingest_graph,
+            "planner": self._planner_graph,
+            "negotiation": self._negotiation_graph,
+        }
 
     async def _emit_run_event(
         self,
@@ -163,12 +153,8 @@ class GraphRunner:
         await self._emit_run_event(rec, event_type="run.stage_changed", payload=payload)
 
     def _consume_quota(self, user_id: str, units: int) -> None:
-        if self._quota_check_fn is None:
-            return
-        if self._quota_accepts_units:
-            self._quota_check_fn(user_id, units)  # type: ignore[call-arg]
-        else:
-            self._quota_check_fn(user_id)
+        if self._quota_check_fn is not None:
+            self._quota_check_fn(user_id, units)
 
     def _refund_quota_safe(self, user_id: str, units: int) -> None:
         if self._quota_refund_fn is None or units <= 0:
@@ -416,20 +402,30 @@ class GraphRunner:
         resume_payload: dict[str, Any],
     ) -> RunRecord:
         rec = self.get_run(principal, run_id)
-        graph = (
-            self._planner_graph
-            if rec.graph_name == "planner"
-            else (self._negotiation_graph if rec.graph_name == "negotiation" else self._ingest_graph)
-        )
+        graph = self._graphs[rec.graph_name]
         config = {"configurable": {"thread_id": f"{run_id}:{rec.graph_name}"}}
         rec.status = "RUNNING"
         effective_resume = resume_payload if resume_payload else {"confirmed": True}
+        self._acquire_user_slot(rec.owner_user_id)
+        cur_task = asyncio.current_task()
+        if cur_task is not None:
+            self._active_tasks[run_id] = cur_task
         try:
             out = await graph.ainvoke(Command(resume=effective_resume), config=config)
+            if rec.status == "CANCELLED":
+                return rec
             await self._finalize_invoke_output(rec, out)
+        except asyncio.CancelledError:
+            if rec.status != "CANCELLED":
+                rec.status = "CANCELLED"
+                rec.stage = "cancelled"
+            raise
         except Exception as exc:
             await self._record_failure(rec, exc)
             raise
+        finally:
+            self._active_tasks.pop(run_id, None)
+            self._release_user_slot(rec.owner_user_id)
         return rec
 
     async def cancel_run(self, principal: Principal, run_id: str) -> RunRecord:

@@ -136,7 +136,7 @@ def _strip_explicit_unique_names(text_lower: str, members: list[ScopeMember]) ->
     return remaining, matched_uids, False
 
 
-def _has_ambiguous_name_reference(text: str, members: list[ScopeMember]) -> bool:
+def has_ambiguous_name_reference(text: str, members: list[ScopeMember]) -> bool:
     """Detect shared-surname honorifics or shared alias/given-name tokens when no unique full name disambiguates."""
     remaining, _, dup_literal_hit = _strip_explicit_unique_names(text.lower(), members)
     if dup_literal_hit:
@@ -298,7 +298,7 @@ def resolve_deterministic_assignee(
         return "UNASSIGNED"
 
     # Ambiguous shared surname / duplicate alias without @mention -> force UNASSIGNED for human pick
-    if _has_ambiguous_name_reference(text, scope_members):
+    if has_ambiguous_name_reference(text, scope_members):
         return "UNASSIGNED"
 
     # Schema-First outsider / ambiguity guard

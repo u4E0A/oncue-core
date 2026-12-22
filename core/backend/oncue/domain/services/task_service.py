@@ -1,8 +1,9 @@
 """Deterministic task creation, edits, actions and ripple previews."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, NoReturn
 
 from oncue.domain.errors import (
     HardLockConflictError,
@@ -22,6 +23,7 @@ from oncue.domain.models import (
     TaskAuditEntry,
     TaskCard,
     TaskState,
+    TimeBlock,
     TimeMode,
 )
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork, UoWFactory
@@ -130,6 +132,40 @@ class TaskService:
         return ack_versions
 
     @staticmethod
+    def _substantive_snapshot(task: TaskCard) -> dict[str, Any]:
+        return {
+            "title": task.title,
+            "checklist": list(task.checklist),
+            "deliverable": task.deliverable,
+            "due_at": task.due_at.isoformat() if task.due_at else None,
+            "depends_on": list(task.depends_on),
+        }
+
+    @staticmethod
+    def _raise_hard_lock_conflict(
+        hard_overlaps: Sequence[TimeBlock],
+        *,
+        message: str,
+        suggestions: Sequence[Any] = (),
+    ) -> NoReturn:
+        meta: dict[str, Any] = {
+            "conflicting_blocks": [
+                {
+                    "start_at": b.start_at.isoformat(),
+                    "end_at": b.end_at.isoformat(),
+                    "rigidity": b.rigidity.value,
+                }
+                for b in sanitize_time_blocks(list(hard_overlaps))
+            ]
+        }
+        if suggestions:
+            meta["suggested_slots"] = [
+                {"start_at": s.start_at.isoformat(), "end_at": s.end_at.isoformat()}
+                for s in suggestions
+            ]
+        raise HardLockConflictError(message, meta=meta)
+
+    @staticmethod
     def _ensure_create_schedule_slot(
         uow: UnitOfWork,
         *,
@@ -159,22 +195,10 @@ class TaskService:
             prefs=prefs,
             scope=scope,
         )
-        raise HardLockConflictError(
-            "目标时段已有锁定日程，无法直接排入。",
-            meta={
-                "conflicting_blocks": [
-                    {
-                        "start_at": b.start_at.isoformat(),
-                        "end_at": b.end_at.isoformat(),
-                        "rigidity": b.rigidity.value,
-                    }
-                    for b in sanitize_time_blocks(hard_overlaps)
-                ],
-                "suggested_slots": [
-                    {"start_at": s.start_at.isoformat(), "end_at": s.end_at.isoformat()}
-                    for s in suggestions
-                ],
-            },
+        TaskService._raise_hard_lock_conflict(
+            hard_overlaps,
+            message="目标时段已有锁定日程，无法直接排入。",
+            suggestions=suggestions,
         )
 
     def create_task(
@@ -513,13 +537,7 @@ class TaskService:
                 raise InvalidStateTransitionError("已完成或已取消的任务不支持直接修改。")
 
             prev_version = task.version
-            before_snapshot = {
-                "title": task.title,
-                "checklist": list(task.checklist),
-                "deliverable": task.deliverable,
-                "due_at": task.due_at.isoformat() if task.due_at else None,
-                "depends_on": list(task.depends_on),
-            }
+            before_snapshot = self._substantive_snapshot(task)
             all_tasks = self._apply_update_fields(
                 uow,
                 task,
@@ -560,27 +578,12 @@ class TaskService:
                     exclude_task_id=task.task_id,
                 )
                 if hard_overlaps:
-                    raise HardLockConflictError(
-                        "目标时段已有锁定日程，无法改期到此时间。",
-                        meta={
-                            "conflicting_blocks": [
-                                {
-                                    "start_at": b.start_at.isoformat(),
-                                    "end_at": b.end_at.isoformat(),
-                                    "rigidity": b.rigidity.value,
-                                }
-                                for b in sanitize_time_blocks(hard_overlaps)
-                            ]
-                        },
+                    self._raise_hard_lock_conflict(
+                        hard_overlaps,
+                        message="目标时段已有锁定日程，无法改期到此时间。",
                     )
 
-            after_snapshot = {
-                "title": task.title,
-                "checklist": list(task.checklist),
-                "deliverable": task.deliverable,
-                "due_at": task.due_at.isoformat() if task.due_at else None,
-                "depends_on": list(task.depends_on),
-            }
+            after_snapshot = self._substantive_snapshot(task)
             diffs = compute_substantive_diff(before_snapshot, after_snapshot)
             previous_state = task.state
             all_tasks = self._recompute_post_update_state(

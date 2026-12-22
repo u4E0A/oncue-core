@@ -129,49 +129,22 @@ class SQLUserRepository(SQLRepository):
 
     def save(self, user: User) -> None:
         self._begin_write()
-        sql = self._dialect.upsert_sql(
+        self._upsert_row(
             "users",
-            (
-                "user_id",
-                "username",
-                "email",
-                "display_name",
-                "password_hash",
-                "platform_uids_json",
-                "created_at",
-                "is_instance_admin",
-                "is_disabled",
-                "email_verified_at",
-                "plan_tier",
-            ),
+            {
+                "user_id": user.user_id,
+                "username": user.username,
+                "email": user.email,
+                "display_name": user.display_name,
+                "password_hash": user.password_hash or "",
+                "platform_uids_json": json.dumps(user.platform_uids, ensure_ascii=False),
+                "created_at": encode_datetime(user.created_at) or "",
+                "is_instance_admin": 1 if user.is_instance_admin else 0,
+                "is_disabled": 1 if user.is_disabled else 0,
+                "email_verified_at": encode_datetime(user.email_verified_at),
+                "plan_tier": user.plan_tier,
+            },
             ("user_id",),
-            (
-                "username",
-                "email",
-                "display_name",
-                "password_hash",
-                "platform_uids_json",
-                "is_instance_admin",
-                "is_disabled",
-                "email_verified_at",
-                "plan_tier",
-            ),
-        )
-        self._conn.execute(
-            sql,
-            (
-                user.user_id,
-                user.username,
-                user.email,
-                user.display_name,
-                user.password_hash or "",
-                json.dumps(user.platform_uids, ensure_ascii=False),
-                encode_datetime(user.created_at) or "",
-                1 if user.is_instance_admin else 0,
-                1 if user.is_disabled else 0,
-                encode_datetime(user.email_verified_at),
-                user.plan_tier,
-            ),
         )
 
     def get_preferences(self, user_id: str) -> UserPreferences | None:
@@ -192,44 +165,20 @@ class SQLUserRepository(SQLRepository):
 
     def save_preferences(self, prefs: UserPreferences) -> None:
         self._begin_write()
-        sql = self._dialect.upsert_sql(
+        self._upsert_row(
             "user_preferences",
-            (
-                "user_id",
-                "work_preset",
-                "work_start_min",
-                "work_end_min",
-                "timezone",
-                "quiet_start_min",
-                "quiet_end_min",
-                "cooldown_minutes",
-                "due_soon_minutes",
-            ),
+            {
+                "user_id": prefs.user_id,
+                "work_preset": prefs.work_preset.value,
+                "work_start_min": prefs.work_start_min,
+                "work_end_min": prefs.work_end_min,
+                "timezone": prefs.timezone,
+                "quiet_start_min": prefs.quiet_start_min,
+                "quiet_end_min": prefs.quiet_end_min,
+                "cooldown_minutes": prefs.cooldown_minutes,
+                "due_soon_minutes": prefs.due_soon_minutes,
+            },
             ("user_id",),
-            (
-                "work_preset",
-                "work_start_min",
-                "work_end_min",
-                "timezone",
-                "quiet_start_min",
-                "quiet_end_min",
-                "cooldown_minutes",
-                "due_soon_minutes",
-            ),
-        )
-        self._conn.execute(
-            sql,
-            (
-                prefs.user_id,
-                prefs.work_preset.value,
-                prefs.work_start_min,
-                prefs.work_end_min,
-                prefs.timezone,
-                prefs.quiet_start_min,
-                prefs.quiet_end_min,
-                prefs.cooldown_minutes,
-                prefs.due_soon_minutes,
-            ),
         )
 
     def get_llm_config(self, user_id: str | None) -> LLMConfigRecord | None:

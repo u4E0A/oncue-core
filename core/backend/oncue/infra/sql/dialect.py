@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
@@ -45,9 +46,8 @@ class DBConnection(Protocol):
 
 
 class _CursorWrapper:
-    def __init__(self, cursor: Any, *, close_on_fetch: bool = False) -> None:
+    def __init__(self, cursor: Any) -> None:
         self._cur = cursor
-        self._close_on_fetch = close_on_fetch
 
     @property
     def rowcount(self) -> int:
@@ -59,20 +59,11 @@ class _CursorWrapper:
         return int(val) if val is not None else None
 
     def fetchone(self) -> RowMapping | None:
-        try:
-            row = self._cur.fetchone()
-            return row  # type: ignore[no-any-return]
-        finally:
-            if self._close_on_fetch:
-                self._cur.close()
+        row = self._cur.fetchone()
+        return row  # type: ignore[no-any-return]
 
     def fetchall(self) -> list[RowMapping]:
-        try:
-            rows = self._cur.fetchall()
-            return list(rows)
-        finally:
-            if self._close_on_fetch:
-                self._cur.close()
+        return list(self._cur.fetchall())
 
 
 class DBAPIConnectionAdapter:
@@ -132,6 +123,7 @@ def escape_like_pattern(raw: str) -> str:
     return raw.replace("!", "!!").replace("%", "!%").replace("_", "!_")
 
 
+@lru_cache(maxsize=512)
 def translate_qmark_placeholders(sql: str) -> str:
     """Convert `?` parameter markers to `%s` while ignoring SQL string literals and comments."""
     out: list[str] = []
@@ -350,10 +342,22 @@ class SQLDialect(Protocol):
     def query_db_size_bytes(self, conn: DBConnection, db_path: Path | None = None) -> int: ...
 
 
-class SQLiteDialect:
-    backend_id: BackendKind = "sqlite"
-    paramstyle: Literal["qmark", "pyformat"] = "qmark"
-    supports_fts5: bool = True
+class _BaseSQLDialect:
+    """Shared SQL template helpers across SQLite, PostgreSQL, and MySQL dialects."""
+
+    backend_id: BackendKind
+    paramstyle: Literal["qmark", "pyformat"] = "pyformat"
+    supports_fts5: bool = False
+    _lock_suffix: str = " FOR UPDATE"
+    _insert_ignore_prefix: str = "INSERT INTO"
+    _insert_ignore_suffix: str = ""
+    _excluded_qualifier: str = "EXCLUDED"
+
+    def _excluded_col(self, col: str) -> str:
+        return f"{self._excluded_qualifier}.{col}"
+
+    def _upsert_conflict_clause(self, conflict_cols: Sequence[str], assigns: str) -> str:
+        return f"ON CONFLICT ({', '.join(conflict_cols)}) DO UPDATE SET {assigns}"
 
     def upsert_sql(
         self,
@@ -369,26 +373,22 @@ class SQLiteDialect:
         overrides = expr_overrides or {}
         cols_sql = ", ".join(columns)
         vals_sql = ", ".join("?" for _ in columns)
-        conflict_sql = ", ".join(conflict_cols)
-        assigns = ", ".join(
-            f"{col} = {overrides.get(col, f'excluded.{col}')}"
-            for col in update_cols
-        )
+        assigns = ", ".join(f"{col} = {overrides.get(col, self._excluded_col(col))}" for col in update_cols)
         return (
             f"INSERT INTO {table} ({cols_sql}) VALUES ({vals_sql}) "
-            f"ON CONFLICT({conflict_sql}) DO UPDATE SET {assigns}"
+            f"{self._upsert_conflict_clause(conflict_cols, assigns)}"
         )
 
     def insert_ignore_sql(self, table: str, columns: Sequence[str]) -> str:
         cols_sql = ", ".join(columns)
         vals_sql = ", ".join("?" for _ in columns)
-        return f"INSERT OR IGNORE INTO {table} ({cols_sql}) VALUES ({vals_sql})"
+        return f"{self._insert_ignore_prefix} {table} ({cols_sql}) VALUES ({vals_sql}){self._insert_ignore_suffix}"
 
     def increment_column_expr(self, table: str, column: str) -> str:
-        return f"{table}.{column} + excluded.{column}"
+        return f"{table}.{column} + {self._excluded_col(column)}"
 
     def lock_row_suffix(self) -> str:
-        return ""
+        return self._lock_suffix
 
     def insert_returning_id(
         self,
@@ -401,6 +401,27 @@ class SQLiteDialect:
         del id_column
         cur = conn.execute(sql, params)
         return int(cur.lastrowid or 0)
+
+    def begin_write(self, conn: DBConnection) -> None:
+        del conn
+
+    def commit_write(self, conn: DBConnection) -> None:
+        conn.commit()
+
+    def rollback_write(self, conn: DBConnection) -> None:
+        conn.rollback()
+
+
+class SQLiteDialect(_BaseSQLDialect):
+    backend_id: BackendKind = "sqlite"
+    paramstyle: Literal["qmark", "pyformat"] = "qmark"
+    supports_fts5: bool = True
+    _lock_suffix: str = ""
+    _insert_ignore_prefix: str = "INSERT OR IGNORE INTO"
+    _excluded_qualifier: str = "excluded"
+
+    def _upsert_conflict_clause(self, conflict_cols: Sequence[str], assigns: str) -> str:
+        return f"ON CONFLICT({', '.join(conflict_cols)}) DO UPDATE SET {assigns}"
 
     def begin_write(self, conn: DBConnection) -> None:
         conn.execute("BEGIN IMMEDIATE")
@@ -422,45 +443,9 @@ class SQLiteDialect:
         return size_bytes
 
 
-class PostgreSQLDialect:
+class PostgreSQLDialect(_BaseSQLDialect):
     backend_id: BackendKind = "postgresql"
-    paramstyle: Literal["qmark", "pyformat"] = "pyformat"
-    supports_fts5: bool = False
-
-    def upsert_sql(
-        self,
-        table: str,
-        columns: Sequence[str],
-        conflict_cols: Sequence[str],
-        update_cols: Sequence[str],
-        *,
-        expr_overrides: Mapping[str, str] | None = None,
-    ) -> str:
-        if not update_cols:
-            return self.insert_ignore_sql(table, columns)
-        overrides = expr_overrides or {}
-        cols_sql = ", ".join(columns)
-        vals_sql = ", ".join("?" for _ in columns)
-        conflict_sql = ", ".join(conflict_cols)
-        assigns = ", ".join(
-            f"{col} = {overrides.get(col, f'EXCLUDED.{col}')}"
-            for col in update_cols
-        )
-        return (
-            f"INSERT INTO {table} ({cols_sql}) VALUES ({vals_sql}) "
-            f"ON CONFLICT ({conflict_sql}) DO UPDATE SET {assigns}"
-        )
-
-    def insert_ignore_sql(self, table: str, columns: Sequence[str]) -> str:
-        cols_sql = ", ".join(columns)
-        vals_sql = ", ".join("?" for _ in columns)
-        return f"INSERT INTO {table} ({cols_sql}) VALUES ({vals_sql}) ON CONFLICT DO NOTHING"
-
-    def increment_column_expr(self, table: str, column: str) -> str:
-        return f"{table}.{column} + EXCLUDED.{column}"
-
-    def lock_row_suffix(self) -> str:
-        return " FOR UPDATE"
+    _insert_ignore_suffix: str = " ON CONFLICT DO NOTHING"
 
     def insert_returning_id(
         self,
@@ -474,83 +459,22 @@ class PostgreSQLDialect:
         row = cur.fetchone()
         return int(row[id_column]) if row else 0
 
-    def begin_write(self, conn: DBConnection) -> None:
-        # psycopg runs with autocommit=False and begins transactions implicitly on first DML.
-        del conn
-
-    def commit_write(self, conn: DBConnection) -> None:
-        conn.commit()
-
-    def rollback_write(self, conn: DBConnection) -> None:
-        conn.rollback()
-
     def query_db_size_bytes(self, conn: DBConnection, db_path: Path | None = None) -> int:
         del db_path
         row = conn.execute("SELECT pg_database_size(current_database()) AS size_bytes").fetchone()
         return int(row["size_bytes"]) if row and row["size_bytes"] is not None else 0
 
 
-class MySQLDialect:
+class MySQLDialect(_BaseSQLDialect):
     backend_id: BackendKind = "mysql"
-    paramstyle: Literal["qmark", "pyformat"] = "pyformat"
-    supports_fts5: bool = False
+    _insert_ignore_prefix: str = "INSERT IGNORE INTO"
 
-    def upsert_sql(
-        self,
-        table: str,
-        columns: Sequence[str],
-        conflict_cols: Sequence[str],
-        update_cols: Sequence[str],
-        *,
-        expr_overrides: Mapping[str, str] | None = None,
-    ) -> str:
+    def _excluded_col(self, col: str) -> str:
+        return f"VALUES({col})"
+
+    def _upsert_conflict_clause(self, conflict_cols: Sequence[str], assigns: str) -> str:
         del conflict_cols
-        if not update_cols:
-            return self.insert_ignore_sql(table, columns)
-        overrides = expr_overrides or {}
-        cols_sql = ", ".join(columns)
-        vals_sql = ", ".join("?" for _ in columns)
-        assigns = ", ".join(
-            f"{col} = {overrides.get(col, f'VALUES({col})')}"
-            for col in update_cols
-        )
-        return (
-            f"INSERT INTO {table} ({cols_sql}) VALUES ({vals_sql}) "
-            f"ON DUPLICATE KEY UPDATE {assigns}"
-        )
-
-    def insert_ignore_sql(self, table: str, columns: Sequence[str]) -> str:
-        cols_sql = ", ".join(columns)
-        vals_sql = ", ".join("?" for _ in columns)
-        return f"INSERT IGNORE INTO {table} ({cols_sql}) VALUES ({vals_sql})"
-
-    def increment_column_expr(self, table: str, column: str) -> str:
-        return f"{table}.{column} + VALUES({column})"
-
-    def lock_row_suffix(self) -> str:
-        return " FOR UPDATE"
-
-    def insert_returning_id(
-        self,
-        conn: DBConnection,
-        sql: str,
-        params: Sequence[Any],
-        *,
-        id_column: str = "event_id",
-    ) -> int:
-        del id_column
-        cur = conn.execute(sql, params)
-        return int(cur.lastrowid or 0)
-
-    def begin_write(self, conn: DBConnection) -> None:
-        # PyMySQL runs with autocommit=False and begins transactions implicitly on first DML.
-        del conn
-
-    def commit_write(self, conn: DBConnection) -> None:
-        conn.commit()
-
-    def rollback_write(self, conn: DBConnection) -> None:
-        conn.rollback()
+        return f"ON DUPLICATE KEY UPDATE {assigns}"
 
     def query_db_size_bytes(self, conn: DBConnection, db_path: Path | None = None) -> int:
         del db_path

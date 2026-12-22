@@ -74,17 +74,23 @@ class SQLTaskRepository(SQLRepository):
         return self._hydrate_tasks(rows)
 
     def list_due_soon_candidates(self, now: datetime, max_horizon_minutes: int = 1440) -> list[TaskCard]:
+        horizon = now + timedelta(minutes=max_horizon_minutes)
+        # +/- 36h SQL string bounds safely encompass any IANA UTC offset (-12:00..+14:00).
+        sql_start = (now - timedelta(days=1, hours=12)).isoformat()
+        sql_end = (horizon + timedelta(days=1, hours=12)).isoformat()
         rows = self._conn.execute(
             """
             SELECT * FROM tasks
             WHERE state IN ('READY', 'PENDING_CONFIRM')
               AND time_mode = 'EXACT'
               AND due_at IS NOT NULL
+              AND due_at >= ?
+              AND due_at <= ?
               AND assignee_id != 'UNASSIGNED'
             ORDER BY due_at ASC
-            """
+            """,
+            (sql_start, sql_end),
         ).fetchall()
-        horizon = now + timedelta(minutes=max_horizon_minutes)
         candidates: list[TaskCard] = []
         for task in self._hydrate_tasks(rows):
             if task.due_at is None:
@@ -126,7 +132,7 @@ class SQLTaskRepository(SQLRepository):
     ) -> list[TaskCard]:
         if not scope_ids or not query.strip():
             return []
-        placeholders = ",".join("?" for _ in scope_ids)
+        placeholders = self._in_placeholders(len(scope_ids))
         state_clause = "" if include_archive else " AND t.state != 'DONE'"
         fts_q = _fts_safe_query(query)
         rows: list[RowMapping] = []
@@ -164,36 +170,14 @@ class SQLTaskRepository(SQLRepository):
 
     def create_task(self, task: TaskCard) -> None:
         self._begin_write()
-        self._conn.execute(
-            """
-            INSERT INTO tasks (
-              task_id, scope_id, creator_id, assignee_id, pending_handoff_to, state,
-              title, checklist_json, deliverable, due_at, duration_minutes, time_mode,
-              flex_window_end, rigidity, locked_fields_json, pending_diff_json,
-              source_spans_json, source_text, missing_slots_json, contract_bridge_id,
-              upstream_cancelled, last_notified_at, external_refs_json, extensions_json,
-              version, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            self._task_params(task),
-        )
+        self._insert_row("tasks", self._task_row(task))
         self._sync_relations(task)
 
     def update_task(self, task: TaskCard, expected_version: int) -> None:
         self._begin_write()
-        cur = self._conn.execute(
-            """
-            UPDATE tasks SET
-              scope_id = ?, creator_id = ?, assignee_id = ?, pending_handoff_to = ?, state = ?,
-              title = ?, checklist_json = ?, deliverable = ?, due_at = ?, duration_minutes = ?,
-              time_mode = ?, flex_window_end = ?, rigidity = ?, locked_fields_json = ?,
-              pending_diff_json = ?, source_spans_json = ?, source_text = ?, missing_slots_json = ?,
-              contract_bridge_id = ?, upstream_cancelled = ?, last_notified_at = ?,
-              external_refs_json = ?, extensions_json = ?, version = ?, created_at = ?, updated_at = ?
-            WHERE task_id = ? AND version = ?
-            """,
-            (*self._task_params(task)[1:], task.task_id, expected_version),
-        )
+        fields = self._task_row(task)
+        fields.pop("task_id", None)
+        cur = self._update_row("tasks", fields, "task_id = ? AND version = ?", (task.task_id, expected_version))
         if cur.rowcount == 0:
             latest = self.get_task(task.task_id)
             raise VersionConflictError(
@@ -393,29 +377,29 @@ class SQLTaskRepository(SQLRepository):
         )
 
     @staticmethod
-    def _task_params(task: TaskCard) -> tuple[Any, ...]:
-        return (
-            task.task_id,
-            task.scope_id,
-            task.creator_id,
-            task.assignee_id,
-            task.pending_handoff_to,
-            task.state.value,
-            task.title,
-            json.dumps(task.checklist, ensure_ascii=False),
-            task.deliverable,
-            encode_datetime(task.due_at),
-            task.duration_minutes,
-            task.time_mode.value,
-            encode_datetime(task.flex_window_end),
-            task.rigidity.value,
-            json.dumps(sorted(task.locked_fields)),
-            json.dumps(
+    def _task_row(task: TaskCard) -> dict[str, Any]:
+        return {
+            "task_id": task.task_id,
+            "scope_id": task.scope_id,
+            "creator_id": task.creator_id,
+            "assignee_id": task.assignee_id,
+            "pending_handoff_to": task.pending_handoff_to,
+            "state": task.state.value,
+            "title": task.title,
+            "checklist_json": json.dumps(task.checklist, ensure_ascii=False),
+            "deliverable": task.deliverable,
+            "due_at": encode_datetime(task.due_at),
+            "duration_minutes": task.duration_minutes,
+            "time_mode": task.time_mode.value,
+            "flex_window_end": encode_datetime(task.flex_window_end),
+            "rigidity": task.rigidity.value,
+            "locked_fields_json": json.dumps(sorted(task.locked_fields)),
+            "pending_diff_json": json.dumps(
                 [{"field_name": d.field_name, "before": d.before, "after": d.after} for d in task.pending_diff],
                 ensure_ascii=False,
                 default=str,
             ),
-            json.dumps(
+            "source_spans_json": json.dumps(
                 [
                     {
                         "span_id": sp.span_id,
@@ -428,8 +412,8 @@ class SQLTaskRepository(SQLRepository):
                 ],
                 ensure_ascii=False,
             ),
-            task.source_text,
-            json.dumps(
+            "source_text": task.source_text,
+            "missing_slots_json": json.dumps(
                 [
                     {
                         "slot_id": s.slot_id,
@@ -441,12 +425,12 @@ class SQLTaskRepository(SQLRepository):
                 ],
                 ensure_ascii=False,
             ),
-            task.contract_bridge_id,
-            1 if task.upstream_cancelled else 0,
-            encode_datetime(task.last_notified_at),
-            json.dumps(task.external_refs, ensure_ascii=False),
-            json.dumps(task.extensions, ensure_ascii=False),
-            task.version,
-            encode_datetime(task.created_at) or "",
-            encode_datetime(task.updated_at) or "",
-        )
+            "contract_bridge_id": task.contract_bridge_id,
+            "upstream_cancelled": 1 if task.upstream_cancelled else 0,
+            "last_notified_at": encode_datetime(task.last_notified_at),
+            "external_refs_json": json.dumps(task.external_refs, ensure_ascii=False),
+            "extensions_json": json.dumps(task.extensions, ensure_ascii=False),
+            "version": task.version,
+            "created_at": encode_datetime(task.created_at) or "",
+            "updated_at": encode_datetime(task.updated_at) or "",
+        }

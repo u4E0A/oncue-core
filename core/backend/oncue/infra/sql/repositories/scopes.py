@@ -17,7 +17,7 @@ from oncue.domain.models import (
     WorkPreset,
 )
 from oncue.infra.sql.dialect import RowMapping
-from oncue.infra.sql.repositories.base import SQLRepository
+from oncue.infra.sql.repositories.base import SQLRepository, row_get
 from oncue.infra.sql.repositories.mapping import decode_datetime, decode_required_datetime, encode_datetime
 
 
@@ -33,61 +33,29 @@ class SQLScopeRepository(SQLRepository):
 
     def save_scope(self, scope: Scope) -> None:
         self._begin_write()
-        sql = self._dialect.upsert_sql(
+        self._upsert_row(
             "scopes",
-            (
-                "scope_id",
-                "parent_scope_id",
-                "name",
-                "accent_color",
-                "liaison_user_id",
-                "default_work_preset",
-                "default_work_start_min",
-                "default_work_end_min",
-                "governance_mode",
-                "allow_subordinate_direct_decline",
-                "allow_member_assign_others",
-                "allow_subordinate_cancel_superior_task",
-                "version",
-                "extensions_json",
-                "created_at",
-            ),
+            {
+                "scope_id": scope.scope_id,
+                "parent_scope_id": scope.parent_scope_id,
+                "name": scope.name,
+                "accent_color": scope.accent_color,
+                "liaison_user_id": scope.liaison_user_id,
+                "default_work_preset": scope.default_work_preset.value,
+                "default_work_start_min": scope.default_work_start_min,
+                "default_work_end_min": scope.default_work_end_min,
+                "governance_mode": scope.governance.mode,
+                "allow_subordinate_direct_decline": 1 if scope.governance.allow_subordinate_direct_decline else 0,
+                "allow_member_assign_others": 1 if scope.governance.allow_member_assign_others else 0,
+                "allow_subordinate_cancel_superior_task": (
+                    1 if scope.governance.allow_subordinate_cancel_superior_task else 0
+                ),
+                "version": scope.version,
+                "extensions_json": json.dumps(scope.extensions, ensure_ascii=False),
+                "created_at": encode_datetime(scope.created_at) or "",
+            },
             ("scope_id",),
-            (
-                "parent_scope_id",
-                "name",
-                "accent_color",
-                "liaison_user_id",
-                "default_work_preset",
-                "default_work_start_min",
-                "default_work_end_min",
-                "governance_mode",
-                "allow_subordinate_direct_decline",
-                "allow_member_assign_others",
-                "allow_subordinate_cancel_superior_task",
-                "version",
-                "extensions_json",
-            ),
-        )
-        self._conn.execute(
-            sql,
-            (
-                scope.scope_id,
-                scope.parent_scope_id,
-                scope.name,
-                scope.accent_color,
-                scope.liaison_user_id,
-                scope.default_work_preset.value,
-                scope.default_work_start_min,
-                scope.default_work_end_min,
-                scope.governance.mode,
-                1 if scope.governance.allow_subordinate_direct_decline else 0,
-                1 if scope.governance.allow_member_assign_others else 0,
-                1 if scope.governance.allow_subordinate_cancel_superior_task else 0,
-                scope.version,
-                json.dumps(scope.extensions, ensure_ascii=False),
-                encode_datetime(scope.created_at) or "",
-            ),
+            exclude_update=("created_at",),
         )
 
     def list_scopes_for_user(self, user_id: str) -> list[Scope]:
@@ -287,19 +255,15 @@ class SQLScopeRepository(SQLRepository):
     @staticmethod
     def _to_scope(row: RowMapping) -> Scope:
         keys = set(row.keys())
-        gov_mode_raw = str(row["governance_mode"]) if "governance_mode" in keys else "FLAT"
+        gov_mode_raw = str(row_get(row, keys, "governance_mode", "FLAT"))
         gov_mode: ScopeGovernanceMode = "HIERARCHICAL" if gov_mode_raw == "HIERARCHICAL" else "FLAT"
         governance = ScopeGovernancePolicy(
             mode=gov_mode,
-            allow_subordinate_direct_decline=bool(row["allow_subordinate_direct_decline"])
-            if "allow_subordinate_direct_decline" in keys
-            else True,
-            allow_member_assign_others=bool(row["allow_member_assign_others"])
-            if "allow_member_assign_others" in keys
-            else True,
-            allow_subordinate_cancel_superior_task=bool(row["allow_subordinate_cancel_superior_task"])
-            if "allow_subordinate_cancel_superior_task" in keys
-            else True,
+            allow_subordinate_direct_decline=bool(row_get(row, keys, "allow_subordinate_direct_decline", True)),
+            allow_member_assign_others=bool(row_get(row, keys, "allow_member_assign_others", True)),
+            allow_subordinate_cancel_superior_task=bool(
+                row_get(row, keys, "allow_subordinate_cancel_superior_task", True)
+            ),
         )
         return Scope(
             scope_id=str(row["scope_id"]),
@@ -323,6 +287,7 @@ class SQLScopeRepository(SQLRepository):
             "OWNER" if role_raw == "OWNER" else ("ADMIN" if role_raw == "ADMIN" else "MEMBER")
         )
         keys = set(row.keys())
+        raw_username = row_get(row, keys, "username")
         return ScopeMember(
             scope_id=str(row["scope_id"]),
             user_id=str(row["user_id"]),
@@ -330,5 +295,5 @@ class SQLScopeRepository(SQLRepository):
             unique_aliases=json.loads(row["unique_aliases_json"]),
             status=MemberStatus(row["status"]),
             role=role_val,
-            username=(str(row["username"]) if row["username"] is not None else None) if "username" in keys else None,
+            username=str(raw_username) if raw_username is not None else None,
         )

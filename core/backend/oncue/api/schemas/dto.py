@@ -26,6 +26,7 @@ from oncue.domain.models import (
     WebhookDelivery,
     WebhookSubscription,
 )
+from oncue.domain.rules.privacy import sanitized_team_a_defer_reason
 from oncue.orchestrator.runner import RunRecord
 
 
@@ -386,9 +387,9 @@ def rebalance_to_dto(
             "proposed_new_start_at": tx.proposed_new_start_at.isoformat(),
             "proposed_new_end_at": tx.proposed_new_end_at.isoformat(),
             "slack_summary": tx.slack_summary,
-            "sanitized_reason": (
-                f"因临时日程冲突，申请顺延至 {tx.proposed_new_start_at.strftime('%m/%d %H:%M')}"
-                f"（{tx.slack_summary}）。"
+            "sanitized_reason": sanitized_team_a_defer_reason(
+                tx.proposed_new_start_at.strftime("%m/%d %H:%M"),
+                tx.slack_summary,
             ),
             "status": tx.status.value,
             "attempt_count": tx.attempt_count,

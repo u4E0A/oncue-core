@@ -15,6 +15,7 @@ from oncue.domain.models import (
     Principal,
     Scope,
     ScopeLink,
+    ScopeMember,
     ScopeTier,
     TaskCard,
     User,
@@ -210,19 +211,20 @@ def require_scope_access(
     write: bool,
     require_exists: bool = True,
     not_found_message: str | None = None,
-) -> tuple[Scope | None, bool, list[ScopeLink]]:
+) -> tuple[Scope | None, bool, list[ScopeLink], ScopeMember | None]:
     """Verify scope existence (optional) and privacy/link access for principal."""
     scope: Scope | None = None
     if require_exists:
         scope = uow.scopes.get_scope(scope_id)
         if scope is None:
             raise NotFoundError(not_found_message or "工作区不存在。")
-    is_member = (
-        principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
+    actor_member = (
+        uow.scopes.get_member(scope_id, principal.user_id) if principal.user_id is not None else None
     )
+    is_member = actor_member is not None
     if write:
         ensure_scope_access(principal, scope_id, is_member=is_member, write=True)
-        return scope, is_member, []
+        return scope, is_member, [], actor_member
     links = uow.scopes.list_links(scope_id)
     member_scope_ids = member_scope_ids_for_shared_links(uow, principal, is_member=is_member, links=links)
     ensure_scope_access(
@@ -233,7 +235,7 @@ def require_scope_access(
         member_scope_ids=member_scope_ids,
         write=False,
     )
-    return scope, is_member, links
+    return scope, is_member, links, actor_member
 
 
 def load_readable_task(uow: UnitOfWork, principal: Principal, task_id: str) -> TaskCard:

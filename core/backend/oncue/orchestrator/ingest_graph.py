@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -13,23 +13,20 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from oncue.domain.context_builder import ContextBuilder
-from oncue.domain.models import BATCH_THRESHOLD_CHARS, DraftTaskProposal
+from oncue.domain.models import BATCH_THRESHOLD_CHARS, DomainEvent, DraftTaskProposal
 from oncue.domain.ports import Clock, EventBus, IdGenerator, LLMProvider, UoWFactory
-from oncue.domain.rules.reconcile import reconcile_draft_proposals
 from oncue.domain.services import FactService, TaskService
 from oncue.orchestrator.common import (
+    StageCallback,
     build_stage_emitter,
     commit_drafts_in_order,
     format_calendar_reference,
     format_member_roster,
-    item_to_proposal,
     load_rendered_prompt,
     perspective_from_state,
     principal_from_state,
     proposal_to_dict,
-)
-from oncue.orchestrator.common import (
-    parse_flex_window_end_dt as parse_flex_window_end_dt,
+    reconcile_scope_drafts,
 )
 from oncue.orchestrator.schemas import ArchiveQueryPlan, ExtractedTaskItem, IngestExtractionOutput
 from oncue.orchestrator.tools import DomainTools
@@ -113,6 +110,21 @@ def _merge_extraction_output(
     obsolete_notes.extend(extracted.obsolete_notes)
 
 
+def _append_unique_hits(
+    existing: list[dict[str, Any]],
+    incoming: list[dict[str, Any]],
+    id_key: str,
+) -> list[dict[str, Any]]:
+    seen = {str(item[id_key]) for item in existing if id_key in item}
+    out = list(existing)
+    for item in incoming:
+        key_val = str(item.get(id_key) or "")
+        if key_val and key_val not in seen:
+            seen.add(key_val)
+            out.append(item)
+    return out
+
+
 def _build_source_spans(raw_text: str, drafts: list[DraftTaskProposal]) -> list[dict[str, Any]]:
     spans: list[dict[str, Any]] = []
     cursor = 0
@@ -142,36 +154,48 @@ def _build_source_spans(raw_text: str, drafts: list[DraftTaskProposal]) -> list[
     return spans
 
 
-def build_ingest_graph(
-    *,
-    uow_factory: UoWFactory,
-    clock: Clock,
-    id_gen: IdGenerator,
-    llm_factory: Callable[[str | None], LLMProvider],
-    task_service: TaskService,
-    fact_service: FactService,
-    checkpointer: BaseCheckpointSaver[Any],
-    event_bus: EventBus | None = None,
-    stage_callback: Callable[..., Any] | None = None,
-    chunk_size: int = 1600,
-    max_chunks: int = 10,
-) -> Any:
-    tools = DomainTools(uow_factory)
-    ctx_builder = ContextBuilder()
-    _emit_stage = build_stage_emitter(stage_callback)
+class _IngestNodes:
+    """Stateless node implementations for IngestGraph."""
 
-    async def prepare_context(state: IngestState) -> dict[str, Any]:
-        await _emit_stage(state["run_id"], "reading_context", None)
+    def __init__(
+        self,
+        *,
+        uow_factory: UoWFactory,
+        clock: Clock,
+        id_gen: IdGenerator,
+        llm_factory: Callable[[str | None], LLMProvider],
+        task_service: TaskService,
+        fact_service: FactService,
+        event_bus: EventBus | None,
+        emit_stage: Callable[[str, str, dict[str, Any] | None], Awaitable[None]],
+        chunk_size: int,
+        max_chunks: int,
+    ) -> None:
+        self._uow_factory = uow_factory
+        self._clock = clock
+        self._id_gen = id_gen
+        self._llm_factory = llm_factory
+        self._task_service = task_service
+        self._fact_service = fact_service
+        self._event_bus = event_bus
+        self._emit_stage = emit_stage
+        self._tools = DomainTools(uow_factory)
+        self._ctx_builder = ContextBuilder()
+        self._chunk_size = chunk_size
+        self._max_chunks = max_chunks
+
+    async def prepare_context(self, state: IngestState) -> dict[str, Any]:
+        await self._emit_stage(state["run_id"], "reading_context", None)
         principal = principal_from_state(state)
-        with uow_factory() as uow:
-            ctx = ctx_builder.build_for_scope(uow, principal, state["scope_id"])
+        with self._uow_factory() as uow:
+            ctx = self._ctx_builder.build_for_scope(uow, principal, state["scope_id"])
 
         archive_queries: list[str] = []
         fact_hits: list[dict[str, Any]] = []
         if should_plan_archive_lookup(state["raw_text"], state.get("mode", "auto")):
-            llm = llm_factory(state["actor_id"])
+            llm = self._llm_factory(state["actor_id"])
             sys_plan = load_rendered_prompt(
-                uow_factory,
+                self._uow_factory,
                 "ingest_archive_plan",
                 {"scope_id": state["scope_id"]},
             )
@@ -184,13 +208,12 @@ def build_ingest_graph(
                 output_schema=ArchiveQueryPlan,
             )
             archive_queries = plan.search_queries if plan.needs_archive_lookup else []
-            if plan.fact_keywords:
-                seen_fids: set[str] = set()
-                for kw in plan.fact_keywords:
-                    for hit in tools.lookup_fact(state["scope_id"], kw):
-                        if hit["fact_id"] not in seen_fids:
-                            seen_fids.add(hit["fact_id"])
-                            fact_hits.append(hit)
+            for kw in plan.fact_keywords:
+                fact_hits = _append_unique_hits(
+                    fact_hits,
+                    self._tools.lookup_fact(state["scope_id"], kw),
+                    "fact_id",
+                )
 
         return {
             "stage": "reading_context",
@@ -208,159 +231,143 @@ def build_ingest_graph(
             "handoff_to_planner": False,
         }
 
+    @staticmethod
     def route_archive(state: IngestState) -> str:
         return "lookup_archive" if state.get("archive_queries") else "extract_tasks"
 
-    async def lookup_archive(state: IngestState) -> dict[str, Any]:
+    async def lookup_archive(self, state: IngestState) -> dict[str, Any]:
         principal = principal_from_state(state)
-        hits: list[dict[str, Any]] = list(state.get("archive_hits", []))
-        seen_ids = {str(h["task_id"]) for h in hits if "task_id" in h}
+        hits = list(state.get("archive_hits", []))
         for q in state.get("archive_queries", [])[:3]:
-            for item in tools.search_archive_tasks(principal, state["scope_id"], q):
-                if item["task_id"] not in seen_ids:
-                    seen_ids.add(item["task_id"])
-                    hits.append(item)
+            hits = _append_unique_hits(
+                hits,
+                self._tools.search_archive_tasks(principal, state["scope_id"], q),
+                "task_id",
+            )
         return {"archive_hits": hits}
 
-    async def extract_tasks(state: IngestState) -> dict[str, Any]:
-        await _emit_stage(state["run_id"], "extracting", None)
-        llm = llm_factory(state["actor_id"])
-        raw_text = state["raw_text"]
-        mode = state.get("mode", "auto")
-        is_batch = mode == "batch" or len(raw_text) > BATCH_THRESHOLD_CHARS
-        chunks = split_ingest_chunks(raw_text, chunk_size=chunk_size)[: max(1, max_chunks)] if is_batch else [raw_text]
+    def _render_extract_prompt(self, state: IngestState, now: Any) -> str:
         ctx = state.get("context_summary", {})
-        now = clock.now()
-        tool_round = int(state.get("tool_round", 0))
         persp = perspective_from_state(state)
-        cal_ref = format_calendar_reference(now)
-        roster_text = format_member_roster(list(ctx.get("members", [])))
-        archive_context_obj = {
+        archive_context = {
             "archive_tasks": state.get("archive_hits", []),
             "fact_hits": state.get("fact_hits", []),
         }
-        canonical_facts_str = json.dumps(ctx.get("facts", []), ensure_ascii=False)
-        archive_context_str = json.dumps(archive_context_obj, ensure_ascii=False)
+        return load_rendered_prompt(
+            self._uow_factory,
+            "ingest_extract",
+            {
+                "calendar_ref": format_calendar_reference(now),
+                "scope_id": state["scope_id"],
+                "input_mode": persp.input_mode,
+                "speaker_id": persp.speaker_id,
+                "addressee_id": str(persp.addressee_id or "None"),
+                "mode": state.get("mode", "auto"),
+                "roster_text": format_member_roster(list(ctx.get("members", []))),
+                "canonical_facts": json.dumps(ctx.get("facts", []), ensure_ascii=False),
+                "archive_context": json.dumps(archive_context, ensure_ascii=False),
+                "tool_round": str(int(state.get("tool_round", 0))),
+            },
+        )
+
+    async def _extract_chunks_parallel(
+        self,
+        llm: LLMProvider,
+        run_id: str,
+        sys_prompt: str,
+        chunks: list[str],
+    ) -> list[IngestExtractionOutput]:
+        total_chunks = len(chunks)
+        await self._emit_stage(run_id, "extracting", {"completed_chunks": 0, "total_chunks": total_chunks})
+        sem = asyncio.Semaphore(3)
+        completed_chunks = 0
+
+        async def _run_chunk(chunk_text: str) -> IngestExtractionOutput:
+            nonlocal completed_chunks
+            async with sem:
+                extracted = await llm.generate_structured(
+                    role="extraction",
+                    messages=[
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": chunk_text},
+                    ],
+                    output_schema=IngestExtractionOutput,
+                )
+            completed_chunks += 1
+            await self._emit_stage(
+                run_id,
+                "extracting",
+                {"completed_chunks": completed_chunks, "total_chunks": total_chunks},
+            )
+            return extracted
+
+        return await asyncio.gather(*[_run_chunk(chunk) for chunk in chunks])
+
+    async def extract_tasks(self, state: IngestState) -> dict[str, Any]:
+        await self._emit_stage(state["run_id"], "extracting", None)
+        llm = self._llm_factory(state["actor_id"])
+        raw_text = state["raw_text"]
+        mode = state.get("mode", "auto")
+        is_batch = mode == "batch" or len(raw_text) > BATCH_THRESHOLD_CHARS
+        chunks = (
+            split_ingest_chunks(raw_text, chunk_size=self._chunk_size)[: max(1, self._max_chunks)]
+            if is_batch
+            else [raw_text]
+        )
+        now = self._clock.now()
+        tool_round = int(state.get("tool_round", 0))
+        sys_prompt = self._render_extract_prompt(state, now)
+
+        if is_batch and len(chunks) > 1:
+            chunk_outputs = await self._extract_chunks_parallel(llm, state["run_id"], sys_prompt, chunks)
+        else:
+            single = await llm.generate_structured(
+                role="extraction",
+                messages=[
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": chunks[0]},
+                ],
+                output_schema=IngestExtractionOutput,
+            )
+            if not is_batch:
+                if mode == "auto" and single.detected_intent == "plan":
+                    return {
+                        "detected_intent": "plan",
+                        "handoff_to_planner": True,
+                        "pending_tool_requests": [],
+                        "stage": "handoff_to_planner",
+                    }
+                if tool_round == 0 and single.tool_requests:
+                    return {
+                        "pending_tool_requests": [r.model_dump() for r in single.tool_requests[:3]],
+                        "tool_round": 1,
+                        "handoff_to_planner": False,
+                        "detected_intent": "extract",
+                    }
+            chunk_outputs = [single]
 
         raw_items: list[ExtractedTaskItem] = []
         fact_candidates: list[dict[str, Any]] = []
         obsolete_notes: list[str] = []
         seen_titles: set[str] = set()
-
-        def _render_extract_prompt() -> str:
-            return load_rendered_prompt(
-                uow_factory,
-                "ingest_extract",
-                {
-                    "calendar_ref": cal_ref,
-                    "scope_id": state["scope_id"],
-                    "input_mode": persp.input_mode,
-                    "speaker_id": persp.speaker_id,
-                    "addressee_id": str(persp.addressee_id or "None"),
-                    "mode": mode,
-                    "roster_text": roster_text,
-                    "canonical_facts": canonical_facts_str,
-                    "archive_context": archive_context_str,
-                    "tool_round": str(tool_round),
-                },
+        for idx, extracted in enumerate(chunk_outputs):
+            _merge_extraction_output(
+                extracted,
+                chunk_idx=idx,
+                is_batch=is_batch,
+                seen_titles=seen_titles,
+                raw_items=raw_items,
+                fact_candidates=fact_candidates,
+                obsolete_notes=obsolete_notes,
             )
 
-        if is_batch and len(chunks) > 1:
-            total_chunks = len(chunks)
-            await _emit_stage(
-                state["run_id"],
-                "extracting",
-                {"completed_chunks": 0, "total_chunks": total_chunks},
-            )
-            sem = asyncio.Semaphore(3)
-            completed_chunks = 0
-            sys_prompt = _render_extract_prompt()
-
-            async def _extract_one(idx: int, chunk_text: str) -> IngestExtractionOutput:
-                nonlocal completed_chunks
-                async with sem:
-                    extracted = await llm.generate_structured(
-                        role="extraction",
-                        messages=[
-                            {"role": "system", "content": sys_prompt},
-                            {"role": "user", "content": chunk_text},
-                        ],
-                        output_schema=IngestExtractionOutput,
-                    )
-                completed_chunks += 1
-                await _emit_stage(
-                    state["run_id"],
-                    "extracting",
-                    {"completed_chunks": completed_chunks, "total_chunks": total_chunks},
-                )
-                return extracted
-
-            chunk_outputs = await asyncio.gather(*[_extract_one(idx, c) for idx, c in enumerate(chunks)])
-            for idx, extracted in enumerate(chunk_outputs):
-                _merge_extraction_output(
-                    extracted,
-                    chunk_idx=idx,
-                    is_batch=True,
-                    seen_titles=seen_titles,
-                    raw_items=raw_items,
-                    fact_candidates=fact_candidates,
-                    obsolete_notes=obsolete_notes,
-                )
-        else:
-            for idx, chunk in enumerate(chunks):
-                sys_prompt = _render_extract_prompt()
-                extracted = await llm.generate_structured(
-                    role="extraction",
-                    messages=[
-                        {"role": "system", "content": sys_prompt},
-                        {"role": "user", "content": chunk},
-                    ],
-                    output_schema=IngestExtractionOutput,
-                )
-
-                if not is_batch:
-                    if mode == "auto" and extracted.detected_intent == "plan":
-                        return {
-                            "detected_intent": "plan",
-                            "handoff_to_planner": True,
-                            "pending_tool_requests": [],
-                            "stage": "handoff_to_planner",
-                        }
-                    if tool_round == 0 and extracted.tool_requests:
-                        return {
-                            "pending_tool_requests": [r.model_dump() for r in extracted.tool_requests[:3]],
-                            "tool_round": 1,
-                            "handoff_to_planner": False,
-                            "detected_intent": "extract",
-                        }
-
-                _merge_extraction_output(
-                    extracted,
-                    chunk_idx=idx,
-                    is_batch=is_batch,
-                    seen_titles=seen_titles,
-                    raw_items=raw_items,
-                    fact_candidates=fact_candidates,
-                    obsolete_notes=obsolete_notes,
-                )
-
-        await _emit_stage(state["run_id"], "checking_conflicts", None)
-
-        with uow_factory() as uow:
-            scope = uow.scopes.get_scope(state["scope_id"])
-            members = uow.scopes.list_members(state["scope_id"])
-            prefs_map = {m.user_id: p for m in members if (p := uow.users.get_preferences(m.user_id)) is not None}
-            valid_facts = {f.fact_id for f in uow.facts.list_facts_in_scope(state["scope_id"])}
-
-        reconciled = reconcile_draft_proposals(
-            proposals=[item_to_proposal(it) for it in raw_items],
+        await self._emit_stage(state["run_id"], "checking_conflicts", None)
+        _, _, reconciled = reconcile_scope_drafts(
+            self._uow_factory,
+            scope_id=state["scope_id"],
+            items=raw_items,
             raw_text=raw_text,
-            perspective=persp,
-            scope=scope,
-            scope_members=members,
-            prefs_by_user=prefs_map,
-            is_personal_scope=state["scope_id"].startswith("personal/"),
-            valid_fact_ids=valid_facts,
+            perspective=perspective_from_state(state),
             now=now,
         )
         spans = _build_source_spans(raw_text, reconciled)
@@ -376,13 +383,11 @@ def build_ingest_graph(
             "obsolete_notes": obsolete_notes,
         }
 
-    async def execute_tools(state: IngestState) -> dict[str, Any]:
-        await _emit_stage(state["run_id"], "reading_context", None)
+    async def execute_tools(self, state: IngestState) -> dict[str, Any]:
+        await self._emit_stage(state["run_id"], "reading_context", None)
         principal = principal_from_state(state)
         archive_hits = list(state.get("archive_hits", []))
-        seen_task_ids = {str(h["task_id"]) for h in archive_hits if "task_id" in h}
         fact_hits = list(state.get("fact_hits", []))
-        seen_fact_ids = {str(h["fact_id"]) for h in fact_hits if "fact_id" in h}
 
         for req in state.get("pending_tool_requests", [])[:3]:
             tool_name = str(req.get("tool") or "")
@@ -390,15 +395,17 @@ def build_ingest_graph(
             if not query:
                 continue
             if tool_name == "search_archive_tasks":
-                for item in tools.search_archive_tasks(principal, state["scope_id"], query):
-                    if item["task_id"] not in seen_task_ids:
-                        seen_task_ids.add(item["task_id"])
-                        archive_hits.append(item)
+                archive_hits = _append_unique_hits(
+                    archive_hits,
+                    self._tools.search_archive_tasks(principal, state["scope_id"], query),
+                    "task_id",
+                )
             elif tool_name == "lookup_fact":
-                for fitem in tools.lookup_fact(state["scope_id"], query):
-                    if fitem["fact_id"] not in seen_fact_ids:
-                        seen_fact_ids.add(fitem["fact_id"])
-                        fact_hits.append(fitem)
+                fact_hits = _append_unique_hits(
+                    fact_hits,
+                    self._tools.lookup_fact(state["scope_id"], query),
+                    "fact_id",
+                )
 
         return {
             "archive_hits": archive_hits,
@@ -406,6 +413,7 @@ def build_ingest_graph(
             "pending_tool_requests": [],
         }
 
+    @staticmethod
     def route_after_extract(state: IngestState) -> str:
         if state.get("handoff_to_planner"):
             return "handoff_end"
@@ -413,7 +421,7 @@ def build_ingest_graph(
             return "execute_tools"
         return "human_review"
 
-    async def human_review(state: IngestState) -> dict[str, Any]:
+    async def human_review(self, state: IngestState) -> dict[str, Any]:
         resume_val = interrupt(
             {
                 "kind": "staging_inbox" if state.get("is_batch") else "review_mode",
@@ -425,7 +433,6 @@ def build_ingest_graph(
                 "obsolete_notes": state.get("obsolete_notes", []),
             }
         )
-        # Normalise resume payload
         if isinstance(resume_val, dict):
             return {
                 "drafts": resume_val.get("approved_tasks", state.get("drafts", [])),
@@ -433,16 +440,16 @@ def build_ingest_graph(
             }
         return {}
 
-    async def commit_approved(state: IngestState) -> dict[str, Any]:
+    async def commit_approved(self, state: IngestState) -> dict[str, Any]:
         principal = principal_from_state(state)
         scope_id = state["scope_id"]
-        default_tz = clock.now().tzinfo
+        default_tz = self._clock.now().tzinfo
         committed_facts: list[str] = []
-        emitted_events = []
+        emitted_events: list[DomainEvent] = []
         for fc in state.get("fact_candidates", []):
             if not fc.get("label") or not fc.get("value"):
                 continue
-            fact, fact_events = fact_service.create_fact(
+            fact, fact_events = self._fact_service.create_fact(
                 principal,
                 scope_id,
                 label=str(fc["label"]),
@@ -453,21 +460,21 @@ def build_ingest_graph(
             committed_facts.append(fact.fact_id)
 
         committed_tasks, task_events = commit_drafts_in_order(
-            task_service=task_service,
+            task_service=self._task_service,
             principal=principal,
             scope_id=scope_id,
             drafts=list(state.get("drafts", [])),
             default_tz=default_tz,
             fallback_source_text=state["raw_text"],
-            id_gen=id_gen,
+            id_gen=self._id_gen,
             source_spans=list(state.get("source_spans", [])),
             include_source_spans=True,
             include_task_deps=True,
         )
         emitted_events.extend(task_events)
 
-        if event_bus is not None and emitted_events:
-            await event_bus.publish(emitted_events)
+        if self._event_bus is not None and emitted_events:
+            await self._event_bus.publish(emitted_events)
 
         return {
             "stage": "completed",
@@ -475,24 +482,51 @@ def build_ingest_graph(
             "committed_fact_ids": committed_facts,
         }
 
+
+def build_ingest_graph(
+    *,
+    uow_factory: UoWFactory,
+    clock: Clock,
+    id_gen: IdGenerator,
+    llm_factory: Callable[[str | None], LLMProvider],
+    task_service: TaskService,
+    fact_service: FactService,
+    checkpointer: BaseCheckpointSaver[Any],
+    event_bus: EventBus | None = None,
+    stage_callback: StageCallback | None = None,
+    chunk_size: int = 1600,
+    max_chunks: int = 10,
+) -> Any:
+    nodes = _IngestNodes(
+        uow_factory=uow_factory,
+        clock=clock,
+        id_gen=id_gen,
+        llm_factory=llm_factory,
+        task_service=task_service,
+        fact_service=fact_service,
+        event_bus=event_bus,
+        emit_stage=build_stage_emitter(stage_callback),
+        chunk_size=chunk_size,
+        max_chunks=max_chunks,
+    )
     builder = StateGraph(IngestState)
-    builder.add_node("prepare_context", prepare_context)
-    builder.add_node("lookup_archive", lookup_archive)
-    builder.add_node("extract_tasks", extract_tasks)
-    builder.add_node("execute_tools", execute_tools)
-    builder.add_node("human_review", human_review)
-    builder.add_node("commit_approved", commit_approved)
+    builder.add_node("prepare_context", nodes.prepare_context)
+    builder.add_node("lookup_archive", nodes.lookup_archive)
+    builder.add_node("extract_tasks", nodes.extract_tasks)
+    builder.add_node("execute_tools", nodes.execute_tools)
+    builder.add_node("human_review", nodes.human_review)
+    builder.add_node("commit_approved", nodes.commit_approved)
 
     builder.add_edge(START, "prepare_context")
     builder.add_conditional_edges(
         "prepare_context",
-        route_archive,
+        nodes.route_archive,
         {"lookup_archive": "lookup_archive", "extract_tasks": "extract_tasks"},
     )
     builder.add_edge("lookup_archive", "extract_tasks")
     builder.add_conditional_edges(
         "extract_tasks",
-        route_after_extract,
+        nodes.route_after_extract,
         {
             "handoff_end": END,
             "execute_tools": "execute_tools",

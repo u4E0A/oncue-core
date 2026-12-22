@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import tempfile
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -41,7 +42,8 @@ from oncue.api.schemas import (
     commercial_to_dto,
 )
 from oncue.domain.errors import DomainError, ForbiddenScopeError, NotFoundError
-from oncue.domain.models import Principal, User
+from oncue.domain.models import DomainEvent, Principal, User
+from oncue.domain.services.admin.settings import InstanceSettingsPatch
 from oncue.infra.sqlite.backup import create_sqlite_backup
 
 router = APIRouter(prefix="/api/v1/admin")
@@ -163,68 +165,35 @@ async def admin_get_settings(
     return {"settings": _settings_dto(container, settings, smtp_configured)}
 
 
+async def _publish_admin_broadcast(
+    container: AppContainer,
+    admin_user: User,
+    *,
+    event_type: str = "instance.settings_updated",
+    target_user_ids: tuple[str, ...] = ("*",),
+    payload: dict[str, Any] | None = None,
+    extra_events: Sequence[DomainEvent] = (),
+) -> None:
+    ev = container.admin_service.emit_broadcast_event(
+        admin_user,
+        event_type=event_type,
+        target_user_ids=target_user_ids,
+        payload=payload,
+    )
+    await container.event_bus.publish([*extra_events, ev])
+
+
 @protected_router.patch("/settings")
 async def admin_patch_settings(
     body: AdminSettingsPatchRequest,
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    prev_settings, _ = container.admin_service.get_settings()
-    settings, smtp_configured = container.admin_service.update_settings(
+    settings, smtp_configured, events = container.admin_service.update_settings(
         admin_user,
-        registration_mode=body.registration_mode,
-        email_verification_required=body.email_verification_required,
-        smtp_host=body.smtp_host,
-        smtp_port=body.smtp_port,
-        smtp_username=body.smtp_username,
-        smtp_password=body.smtp_password,
-        clear_smtp_password=body.clear_smtp_password,
-        smtp_from=body.smtp_from,
-        smtp_use_tls=body.smtp_use_tls,
-        public_base_url=body.public_base_url,
-        site_name=body.site_name,
-        site_subtitle=body.site_subtitle,
-        announcement_banner=body.announcement_banner,
-        footer_text=body.footer_text,
-        icp_number=body.icp_number,
-        icp_url=body.icp_url,
-        default_timezone=body.default_timezone,
-        notify_users_on_banner=body.notify_users_on_banner,
-        llm_base_url=body.llm_base_url,
-        llm_model=body.llm_model,
-        llm_planning_model=body.llm_planning_model,
-        llm_negotiation_model=body.llm_negotiation_model,
-        llm_api_key=body.llm_api_key,
-        clear_llm_api_key=body.clear_llm_api_key,
-        allow_user_byok=body.allow_user_byok,
-        free_daily_ai_limit=body.free_daily_ai_limit,
-        pro_daily_ai_limit=body.pro_daily_ai_limit,
+        InstanceSettingsPatch(**body.model_dump()),
     )
-    if settings.updated_at != prev_settings.updated_at:
-        events = [
-            container.admin_service.emit_broadcast_event(
-                admin_user,
-                event_type="instance.settings_updated",
-                payload={"updated_at": settings.updated_at.isoformat() if settings.updated_at else None},
-            )
-        ]
-        if (
-            body.notify_users_on_banner
-            and settings.announcement_banner
-            and settings.announcement_banner != prev_settings.announcement_banner
-        ):
-            events.append(
-                container.admin_service.emit_broadcast_event(
-                    admin_user,
-                    event_type="notification.created",
-                    payload={
-                        "category": "platform",
-                        "kind": "SITE_ANNOUNCEMENT",
-                        "title": "全站公告更新",
-                        "body": settings.announcement_banner,
-                    },
-                )
-            )
+    if events:
         await container.event_bus.publish(events)
     return {"settings": _settings_dto(container, settings, smtp_configured)}
 
@@ -267,15 +236,7 @@ async def admin_test_llm(
             ok=False,
             summary=f"系统 AI 模型连通性测试失败：{str(exc)[:180]}",
         )
-        await container.event_bus.publish(
-            [
-                container.admin_service.emit_broadcast_event(
-                    admin_user,
-                    event_type="instance.settings_updated",
-                    payload={"source": "llm_test"},
-                )
-            ]
-        )
+        await _publish_admin_broadcast(container, admin_user, payload={"source": "llm_test"})
         raise
     container.admin_service.record_llm_test_audit(
         admin_user,
@@ -283,15 +244,7 @@ async def admin_test_llm(
         summary=f"系统 AI 模型连通性测试成功（{res.get('model')}，{res.get('latency_ms')} ms）",
         meta={"model": res.get("model"), "latency_ms": res.get("latency_ms")},
     )
-    await container.event_bus.publish(
-        [
-            container.admin_service.emit_broadcast_event(
-                admin_user,
-                event_type="instance.settings_updated",
-                payload={"source": "llm_test"},
-            )
-        ]
-    )
+    await _publish_admin_broadcast(container, admin_user, payload={"source": "llm_test"})
     return res
 
 
@@ -318,15 +271,11 @@ async def admin_broadcast_notification(
         body=body.body,
         category=body.category,
     )
-    await container.event_bus.publish(
-        [
-            ev,
-            container.admin_service.emit_broadcast_event(
-                admin_user,
-                event_type="instance.settings_updated",
-                payload={"source": "notification_broadcast"},
-            ),
-        ]
+    await _publish_admin_broadcast(
+        container,
+        admin_user,
+        payload={"source": "notification_broadcast"},
+        extra_events=[ev],
     )
     return {"sent_count": sent_count}
 
@@ -355,7 +304,7 @@ async def admin_patch_user(
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    updated = container.admin_service.update_user_admin_flags(
+    updated, created_notification = container.admin_service.update_user_admin_flags(
         admin_user,
         user_id,
         is_disabled=body.is_disabled,
@@ -363,20 +312,21 @@ async def admin_patch_user(
         email_verified=body.email_verified,
         plan_tier=body.plan_tier,
     )
-    await container.event_bus.publish(
-        [
+    extra: list[DomainEvent] = []
+    if created_notification:
+        extra.append(
             container.admin_service.emit_broadcast_event(
                 admin_user,
                 event_type="notification.created",
                 target_user_ids=(user_id,),
                 payload={"category": "security", "target_user_id": user_id},
-            ),
-            container.admin_service.emit_broadcast_event(
-                admin_user,
-                event_type="instance.settings_updated",
-                payload={"source": "user_updated"},
-            ),
-        ]
+            )
+        )
+    await _publish_admin_broadcast(
+        container,
+        admin_user,
+        payload={"source": "user_updated"},
+        extra_events=extra,
     )
     return {"user": admin_user_to_dto(updated)}
 
@@ -391,15 +341,12 @@ async def admin_reset_password(
     revoked = container.admin_service.force_reset_password(
         admin_user, user_id, body.new_password
     )
-    await container.event_bus.publish(
-        [
-            container.admin_service.emit_broadcast_event(
-                admin_user,
-                event_type="notification.created",
-                target_user_ids=(user_id,),
-                payload={"category": "security", "target_user_id": user_id},
-            )
-        ]
+    await _publish_admin_broadcast(
+        container,
+        admin_user,
+        event_type="notification.created",
+        target_user_ids=(user_id,),
+        payload={"category": "security", "target_user_id": user_id},
     )
     return {"reset": True, "revoked_sessions": revoked}
 
@@ -448,14 +395,10 @@ async def admin_update_prompt(
         content=body.content,
         change_note=body.change_note,
     )
-    await container.event_bus.publish(
-        [
-            container.admin_service.emit_broadcast_event(
-                admin_user,
-                event_type="instance.settings_updated",
-                payload={"source": "prompt_updated", "prompt_key": prompt_key},
-            )
-        ]
+    await _publish_admin_broadcast(
+        container,
+        admin_user,
+        payload={"source": "prompt_updated", "prompt_key": prompt_key},
     )
     return {"prompt": prompt}
 
@@ -509,14 +452,10 @@ async def admin_rollback_prompt(
         prompt_key,
         version=body.version,
     )
-    await container.event_bus.publish(
-        [
-            container.admin_service.emit_broadcast_event(
-                admin_user,
-                event_type="instance.settings_updated",
-                payload={"source": "prompt_rollback", "prompt_key": prompt_key},
-            )
-        ]
+    await _publish_admin_broadcast(
+        container,
+        admin_user,
+        payload={"source": "prompt_rollback", "prompt_key": prompt_key},
     )
     return {"prompt": prompt}
 

@@ -34,6 +34,7 @@ from oncue.domain.rules.privacy import (
 )
 from oncue.domain.rules.time_resolver import find_overlapping_blocks, suggest_free_slots
 from oncue.domain.services.common import emit_domain_event, normalize_utc_or_aware
+from oncue.domain.services.task_support import sync_time_block
 
 
 class RebalanceService:
@@ -72,12 +73,12 @@ class RebalanceService:
             if uow.scopes.get_member(team_b_scope_id, target_user_id) is None:
                 raise ValidationError("目标成员不在当前工作区内。")
 
-            blocks = uow.availability.list_blocks_for_user(
+            all_user_blocks = uow.availability.list_blocks_for_user(
                 target_user_id,
                 from_at=team_b_start_at - timedelta(days=1),
-                to_at=end_b + timedelta(days=1),
+                to_at=max(end_b + timedelta(days=1), team_b_start_at + timedelta(days=7)),
             )
-            overlaps = find_overlapping_blocks(team_b_start_at, end_b, blocks)
+            overlaps = find_overlapping_blocks(team_b_start_at, end_b, all_user_blocks)
             if any(b.rigidity == Rigidity.HARD_LOCK for b in overlaps):
                 raise HardLockConflictError("该时段已被锁定，无法发起跨团队协调。")
             task_overlaps = [b for b in overlaps if b.source_type == "task"]
@@ -94,11 +95,6 @@ class RebalanceService:
             all_a_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(team_a_task.scope_id, include_done=True)}
             prefs = uow.users.get_preferences(target_user_id)
             scope_a = uow.scopes.get_scope(team_a_task.scope_id)
-            all_user_blocks = uow.availability.list_blocks_for_user(
-                target_user_id,
-                from_at=team_b_start_at,
-                to_at=team_b_start_at + timedelta(days=7),
-            )
             # Treat Team B's requested window as occupied when computing Team A's new slot
             hypothetical_blocks = [
                 *all_user_blocks,
@@ -204,10 +200,9 @@ class RebalanceService:
 
             events: list[DomainEvent] = []
             if decision == "defer":
-                tx.status = RebalanceStatus.AWAITING_TEAM_A
-                tx.version += 1
-                tx.updated_at = now
-                uow.rebalances.save(tx, expected_version=prev_ver)
+                self._save_tx_transition(
+                    uow, tx, status=RebalanceStatus.AWAITING_TEAM_A, prev_version=prev_ver, now=now
+                )
                 # Lock proposed new slot on user's timeline to prevent concurrent double-booking
                 uow.availability.upsert_task_block(
                     TimeBlock(
@@ -261,10 +256,9 @@ class RebalanceService:
 
                 # Confirm Team B emergency task immediately
                 self._create_team_b_ready_task(uow, tx, now)
-                tx.status = RebalanceStatus.COMPLETED_HANDOFF
-                tx.version += 1
-                tx.updated_at = now
-                uow.rebalances.save(tx, expected_version=prev_ver)
+                self._save_tx_transition(
+                    uow, tx, status=RebalanceStatus.COMPLETED_HANDOFF, prev_version=prev_ver, now=now
+                )
                 events.append(
                     emit_domain_event(
                         uow,
@@ -279,11 +273,10 @@ class RebalanceService:
                 )
 
             else:  # decline
-                tx.status = RebalanceStatus.DECLINED
                 tx.last_rejection_reason = reason
-                tx.version += 1
-                tx.updated_at = now
-                uow.rebalances.save(tx, expected_version=prev_ver)
+                self._save_tx_transition(
+                    uow, tx, status=RebalanceStatus.DECLINED, prev_version=prev_ver, now=now
+                )
                 events.append(
                     emit_domain_event(
                         uow,
@@ -337,22 +330,11 @@ class RebalanceService:
                 team_a_task.version += 1
                 team_a_task.updated_at = now
                 uow.tasks.update_task(team_a_task, expected_version=t_prev)
-                uow.availability.upsert_task_block(
-                    TimeBlock(
-                        block_id=f"blk_{team_a_task.task_id}",
-                        user_id=team_a_task.assignee_id,
-                        source_type="task",
-                        source_id=team_a_task.task_id,
-                        start_at=tx.proposed_new_start_at,
-                        end_at=tx.proposed_new_end_at,
-                        rigidity=team_a_task.rigidity,
-                    )
-                )
+                sync_time_block(uow, team_a_task)
                 self._create_team_b_ready_task(uow, tx, now)
-                tx.status = RebalanceStatus.COMPLETED_DEFER
-                tx.version += 1
-                tx.updated_at = now
-                uow.rebalances.save(tx, expected_version=prev_ver)
+                self._save_tx_transition(
+                    uow, tx, status=RebalanceStatus.COMPLETED_DEFER, prev_version=prev_ver, now=now
+                )
                 events.append(
                     emit_domain_event(
                         uow,
@@ -371,12 +353,11 @@ class RebalanceService:
                 )
             else:
                 # Atomic rollback to PENDING_USER; original Team A slot stays untouched
-                tx.status = RebalanceStatus.PENDING_USER
                 tx.attempt_count += 1
                 tx.last_rejection_reason = reason or "团队 A 要求维持原时间"
-                tx.version += 1
-                tx.updated_at = now
-                uow.rebalances.save(tx, expected_version=prev_ver)
+                self._save_tx_transition(
+                    uow, tx, status=RebalanceStatus.PENDING_USER, prev_version=prev_ver, now=now
+                )
                 events.append(
                     emit_domain_event(
                         uow,
@@ -412,10 +393,9 @@ class RebalanceService:
 
             prev_ver = tx.version
             uow.availability.delete_blocks_by_source("rebalance_hold", tx.rebalance_id)
-            tx.status = RebalanceStatus.PENDING_USER
-            tx.version += 1
-            tx.updated_at = now
-            uow.rebalances.save(tx, expected_version=prev_ver)
+            self._save_tx_transition(
+                uow, tx, status=RebalanceStatus.PENDING_USER, prev_version=prev_ver, now=now
+            )
             evt = emit_domain_event(
                 uow,
                 self._id_gen,
@@ -428,6 +408,20 @@ class RebalanceService:
             )
             uow.commit()
             return tx, [evt]
+
+    @staticmethod
+    def _save_tx_transition(
+        uow: UnitOfWork,
+        tx: RebalanceTransaction,
+        *,
+        status: RebalanceStatus,
+        prev_version: int,
+        now: datetime,
+    ) -> None:
+        tx.status = status
+        tx.version += 1
+        tx.updated_at = now
+        uow.rebalances.save(tx, expected_version=prev_version)
 
     def _create_team_b_ready_task(self, uow: UnitOfWork, tx: RebalanceTransaction, now: datetime) -> TaskCard:
         task_b = TaskCard(
@@ -448,15 +442,5 @@ class RebalanceService:
             updated_at=now,
         )
         uow.tasks.create_task(task_b)
-        uow.availability.upsert_task_block(
-            TimeBlock(
-                block_id=f"blk_{task_b.task_id}",
-                user_id=task_b.assignee_id,
-                source_type="task",
-                source_id=task_b.task_id,
-                start_at=tx.team_b_start_at,
-                end_at=tx.team_b_start_at + timedelta(minutes=tx.team_b_duration_minutes),
-                rigidity=Rigidity.HARD_LOCK,
-            )
-        )
+        sync_time_block(uow, task_b)
         return task_b

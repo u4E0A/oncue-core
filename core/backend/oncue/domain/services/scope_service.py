@@ -212,7 +212,7 @@ class ScopeService:
     def list_members(self, principal: Principal, scope_id: str) -> list[ScopeMember]:
         ensure_permission(principal, "schedule:read")
         with self._uow() as uow:
-            _, is_member, links = require_scope_access(
+            _, is_member, links, _ = require_scope_access(
                 uow,
                 principal,
                 scope_id,
@@ -327,25 +327,39 @@ class ScopeService:
                 for sa in shadow_m.unique_aliases:
                     if sa.strip() and sa.strip() not in merged_aliases:
                         merged_aliases.append(sa.strip())
-                reclaimed_count = self._reclaim_shadow_references(
-                    uow, scope_id, shadow_m.user_id, target.user_id
+                self._validate_aliases_unique(
+                    uow,
+                    scope_id,
+                    merged_aliases,
+                    exclude_user_ids={target.user_id, shadow_m.user_id},
                 )
-
-            existing_others = [m for m in uow.scopes.list_members(scope_id) if m.user_id != target.user_id]
-            taken_aliases = {a.lower() for m in existing_others for a in m.unique_aliases}
-            if any(a.lower() in taken_aliases for a in merged_aliases):
-                raise ValidationError("别名与工作区内已有成员冲突。")
-
-            member = ScopeMember(
-                scope_id=scope_id,
-                user_id=target.user_id,
-                display_name=target.display_name,
-                unique_aliases=merged_aliases,
-                status=MemberStatus.ACTIVE,
-                role="MEMBER",
-                username=target.username,
-            )
-            uow.scopes.save_member(member)
+                member, reclaimed_count = self._takeover_shadow_member(
+                    uow,
+                    scope_id=scope_id,
+                    shadow_user_id=shadow_m.user_id,
+                    user_id=target.user_id,
+                    display_name=target.display_name,
+                    unique_aliases=merged_aliases,
+                    role="MEMBER",
+                    username=target.username,
+                )
+            else:
+                self._validate_aliases_unique(
+                    uow,
+                    scope_id,
+                    merged_aliases,
+                    exclude_user_ids={target.user_id},
+                )
+                member = ScopeMember(
+                    scope_id=scope_id,
+                    user_id=target.user_id,
+                    display_name=target.display_name,
+                    unique_aliases=merged_aliases,
+                    status=MemberStatus.ACTIVE,
+                    role="MEMBER",
+                    username=target.username,
+                )
+                uow.scopes.save_member(member)
 
             event = emit_domain_event(
                 uow,
@@ -364,6 +378,46 @@ class ScopeService:
             )
             uow.commit()
             return member, reclaimed_count, [event]
+
+    @staticmethod
+    def _validate_aliases_unique(
+        uow: UnitOfWork,
+        scope_id: str,
+        aliases: list[str],
+        *,
+        exclude_user_ids: set[str],
+    ) -> None:
+        if not aliases:
+            return
+        existing_others = [m for m in uow.scopes.list_members(scope_id) if m.user_id not in exclude_user_ids]
+        taken_aliases = {a.lower() for m in existing_others for a in m.unique_aliases}
+        if any(a.lower() in taken_aliases for a in aliases):
+            raise ValidationError("别名与工作区内已有成员冲突。")
+
+    def _takeover_shadow_member(
+        self,
+        uow: UnitOfWork,
+        *,
+        scope_id: str,
+        shadow_user_id: str,
+        user_id: str,
+        display_name: str,
+        unique_aliases: list[str],
+        role: ScopeRole,
+        username: str | None,
+    ) -> tuple[ScopeMember, int]:
+        reclaimed_count = self._reclaim_shadow_references(uow, scope_id, shadow_user_id, user_id)
+        member = ScopeMember(
+            scope_id=scope_id,
+            user_id=user_id,
+            display_name=display_name,
+            unique_aliases=list(unique_aliases),
+            status=MemberStatus.ACTIVE,
+            role=role,
+            username=username,
+        )
+        uow.scopes.save_member(member)
+        return member, reclaimed_count
 
     @staticmethod
     def _reclaim_shadow_references(
@@ -499,21 +553,17 @@ class ScopeService:
 
             reclaimed_count = 0
             if claiming_active_shadow and shadow_m is not None:
-                reclaimed_count = self._reclaim_shadow_references(
-                    uow, inv.scope_id, shadow_m.user_id, user.user_id
+                _, reclaimed_count = self._takeover_shadow_member(
+                    uow,
+                    scope_id=inv.scope_id,
+                    shadow_user_id=shadow_m.user_id,
+                    user_id=user.user_id,
+                    display_name=shadow_m.display_name,
+                    unique_aliases=list(shadow_m.unique_aliases),
+                    role=shadow_m.role,
+                    username=user.username,
                 )
-                uow.scopes.save_member(
-                    ScopeMember(
-                        scope_id=inv.scope_id,
-                        user_id=user.user_id,
-                        display_name=shadow_m.display_name,
-                        unique_aliases=shadow_m.unique_aliases,
-                        status=MemberStatus.ACTIVE,
-                        role=shadow_m.role,
-                        username=user.username,
-                    )
-                )
-            if uow.scopes.get_member(inv.scope_id, user.user_id) is None:
+            elif not already_member:
                 uow.scopes.save_member(
                     ScopeMember(
                         scope_id=inv.scope_id,
@@ -612,13 +662,8 @@ class ScopeService:
     ) -> tuple[Scope, list[DomainEvent]]:
         ensure_permission(principal, "scopes:admin")
         with self._uow() as uow:
-            scope = uow.scopes.get_scope(scope_id)
-            if scope is None:
-                raise NotFoundError("工作区不存在。")
-            actor_member = (
-                uow.scopes.get_member(scope_id, principal.user_id) if principal.user_id is not None else None
-            )
-            ensure_scope_access(principal, scope_id, is_member=actor_member is not None, write=True)
+            scope, _, _, actor_member = require_scope_access(uow, principal, scope_id, write=True)
+            assert scope is not None
 
             changing_governance = any(
                 v is not None
@@ -674,34 +719,6 @@ class ScopeService:
             uow.commit()
             return scope, [ev]
 
-    def update_scope(
-        self,
-        principal: Principal,
-        scope_id: str,
-        *,
-        name: str | None = None,
-        liaison_user_id: str | None = None,
-        accent_color: str | None = None,
-        default_work_preset: WorkPreset | None = None,
-        governance_mode: ScopeGovernanceMode | None = None,
-        allow_subordinate_direct_decline: bool | None = None,
-        allow_member_assign_others: bool | None = None,
-        allow_subordinate_cancel_superior_task: bool | None = None,
-    ) -> Scope:
-        scope, _ = self.update_scope_with_events(
-            principal,
-            scope_id,
-            name=name,
-            liaison_user_id=liaison_user_id,
-            accent_color=accent_color,
-            default_work_preset=default_work_preset,
-            governance_mode=governance_mode,
-            allow_subordinate_direct_decline=allow_subordinate_direct_decline,
-            allow_member_assign_others=allow_member_assign_others,
-            allow_subordinate_cancel_superior_task=allow_subordinate_cancel_superior_task,
-        )
-        return scope
-
     def update_member_role(
         self,
         principal: Principal,
@@ -713,13 +730,7 @@ class ScopeService:
         if is_personal_scope(scope_id):
             raise ValidationError("个人私事不支持调整成员角色。")
         with self._uow() as uow:
-            scope = uow.scopes.get_scope(scope_id)
-            if scope is None:
-                raise NotFoundError("工作区不存在。")
-            actor_member = (
-                uow.scopes.get_member(scope_id, principal.user_id) if principal.user_id is not None else None
-            )
-            ensure_scope_access(principal, scope_id, is_member=actor_member is not None, write=True)
+            _, _, _, actor_member = require_scope_access(uow, principal, scope_id, write=True)
             members = uow.scopes.list_members(scope_id)
             target_member = next((m for m in members if m.user_id == target_user_id), None)
             if target_member is None:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any, TypedDict
 
@@ -12,7 +12,12 @@ from langgraph.types import interrupt
 
 from oncue.domain.ports import Clock, LLMProvider, UoWFactory
 from oncue.domain.services import RebalanceService
-from oncue.orchestrator.common import build_stage_emitter, load_rendered_prompt, principal_from_state
+from oncue.orchestrator.common import (
+    StageCallback,
+    build_stage_emitter,
+    load_rendered_prompt,
+    principal_from_state,
+)
 from oncue.orchestrator.schemas import NegotiationOptionsOutput
 from oncue.orchestrator.tools import DomainTools
 
@@ -29,21 +34,28 @@ class NegotiationState(TypedDict, total=False):
     stage: str
 
 
-def build_negotiation_graph(
-    *,
-    uow_factory: UoWFactory,
-    clock: Clock,
-    llm_factory: Callable[[str | None], LLMProvider],
-    rebalance_service: RebalanceService,
-    checkpointer: BaseCheckpointSaver[Any],
-    stage_callback: Callable[..., Any] | None = None,
-) -> Any:
-    tools = DomainTools(uow_factory)
-    _emit_stage = build_stage_emitter(stage_callback)
+class _NegotiationNodes:
+    """Stateless node implementations for NegotiationGraph."""
 
-    async def analyze_options(state: NegotiationState) -> dict[str, Any]:
-        await _emit_stage(state["run_id"], "negotiating", None)
-        with uow_factory() as uow:
+    def __init__(
+        self,
+        *,
+        uow_factory: UoWFactory,
+        clock: Clock,
+        llm_factory: Callable[[str | None], LLMProvider],
+        rebalance_service: RebalanceService,
+        emit_stage: Callable[[str, str, dict[str, Any] | None], Awaitable[None]],
+    ) -> None:
+        self._uow_factory = uow_factory
+        self._clock = clock
+        self._llm_factory = llm_factory
+        self._rebalance_service = rebalance_service
+        self._emit_stage = emit_stage
+        self._tools = DomainTools(uow_factory)
+
+    async def analyze_options(self, state: NegotiationState) -> dict[str, Any]:
+        await self._emit_stage(state["run_id"], "negotiating", None)
+        with self._uow_factory() as uow:
             tx = uow.rebalances.get(state["rebalance_id"])
             if tx is None:
                 return {"options": [], "final_status": "NOT_FOUND"}
@@ -51,22 +63,22 @@ def build_negotiation_graph(
             if team_a_task is None:
                 return {"options": [], "final_status": "NOT_FOUND"}
 
-        radar = tools.get_member_radar(
+        radar = self._tools.get_member_radar(
             team_a_task.scope_id,
             tx.user_id,
-            from_at=clock.now(),
-            to_at=clock.now() + timedelta(days=7),
+            from_at=self._clock.now(),
+            to_at=self._clock.now() + timedelta(days=7),
             duration_minutes=team_a_task.duration_minutes,
         )
         ripple_checks: list[dict[str, Any]] = []
         for slot in radar["suggested_slots"]:
             dt = datetime.fromisoformat(slot["start_at"])
-            rep = tools.simulate_ripple_for_task(team_a_task.task_id, dt)
+            rep = self._tools.simulate_ripple_for_task(team_a_task.task_id, dt)
             if rep is not None:
                 ripple_checks.append({"slot": slot, "ripple": rep})
 
-        llm = llm_factory(state["actor_id"])
-        sys_prompt = load_rendered_prompt(uow_factory, "negotiation_options", {})
+        llm = self._llm_factory(state["actor_id"])
+        sys_prompt = load_rendered_prompt(self._uow_factory, "negotiation_options", {})
         proposed = await llm.generate_structured(
             role="negotiation",
             messages=[
@@ -87,7 +99,7 @@ def build_negotiation_graph(
             "round_count": state.get("round_count", 0) + 1,
         }
 
-    async def human_decision(state: NegotiationState) -> dict[str, Any]:
+    async def human_decision(self, state: NegotiationState) -> dict[str, Any]:
         decision_payload = interrupt(
             {
                 "kind": "negotiation_options",
@@ -108,7 +120,7 @@ def build_negotiation_graph(
                 "final_status": "REPLAN",
             }
         if action == "team_a_respond":
-            tx, _ = rebalance_service.team_a_respond(
+            tx, _ = self._rebalance_service.team_a_respond(
                 principal,
                 state["rebalance_id"],
                 decision="approve" if decision_payload.get("decision") == "approve" else "reject",
@@ -121,7 +133,7 @@ def build_negotiation_graph(
                 }
             return {"final_status": tx.status.value}
 
-        tx, _ = rebalance_service.decide(
+        tx, _ = self._rebalance_service.decide(
             principal,
             state["rebalance_id"],
             decision=decision_payload.get("decision", "decline"),
@@ -130,20 +142,38 @@ def build_negotiation_graph(
         )
         return {"final_status": tx.status.value}
 
+    @staticmethod
     def route_after_decision(state: NegotiationState) -> str:
         if state.get("final_status") == "REPLAN" and state.get("round_count", 1) < 5:
             return "analyze_options"
         return END
 
+
+def build_negotiation_graph(
+    *,
+    uow_factory: UoWFactory,
+    clock: Clock,
+    llm_factory: Callable[[str | None], LLMProvider],
+    rebalance_service: RebalanceService,
+    checkpointer: BaseCheckpointSaver[Any],
+    stage_callback: StageCallback | None = None,
+) -> Any:
+    nodes = _NegotiationNodes(
+        uow_factory=uow_factory,
+        clock=clock,
+        llm_factory=llm_factory,
+        rebalance_service=rebalance_service,
+        emit_stage=build_stage_emitter(stage_callback),
+    )
     builder = StateGraph(NegotiationState)
-    builder.add_node("analyze_options", analyze_options)
-    builder.add_node("human_decision", human_decision)
+    builder.add_node("analyze_options", nodes.analyze_options)
+    builder.add_node("human_decision", nodes.human_decision)
 
     builder.add_edge(START, "analyze_options")
     builder.add_edge("analyze_options", "human_decision")
     builder.add_conditional_edges(
         "human_decision",
-        route_after_decision,
+        nodes.route_after_decision,
         {"analyze_options": "analyze_options", END: END},
     )
     return builder.compile(checkpointer=checkpointer)
