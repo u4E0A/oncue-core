@@ -40,7 +40,7 @@ async def list_scopes(
 ) -> dict[str, Any]:
     entries = container.scope_service.list_visible_scopes(principal)
     return {
-        "items": [scope_to_dto(e["scope"], effective_tier=str(e["effective_tier"])) for e in entries]  # type: ignore[arg-type]
+        "items": [scope_to_dto(e["scope"], effective_tier=str(e["effective_tier"])) for e in entries]
     }
 
 

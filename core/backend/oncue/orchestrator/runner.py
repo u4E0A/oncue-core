@@ -395,6 +395,10 @@ class GraphRunner:
             raise ForbiddenScopeError("无权查看他人的处理记录。")
         return rec
 
+    @staticmethod
+    def _is_cancelled(rec: RunRecord) -> bool:
+        return rec.status == "CANCELLED"
+
     async def resume_run(
         self,
         principal: Principal,
@@ -412,11 +416,11 @@ class GraphRunner:
             self._active_tasks[run_id] = cur_task
         try:
             out = await graph.ainvoke(Command(resume=effective_resume), config=config)
-            if rec.status == "CANCELLED":
+            if self._is_cancelled(rec):
                 return rec
             await self._finalize_invoke_output(rec, out)
         except asyncio.CancelledError:
-            if rec.status != "CANCELLED":
+            if not self._is_cancelled(rec):
                 rec.status = "CANCELLED"
                 rec.stage = "cancelled"
             raise
