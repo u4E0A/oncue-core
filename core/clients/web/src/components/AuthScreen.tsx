@@ -350,7 +350,9 @@ export function AuthScreen({
   const rawSubtitle = capabilities?.site?.site_subtitle?.trim() || "";
   const BUILTIN_SUBTITLES = new Set([
     "团队协作与日程协调系统",
+    "单人 / 团队统一排期工作台",
     "Team scheduling and coordination",
+    "Team collaboration and schedule coordination",
   ]);
   const siteSubtitle =
     !rawSubtitle || BUILTIN_SUBTITLES.has(rawSubtitle) ? t("auth.defaultSubtitle") : rawSubtitle;

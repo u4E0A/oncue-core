@@ -11,13 +11,15 @@ SupportedLocale = Literal["en", "zh-CN"]
 SUPPORTED_LOCALES: tuple[SupportedLocale, ...] = ("en", "zh-CN")
 DEFAULT_LOCALE: SupportedLocale = "en"
 
-BUILTIN_DEFAULT_SUBTITLE_EN = "Team collaboration and schedule coordination"
+BUILTIN_DEFAULT_SUBTITLE_EN = "Team scheduling and coordination"
+BUILTIN_DEFAULT_SUBTITLE_LEGACY_EN = "Team collaboration and schedule coordination"
 BUILTIN_DEFAULT_SUBTITLE_ZH = "团队协作与日程协调系统"
 BUILTIN_DEFAULT_SUBTITLE_LEGACY_ZH = "单人 / 团队统一排期工作台"
 BUILTIN_DEFAULT_SUBTITLES: frozenset[str] = frozenset(
     {
         "",
         BUILTIN_DEFAULT_SUBTITLE_EN,
+        BUILTIN_DEFAULT_SUBTITLE_LEGACY_EN,
         BUILTIN_DEFAULT_SUBTITLE_ZH,
         BUILTIN_DEFAULT_SUBTITLE_LEGACY_ZH,
     }

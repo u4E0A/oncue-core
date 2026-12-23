@@ -107,7 +107,7 @@ async def test_two_tier_suggestions_for_negotiation_decline_and_assignment(tmp_p
             # 0. Capabilities reports localized default subtitle cleanly (default en + zh-CN)
             caps = await client.get("/api/v1/capabilities")
             assert caps.status_code == 200
-            assert caps.json()["site"]["site_subtitle"] == "Team collaboration and schedule coordination"
+            assert caps.json()["site"]["site_subtitle"] == "Team scheduling and coordination"
             assert caps.headers.get("Content-Language") == "en"
             caps_zh = await client.get("/api/v1/capabilities", headers={"Accept-Language": "zh-CN"})
             assert caps_zh.status_code == 200

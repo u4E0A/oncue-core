@@ -4,7 +4,7 @@ from __future__ import annotations
 
 MESSAGES_EN: dict[str, str] = {
     # --- Site & Scopes ---
-    "site.default_subtitle": "Team collaboration and schedule coordination",
+    "site.default_subtitle": "Team scheduling and coordination",
     "scope.default_workspace": "Default Workspace",
     "scope.my_workspace": "My Workspace",
     "scope.personal_name": "Personal Space",

@@ -155,7 +155,7 @@ async def test_api_i18n_headers_preferences_defaults_prompts_and_notifications(t
             assert caps_en.headers.get("Content-Language") == "en"
             assert "Accept-Language" in (caps_en.headers.get("Vary") or "")
             assert caps_en.json()["site"]["default_locale"] == "en"
-            assert caps_en.json()["site"]["site_subtitle"] == "Team collaboration and schedule coordination"
+            assert caps_en.json()["site"]["site_subtitle"] == "Team scheduling and coordination"
             assert caps_en.json()["i18n"]["default_locale"] == "en"
             assert caps_en.json()["i18n"]["supported_locales"] == ["en", "zh-CN"]
 
@@ -263,7 +263,7 @@ async def test_api_i18n_headers_preferences_defaults_prompts_and_notifications(t
             # Authenticated user with locale='en' overrides instance default_locale='zh-CN'
             caps_bob = await client.get("/api/v1/capabilities", headers=bob_hdr)
             assert caps_bob.headers.get("Content-Language") == "en"
-            assert caps_bob.json()["site"]["site_subtitle"] == "Team collaboration and schedule coordination"
+            assert caps_bob.json()["site"]["site_subtitle"] == "Team scheduling and coordination"
 
             # Explicit custom subtitle stays verbatim across locales
             await client.patch(
