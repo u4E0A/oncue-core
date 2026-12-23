@@ -384,7 +384,7 @@ export function Composer({
       return;
     }
     quickPrefilledFromDraftRef.current = true;
-    const isPrivate = /^\/(private|私事)\b/i.test(raw);
+    const isPrivate = /^\/(private|私事)(?=\s|$)/i.test(raw);
     if (isPrivate) {
       const personal = scopes.find((s) => s.effective_tier === "PERSONAL");
       if (personal) setTargetScope(personal.scope_id);
