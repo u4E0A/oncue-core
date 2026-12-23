@@ -6,6 +6,7 @@ Before opening a pull request, read:
 
 - [Documentation Hub](docs/README.md)
 - [Architecture, FSM & Deterministic Core](docs/guides/architecture.md)
+- [Localization & Translation Guide](docs/guides/localization.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 
 The native Flutter client lives in a separate repository: [u4E0A/oncue-client](https://github.com/u4E0A/oncue-client).
@@ -119,6 +120,7 @@ Run all offline checks locally before opening a pull request:
 npm --prefix core/clients/web run typecheck
 npm --prefix core/clients/web run test
 npm --prefix core/clients/web run build
+npm --prefix core/clients/web run verify:bundle
 ```
 
 *(On Windows PowerShell, use `.\.venv\Scripts\python.exe` instead of `./.venv/bin/python`.)*

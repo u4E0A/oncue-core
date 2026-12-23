@@ -151,6 +151,7 @@ npm --prefix core/clients/web run build
 - [系统架构与确定性内核](docs/guides/architecture.md) — 四层依赖边界、任务状态机、跨团队腾挪与多库持久化
 - [REST API、Webhook 与 MCP 指南](docs/guides/api-and-integrations.md) — OpenAPI、鉴权令牌、事件订阅、Webhook 与内置 MCP Server
 - [Python 插件开发（SPI）](docs/guides/plugin-development.md) — 通过 8 组 `importlib.metadata` 扩展点开发插件
+- [多语言与翻译适配指南](docs/guides/localization.md) — 后端与 Web 端新增语言接入步骤、占位符/复数规范与构建校验
 
 ---
 

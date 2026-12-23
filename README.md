@@ -151,6 +151,7 @@ Browse the full documentation index at [docs/README.md](docs/README.md):
 - [Architecture & Deterministic Core](docs/guides/architecture.md) — Four-layer boundaries, task lifecycle, cross-team rebalancing, and multi-DB persistence
 - [REST API, Webhooks & MCP](docs/guides/api-and-integrations.md) — OpenAPI, auth tokens, SSE sync, HMAC webhooks, and built-in MCP server
 - [Python Plugin Development](docs/guides/plugin-development.md) — Extending OnCue via 8 `importlib.metadata` SPI groups
+- [Localization & Translation Guide](docs/guides/localization.md) — Adding new languages to the backend and Web UI, plural/placeholder rules, and verification
 
 ---
 

@@ -17,6 +17,7 @@ Documentation for **`oncue-core`** is organized into current developer/operator 
 | [Architecture, FSM & Deterministic Core](guides/architecture.md) | Core Contributors | Four-layer dependency rules, 6-state / 12-action Task FSM, Two-Phase Rebalance sequence, multilingual reconciliation & ambiguity clamping, multi-DB SQL & checkpoints |
 | [REST API, SSE, Webhooks & MCP](guides/api-and-integrations.md) | Integrators, Agent Builders | Token types (`oncue_session`, `oc_pat_*`, `oc_bot_*`, `oc_brg_*`), `ETag`/`Idempotency-Key`, RFC 7807 errors, `curl` examples, HMAC-SHA256 webhooks, 8 MCP tools & 3 resources |
 | [Python Plugin & Adapter Development (SPI)](guides/plugin-development.md) | Plugin Authors | Building and packaging extensions across all 8 `importlib.metadata` SPI groups (`ChannelAdapter`, `IngestionParser`, `LLMProvider`, `CalendarSyncAdapter`, `DomainEventHook`, `StorageBackendFactory`, `BlobStorageFactory`, `CommercialExtension`) |
+| [Localization & Translation Guide](guides/localization.md) | Translators, Contributors | Language negotiation, copy/plural/placeholder rules, adding new locales to backend & Web (`src/i18n/`), and bundle verification |
 
 ---
 
