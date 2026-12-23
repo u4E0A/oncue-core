@@ -11,12 +11,12 @@ Documentation for **`oncue-core`** is organized into current developer/operator 
 
 | Guide | Audience | Summary |
 | ----- | -------- | ------- |
-| [Getting Started & Team Workflows](guides/getting-started.md) | Self-hosters, Teams | Project-local `.venv/` setup, solo onboarding, `SHADOW -> ACTIVE` member invites, work schedules, BYOK LLM setup, and workflows |
+| [Getting Started & Team Workflows](guides/getting-started.md) | Self-hosters, Teams | Local `.venv/` setup, solo onboarding, team invites, themes, languages, work schedules, and optional LLM setup |
 | [Configuration & CLI Reference](guides/configuration.md) | Self-hosters, Operators | Complete `ONCUE_*` environment variable table, BYOK LLM provider defaults, and `oncue` CLI commands (`serve`, `mcp`, `admin`) |
 | [Container Deployment & Reverse Proxy](guides/deployment.md) | Self-hosters, DevOps | Multi-stage `Dockerfile`, Compose stacks (SQLite, PostgreSQL, MySQL, MinIO), database backups, attachment storage, Nginx HTTPS + unbuffered SSE, and Caddy config |
 | [Architecture, FSM & Deterministic Core](guides/architecture.md) | Core Contributors | Four-layer dependency rules, 6-state / 12-action Task FSM, Two-Phase Rebalance sequence, multilingual reconciliation & ambiguity clamping, multi-DB SQL & checkpoints |
 | [REST API, SSE, Webhooks & MCP](guides/api-and-integrations.md) | Integrators, Agent Builders | Token types (`oncue_session`, `oc_pat_*`, `oc_bot_*`, `oc_brg_*`), `ETag`/`Idempotency-Key`, RFC 7807 errors, `curl` examples, HMAC-SHA256 webhooks, 8 MCP tools & 3 resources |
-| [Python Plugin & Adapter Development (SPI)](guides/plugin-development.md) | Plugin Authors | Building and packaging extensions across all 8 `importlib.metadata` SPI groups (`ChannelAdapter`, `IngestionParser`, `LLMProvider`, `CalendarSyncAdapter`, `DomainEventHook`, `StorageBackendFactory`, `BlobStorageFactory`, `CommercialExtension`) |
+| [Python Plugin & Adapter Development (SPI)](guides/plugin-development.md) | Plugin Authors | Building and packaging extensions across all 8 `importlib.metadata` SPI groups and runtime wiring status |
 | [Localization & Translation Guide](guides/localization.md) | Translators, Contributors | Language negotiation, copy/plural/placeholder rules, adding new locales to backend & Web (`src/i18n/`), and bundle verification |
 
 ---

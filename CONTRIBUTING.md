@@ -65,22 +65,24 @@ Do not install project dependencies globally or into a shared Conda `base` envir
 
 ```text
 oncue-core/
-├── .github/                  # CI workflow, issue forms, PR template
+├── .github/                  # CI/release workflows, scripts, issue forms, PR template
 ├── core/
 │   ├── backend/
 │   │   ├── pyproject.toml    # Dependencies, ruff/mypy/pytest config, SPI entry points
 │   │   ├── oncue/
-│   │   │   ├── domain/       # Pure Python deterministic core, ports & commercial SPI
-│   │   │   ├── orchestrator/ # LangGraph workflows & system prompt registry
+│   │   │   ├── domain/       # Pure Python deterministic core, prompts, i18n & SPI ports
+│   │   │   ├── orchestrator/ # LangGraph workflows (Ingest, Planner, Negotiation)
 │   │   │   ├── api/          # FastAPI REST, SSE & MCP gateway
 │   │   │   ├── adapters/     # Built-in adapters & importlib.metadata registry (8 SPI groups)
-│   │   │   └── infra/        # SQL (SQLite/PostgreSQL/MySQL), blobs (local/s3), LLM, cipher
+│   │   │   └── infra/        # SQL (SQLite/PostgreSQL/MySQL), blobs (local/s3), LLM, cipher, SSRF/rate limits
 │   │   └── tests/            # Architecture AST tests, domain, API, multi-DB, blob, orchestrator
 │   └── clients/
 │       └── web/              # React 19 + TypeScript + Tailwind v4 + Motion SPA
 ├── extensions/               # Commercial SPI contracts & out-of-core mounting guide
 └── docs/
+    ├── assets/               # Brand SVGs & workspace screenshots
     ├── guides/               # Current developer & operator guides
+    ├── maintainers/          # Release SOP & writing style guide
     ├── specs/                # Historical Phase 1 design specifications (archival reference)
     └── prototypes/           # Archived static visual prototype
 ```
@@ -141,9 +143,9 @@ Never commit real API keys, `.env`, `.data/`, or test credentials.
 
 OnCue uses shared multi-dialect SQL repositories (`core/backend/oncue/infra/sql/`) paired with engine-specific DDL migrations:
 
-- SQLite (`0001`–`0009`): `core/backend/oncue/infra/sqlite/migrations/`
-- PostgreSQL (`0001`–`0002`): `core/backend/oncue/infra/postgres/migrations/`
-- MySQL / MariaDB (`0001`–`0002`): `core/backend/oncue/infra/mysql/migrations/`
+- SQLite (`0001`–`0011`): `core/backend/oncue/infra/sqlite/migrations/`
+- PostgreSQL (`0001`–`0004`): `core/backend/oncue/infra/postgres/migrations/`
+- MySQL / MariaDB (`0001`–`0004`): `core/backend/oncue/infra/mysql/migrations/`
 
 Any schema change must update all three backends identically and preserve idempotent migration startup.
 

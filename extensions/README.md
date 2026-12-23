@@ -20,10 +20,11 @@ billing = "example_billing_ext:ExampleBillingExtension"
 
 Your extension implements [`CommercialExtension`](../core/backend/oncue/domain/commercial.py):
 
-1. `extension_id`, `display_name`, `version`: Metadata surfaced in `GET /api/v1/capabilities` under `commercial.extensions` and in `/admin` -> `概览`.
+1. `extension_id`, `display_name`, `version`: Metadata surfaced in `GET /api/v1/capabilities` under `commercial.extensions` and in **Admin console (`/admin`) -> Overview**.
 2. `run_storage_migrations(container)` *(preferred for multi-DB)* / `run_migrations(db_path: Path)` *(SQLite legacy fallback)*:
    - During `AppContainer.build()` (`core/backend/oncue/api/deps.py`), OnCue checks `hasattr(ext, "run_storage_migrations")` first and passes the container (exposing `sql_conn_factory`, `sql_dialect`, and `storage_backend` across SQLite, PostgreSQL, and MySQL).
    - Extensions must create isolated tables prefixed with `ext_<name>_*` (for example `ext_billing_plans`, `ext_billing_orders`) and never alter core tables directly.
+   - Available core helpers for deadlock-free reads and rate checks (`v0.2.0+`): `current_uow_connection` (`infra/sql/uow.py`), `SlidingWindowRateLimiter.is_limited` / `assert_not_limited`, `check_rate_limit_not_exceeded` (`api/deps.py`), `UserRepository.get_by_ids`, and `ScopeRepository.max_member_count_for_owned_scopes`.
 3. `billing_provider(container) -> BillingProvider | None`: Optional entitlement & payment adapter implementing:
    - `list_plans() -> list[PlanDefinition]`
    - `resolve_entitlement(user, settings) -> EntitlementSnapshot` — enforces **4 quota dimensions** across core services:
@@ -39,17 +40,12 @@ Your extension implements [`CommercialExtension`](../core/backend/oncue/domain/c
 
 ### Web UI Integration & Runtime Toggle
 
-- `core/clients/web` includes lazy-loaded commercial panels (`SettingsDialog` -> `套餐与账单`, `AdminConsole` -> `计费与支付`) that remain completely hidden unless `GET /api/v1/capabilities` reports `commercial.billing_enabled = true`.
+- `core/clients/web` includes lazy-loaded commercial panels (**Settings -> Plans & billing**, **Admin console -> Billing**) that remain completely hidden unless `GET /api/v1/capabilities` reports `commercial.billing_enabled = true`.
 - Set `ONCUE_COMMERCIAL_EXTENSIONS_ENABLED=false` to disable loading `oncue.extensions.commercial` entry points without uninstalling packages.
 
 ---
 
 ## Independent Mounting Example
-
-```text
-extensions/
-  README.md                        # This contract overview (optional local/private packages mount into .venv)
-```
 
 Install an external commercial package (wheel or editable checkout) into the same project `.venv/`:
 

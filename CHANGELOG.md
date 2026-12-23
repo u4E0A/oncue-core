@@ -6,82 +6,78 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [0.2.1] - 2026-12-23
-
-Hardens LLM discovery key isolation, workspace search authorization, task conflict/cycle checks, and Web state reliability while decomposing backend and frontend monoliths for cleaner maintenance. No database schema changes; `oncue-client >= 0.1.0` remains compatible.
-
-### Security
-- **BYOK Model Discovery Isolation & Workspace Search Authorization**: Prevented user BYOK model-discovery endpoints from accessing or leaking system-configured LLM API keys, enforced workspace membership checks on scope search, and tightened rate-limit helper signatures across API routes.
+### Added
+- **Bilingual English & Simplified Chinese Support (`en` / `zh-CN`)**:
+  - Localized backend errors, emails, notifications, audit summaries, and deterministic suggestions using `Accept-Language` negotiation (`Content-Language` and `Vary: Accept-Language` headers) and `ONCUE_DEFAULT_LOCALE` (default `en`).
+  - Added database migrations for per-user and instance locale preferences across SQLite (`0011`), PostgreSQL (`0004`), and MySQL (`0004`).
+  - Migrated the Web app to typed, lazy-loaded `en` and `zh-CN` catalogs with `Intl` date/number formatting and an in-app language switcher (`System`, `English`, `简体中文`).
+  - Added [Localization & Translation Guide](docs/guides/localization.md) for contributors adding new languages.
 
 ### Fixed
-- **Task Conflict, Cycle & Privacy Integrity**: Enforced the new assignee's locked-schedule checks when updating task due time and assignee together, preserved source spans while breaking dependency cycles during ordered draft commits, and tightened cross-team rebalance privacy and personal-scope overlap guards.
-- **Web Session Handling, Draft Preservation & Async Race Guards**: Cleared stored auth/admin tokens and invoked unauthorized handlers cleanly on `401` responses (including admin database backup downloads), guarded async panel effects against stale out-of-order writes, prevented background refreshes and filter switches from overwriting unsaved prompt, BYOK, or payment-channel drafts, and fixed `InspectorDrawer` action payload forwarding.
-- **Web Bundle Isolation & Build Hygiene**: Eliminated circular Vite vendor chunks (`vendor-state` / `vendor-react`) and kept `/api/v1/admin` and `/api/v1/billing` API clients strictly inside lazy-loaded chunks outside the initial `index` bundle.
+- **Chinese `/私事` Slash Command Boundary**: Required a whitespace boundary after `/私事` so normal words beginning with the same characters do not trigger the command accidentally.
+- **Unified Default English Site Subtitle**: Aligned the built-in default English site subtitle across backend and Web while keeping admin-customized subtitles verbatim across locales.
+
+## [0.2.1] - 2026-12-23
+
+Security fixes for model discovery and workspace search, tighter task conflict and Web session handling, and cleaner backend/frontend module layout. No database schema changes; `oncue-client >= 0.1.0` remains compatible.
+
+### Security
+- **BYOK Model Discovery Isolation**: Prevented per-user model-discovery endpoints from accessing or exposing system-configured LLM API keys.
+- **Workspace Search Authorization**: Enforced active workspace membership checks on global scope search.
+
+### Fixed
+- **Schedule Conflict & Cycle Checks**: Enforced the new assignee's locked-time checks when changing assignee and due time together, preserved source spans while breaking circular dependencies during draft imports, and tightened cross-team privacy guards.
+- **Session Expiry & Unsaved Drafts (Web)**: Cleared auth/admin tokens cleanly on `401` responses (including backup downloads), blocked stale async responses from overwriting newer UI state, prevented background refreshes from wiping unsaved prompt/LLM/channel edits, and fixed task inspector action payloads.
+- **Web Bundle Isolation**: Removed circular Vite vendor chunks and kept admin and optional billing API clients strictly inside lazy-loaded chunks outside the main bundle.
 
 ### Changed
-- **Backend & Web Modularity**: Flattened backend service mixins, consolidated dict-based SQL helpers and typed orchestrator nodes (resolving all strict `mypy` checks), co-located admin and settings tab state, narrowed Zustand selectors across views, and decomposed large Web views (`App`, `Composer`, `InspectorDrawer`, `WeekGridView`, `NotificationBell`, `TaskAttachments`) into focused hooks and subcomponents.
+- **Internal Structure**: Simplified backend service mixins, SQL helpers, and orchestrator nodes (passing strict `mypy`), narrowed Zustand selectors, and split large Web views (`App`, `Composer`, task inspector, week grid, notifications, attachments) into focused components and hooks.
 
 ## [0.2.0] - 2026-12-16
 
-Enhances daily workspace usability and scale with light/dark/system themes, shareable URL deep links, self-service email password recovery, safe raster attachment previews, direct workspace member management, batched database hydration, and tighter real-time sync reliability. Database schema migrations for password reset tokens run automatically on startup, and `oncue-client >= 0.1.0` remains compatible.
+Adds light/dark/system themes, shareable URL deep links, email password recovery, safe image attachment previews, workspace member management, and batched database queries. Password-reset migrations run automatically on startup; `oncue-client >= 0.1.0` remains compatible.
 
 ### Added
-- **Self-Service Password Reset & Safer Mail/LLM Diagnostics**: Added email-based password reset (`/api/v1/auth/forgot-password`, `/api/v1/auth/reset-password`) with single-use expiring tokens, automatic revocation of active sessions, and automatic schema migrations across SQLite, PostgreSQL, and MySQL; added implicit SSL (`SMTP_SSL`) support on port 465 and unsaved-override connectivity tests for SMTP and LLM settings (with loopback SSRF protection on user BYOK URLs).
-- **Light, Dark & System Theme + URL Deep Links**: Added three-way theme switching (`Light`, `Dark`, `System`) in Settings and the account menu with system-preference sync, plus URL query synchronization for active navigation, calendar view mode, week offset, and open task inspector (supporting browser back/forward history and one-click task link copying).
-- **Safe Attachment Image Previews & Clipboard Paste**: Added thumbnail and lightbox previews for raster images (`PNG`, `JPEG`, `WebP`, `GIF`) and direct clipboard screenshot pasting in the task inspector while continuing to block inline `SVG`/`HTML` previews against XSS.
-- **Workspace Member Removal, Self-Leave & Inline Renaming**: Added `DELETE /api/v1/scopes/{scope_id}/members/{member_user_id}` and Web workspace controls for inline renaming, inspecting cross-workspace visibility rules, removing members, and leaving non-personal workspaces (blocking removal on `personal/*` and sole `OWNER` accounts while unassigning active tasks).
-- **Zero-LLM Quick Capture & Batch Parse Controls**: Added upfront one-click Quick Create when no LLM is configured, persisted composer drafts across navigation, batch chunk-count estimates, parallel chunk progress display, mid-run cancellation, and automatic AI quota refunds for cancelled or failed runs.
-- **Admin Pagination & Audit Log Search**: Added server-side pagination (`limit`/`offset`/`total`) and keyword search (`q`) for `/admin` user management and audit logs.
-- **Extension & Repository Primitives**: Exposed `current_uow_connection` on `SQLUnitOfWork`, non-mutating `is_limited` / `assert_not_limited` helpers on `SlidingWindowRateLimiter` / `api.deps`, and batch repository helpers (`UserRepository.get_by_ids`, `ScopeRepository.max_member_count_for_owned_scopes`).
+- **Self-Service Password Recovery**: Added email-based forgot/reset password endpoints (`/api/v1/auth/forgot-password`, `/api/v1/auth/reset-password`) with single-use expiring tokens, session revocation, implicit `SMTP_SSL` (port 465), and unsaved-override SMTP/LLM connectivity tests.
+- **Themes & URL Deep Links**: Added Light, Dark, and System theme switching synced across Settings and the account menu, plus URL query sync for navigation, calendar view, week offset, and open task inspector (with one-click task link copying).
+- **Attachment Previews & Clipboard Paste**: Added thumbnail/lightbox previews for safe raster images (`PNG`, `JPEG`, `WebP`, `GIF`) and direct clipboard screenshot pasting while still blocking inline `SVG`/`HTML` previews against XSS.
+- **Workspace Member Management**: Added inline workspace renaming, visibility rule summaries, member removal, and leaving non-personal workspaces (`DELETE /api/v1/scopes/{scope_id}/members/{member_user_id}`), unassigning active tasks cleanly while blocking sole-owner or personal-space removal.
+- **No-LLM Quick Create & Batch Controls**: Surfaced one-click Quick Create when no LLM is configured, persisted composer drafts across navigation, added batch chunk estimates, live progress, mid-run cancellation, and AI quota refunds on cancelled or failed runs.
+- **Admin Search & Pagination**: Added server-side search (`q`) and pagination (`limit`, `offset`, `total`) for `/admin` users and audit logs.
+- **Extension Helpers**: Exposed shared read-connection borrowing on `SQLUnitOfWork`, non-mutating rate-limit checks, and batch repository lookups for extensions.
 
 ### Changed
-- **Batched Schedule Hydration & Weekday-First Slot Suggestions**: Eliminated N+1 database queries across task dependency, fact reference, and rebalance hydration in schedule and inbox views, and prioritized weekday working hours before falling back to weekends when suggesting free slots.
-- **Enriched `.ics` Calendar Feeds**: Added `DTSTAMP`, checklist/deliverable `DESCRIPTION`, and `VALARM` reminders to `.ics` exports while preserving privacy redaction for private events.
-- **Streamlined Capture, Review, Negotiation, Accessibility & Branding**: Added cursor-aware `@` autocomplete, one-click negotiation suggestion chips, explicit workspace selection for Bot tokens, OS-adaptive shortcut labels (`⌘` vs `Ctrl+`), `prefers-reduced-motion` respect in gesture demos, exact working-hours minute display, anti-double-click action guards, refined Chinese UI labels, and refreshed CueMark branding, favicon, and README screenshots.
+- **Faster Schedule Loading & Smarter Slot Suggestions**: Batched database hydration to remove N+1 queries on schedules and inboxes, and prioritized weekday working hours before weekends when suggesting free slots.
+- **Richer `.ics` Calendar Feeds**: Added `DTSTAMP`, checklist/deliverable descriptions, and `VALARM` reminders while keeping private events redacted.
+- **Usability & Branding**: Added cursor-aware `@` autocomplete, one-click negotiation chips, OS-adaptive shortcut labels (`⌘` / `Ctrl+`), `prefers-reduced-motion` support, anti-double-click guards, explicit workspace selection for Bot tokens, and updated CueMark logo and README screenshots.
 
 ### Fixed
-- **Task Inspector Integrity & Cross-Scope Task Navigation**: Prevented background refetches from resetting unsaved inspector edits, added unsaved-change close confirmation, exposed missing-slot and dependency controls inside the drawer, cleared negotiation drafts when switching tasks, prevented late responses from overwriting newer attachments or history, and added a direct `GET /tasks/{id}` fallback for cross-scope notification jumps.
-- **Realtime Sync, Paged Replay & Membership Events**: Published `member.added` and `member.shadow_promoted` immediately on direct additions and invite claims, batched rapid Web query refreshes, isolated replay cursors across account switches, paged missed-event catch-up on reconnect, applied consistent personal-stream recipient rules across replay and live delivery, and broadcast SSE updates after AI ingest commits.
-- **Notifications, Shortcuts, Confirmations & Currency Precision**: Kept clicked unread notifications visible in the unread tab, sanitized raw notification metadata, added foreground suppression (`onlyWhenHidden`) and header desktop-notification toggles, resolved keyboard shortcut conflicts, added inline confirmation for destructive actions, fixed personal-scope preset selection, and preserved exact integer prices and zero-decimal currencies across primary-currency switches in the plan editor.
+- **Task Inspector Drafts & Cross-Scope Links**: Stopped background refreshes from resetting unsaved edits, added close-with-unsaved-changes confirmation, exposed missing-slot and dependency controls inside the drawer, cleared negotiation drafts across task switches, guarded attachment/history fetches from stale overwrites, and fixed cross-scope notification jumps.
+- **Real-Time Sync & Membership Events**: Broadcast membership additions and seat-claim promotions immediately, batched rapid Web query refreshes, isolated event cursors across accounts, paged missed events on reconnect with consistent recipient rules, and published updates after AI ingest commits.
+- **Notifications, Shortcuts & Pricing Precision**: Kept clicked unread notifications visible in the unread tab, sanitized raw metadata, added foreground notification suppression and quick toggles, fixed shortcut conflicts, added destructive-action confirmations, and preserved exact integer prices across currency switches.
 
 ## [0.1.1] - 2026-12-04
 
-Hardens input bounds, rate limiting, concurrency quota safety, and outbound SSRF protections, and introduces automated multi-architecture Docker Hub/GHCR container releases alongside updated documentation.
+Adds input size limits, sliding-window rate limiting, outbound SSRF protection, atomic quota accounting, and automated multi-architecture container image releases.
 
 ### Added
-- Automated multi-architecture container image publishing (`linux/amd64` and `linux/arm64`) to Docker Hub (`u4e0a/oncue`) and GitHub Container Registry (`ghcr.io/u4e0a/oncue`) on version releases (`v*`), paired with release version-alignment checks across backend, Web, and `CHANGELOG.md` manifests.
-- Overhauled English and Chinese `README` pages, expanded configuration, container deployment, API/MCP, and maintainer release guides, and automated structured GitHub Release notes generation.
+- **Multi-Arch Docker Releases**: Published `linux/amd64` and `linux/arm64` images to Docker Hub (`u4e0a/oncue`) and GHCR (`ghcr.io/u4e0a/oncue`) on `v*` tags, with automated version alignment checks across backend, Web, and `CHANGELOG.md`.
+- **Documentation & Release Automation**: Overhauled bilingual READMEs, separated configuration/deployment/API/maintainer guides, and automated structured GitHub Release notes.
 
 ### Security
-- Hardened quota and resource enforcement against concurrency races and multi-workspace storage bypass:
-  - Replaced read-then-increment daily AI usage tracking with atomic SQL conditional updates (`consume_daily_ai_usage_if_within_limit`) across SQLite, PostgreSQL, and MySQL.
-  - Added row/scope write locks and re-verification around workspace member limits (`ScopeService`), task attachment storage uploads (`AttachmentService`, decoupling external blob I/O from database write locks), and cross-workspace aggregate owner byte accounting (`total_bytes_for_owner_scopes`).
-- Added configurable input size, AI amplification, concurrency, and DoS protections across REST, MCP, and parser uploads:
-  - Added `ONCUE_INGEST_MAX_CHARS` (`30000`), `ONCUE_PLAN_MAX_CHARS` (`4000`), `ONCUE_INGEST_MAX_CHUNKS` (`10`, enforcing chunk limits upfront and billing one AI quota unit per chunk across SQLite, PostgreSQL, and MySQL), `ONCUE_PARSER_UPLOAD_MAX_BYTES` (`2 MiB`), `ONCUE_MAX_JSON_BODY_BYTES` (`1 MiB`), `ONCUE_MAX_IDEMPOTENCY_BODY_BYTES` (`256 KiB`), `ONCUE_LLM_MAX_OUTPUT_TOKENS` (`4096`), `ONCUE_AI_MAX_CONCURRENCY_PER_USER` (`2`), and bounded `GraphRunner` run-cache eviction (`ONCUE_MAX_CACHED_RUNS`).
-  - Updated Web `Composer`, settings forms, and client error handling to align pre-validation (`capabilities.limits`, HTTP(S) URL checks, attachment bounds, and form field limits) and unified `413` / `429 Retry-After` / SSE connection-limit / SSRF prompts.
-- Added built-in sliding-window rate limiting (`429 RATE_LIMITED` + `Retry-After`) across auth, email verification resends, admin step-up, AI endpoints, and SSE connection caps (`ONCUE_SSE_MAX_CONNECTIONS_PER_USER`), with `ONCUE_TRUST_PROXY_HEADERS` support for reverse proxies.
-- Added outbound SSRF validation (`core/backend/oncue/infra/net_guard.py`) across webhooks (including pre-dispatch re-checks and `follow_redirects=False`), federation bridges, and BYOK LLM endpoints (`ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=false` default, while permitting operator/admin loopback endpoints).
-- Tightened Pydantic string and collection length bounds across task, fact, webhook, bridge, rebalance, and calendar sync request schemas.
+- **Atomic Quota & Storage Accounting**: Replaced read-then-increment daily AI usage with atomic conditional SQL updates across SQLite, PostgreSQL, and MySQL; locked workspace member and attachment uploads (keeping external blob I/O outside database write locks) and enforced owner-wide storage totals.
+- **Input Size, Chunk & Concurrency Caps**: Added configurable bounds for ingest text, planning goals, batch chunks (charging one AI quota unit per chunk), parser uploads, JSON request bodies, idempotency cache payloads, LLM output tokens, concurrent AI runs per user, and in-memory run history. Aligned Web pre-validation and `413` / `429 Retry-After` prompts.
+- **Rate Limiting & SSE Caps**: Added sliding-window rate limits across auth, verification emails, admin step-up, and AI endpoints, plus per-user SSE stream limits and optional `ONCUE_TRUST_PROXY_HEADERS` behind reverse proxies.
+- **Outbound SSRF Protection**: Blocked private, loopback, link-local, and metadata IPs plus HTTP redirects on webhooks, federation bridges, and user BYOK LLM endpoints by default (`ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=false`), while still permitting admin/`.env` loopback Ollama endpoints.
+- **Schema Validation Bounds**: Tightened string and collection length caps across task, fact, webhook, bridge, rebalance, and calendar sync request models.
 
 ## [0.1.0] - 2026-12-03
 
 Initial open-source release under the **Apache License 2.0**.
 
 ### Added
-- **Deterministic Scheduling & Task Coordination (`core/backend/oncue/domain/`)**:
-  - Verb-first task lifecycle across 6 states and 12 workflow actions, with dependency cycle rejection, strict dependency convergence, and a 5-second undo grace window.
-  - Multilingual intake normalization (Chinese, English, Japanese, and mixed text) with sender perspective mapping, member disambiguation, timezone-aware work schedules, conflict impact simulation, privacy-preserving availability radars, and two-phase cross-team rebalancing.
-  - Workspace roles (`OWNER` / `ADMIN` / `MEMBER`), `FLAT` / `HIERARCHICAL` governance presets, direct decline vs. structured task negotiation, shared project facts (automatic value sync vs. semantic-change confirmation), and four-dimension quota contracts via `oncue.extensions.commercial`.
-- **Optional BYOK AI Orchestration (`core/backend/oncue/orchestrator/`)**:
-  - Three interrupt-safe LangGraph workflows for message capture, goal breakdown, and schedule conflict resolution—completely optional, with database-versioned prompts editable and rollback-ready in `/admin` and zero mock fallbacks when no LLM is configured.
-  - Model provider verification and discovery supporting DeepSeek (including reasoning-model handling), OpenAI, local Ollama loopback endpoints, and OpenRouter/vLLM.
-- **Multi-Database Persistence & Attachment Storage (`core/backend/oncue/infra/`)**:
-  - Unified repository layer and LangGraph checkpointer with advisory-locked schema migrations across **SQLite**, **PostgreSQL**, and **MySQL 8.0+ / MariaDB 10.6+**.
-  - Task card attachments supporting local disk and **Amazon S3 / MinIO (`boto3`)**, MIME/filename hardening (`X-Content-Type-Options: nosniff`), and optional SigV4 presigned redirects.
-  - `scrypt` password hashing, Fernet encryption at rest for BYOK LLM keys/SMTP/webhooks, multi-session auth, claimable member invites, and persistent Notification Center.
-- **Web Workspace, Admin Console & Open Protocols (`core/clients/web/`, `core/backend/oncue/api/`)**:
-  - React 19 + TypeScript workspace featuring Timeline, 7-Day Week Grid (15-minute snap drag/resize + conflict preview), Status Board, Composer with CJK IME guards, Pending Inbox, Project Facts, Task Inspector (with attachments), Notification Center, Settings, and interactive gesture tutorials.
-  - Step-up authenticated `/admin` console for site settings, announcement banners, model discovery, prompt versioning, SQLite hot backups, and dynamically revealed commercial tabs when an extension enables billing.
-  - Versioned `/api/v1/*` REST API with OpenAPI 3.1, RFC 7807 errors, `ETag` / `Idempotency-Key`, live SSE sync, HMAC-SHA256 webhooks, `.ics` calendar feed, stdio/HTTP MCP server, `oncue` CLI rescue tools, and 8 Python SPI extension entry points.
-- **Deployment & CI**:
-  - Multi-stage `Dockerfile`, Docker Compose stacks (SQLite, PostgreSQL, MySQL, MinIO), Nginx/Caddy HTTPS + unbuffered SSE guides, and GitHub Actions CI (`ruff`, strict `mypy`, offline `pytest`, `tsc`, `vitest`, `vite build`).
+- **Deterministic Scheduling Core**: Six-state task lifecycle with 12 workflow actions, dependency cycle rejection, strict prerequisite unlocking, 5-second completion undo, multilingual intake normalization with member disambiguation, time-zone-aware schedules, impact previews, privacy-preserving availability radars, two-phase cross-team rebalancing, workspace roles, shared project facts, and external commercial extension SPIs.
+- **Optional BYOK AI Workflows**: Three interrupt-safe LangGraph workflows for message capture, goal breakdown, and conflict proposals with database-versioned prompts editable in `/admin` and zero mock fallbacks. Supports DeepSeek, OpenAI, local Ollama, and OpenRouter/vLLM.
+- **Multi-Database Persistence & Attachments**: Unified repositories and checkpoints with automatic advisory-locked migrations across SQLite, PostgreSQL, and MySQL 8.0+ / MariaDB 10.6+; task attachments on local disk or S3/MinIO with `nosniff` download headers; `scrypt` passwords, Fernet secret encryption, claimable invites, and persistent Notification Center.
+- **Web Workspace, Admin Console & Open Protocols**: React 19 workspace (Timeline, 7-Day Week Grid, Status Board, Composer, Inbox, Project Facts, Task Inspector, Notifications, Settings, gesture tutorials); step-up `/admin` console (site settings, banners, model discovery, prompts, SQLite backups); `/api/v1/*` OpenAPI 3.1 REST API with RFC 7807 errors, `ETag`/`Idempotency-Key`, live SSE, HMAC-SHA256 webhooks, `.ics` calendar feeds, stdio/HTTP MCP server, `oncue` CLI tools, and 8 Python SPI entry points.
+- **Deployment & CI**: Multi-stage `Dockerfile`, Docker Compose stacks (SQLite, PostgreSQL, MySQL, MinIO), Nginx/Caddy HTTPS + unbuffered SSE guides, and GitHub Actions CI (`ruff`, strict `mypy`, offline `pytest`, `tsc`, `vitest`, `vite build`).

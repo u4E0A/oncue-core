@@ -63,6 +63,7 @@ One to three concise sentences summarizing why this release matters (for example
 | --------------- | ------------------- | ----- |
 | `OnCue-X.Y.Z-windows-x64-setup.exe` | Windows x64 Installer | Installs per-user by default; registers `oncue://` deep links |
 | `OnCue-X.Y.Z-windows-x64-portable.zip` | Windows x64 Portable | Self-contained (`portable_data/` beside `OnCue.exe`) |
+| `OnCue-X.Y.Z-macos-universal.dmg` | macOS Universal | Apple Silicon & Intel DMG |
 | `OnCue-X.Y.Z-android-arm64-v8a.apk` | Android ARM64 | Recommended for modern Android devices; release-signed |
 | `OnCue-X.Y.Z-android-universal.apk` | Android Multi-ABI | Covers `arm64-v8a`, `armeabi-v7a`, and `x86_64` |
 | `SHA256SUMS.txt` | Checksums | SHA-256 digests for all artifacts |
@@ -96,11 +97,11 @@ Both public repositories wire `.github/workflows/release.yml` to `.github/script
 
 1. **`verify` job**:
    - Runs `.github/scripts/verify_release_version.py` to enforce exact SemVer alignment between the Git tag (`vX.Y.Z` / `vX.Y.Z-prerelease`), `core/backend/pyproject.toml`, `core/backend/oncue/__init__.py` (`__version__`), `core/clients/web/package.json`, and `CHANGELOG.md`.
-   - Smoke-checks release note generation and executes the full backend (`ruff`, strict `mypy`, offline `pytest`) and frontend (`tsc`, `vitest`, `vite build`) CI checks.
+   - Smoke-checks release note generation and executes the full backend (`ruff`, strict `mypy`, offline `pytest`) and frontend (`tsc`, `vitest`, `vite build`, `verify:bundle`) CI checks.
 2. **`publish-docker` job**:
    - Publishes simultaneously to **Docker Hub (`u4e0a/oncue`)** and **GitHub Container Registry (`ghcr.io/u4e0a/oncue`)**.
    - Tag mapping stays strictly aligned with GitHub Releases:
-     - Every release pushes `:<version>` (e.g. `0.1.1`) and `:<tag>` (e.g. `v0.1.1`).
+     - Every release pushes `:<version>` (e.g. `0.2.1`) and `:<tag>` (e.g. `v0.2.1`).
      - Non-prerelease tags (`vX.Y.Z` without `-`) also update `:X.Y` (highest patch in `X.Y`), `:X` (highest in major `X >= 1`), and `:latest` (when highest overall stable release).
      - SemVer pre-releases (e.g. `v0.2.0-rc.1`) push only exact version tags and never overwrite `:latest`.
 3. **`publish-release` job**:
@@ -123,8 +124,8 @@ Before tagging `vX.Y.Z`:
    - `oncue-core`: keep `core/backend/pyproject.toml` (`version`), `core/backend/oncue/__init__.py` (`__version__`), `core/clients/web/package.json` (`version`), and `CHANGELOG.md` (`## [X.Y.Z] - YYYY-MM-DD`) in sync (`verify_release_version.py` rejects mismatches).
    - `oncue-client`: move changes into `## [X.Y.Z] - YYYY-MM-DD` and update `pubspec.yaml` (`version: X.Y.Z+N`).
 2. Verify CI passes on `main` with zero warnings/skips:
-   - `oncue-core`: `ruff check`, strict `mypy`, offline `pytest`, frontend `typecheck`, `vitest`, Vite build (`0` warnings, every chunk `< 500 kB`), and `ci.yml` Docker build check.
-   - `oncue-client`: `dart run build_runner` up to date, `flutter analyze` (`0` issues), `flutter test`.
+   - `oncue-core`: `ruff check`, strict `mypy`, offline `pytest`, frontend `typecheck`, `vitest`, Vite build (`0` warnings, every chunk `< 500 kB`), `verify:bundle`, and `ci.yml` Docker build check.
+   - `oncue-client`: `dart run build_runner` up to date, `flutter gen-l10n` (`build/l10n_untranslated.txt` is `{}`), `flutter analyze` (`0` issues), `flutter test`.
 3. Confirm Docker Hub secrets (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`) exist on `u4E0A/oncue-core` before pushing a `v*` tag.
 4. Run pre-push hygiene checks: no machine-specific paths, credentials, test emails, or broken markdown links.
 

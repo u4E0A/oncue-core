@@ -41,9 +41,15 @@ Pass credentials via HttpOnly `oncue_session` cookie or `Authorization: Bearer <
 }
 ```
 
-Common error codes: `VALIDATION_ERROR` (`422`), `UNAUTHORIZED` (`401`), `FORBIDDEN_SCOPE` (`403`), `NOT_FOUND` (`404`), `VERSION_CONFLICT` (`409`), `INVALID_STATE_TRANSITION` (`409`), `HARD_LOCK_CONFLICT` (`409`), `ATTACHMENT_TOO_LARGE` (`413`), `INPUT_TOO_LARGE` (`413`), `PARSER_FILE_TOO_LARGE` (`413`), `REQUEST_TOO_LARGE` (`413`), `CYCLE_DETECTED` (`422`), `RATE_LIMITED` (`429`, includes `Retry-After` header), `AI_QUOTA_EXCEEDED` (`429`), `LLM_NOT_CONFIGURED` (`503`), `LLM_UPSTREAM_ERROR` (`502`).
+Common error codes: `VALIDATION_ERROR` (`422`), `UNAUTHORIZED` (`401`), `FORBIDDEN_SCOPE` (`403`), `USER_BYOK_DISABLED` (`403`), `NOT_FOUND` (`404`), `VERSION_CONFLICT` (`409`), `INVALID_STATE_TRANSITION` (`409`), `HARD_LOCK_CONFLICT` (`409`), `IDEMPOTENCY_CONFLICT` (`409`), `PLAN_LIMIT_EXCEEDED` (`403`/`413`), `ATTACHMENT_TOO_LARGE` (`413`), `INPUT_TOO_LARGE` (`413`), `PARSER_FILE_TOO_LARGE` (`413`), `REQUEST_TOO_LARGE` (`413`), `BRIDGE_SIGNATURE_INVALID` (`401`), `CYCLE_DETECTED` (`422`), `RATE_LIMITED` (`429`, includes `Retry-After` header), `AI_QUOTA_EXCEEDED` (`429`), `LLM_NOT_CONFIGURED` (`503`), `LLM_UPSTREAM_ERROR` (`502`).
 
 Inspect active server limits (including `max_ingest_chars`, `max_plan_chars`, `max_ingest_chunks`, `max_parser_upload_bytes`, `max_json_body_bytes`, `max_attachment_bytes`, and `max_attachments_per_task`) at any time via `GET /api/v1/capabilities`.
+
+### Locale Negotiation
+
+Pass standard RFC 9110 `Accept-Language` headers (including `q=` weights) on `/api/v1/*` requests. Responses emit `Content-Language` and `Vary: Accept-Language`. Backend resolution follows: `Accept-Language` -> authenticated `user_preferences.locale` -> `instance_settings.default_locale` -> `ONCUE_DEFAULT_LOCALE` -> `en`.
+
+Account locale preferences can be supplied during registration (`POST /api/v1/auth/register` -> `locale`) or updated via `PATCH /api/v1/me/preferences`.
 
 ---
 
@@ -90,10 +96,17 @@ curl -X POST http://127.0.0.1:8000/api/v1/tasks/t_123/actions \
   -d '{"action": "undo_complete"}'
 ```
 
-### Workspace Governance, Member Roles & Task Bargaining
+### Password Recovery
+
+- `POST /api/v1/auth/forgot-password`: Sends a single-use expiring password-reset link when SMTP and `public_base_url` are configured (rate-limited via `ONCUE_EMAIL_RATE_LIMIT_PER_MIN`).
+- `POST /api/v1/auth/reset-password`: Consumes the reset token, updates the password, and revokes active sessions (rate-limited via `ONCUE_AUTH_RATE_LIMIT_PER_MIN`).
+
+### Workspace Governance, Member Management & Task Negotiation
 
 - `PATCH /api/v1/scopes/{scope_id}`: Update workspace settings including `governance_mode` (`FLAT` | `HIERARCHICAL`), `allow_subordinate_direct_decline`, `allow_member_assign_others`, and `allow_subordinate_cancel_superior_task` (`OWNER` / `ADMIN` only).
+- `POST /api/v1/scopes/{scope_id}/members/add-user`: Add an existing registered account directly to a workspace.
 - `PATCH /api/v1/scopes/{scope_id}/members/{member_user_id}/role`: Change member role (`OWNER`, `ADMIN`, `MEMBER`).
+- `DELETE /api/v1/scopes/{scope_id}/members/{member_user_id}`: Remove a member or leave a non-personal workspace (blocks `personal/*` and sole `OWNER` removal while unassigning active tasks).
 - `POST /api/v1/tasks/{task_id}/negotiations/parse`: Parse natural-language assignee negotiation text via LLM (`task_negotiation_parse` prompt) + deterministic ripple impact check without persisting (`503 LLM_NOT_CONFIGURED` if unconfigured).
 - `GET /api/v1/tasks/{task_id}/negotiations/suggestions`: Layer 1 instant deterministic negotiation candidates and quick decline reasons (`0` LLM calls).
 - `POST /api/v1/tasks/{task_id}/negotiations/suggestions/ai`: Optional Layer 2 AI negotiation candidates (`task_negotiation_suggest`).
@@ -145,8 +158,14 @@ curl -X POST http://127.0.0.1:8000/api/v1/runs/<run_id>/resume \
 ```
 
 - Without an LLM configured, `POST /scopes/{scope_id}/ingest` returns `503 LLM_NOT_CONFIGURED`.
+- `DELETE /api/v1/runs/{run_id}` cancels an in-flight orchestration run and refunds daily AI quota units for uncompleted chunks.
 - In `mode="auto"`, `IngestGraph` classifies `detected_intent` (`extract` vs `plan`), runs a bounded archive lookup round when needed, and hands off to `PlannerGraph` on `{run_id}:planner` checkpoints.
-- Direct REST task/bridge/rebalance payloads enforce the `30` visual-unit title cap (`max_length=30` code points or visual-unit budget).
+- Direct REST task/bridge/rebalance payloads accept up to `60` characters at the schema layer while the domain layer enforces the `30` Unicode visual-unit title cap (`15` fullwidth CJK or `30` ASCII/Latin characters).
+
+### Calendar Feeds & External Block Sync
+
+- `GET /api/v1/me/calendar.ics?privacy=full|busy`: Returns an RFC 5545 `.ics` calendar feed including `DTSTAMP`, checklist/deliverable descriptions, and `VALARM` reminders (private titles are redacted under `privacy=busy`).
+- `POST /api/v1/me/external-blocks/sync`: Imports external busy blocks into a user's availability radar.
 
 ### Instance Admin Prompt Versioning (`/api/v1/admin/prompts/*`)
 
@@ -173,12 +192,14 @@ curl -X POST http://127.0.0.1:8000/api/v1/admin/prompts/ingest_extract/rollback 
   -d '{"version": 0}'
 ```
 
-### Capabilities, Site Operations & Persistent Notifications
+### Capabilities, Admin Operations & Persistent Notifications
 
-- `GET /api/v1/capabilities`: Exposes `site` branding (`site_name`, `site_subtitle`, `public_base_url`, `announcement_banner`, `footer_text`, `icp_number`, `icp_url`, `default_timezone`), `blob_backend`, `max_attachment_bytes`, `quota_enforcement_enabled`, and `commercial` extension state (`edition`, `billing_enabled`, `extensions`).
+- `GET /api/v1/capabilities`: Exposes `site` branding (`site_name`, `site_subtitle`, `public_base_url`, `announcement_banner`, `footer_text`, `icp_number`, `icp_url`, `default_timezone`, `default_locale`), `i18n` (`default_locale`, `supported_locales`), `storage_backend`, `blob_backend`, `max_attachment_bytes`, `max_attachments_per_task`, `limits`, `llm_configured` / `llm_source` / `llm_roles`, `features`, `plugins`, `quota_enforcement_enabled`, and `commercial` extension state (`edition`, `billing_enabled`, `extensions`).
+- `GET /api/v1/admin/users?q=&status=&limit=&offset=` & `GET /api/v1/admin/audit-logs?action=&q=&limit=&offset=`: Paginated and searchable admin tables returning `{items, total, limit, offset}`.
 - `PATCH /api/v1/admin/settings`: Update site settings (pass `"notify_users_on_banner": true` to broadcast banner updates).
 - `POST /api/v1/admin/notifications/broadcast`: Push platform/security announcements to users.
-- `POST /api/v1/admin/settings/llm-models` & `POST /api/v1/me/llm-config/models`: Discover provider model IDs dynamically.
+- `POST /api/v1/admin/settings/test-smtp`, `POST /api/v1/admin/settings/test-llm`, and `POST /api/v1/me/llm-config/test`: Connectivity probes that accept unsaved override values prior to saving.
+- `POST /api/v1/admin/settings/llm-models` & `POST /api/v1/me/llm-config/models`: Discover provider model IDs dynamically (user discovery never reads system-configured keys).
 - `GET /api/v1/admin/backup`: Download an online SQLite WAL snapshot (returns `400 SQLITE_BACKUP_ONLY` when configured with PostgreSQL or MySQL).
 - `GET /api/v1/me/notifications`, `POST /api/v1/me/notifications/{notif_id}/read`, `POST /api/v1/me/notifications/read-all`: Manage notification inbox state.
 
@@ -207,11 +228,11 @@ Subscribe to personal or workspace event streams with replay via `Last-Event-ID`
 - Personal stream: `GET /api/v1/me/events`
 - Workspace stream: `GET /api/v1/scopes/{scope_id}/events`
 
-Each SSE frame provides `id: <event_id>`, `event: <event_type>`, and JSON payload `{event_id, event_uid, event_type, schema_version, occurred_at, scope_id, actor_id, payload}` with 15-second keepalive `: ping` comments. Wildcard `"*"` events (`instance.settings_updated`, `notification.created`) synchronize active tabs without polling.
+Each SSE frame provides `id: <event_id>`, `event: <event_type>`, and JSON payload `{event_id, event_uid, event_type, schema_version, occurred_at, scope_id, actor_id, payload}` with 15-second keepalive `: ping` comments. Wildcard `"*"` events (`instance.settings_updated`, `notification.created`) keep open tabs synchronized without polling.
 
-Save the cursor only after decoding a complete event. On reconnect the server reads past the supplied ID in pages, applies the live stream's recipient rules and skips overlap with buffered live events. Gaps between visible IDs are normal.
-
-When a registered account joins directly or accepts an invitation, listen for `member.added`. A claim that replaces a shadow member emits `member.shadow_promoted` instead. Refresh the workspace list and roster after either event.
+- **Cursor & replay safety**: Persist `Last-Event-ID` only after decoding a complete event frame. On reconnect, the server pages past the supplied cursor, applies the same recipient filtering as live delivery, and skips events already buffered in memory (gaps between visible IDs are normal).
+- **Connection limits**: Concurrent streams per user are capped by `ONCUE_SSE_MAX_CONNECTIONS_PER_USER` (exceeding returns `429 RATE_LIMITED` with `Retry-After: 5`).
+- **Membership & negotiation events**: Refresh workspace lists and rosters on `member.added`, `member.shadow_promoted` (when a pending seat is claimed), `scope.updated`, and `scope.member_removed`. Task negotiation state changes emit `task.negotiation_submitted` and `task.negotiation_resolved`.
 
 ---
 
@@ -274,7 +295,7 @@ OnCue ships an MCP JSON-RPC 2.0 server (`oncue-mcp`) over both **stdio** (`oncue
 | `get_my_schedule` | — | Fetch authenticated user's personal schedule (`scope_id`, `include_flex`) |
 | `get_inbox` | — | List cancelled notices, conflicts, pending confirmations, negotiations & rebalance cards |
 | `ingest_text` | `scope_id`, `text` | Run `IngestGraph` or `PlannerGraph` (`mode`: `auto` / `parse` / `plan` / `batch`) |
-| `create_task_deterministic` | `scope_id`, `title` | Zero-LLM deterministic 4-element task creation |
+| `create_task_deterministic` | `scope_id`, `title` | Zero-LLM structured task creation |
 | `check_member_radar` | `scope_id`, `member_uid` | Return sanitized availability blocks & free slots |
 | `preview_ripple` | `task_id`, `proposed_due_at` | Zero-LLM downstream cascade conflict check |
 | `perform_task_action` | `task_id`, `action` | Execute any of the 12 deterministic FSM actions |

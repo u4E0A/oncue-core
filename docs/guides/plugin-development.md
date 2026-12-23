@@ -19,6 +19,9 @@ OnCue discovers adapters and extensions dynamically at runtime using Python stan
 
 All formal `Protocol` definitions and dataclasses live in [`core/backend/oncue/domain/ports.py`](../../core/backend/oncue/domain/ports.py) and [`core/backend/oncue/domain/commercial.py`](../../core/backend/oncue/domain/commercial.py).
 
+> [!NOTE]
+> **Runtime wiring status**: `oncue.storage.backend`, `oncue.storage.blob`, and `oncue.extensions.commercial` are actively invoked by the runtime container. The remaining five groups (`adapters.channel`, `adapters.llm`, `adapters.calendar`, `parsers.ingest`, `hooks.domain`) are currently discovered and surfaced in `GET /api/v1/capabilities`; for example, `POST /api/v1/parsers/upload` currently uses the built-in `MarkdownMinutesParser` and `PlainTextParser` directly rather than dispatching third-party `parsers.ingest` entry points.
+
 ---
 
 ## 2. Example 1: Custom Meeting Transcript Parser (`IngestionParser`)
@@ -123,7 +126,7 @@ class CustomWebhookChannelAdapter:
         return None
 ```
 
-*(Note: For IM direct messages, map platform `external_sender_id` and `external_receiver_id` to OnCue `user_id`s to build Scenario 2 `PerspectiveMeta(..., input_mode="im_dm")`.)*
+*(Note: For direct messages, map platform `external_sender_id` and `external_receiver_id` to OnCue user IDs when constructing `PerspectiveMeta(..., input_mode="im_dm")`.)*
 
 ---
 

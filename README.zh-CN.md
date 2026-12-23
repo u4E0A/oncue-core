@@ -6,7 +6,7 @@
   <img alt="OnCue" src="docs/assets/logo-light.svg" width="220" />
 </picture>
 
-**自部署任务协同与确定性排期系统——把群聊和纪要整理成可执行计划，并在不暴露团队细节的前提下协调冲突。**
+**自部署任务协同与确定性排期系统。将群聊与会议纪要整理为清晰计划，并在不暴露团队细节的前提下协调时间冲突。**
 
 [![CI](https://github.com/u4E0A/oncue-core/actions/workflows/ci.yml/badge.svg)](https://github.com/u4E0A/oncue-core/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/u4E0A/oncue-core?include_prereleases&label=Release)](https://github.com/u4E0A/oncue-core/releases)
@@ -41,22 +41,22 @@
 
 ---
 
-## 为什么选择 OnCue？
+## 为什么选择 OnCue
 
-- **无模型也能完整使用，按需接入 AI**：建卡、排期、拖拽改期、转派和状态流转完全不依赖大模型，零内置假数据兜底；需要整理杂乱聊天记录或生成改期方案时，可随时接入 DeepSeek、OpenAI 或本地 Ollama。
-- **跨团队保密协调**：跨工作区出现时段撞车时，系统仅交换脱敏后的忙闲余量，帮助成员腾挪时间，同时绝不向外部团队暴露任务标题和项目内部细节。
-- **依赖与冲突防错**：自动拦截环形前置依赖、严格按前序完成状态解锁任务，并在保存改期前实时推演下游影响；误点完成可在 5 秒内撤销。
-- **开箱单机运行，也可平滑扩展**：默认单进程 + SQLite + 本地附件目录开箱即用；生产环境可平滑切换 PostgreSQL / MySQL、S3 / MinIO 对象存储、Webhook、日历订阅与 MCP 工具。
+- **确定性内核，AI 按需开启**：不配置大模型、也没有演示兜底数据时，建卡、排期、拖拽改期、转派和状态流转均可完整使用。需要拆解长聊天记录或生成改期方案时，再接入 DeepSeek、OpenAI 或本地 Ollama。
+- **跨团队保密协调**：多个工作区出现时段重叠时，系统仅交换脱敏后的忙闲时段。外部团队看不到你的任务标题、负责人和内部说明。
+- **依赖与冲突校验**：自动拦截环形前置依赖，只有前序全部完成后才解锁后续任务；保存改期前可预览下游影响，误点完成支持 5 秒内撤销。
+- **单机开箱即用，也可按需扩展**：默认单容器 + SQLite + 本地附件目录，团队扩大后可切换 PostgreSQL、MySQL、Amazon S3 或 MinIO。
 
 ---
 
 ## 核心特性
 
-- **三视图协同工作台**：内置日时间轴（含本周弹性区与当前时间线）、7 日拖拽周视图和状态看板，支持个人空间与多团队工作区无缝切换。
-- **多语种录入与归属核对**：支持中/英/日混合文本拆解，提交前可对照原文逐条核对负责人、时间与前置依赖，避免成员同姓或转发视角搞混。
-- **清晰的拒绝与协商流转**：区分直接拒绝和改期/转派协商，无需 AI 即可结合成员忙闲给出可选方案，并可按需开启 AI 补充建议。
-- **项目资料共享与任务附件**：任务可关联共享资料（常规数值更新自动同步，口径变化会提醒确认），并支持上传、图片预览和下载任务附件。
-- **管理控制台与开放集成**：二次验证 `/admin` 后台统一管理站点配置、公告、模型探测、Prompt 版本与热备份；提供 OpenAPI `/api/v1`、实时同步、HMAC Webhook、MCP 服务（`oncue mcp`）及 8 组 Python 扩展入口。
+- **三视图、深色主题与直达链接**：提供日时间轴（含本周弹性区与当前时间线）、7 日拖拽周视图和状态看板；支持浅色/深色/跟随系统主题切换，以及可复制直达的任务和视图 URL。
+- **中英双语界面**：服务端与 Web 端均内置 English 与简体中文，支持随浏览器语言自动切换，并提供新增语言适配指南。
+- **多语种录入与对照核对**：支持中/英/日混合文本拆解，内置成员歧义保护，保存前可对照原文逐条确认负责人、时间与依赖。
+- **清晰的协作流转与附件预览**：支持工作区角色、成员移除与待认领席位邀请，区分直接拒绝与改期/转派协商，支持共享项目资料以及带安全图片预览和剪贴板粘贴截图的任务附件。
+- **安全与开放集成**：内置邮件自助找回密码、滑动窗口限流、出站 SSRF 防护、二次验证 `/admin` 管理后台，以及 OpenAPI `/api/v1`、实时同步、HMAC-SHA256 Webhook、`.ics` 日历订阅、MCP（`oncue mcp`）与 Python 插件扩展点。
 
 ---
 
@@ -64,7 +64,7 @@
 
 ### Docker 一键运行（推荐）
 
-官方多架构镜像（`linux/amd64`、`linux/arm64`）同步发布到 Docker Hub（`u4e0a/oncue:latest`）与 GHCR（`ghcr.io/u4e0a/oncue:latest`），版本号与 GitHub Release tag 对齐（如 `:v0.1.1`）：
+官方多架构镜像（`linux/amd64`、`linux/arm64`）同步发布至 Docker Hub（`u4e0a/oncue:latest`）与 GHCR（`ghcr.io/u4e0a/oncue:latest`），标签与 Release 版本对齐（如 `:v0.2.1`）：
 
 ```bash
 docker run -d \
@@ -87,9 +87,9 @@ docker compose up -d
 curl -s http://127.0.0.1:8000/readyz
 ```
 
-可通过 `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.1.1` 指定版本或镜像源，或在本地源码构建时追加 `--build`（`docker compose up -d --build`）。
+可通过 `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.2.1` 锁定版本或切换镜像源；本地源码构建时追加 `--build`（`docker compose up -d --build`）。
 
-浏览器访问 `http://127.0.0.1:8000`，按引导注册首个管理员账号即可开始使用。PostgreSQL / MySQL / MinIO 编排文件（`docker-compose.*.yml`）与 Nginx/Caddy HTTPS 反向代理配置见 [容器部署与反向代理指南](docs/guides/deployment.md)。
+访问 `http://127.0.0.1:8000` 创建首个管理员账号即可开始使用。PostgreSQL / MySQL / MinIO 编排文件（`docker-compose.*.yml`）和 Nginx/Caddy HTTPS 反向代理示例见 [容器部署与反向代理指南](docs/guides/deployment.md)。
 
 ### 源码安装与运行
 
@@ -127,7 +127,7 @@ npm --prefix core/clients/web run build
 
 </details>
 
-复制 [`.env.example`](.env.example) 为 `.env` 即可自定义端口、数据库连接或可选全局模型；全量 `ONCUE_*` 参数与 CLI 命令参见 [配置与命令行参考](docs/guides/configuration.md)。
+复制 [`.env.example`](.env.example) 为 `.env` 即可调整端口、数据库、对象存储、默认语言或可选全局模型；完整参数与 CLI 命令见 [配置与命令行参考](docs/guides/configuration.md)。
 
 ---
 
@@ -135,7 +135,7 @@ npm --prefix core/clients/web run build
 
 | 组件 | 仓库 / 路径 | 说明 |
 | ---- | ----------- | ---- |
-| **开源核心服务端与 Web** | **`oncue-core`**（`core/`） | Apache-2.0 后端服务与 React 19 Web 工作台，独立运行且无任何配额限制 |
+| **开源核心服务端与 Web** | **`oncue-core`**（`core/`） | Apache-2.0 后端服务与 React 19 Web 工作台，独立运行且无配额限制 |
 | **跨平台原生客户端** | [`u4E0A/oncue-client`](https://github.com/u4E0A/oncue-client) | 基于 Flutter 的 Apache-2.0 客户端，支持 Android、iOS、Windows 与 macOS |
 | **可选外部扩展** | [`extensions/README.md`](extensions/README.md) | 通过独立 Python SPI 入口挂载外部扩展，无需改动核心源码 |
 
@@ -145,13 +145,13 @@ npm --prefix core/clients/web run build
 
 完整索引位于 [docs/README.md](docs/README.md)：
 
-- [快速入门与团队协作](docs/guides/getting-started.md) — 本地隔离环境安装、成员邀请、工作作息与自定义模型配置
-- [配置与命令行参考](docs/guides/configuration.md) — 完整 `ONCUE_*` 环境变量表、模型示例与 `oncue` CLI 命令
-- [容器部署与反向代理指南](docs/guides/deployment.md) — Docker Compose、PostgreSQL / MySQL / MinIO、数据库备份与 Nginx/Caddy 配置
+- [快速入门与团队协作](docs/guides/getting-started.md) — 本地安装、成员邀请、作息设置、主题切换与可选模型接入
+- [配置与命令行参考](docs/guides/configuration.md) — 完整 `ONCUE_*` 参数、限流阈值、模型示例与 `oncue` CLI 命令
+- [容器部署与反向代理指南](docs/guides/deployment.md) — Docker Compose、PostgreSQL / MySQL / MinIO、备份与 Nginx/Caddy SSE 配置
 - [系统架构与确定性内核](docs/guides/architecture.md) — 四层依赖边界、任务状态机、跨团队腾挪与多库持久化
-- [REST API、Webhook 与 MCP 指南](docs/guides/api-and-integrations.md) — OpenAPI、鉴权令牌、事件订阅、Webhook 与内置 MCP Server
-- [Python 插件开发（SPI）](docs/guides/plugin-development.md) — 通过 8 组 `importlib.metadata` 扩展点开发插件
-- [多语言与翻译适配指南](docs/guides/localization.md) — 后端与 Web 端新增语言接入步骤、占位符/复数规范与构建校验
+- [REST API、Webhook 与 MCP 指南](docs/guides/api-and-integrations.md) — OpenAPI、鉴权令牌、事件订阅、Webhook、日历订阅与 MCP 服务
+- [Python 插件开发（SPI）](docs/guides/plugin-development.md) — 基于 8 组 `importlib.metadata` 扩展点开发插件
+- [多语言与翻译适配指南](docs/guides/localization.md) — 后端与 Web 端新增语言适配步骤
 
 ---
 
@@ -163,10 +163,11 @@ npm --prefix core/clients/web run build
 .\.venv\Scripts\python.exe -m mypy --config-file core\backend\pyproject.toml core\backend\oncue
 .\.venv\Scripts\python.exe -m pytest core\backend\tests -m "not live_llm and not live_db and not live_s3" -v
 
-# 前端类型检查、单测与生产构建
+# 前端类型检查、单测、生产构建与分包检查
 npm --prefix core/clients/web run typecheck
 npm --prefix core/clients/web run test
 npm --prefix core/clients/web run build
+npm --prefix core/clients/web run verify:bundle
 ```
 
 - 提交 PR 前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [行为准则](CODE_OF_CONDUCT.md)。

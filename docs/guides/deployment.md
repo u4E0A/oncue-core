@@ -20,7 +20,7 @@ On every tagged release (`v*`), GitHub Actions builds and publishes multi-archit
 - **Docker Hub**: `u4e0a/oncue`
 - **GitHub Container Registry**: `ghcr.io/u4e0a/oncue`
 
-Published tags stay aligned with the GitHub Release tag (for example, releasing `v0.1.1` publishes `:v0.1.1`, `:0.1.1`, `:0.1`, and `:latest`, while pre-release tags such as `v0.2.0-rc.1` omit floating aliases).
+Published tags stay aligned with the GitHub Release tag (for example, releasing `v0.2.1` publishes `:v0.2.1`, `:0.2.1`, `:0.2`, and `:latest`, while pre-release tags such as `v0.2.0-rc.1` omit floating aliases).
 
 ```bash
 # Quick start with the prebuilt image (no local build required)
@@ -33,8 +33,8 @@ docker run -d \
   u4e0a/oncue:latest
 
 # Or pin a specific release tag
-docker pull u4e0a/oncue:v0.1.1
-# Or pull from GHCR: docker pull ghcr.io/u4e0a/oncue:v0.1.1
+docker pull u4e0a/oncue:v0.2.1
+# Or pull from GHCR: docker pull ghcr.io/u4e0a/oncue:v0.2.1
 ```
 
 ### Compose Pull or Build (Default SQLite Stack)
@@ -65,26 +65,21 @@ Expected `/readyz` response on a fresh volume:
 
 By default [`docker-compose.yml`](../../docker-compose.yml) binds `127.0.0.1:8000:8000` so OnCue is only exposed locally to Nginx or Caddy on the same host. For direct LAN access without a reverse proxy, change the port mapping in `docker-compose.yml` to `"8000:8000"`.
 
-### Environment Variables in Containers
+### Container-Specific Defaults
 
-Copy [`.env.example`](../../.env.example) to `.env`, edit values, and uncomment `env_file: [.env]` in [`docker-compose.yml`](../../docker-compose.yml) (or set variables directly under `environment:`):
+Copy [`.env.example`](../../.env.example) to `.env`, edit values, and uncomment `env_file: [.env]` in [`docker-compose.yml`](../../docker-compose.yml). The table below lists only container-specific overrides; see [Configuration & CLI Reference](configuration.md) for the complete `ONCUE_*` reference.
 
-| Variable | Container Default | Purpose |
-| -------- | ----------------- | ------- |
-| `ONCUE_DATA_DIR` | `/data` | Directory holding `.secret_key`, local SQLite files, and local blobs |
+| Variable | Container Default | Notes |
+| -------- | ----------------- | ----- |
+| `ONCUE_DATA_DIR` | `/data` | Stores `.secret_key`, local SQLite files, and local attachment blobs |
 | `ONCUE_STATIC_DIST_DIR` | `/app/web-dist` | Prebuilt Vite SPA directory served at `/` |
 | `ONCUE_HOST` | `0.0.0.0` | Listen address inside container |
 | `ONCUE_PORT` | `8000` | Listen port inside container |
-| `ONCUE_SECRET_KEY` | *(auto-generated in `/data/.secret_key`)* | Fernet key for stored BYOK LLM keys, SMTP credentials & webhook secrets |
-| `ONCUE_ADMIN_ENABLED` | `true` | Enables `/admin` and `/api/v1/admin/*` routes |
-| `ONCUE_DEFAULT_TIMEZONE` | `Asia/Shanghai` | Default clock & initial registration IANA timezone |
-| `ONCUE_QUOTA_ENFORCEMENT_ENABLED` | `false` | Keeps community/self-hosted mode unlimited by default |
-| `ONCUE_COMMERCIAL_EXTENSIONS_ENABLED` | `true` | Enables loading commercial SPI packages if installed |
-| `ONCUE_LLM_BASE_URL` / `ONCUE_LLM_API_KEY` / `ONCUE_LLM_MODEL` | `""` | Optional instance-wide fallback OpenAI-compatible LLM settings |
-| `ONCUE_CORS_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | Additional cross-origin allowlist (only needed when SPA is hosted separately) |
+| `ONCUE_DEFAULT_LOCALE` | `en` | Initial instance locale fallback (`en` or `zh-CN`) |
+| `ONCUE_TRUST_PROXY_HEADERS` | `false` | Set `true` behind Nginx or Caddy so rate limits use real client IPs |
 
 > [!IMPORTANT]
-> Set your public domain URL (`public_base_url`, e.g., `https://oncue.example.com`) inside **`/admin` -> 站点设置** after first login rather than via environment variables. It is persisted in the active database (`instance_settings`) and automatically applied to email verification links, `/?invite=` team invitations, and `.ics` calendar URLs.
+> Configure your public domain (`public_base_url`, e.g., `https://oncue.example.com`) under **Admin console (`/admin`) -> Site settings** after first sign-in. It is stored in the active database and applied to email verification links, password-reset links, team invite URLs, and `.ics` calendar feeds.
 
 ### Running Rescue CLI Commands & Upgrading
 
@@ -106,8 +101,8 @@ docker compose up -d --build
 Pin a specific published tag with Compose:
 
 ```bash
-ONCUE_IMAGE=u4e0a/oncue:v0.1.1 docker compose pull
-ONCUE_IMAGE=u4e0a/oncue:v0.1.1 docker compose up -d
+ONCUE_IMAGE=u4e0a/oncue:v0.2.1 docker compose pull
+ONCUE_IMAGE=u4e0a/oncue:v0.2.1 docker compose up -d
 ```
 
 ### Direct `docker build` / `docker run` (Without Compose)
@@ -140,11 +135,13 @@ The default Docker image installs `"core/backend[all]"` (`psycopg[binary]`, `psy
 > Before running in production, override the default development passwords (`oncue_change_me` / `root_change_me`) via `ONCUE_PG_PASSWORD`, `ONCUE_MYSQL_PASSWORD`, and `ONCUE_MYSQL_ROOT_PASSWORD`.
 
 ```bash
-# PostgreSQL 16 + OnCue
-ONCUE_PG_PASSWORD=strong_password docker compose -f docker-compose.postgres.yml up -d --build
+# PostgreSQL 16 + OnCue (append --build to compile from local source)
+ONCUE_PG_PASSWORD=strong_password docker compose -f docker-compose.postgres.yml pull
+ONCUE_PG_PASSWORD=strong_password docker compose -f docker-compose.postgres.yml up -d
 
-# MySQL 8.4 + OnCue
-ONCUE_MYSQL_PASSWORD=strong_password ONCUE_MYSQL_ROOT_PASSWORD=root_pw docker compose -f docker-compose.mysql.yml up -d --build
+# MySQL 8.4 + OnCue (append --build to compile from local source)
+ONCUE_MYSQL_PASSWORD=strong_password ONCUE_MYSQL_ROOT_PASSWORD=root_pw docker compose -f docker-compose.mysql.yml pull
+ONCUE_MYSQL_PASSWORD=strong_password ONCUE_MYSQL_ROOT_PASSWORD=root_pw docker compose -f docker-compose.mysql.yml up -d
 ```
 
 For source installs in `.venv/`, install database drivers inside the project virtual environment:
@@ -154,19 +151,13 @@ For source installs in `.venv/`, install database drivers inside the project vir
 # Or individually: [postgres] / [mysql]
 ```
 
-### Supported `ONCUE_DATABASE_URL` Formats & Pool Options
-
-| Variable | Example / Default | Purpose |
-| -------- | ----------------- | ------- |
-| `ONCUE_DATABASE_URL` | `""` -> local SQLite; `postgresql://user:pass@host:5432/oncue`; `mysql://user:pass@host:3306/oncue?charset=utf8mb4` | Target storage & LangGraph checkpoint backend (`postgres://`, `postgresql+psycopg://`, `mysql+pymysql://`, `mariadb://` aliases supported; append `&ssl=true` or `&ssl_ca=/path/ca.pem` for MySQL TLS) |
-| `ONCUE_DATABASE_POOL_SIZE` | `10` | Connection pool cap per process for PostgreSQL / MySQL |
-| `ONCUE_DATABASE_POOL_TIMEOUT` | `30.0` | Checkout wait timeout (seconds) |
+Supported `ONCUE_DATABASE_URL` schemes include `sqlite:///`, `postgresql://` (`postgres://`, `postgresql+psycopg://`), and `mysql://` (`mysql+pymysql://`, `mariadb://`; append `&ssl=true` or `&ssl_ca=/path/ca.pem` for MySQL TLS). Pool tuning flags (`ONCUE_DATABASE_POOL_SIZE`, `ONCUE_DATABASE_POOL_TIMEOUT`) are documented in [Configuration & CLI Reference](configuration.md#database-backends-sqlite--postgresql--mysql).
 
 Migrations run automatically at startup under an engine-native advisory lock (`pg_advisory_lock` on PostgreSQL, `GET_LOCK` on MySQL). Note that in-memory SSE event fanout assumes a single application worker unless paired with an external event bus, even though storage and LangGraph checkpoints support external databases.
 
 ### Backups by Engine
 
-- **SQLite (Single-writer WAL)**: Keep **1 container replica**. Download consistent online snapshots from **`/admin` -> 站点设置** or `GET /api/v1/admin/backup` (uses `sqlite3.Connection.backup()`).
+- **SQLite (Single-writer WAL)**: Keep **1 container replica**. Download consistent online snapshots from **Admin console -> Site settings** or `GET /api/v1/admin/backup` (uses `sqlite3.Connection.backup()`).
 - **PostgreSQL**: Use `pg_dump` (`GET /api/v1/admin/backup` returns `400 SQLITE_BACKUP_ONLY` when running on PostgreSQL or MySQL):
   ```bash
   pg_dump "$ONCUE_DATABASE_URL" > oncue-backup.sql
@@ -190,7 +181,10 @@ Task cards support persistent file attachments (`POST /api/v1/tasks/{task_id}/at
 ```bash
 ONCUE_S3_ACCESS_KEY_ID=oncueadmin \
 ONCUE_S3_SECRET_ACCESS_KEY=strong_minio_password \
-docker compose -f docker-compose.minio.yml up -d --build
+docker compose -f docker-compose.minio.yml pull
+ONCUE_S3_ACCESS_KEY_ID=oncueadmin \
+ONCUE_S3_SECRET_ACCESS_KEY=strong_minio_password \
+docker compose -f docker-compose.minio.yml up -d
 ```
 
 For source installs in `.venv/`, include the `s3` (or `all`) extra:
@@ -199,27 +193,10 @@ For source installs in `.venv/`, include the `s3` (or `all`) extra:
 ./.venv/bin/python -m pip install -e "core/backend[s3]"
 ```
 
-### Blob & S3 Configuration Reference
-
-| Variable | Default | Purpose |
-| -------- | ------- | ------- |
-| `ONCUE_BLOB_BACKEND` | `local` | Active blob storage backend (`local` filesystem or `s3` via `boto3`) |
-| `ONCUE_BLOB_LOCAL_DIR` | `""` -> `<ONCUE_DATA_DIR>/blobs` | Local root directory used when `ONCUE_BLOB_BACKEND=local` |
-| `ONCUE_ATTACHMENT_MAX_BYTES` | `20971520` (`20 MiB`) | Single-file upload limit (`413 ATTACHMENT_TOO_LARGE` when exceeded) |
-| `ONCUE_ATTACHMENT_MAX_PER_TASK` | `20` | Maximum number of attachments per task |
-| `ONCUE_S3_ENDPOINT_URL` | `""` | Custom S3-compatible endpoint (e.g. `http://minio:9000`; leave empty for AWS S3) |
-| `ONCUE_S3_PUBLIC_ENDPOINT_URL` | `""` | Optional browser-reachable endpoint used when signing `302` presigned URLs |
-| `ONCUE_S3_BUCKET` | `""` | Target S3/MinIO bucket (required when `ONCUE_BLOB_BACKEND=s3`) |
-| `ONCUE_S3_REGION` | `us-east-1` | Bucket region (`s3v4` signing) |
-| `ONCUE_S3_ACCESS_KEY_ID` / `ONCUE_S3_SECRET_ACCESS_KEY` | `""` | Access credentials (optional on AWS IAM role / EC2 / ECS environments) |
-| `ONCUE_S3_KEY_PREFIX` | `oncue` | Prefix prepended to keys (`<prefix>/tasks/<scope_hash>/YYYY/MM/<att_id>`) |
-| `ONCUE_S3_FORCE_PATH_STYLE` | `true` | Path-style addressing (`true` for MinIO/local gateways, `false` for AWS virtual-hosted buckets) |
-| `ONCUE_S3_AUTO_CREATE_BUCKET` | `false` | Auto-creates missing bucket on startup via `head_bucket` / `create_bucket` |
-| `ONCUE_S3_PRESIGN_DOWNLOAD` | `false` | If `false`, OnCue streams downloads with `nosniff`; if `true`, redirects `302` to a SigV4 presigned URL (requires bucket CORS for XHR/fetch downloads) |
-| `ONCUE_S3_PRESIGN_TTL_SECONDS` | `300` | Presigned URL validity window in seconds |
+Configure `ONCUE_BLOB_BACKEND=s3`, bucket, credentials, path style, and presigned download settings as listed in [Configuration & CLI Reference](configuration.md#task-attachments--s3--minio-storage).
 
 > [!NOTE]
-> When raising `ONCUE_ATTACHMENT_MAX_BYTES` above `20 MiB` behind Nginx, raise `client_max_body_size` in `/etc/nginx/conf.d/oncue.conf` to match.
+> When raising `ONCUE_ATTACHMENT_MAX_BYTES` above `20 MiB` behind Nginx, raise `client_max_body_size` in `/etc/nginx/conf.d/oncue.conf` to match. When enabling `ONCUE_S3_PRESIGN_DOWNLOAD=true`, configure bucket CORS for browser XHR/fetch downloads.
 
 ---
 
@@ -313,16 +290,16 @@ oncue.example.com {
 ## 6. Post-Deployment Verification Checklist
 
 1. **First Admin Registration**: Open `https://oncue.example.com` and register the first user (automatically granted `is_instance_admin = true`, initialized with `personal/{user_id}` and `default` workspaces).
-2. **Domain & Branding Sync (`/admin` -> `站点设置`)**:
-   - Set **站点公开域名 (`public_base_url`)** to `https://oncue.example.com` so invitation links, email verification links, and `.ics` feeds use the public origin.
-   - Optionally customize site title, subtitle (default: `团队协作与日程协调系统`), announcement banner, footer text, and default timezone.
-3. **Verify HTTPS Cookie Flags & SSE**:
+2. **Domain & branding sync (`Admin console -> Site settings`)**:
+   - Set **Public base URL (`public_base_url`)** to `https://oncue.example.com` so invitation links, email verification links, password-reset emails, and `.ics` feeds use the public origin.
+   - Optionally customize site title, default locale (`default_locale`: `en` or `zh-CN`), site subtitle (unmodified built-in defaults follow active locale: `Team scheduling and coordination` in `en`, `团队协作与日程协调系统` in `zh-CN`), announcement banner, footer text, and default time zone.
+3. **Verify HTTPS cookie flags & SSE**:
    - Open browser DevTools -> Network -> EventStream on `/api/v1/me/events` and confirm `: ping` frames arrive every ~15 seconds without disconnects.
    - Log in to `/admin` (step-up auth) and confirm `oncue_admin_session` includes `Path=/api/v1/admin`, `HttpOnly`, and `Secure`.
-4. **Optional AI & SMTP Setup**:
-   - Configure your OpenAI-compatible endpoint under `/admin` -> `AI 模型配置` and run **测试连接** / **获取模型列表**.
-   - Configure and test SMTP before enabling required registration email verification.
-5. **Public / Multi-Tenant Hardening Checklist**:
+4. **Optional AI & SMTP setup**:
+   - Configure your OpenAI-compatible endpoint under **Admin console -> AI models** and click **Fetch models** / **Test connection**.
+   - Configure and test SMTP (supports STARTTLS and implicit `SMTP_SSL` on port `465`) before enabling required email verification or self-service password reset.
+5. **Public / multi-tenant hardening checklist**:
    - Set `ONCUE_TRUST_PROXY_HEADERS=true` when deployed behind Nginx or Caddy so rate limiters key on real client IPs rather than `127.0.0.1`.
    - Keep `ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=false` on public instances to block SSRF on webhooks, federation bridges, and user BYOK endpoints.
-   - Tune `ONCUE_INGEST_MAX_CHARS`, `ONCUE_PLAN_MAX_CHARS`, `ONCUE_INGEST_MAX_CHUNKS`, `ONCUE_PARSER_UPLOAD_MAX_BYTES`, `ONCUE_LLM_MAX_OUTPUT_TOKENS`, `ONCUE_AI_MAX_CONCURRENCY_PER_USER`, and `ONCUE_*_RATE_LIMIT_PER_MIN` in [`.env`](../../.env.example) (documented in [`configuration.md`](configuration.md)) to bound LLM cost amplification and request bursts.
+   - Tune input, chunk, concurrency, and rate-limit variables in `.env` (documented in [`configuration.md`](configuration.md)) to bound LLM cost amplification and request bursts.

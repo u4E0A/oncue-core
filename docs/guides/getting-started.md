@@ -1,6 +1,6 @@
 # Getting Started & Team Workflows
 
-This guide covers setting up `oncue-core` locally inside an isolated environment, starting as a solo user, onboarding teammates with claimable member seats, configuring BYOK LLM providers, and troubleshooting common issues.
+This guide walks through local setup inside an isolated environment, onboarding as a solo user or team, personal preferences (theme, language, work hours), optional LLM setup, and common troubleshooting.
 
 ---
 
@@ -13,7 +13,7 @@ This guide covers setting up `oncue-core` locally inside an isolated environment
 
 ### Environment Setup (Project-Isolated)
 
-OnCue isolates its Python environment in `.venv/` and stores local SQLite/blob data in `.data/`. Optional PostgreSQL, MySQL, and S3/MinIO drivers install cleanly inside `.venv/` via package extras (`[databases]`, `[s3]`, `[all]`).
+OnCue keeps its Python environment in `.venv/` and local SQLite/blob data in `.data/`. Optional PostgreSQL, MySQL, and S3/MinIO drivers install inside `.venv/` via package extras (`[databases]`, `[s3]`, `[all]`).
 
 <details open>
 <summary><b>macOS / Linux (bash / zsh)</b></summary>
@@ -51,62 +51,69 @@ npm --prefix core/clients/web run build
 
 </details>
 
-Open `http://127.0.0.1:8000` (probes are at `/healthz` and `/readyz`, OpenAPI Swagger UI at `/api/v1/docs`).
+Open `http://127.0.0.1:8000` (health probes live at `/healthz` and `/readyz`, interactive OpenAPI docs at `/api/v1/docs`).
 
 ---
 
-## 2. First-Run Solo Experience & Team Onboarding
+## 2. First-Run Onboarding & Team Invites
 
-OnCue uses one unified account model for both solo use and team collaboration:
+OnCue uses one unified account model for both solo use and teams:
 
-1. **Create the First Account**: On a fresh database, register with username, display name, email, password (`>= 6` chars), and timezone. The first registered user receives instance admin rights, a private personal workspace `personal/{user_id}`, and an initial team workspace `default`.
-2. **Pre-Assign Future Teammates (`待认领成员`)**:
-   - Open **设置 -> 工作区与成员** and add collaborators who have not joined yet (for example, `阿杰` with optional alias `摄影师`).
-   - Tasks can be assigned to `阿杰` right away (`未加入` badge).
-3. **Invite Collaborators with Seat Claim**:
-   - In **设置 -> 工作区与成员**, generate an invite link for the workspace or directly for a pending member seat (`/?invite=oc_inv_...`).
-   - When the collaborator opens the link, OnCue shows the inviter, workspace name, and the count of tasks waiting on that seat.
-   - Once they register or sign in, the pending seat converts atomically into an active account holding all assigned tasks and time blocks.
-
----
-
-## 3. Work Schedules, Anchors & Quiet Hours
-
-Configure personal working hours in **设置 -> 日程偏好**:
-
-- **Presets**: `STANDARD_9_18` (`09:00–18:00`), `DEV_10_20` (`10:00–20:00`), or custom hours (`CUSTOM`).
-- **Timezone**: Standard IANA timezone (e.g., `Asia/Shanghai`, `America/Los_Angeles`, `UTC`).
-- **Precedence**: Personal preferences override the workspace default preset. A relative phrase such as `"tomorrow before work ends"` (`WORK_END`) resolves to `18:00` for `STANDARD_9_18` members and `20:00` for `DEV_10_20` members.
-- **Quiet Hours & Cooldown**: Notifications falling inside quiet hours defer until the next work start. Repeated reminders for the same task respect per-user `cooldown_minutes` (default `240`).
+1. **Create the first account**: On a fresh database, register with username, display name, email, password (`>= 6` characters), and time zone. The first registered user receives instance admin rights, a private personal workspace, and an initial default team workspace.
+2. **Pre-assign future teammates (pending seats)**:
+   - Open **Settings -> Workspaces & members** and add collaborators who have not signed up yet (for example, `Alex` with an optional alias).
+   - Assign tasks to pending seats right away (marked **Not joined**).
+3. **Invite collaborators and manage membership**:
+   - Generate an invite link for the workspace or a specific pending seat (`/?invite=oc_inv_...`).
+   - Opening the link previews the inviter, workspace name, and waiting task count. After registering or signing in, the pending seat converts into the active account with all assigned tasks intact.
+   - Workspace owners and admins can rename workspaces inline, inspect cross-workspace visibility rules, remove members, or leave non-personal workspaces from the same panel (the sole owner cannot leave until ownership is transferred).
+4. **Password recovery**: If SMTP is configured in the admin console, users can reset forgotten passwords via email from the sign-in screen.
 
 ---
 
-## 4. Configuring BYOK LLM Providers
+## 3. Themes, Language & Work Schedules
 
-All deterministic workflows (quick create, Timeline/Week/Board views, drag rescheduling, ripple preview, dependency unlocking, cross-team rebalance, attachments, webhooks, MCP) run **offline with zero LLM configured**.
+- **Appearance**: Switch between **Light**, **Dark**, and **System** appearance in **Settings -> Schedule preferences** or the account menu.
+- **Language**: Choose **System**, **English**, or **简体中文** from the language switcher; OnCue respects browser preferences until you pick an explicit language.
+- **Work hours & time zone**: Set your default schedule (`Standard (09:00–18:00)`, `Engineering (10:00–20:00)`, or `Custom hours`) and IANA time zone under **Settings -> Schedule preferences**. Personal preferences override workspace defaults so relative deadlines like `"tomorrow before work ends"` resolve against each member's own day.
+- **Quiet hours & reminders**: Notifications falling inside quiet hours defer until the next work start. Repeated reminders for the same task respect your configured cooldown window (default `240` minutes).
 
-To enable natural-language parsing (`IngestGraph`), goal decomposition (`PlannerGraph`), and optional AI suggestions:
+---
 
-1. Open **管理控制台 (`/admin`) -> AI 模型配置** (or **设置 -> AI 模型服务** when user BYOK is permitted).
-2. Enter **Base URL**, click **获取模型列表** (`POST /api/v1/.../llm-models`) to load models into the editable selector (or type a model name manually), and enter **API Key**:
-   - **DeepSeek**: Base URL `https://api.deepseek.com`, Model `deepseek-flash` (or `deepseek-chat`).
+## 4. Configuring Optional LLM Providers (BYOK)
+
+Every core workflow—Quick Create, Timeline/Week/Board views, drag rescheduling, conflict impact previews, dependency unlocking, cross-team rebalancing, task attachments, webhooks, and MCP—works with **no LLM configured**.
+
+To enable natural-language parsing, goal breakdown, and optional AI suggestions:
+
+1. Open **Admin console (`/admin`) -> AI models** (or **Settings -> AI service** when per-user keys are enabled).
+2. Enter the OpenAI-compatible **Base URL**, click **Fetch models** to populate the selector (or type a model ID manually), and enter your **API Key**:
+   - **DeepSeek**: Base URL `https://api.deepseek.com`, Model `deepseek-chat` (or `deepseek-reasoner`).
    - **OpenAI**: Base URL `https://api.openai.com/v1`, Model `gpt-4o-mini` (or `gpt-4.1-mini`).
-   - **Local Ollama**: Base URL `http://127.0.0.1:11434/v1`, Model `qwen2.5:14b` (API key optional for loopback hosts).
-3. Optionally assign distinct models for `Planning` and `Negotiation`.
-4. Save and run **测试连接** to verify connectivity before using the Composer.
+   - **Local Ollama**: Base URL `http://127.0.0.1:11434/v1`, Model `qwen2.5:14b`. Loopback hosts (`127.0.0.1`, `localhost`, `::1`) require no API key and are allowed by default for **admin or `.env` configuration**. User-level BYOK blocks loopback and private IPs unless `ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=true`.
+3. Optionally choose separate models for **Planning** and **Negotiation**.
+4. Save and click **Test connection** (you can also test unsaved overrides before saving).
 
-Instance-wide fallbacks can also be supplied via `.env` (`ONCUE_LLM_BASE_URL`, `ONCUE_LLM_MODEL`, `ONCUE_LLM_API_KEY`). Values saved in the database override `.env` defaults.
+Instance-wide fallbacks can be set in `.env` (`ONCUE_LLM_BASE_URL`, `ONCUE_LLM_MODEL`, `ONCUE_LLM_API_KEY`). Values saved in the database take precedence over `.env`.
 
 ---
 
-## 5. Workspace Features & Keyboard Shortcuts
+## 5. Daily Workspace Features & Shortcuts
 
-- **Composer (`C`)**: Auto-growing multilingual capture input (Chinese, English, Japanese, and mixed text) with CJK IME composition protection, slash commands (`/plan`, `/notes`, `/batch`, `/private`), `@member` availability strip, and pasted-DM perspective switching.
-- **Notification Center Bell & SSE Sync**: Header bell popover collects schedule reminders, assignment/handoff updates, cancellation notices, fact semantic updates, rebalance requests, and platform notices with instant SSE synchronization.
-- **5-Second Undo Window (`⌘Z` / `Ctrl+Z`)**: Completing a task delays downstream unlock notifications for 5 seconds; undoing within that window cancels queued unlock alerts.
-- **Calendar Subscription (`.ics`)**: Copy your personal read-only calendar feed URL (`GET /api/v1/me/calendar.ics`) from **设置 -> 开发者** for Apple Calendar, Google Calendar, or Outlook.
-- **Admin Console (`/admin`)**: Step-up authenticated console for **站点设置** (`public_base_url`, announcement banners, platform notification broadcasts, default timezone, SQLite online hot backup), **Prompt 策略** (inspect, edit, test, and roll back all 8 system prompts), and **用户** management.
-- **CLI Rescue Tools (`oncue admin`)**: Recover admin access, reset passwords, toggle registration modes, or toggle email verification directly from the server shell (see [README.md](../../README.md#3-cli-commands-oncue)).
+- **Composer (`C`) & Quick Create**: When no LLM is configured, **Quick Create** opens directly for structured task entry. With an LLM configured, Composer supports Chinese, English, and Japanese text with IME composition protection, draft persistence across navigation, `@member` availability lookups, forwarded message sender/recipient switching, and batch progress with cancellation (cancelled or failed runs automatically refund daily AI quota).
+- **Bilingual slash commands**: Works in any UI language:
+  - `/assign` or `/安排` — direct assignment draft
+  - `/private` or `/私事` — personal space task
+  - `/notes` or `/纪要` — meeting notes extraction
+  - `/plan` or `/规划` — break a goal into dependent tasks
+  - `/batch` or `/批量` — chunked multi-message import
+- **URL deep links**: Active navigation, calendar view, week offset, and open task drawer sync to URL query parameters (`?nav=`, `?view=`, `?week=`, `?task=`), supporting browser back/forward history and one-click task link copying.
+- **Attachments & previews**: Upload files, paste screenshots directly from the clipboard, and preview safe raster images (`PNG`, `JPEG`, `WebP`, `GIF`) in a lightbox from the task drawer. `SVG` and `HTML` files always download as attachments to prevent XSS.
+- **Notification Center & live sync**: The header bell aggregates schedule alerts, handoffs, cancellations, project fact edits, rebalance requests, and site announcements over live sync with automatic reconnect catch-up.
+- **5-second undo (`⌘Z` / `Ctrl+Z`)**: Completing a task delays downstream unlock notifications for 5 seconds so accidental completions can be reversed cleanly.
+- **Calendar subscription (`.ics`)**: Copy your read-only subscription URL (`GET /api/v1/me/calendar.ics`) from **Settings -> Developer** for Apple Calendar, Google Calendar, or Outlook.
+- **Admin console (`/admin`)**: Step-up authenticated console for **Site settings** (public base URL, default locale, announcement banner, SQLite online backup), **Users** (with search and pagination), **AI models**, **Prompts** (versioning and rollback for all 8 system prompts), and **Audit logs**.
+- **CLI rescue commands**: Recover admin access, reset passwords, or toggle registration policy from the shell (see [Configuration & CLI Reference](configuration.md#2-cli-reference-oncue)).
 
 ### Keyboard Shortcuts
 
@@ -117,7 +124,7 @@ Instance-wide fallbacks can also be supplied via `.env` (`ONCUE_LLM_BASE_URL`, `
 | `1` / `2` / `3` | Switch Timeline / 7-Day Week Grid / Status Board |
 | `←` / `→` / `T` | Previous week / next week / current week |
 | `J` / `K` | Move focus down / up across tasks |
-| `Enter` / `Space` | Open Inspector Drawer for focused task |
+| `Enter` / `Space` | Open task inspector for focused task |
 | `L` | Lock or unlock task schedule |
 | `E` | Toggle executable-only filter |
 | `⌘Z` / `Ctrl+Z` | Undo recent completion (within 5s) |
@@ -130,8 +137,9 @@ Instance-wide fallbacks can also be supplied via `.env` (`ONCUE_LLM_BASE_URL`, `
 
 | Symptom | Cause | Fix |
 | ------- | ----- | --- |
-| AI Composer returns `503 LLM_NOT_CONFIGURED` | Neither DB LLM settings nor `ONCUE_LLM_*` env vars are configured | Configure an endpoint in **管理控制台 -> AI 模型配置** or use deterministic **快速直建** |
-| Reasoning model connection test times out | Network latency or slow model thinking burst | Verify outbound network access and upstream endpoint URL |
+| AI Composer returns `503 LLM_NOT_CONFIGURED` | Neither database LLM settings nor `ONCUE_LLM_*` env vars are set | Configure an endpoint in **Admin console -> AI models**, or use **Quick Create** |
+| User BYOK rejects `127.0.0.1` / LAN URL | Outbound SSRF protection blocks private hosts on user-supplied URLs | Configure local Ollama in **Admin console -> AI models** or `.env`, or set `ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=true` on trusted private networks |
+| Connection test times out on a reasoning model | Slow upstream response or reasoning step exceeding timeout | Check outbound network reachability and confirm the endpoint URL and model ID |
 | Browser serves stale frontend assets | `core/clients/web/dist` was not rebuilt after pulling changes | Run `npm --prefix core/clients/web run build` and restart `oncue serve` |
-| SQLite lock error under concurrent writes | Another process holds a write lock on `.data/oncue.db` | Ensure only one `oncue serve` process accesses `.data/`, or switch to PostgreSQL / MySQL via `ONCUE_DATABASE_URL` |
-| Resetting local development state | Need a clean database | Stop `oncue serve` and delete `.data/` (`oncue.db`, `langgraph_checkpoints.db`, `blobs/`, `.secret_key`) |
+| SQLite lock error under concurrent writes | Another process holds `.data/oncue.db` | Ensure only one `oncue serve` process uses `.data/`, or switch to PostgreSQL / MySQL via `ONCUE_DATABASE_URL` |
+| Resetting local development state | Need a clean local database | Stop `oncue serve` and delete `.data/` (`oncue.db`, `langgraph_checkpoints.db`, `blobs/`, `.secret_key`) |

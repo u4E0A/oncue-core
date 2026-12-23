@@ -16,17 +16,19 @@ OnCue currently ships with two locales:
 
 ### Language Resolution Order
 
-- **Backend HTTP requests** (`core/backend/oncue/domain/i18n/locale.py`):
+- **Backend HTTP requests** (`core/backend/oncue/domain/i18n/locale.py`, `api/app.py`):
   1. `Accept-Language` header (parsed with RFC 9110 `q=` quality weights)
   2. Authenticated user's `user_preferences.locale`
   3. Instance setting `instance_settings.default_locale`
-  4. Default fallback `en`
+  4. Environment fallback `ONCUE_DEFAULT_LOCALE` (default `en`)
+  5. Hardcoded fallback `en`
   
   Responses emit `Content-Language` and `Vary: Accept-Language` so proxies and clients respect negotiated language variants.
 - **Web SPA** (`core/clients/web/src/i18n/store.ts`):
   1. Explicit user choice stored in `localStorage` under `oncue_locale`
-  2. Browser preference list (`navigator.languages`, falling back to `navigator.language`)
-  3. Default fallback `en` (synced with `user_preferences.locale` via `syncLocaleFromUserPreference()` when the local preference is `system`)
+  2. For signed-in users whose local preference is `system`, the account's `user_preferences.locale` synced via `syncLocaleFromUserPreference()`
+  3. Browser preference list (`navigator.languages`, falling back to `navigator.language`)
+  4. Default fallback `en`
 
 ### Protocol & Domain Invariance
 

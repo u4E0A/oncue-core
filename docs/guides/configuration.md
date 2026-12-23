@@ -18,6 +18,7 @@ Copy [`.env.example`](../../.env.example) to `.env` in the repository root and a
 | `ONCUE_PORT` | `8000` | Server bind port (`oncue serve --port` overrides) |
 | `ONCUE_DATA_DIR` | `.data` | Local state directory (`oncue.db`, `langgraph_checkpoints.db`, `blobs/`, `.secret_key`) |
 | `ONCUE_DEFAULT_TIMEZONE` | `Asia/Shanghai` | Default system clock and initial workspace IANA timezone |
+| `ONCUE_DEFAULT_LOCALE` | `en` | Fallback instance locale (`en` or `zh-CN`) before `instance_settings.default_locale` is customized |
 | `ONCUE_CORS_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | Comma-separated CORS allowlist (needed when frontend runs on a separate origin) |
 | `ONCUE_STATIC_DIST_DIR` | `""` | Explicit path to built Web SPA assets (set to `/app/web-dist` in Docker) |
 
@@ -51,14 +52,14 @@ Copy [`.env.example`](../../.env.example) to `.env` in the repository root and a
 | `ONCUE_INGEST_MAX_CHUNKS` | `10` | Maximum LLM chunks per batch/long-text run (`1`–`50`; batch runs consume one quota unit per chunk) |
 | `ONCUE_PARSER_UPLOAD_MAX_BYTES` | `2097152` (`2 MiB`) | Max uploaded file size for `POST /api/v1/parsers/upload` (`1024`–`20971520`) |
 | `ONCUE_MAX_JSON_BODY_BYTES` | `1048576` (`1 MiB`) | Global request body cap for non-multipart `/api/v1/*` requests (`4096`–`20971520`) |
-| `ONCUE_MAX_IDEMPOTENCY_BODY_BYTES` | `262144` (`256 KiB`) | Max request/response payload size stored by `Idempotency-Key` replay cache |
-| `ONCUE_LLM_MAX_OUTPUT_TOKENS` | `4096` | Upper bound passed to LLM `max_tokens` per call (`256`–`32768`) |
+| `ONCUE_MAX_IDEMPOTENCY_BODY_BYTES` | `262144` (`256 KiB`) | Max request/response payload size stored by `Idempotency-Key` replay cache (`4096`–`4194304`) |
+| `ONCUE_LLM_MAX_OUTPUT_TOKENS` | `4096` | Upper bound passed to LLM `max_completion_tokens` per call (`256`–`32768`) |
 | `ONCUE_AI_MAX_CONCURRENCY_PER_USER` | `2` | Max concurrent active AI orchestration runs per user (`1`–`20`) |
 | `ONCUE_MAX_CACHED_RUNS` | `500` | Max in-memory orchestration run records kept before evicting terminal runs (`20`–`10000`) |
 | `ONCUE_RATE_LIMIT_ENABLED` | `true` | Enable built-in sliding-window rate limiting across auth, email, and AI endpoints |
-| `ONCUE_AUTH_RATE_LIMIT_PER_MIN` | `30` | Max login, registration, email verify, and admin step-up attempts per minute |
-| `ONCUE_EMAIL_RATE_LIMIT_PER_MIN` | `5` | Max verification email resend attempts per minute per IP and account |
-| `ONCUE_AI_RATE_LIMIT_PER_MIN` | `20` | Max AI orchestration, suggestion, parser, and model-test requests per minute |
+| `ONCUE_AUTH_RATE_LIMIT_PER_MIN` | `30` | Max login, registration, email verification, password reset, and admin step-up attempts per minute (`1`–`600`) |
+| `ONCUE_EMAIL_RATE_LIMIT_PER_MIN` | `5` | Max verification resend and forgot-password requests per minute per IP and account (`1`–`120`) |
+| `ONCUE_AI_RATE_LIMIT_PER_MIN` | `20` | Max AI orchestration, suggestion, parser, and model-test requests per minute (`1`–`600`) |
 | `ONCUE_SSE_MAX_CONNECTIONS_PER_USER` | `10` | Max concurrent SSE event streams per user (`1`–`200`) |
 
 ### Optional BYOK LLM Fallback
@@ -79,7 +80,7 @@ OnCue runs all core scheduling, dependency checks, inbox triage, attachments, an
 | -------- | ---------------- | ------------- | ----- |
 | **DeepSeek** | `https://api.deepseek.com` | `deepseek-chat`, `deepseek-reasoner` | Handles `reasoning_content` connection checks and automatic JSON schema fallback |
 | **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini`, `gpt-4.1-mini` | Supports separate capture / planning / negotiation model overrides |
-| **Ollama (Local)** | `http://127.0.0.1:11434/v1` | `qwen2.5:14b`, `llama3.1` | Loopback hosts (`127.0.0.1`, `localhost`, `::1`) require no API key |
+| **Ollama (Local)** | `http://127.0.0.1:11434/v1` | `qwen2.5:14b`, `llama3.1` | No API key needed on loopback hosts (`127.0.0.1`, `localhost`, `::1`); allowed by default for admin/`.env` config only (user BYOK blocks loopback unless `ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=true`) |
 | **OpenRouter / vLLM** | OpenAI-compatible URL | Provider model ID | Standard Chat Completions with structured JSON output |
 
 ### Task Attachments & S3 / MinIO Storage

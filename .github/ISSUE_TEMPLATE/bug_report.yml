@@ -45,7 +45,7 @@ body:
         - OS: Windows 11 / macOS 15 / Ubuntu 24.04
         - Python version: 3.12.x
         - Node version: 22.x
-        - LLM Provider & Model (if applicable): e.g. DeepSeek `deepseek-flash` / Ollama `qwen2.5`
+        - LLM Provider & Model (if applicable): e.g. DeepSeek `deepseek-chat` / Ollama `qwen2.5`
     validations:
       required: true
   - type: textarea

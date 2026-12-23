@@ -6,7 +6,7 @@
   <img alt="OnCue" src="docs/assets/logo-light.svg" width="220" />
 </picture>
 
-**Self-hosted task coordination and deterministic team scheduling—turning scattered chats and notes into structured plans without exposing private calendars.**
+**Self-hosted task coordination and deterministic team scheduling. Turn chats and meeting notes into clear plans without exposing private calendars.**
 
 [![CI](https://github.com/u4E0A/oncue-core/actions/workflows/ci.yml/badge.svg)](https://github.com/u4E0A/oncue-core/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/u4E0A/oncue-core?include_prereleases&label=Release)](https://github.com/u4E0A/oncue-core/releases)
@@ -41,22 +41,22 @@
 
 ---
 
-## Why OnCue?
+## Why OnCue
 
-- **Deterministic by default, AI when you want it**: Create, schedule, drag, reassign, and track tasks completely offline with zero LLM configured and zero fake fallbacks. Connect DeepSeek, OpenAI, or local Ollama anytime to parse messy chat threads or suggest conflict fixes.
-- **Privacy-preserving cross-team scheduling**: Coordinate overlapping deadlines across multiple teams through shared busy/free availability—without exposing another team's task titles, assignees, or internal plans.
-- **Dependency & conflict guardrails**: Reject circular task chains automatically, keep prerequisites ordered, preview downstream schedule impacts before saving edits, and undo accidental completions within 5 seconds.
-- **Self-hosted & extensible**: Run one process with built-in SQLite and local disk, or scale out to PostgreSQL / MySQL, Amazon S3 / MinIO, outbound webhooks, `.ics` calendar feeds, and MCP tools.
+- **Deterministic core, optional AI**: Create, schedule, drag, reassign, and track tasks with no LLM configured and no mock fallbacks. Connect DeepSeek, OpenAI, or local Ollama when you want to parse long threads or generate reschedule suggestions.
+- **Privacy across teams**: Resolve overlapping deadlines between workspaces using shared busy/free availability blocks. Other teams never see your task titles, assignees, or internal notes.
+- **Dependency and conflict checks**: Block circular prerequisites automatically, unlock downstream tasks only when upstream work finishes, preview schedule impact before saving, and undo accidental completions within 5 seconds.
+- **Self-hosted and flexible**: Start in one container with SQLite and local disk storage, then switch to PostgreSQL, MySQL, Amazon S3, or MinIO as your team grows.
 
 ---
 
 ## Key Features
 
-- **Three synchronized views**: Switch between a daily Timeline (with a flexible weekly dock and live now line), a snap-to-grid 7-Day Week view, and a Status Board across personal and team workspaces.
-- **Multilingual intake with ownership guardrails**: Capture tasks from pasted chat threads or direct notes in Chinese, English, or Japanese with built-in member disambiguation and source-text review before committing.
-- **Structured team handoffs & negotiation**: Distinguish simple declines from reschedule or handoff proposals, backed by instant offline availability slots and optional AI suggestions.
-- **Shared project facts & task attachments**: Link tasks to canonical project notes (auto-syncing routine value updates while flagging semantic edits for confirmation) and attach files safely on local disk or S3/MinIO.
-- **Admin console & open protocols**: Manage site policies, runtime prompts, model discovery, and backups in `/admin`; integrate via OpenAPI `/api/v1`, live event sync, HMAC-SHA256 webhooks, MCP (`oncue mcp`), and Python plugin entry points.
+- **Three views, themes, and deep links**: Work across a daily Timeline (with a weekly flexible dock and live now line), a snap-to-grid 7-Day Week view, and a Status Board. Includes light, dark, and system themes plus shareable links straight to tasks and views.
+- **Bilingual UI**: Ships with English and Simplified Chinese interfaces across both the server and Web app, with automatic browser-language detection and a contributor guide for adding locales.
+- **Multilingual intake with review**: Parse Chinese, English, or Japanese chat logs and notes into structured drafts with member disambiguation and side-by-side source review before saving.
+- **Clear team workflows**: Manage workspace roles, member removal, and claimable invite seats. Separate simple declines from reschedule or handoff proposals, link tasks to shared project facts, and upload attachments with safe image previews and clipboard screenshot paste.
+- **Security and open integrations**: Includes self-service email password recovery, built-in rate limiting, outbound SSRF guards, a step-up authenticated `/admin` console, OpenAPI `/api/v1`, live event sync, HMAC-SHA256 webhooks, `.ics` calendar feeds, MCP (`oncue mcp`), and Python plugin entry points.
 
 ---
 
@@ -64,7 +64,7 @@
 
 ### Docker (Recommended)
 
-Multi-architecture images (`linux/amd64`, `linux/arm64`) are published on Docker Hub (`u4e0a/oncue:latest`) and GHCR (`ghcr.io/u4e0a/oncue:latest`) with version-aligned release tags such as `:v0.1.1`:
+Multi-architecture images (`linux/amd64`, `linux/arm64`) are published to Docker Hub (`u4e0a/oncue:latest`) and GHCR (`ghcr.io/u4e0a/oncue:latest`) with tags aligned to each release (such as `:v0.2.1`):
 
 ```bash
 docker run -d \
@@ -87,9 +87,9 @@ docker compose up -d
 curl -s http://127.0.0.1:8000/readyz
 ```
 
-Pin a release tag or GHCR mirror via `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.1.1`, or pass `--build` to compile from local source (`docker compose up -d --build`).
+Pin a specific tag or GHCR mirror with `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.2.1`, or add `--build` (`docker compose up -d --build`) to build from source.
 
-Open `http://127.0.0.1:8000` to create your first admin account and start your personal and default team workspaces. Optional PostgreSQL, MySQL, and MinIO stacks (`docker-compose.*.yml`) plus Nginx/Caddy HTTPS proxy guides live in [Container Deployment & Reverse Proxy](docs/guides/deployment.md).
+Open `http://127.0.0.1:8000` to create your first admin account and start your personal and default team workspaces. PostgreSQL, MySQL, and MinIO stacks (`docker-compose.*.yml`) plus Nginx/Caddy HTTPS proxy examples live in [Container Deployment & Reverse Proxy](docs/guides/deployment.md).
 
 ### Local Source Install
 
@@ -127,7 +127,7 @@ npm --prefix core/clients/web run build
 
 </details>
 
-Copy [`.env.example`](.env.example) to `.env` to customize ports, databases, S3 storage, or fallback LLM keys. Full variable and CLI options are documented in [Configuration & CLI Reference](docs/guides/configuration.md).
+Copy [`.env.example`](.env.example) to `.env` to change ports, databases, object storage, default locale, or optional fallback LLM keys. Full options and CLI commands are in [Configuration & CLI Reference](docs/guides/configuration.md).
 
 ---
 
@@ -135,23 +135,23 @@ Copy [`.env.example`](.env.example) to `.env` to customize ports, databases, S3 
 
 | Component | Repository / Path | Role |
 | --------- | ----------------- | ---- |
-| **Core Server & Web App** | **`oncue-core`** (`core/`) | Apache-2.0 backend API, orchestrator, and React 19 workspace—runs standalone with no quota caps |
+| **Core Server & Web App** | **`oncue-core`** (`core/`) | Apache-2.0 backend API, orchestrator, and React 19 workspace; runs standalone with no quota limits |
 | **Native Desktop & Mobile** | [`u4E0A/oncue-client`](https://github.com/u4E0A/oncue-client) | Apache-2.0 Flutter client for Android, iOS, Windows, and macOS |
-| **Optional Extensions** | [`extensions/README.md`](extensions/README.md) | External Python SPI contract for optional add-ons without altering core source files |
+| **Optional Extensions** | [`extensions/README.md`](extensions/README.md) | Python SPI contract for external add-ons without modifying core files |
 
 ---
 
 ## Documentation
 
-Browse the full documentation index at [docs/README.md](docs/README.md):
+Full index: [docs/README.md](docs/README.md)
 
-- [Getting Started & Team Workflows](docs/guides/getting-started.md) — Local setup, member invites, work schedules, and BYOK LLM configuration
-- [Configuration & CLI Reference](docs/guides/configuration.md) — Complete `ONCUE_*` environment variables, LLM defaults, and `oncue` CLI commands
-- [Container Deployment & Reverse Proxy](docs/guides/deployment.md) — Docker Compose, PostgreSQL / MySQL / MinIO, backups, and Nginx/Caddy SSE setup
-- [Architecture & Deterministic Core](docs/guides/architecture.md) — Four-layer boundaries, task lifecycle, cross-team rebalancing, and multi-DB persistence
-- [REST API, Webhooks & MCP](docs/guides/api-and-integrations.md) — OpenAPI, auth tokens, SSE sync, HMAC webhooks, and built-in MCP server
-- [Python Plugin Development](docs/guides/plugin-development.md) — Extending OnCue via 8 `importlib.metadata` SPI groups
-- [Localization & Translation Guide](docs/guides/localization.md) — Adding new languages to the backend and Web UI, plural/placeholder rules, and verification
+- [Getting Started & Team Workflows](docs/guides/getting-started.md) — Local setup, invites, schedules, themes, and optional LLM setup
+- [Configuration & CLI Reference](docs/guides/configuration.md) — All `ONCUE_*` variables, limits, provider examples, and `oncue` CLI commands
+- [Container Deployment & Reverse Proxy](docs/guides/deployment.md) — Docker Compose, PostgreSQL / MySQL / MinIO, backups, and Nginx/Caddy SSE config
+- [Architecture & Deterministic Core](docs/guides/architecture.md) — Layer boundaries, task lifecycle, cross-team rebalancing, and multi-DB storage
+- [REST API, Webhooks & MCP](docs/guides/api-and-integrations.md) — OpenAPI, auth tokens, SSE sync, webhooks, `.ics` feeds, and MCP server
+- [Python Plugin Development](docs/guides/plugin-development.md) — Writing extensions across the 8 `importlib.metadata` SPI groups
+- [Localization & Translation Guide](docs/guides/localization.md) — Adding languages to the backend and Web app
 
 ---
 
@@ -163,14 +163,15 @@ Browse the full documentation index at [docs/README.md](docs/README.md):
 ./.venv/bin/python -m mypy --config-file core/backend/pyproject.toml core/backend/oncue
 ./.venv/bin/python -m pytest core/backend/tests -m "not live_llm and not live_db and not live_s3" -v
 
-# Frontend checks & production bundle
+# Frontend checks, production build & bundle audit
 npm --prefix core/clients/web run typecheck
 npm --prefix core/clients/web run test
 npm --prefix core/clients/web run build
+npm --prefix core/clients/web run verify:bundle
 ```
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening a pull request.
-- See [CHANGELOG.md](CHANGELOG.md) for release notes and [SECURITY.md](SECURITY.md) for private vulnerability reporting.
+- Release notes live in [CHANGELOG.md](CHANGELOG.md). Report vulnerabilities privately via [SECURITY.md](SECURITY.md).
 
 ## License
 

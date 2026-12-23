@@ -27,10 +27,10 @@ flowchart TB
 
 AST import boundaries are verified on every test run by [`core/backend/tests/test_architecture_boundaries.py`](../../core/backend/tests/test_architecture_boundaries.py):
 
-- **`domain/`** has zero third-party runtime imports (`fastapi`, `pydantic`, `langgraph`, `langchain*`, `openai`, `httpx`, `sqlite3`, `psycopg`, `pymysql`, `boto3`). Services depend strictly on pure Python `Protocol` ports in [`domain/ports.py`](../../core/backend/oncue/domain/ports.py) and [`domain/commercial.py`](../../core/backend/oncue/domain/commercial.py).
+- **`domain/`** has zero third-party runtime imports (`fastapi`, `pydantic`, `langgraph`, `langchain*`, `openai`, `httpx`, `sqlite3`, `psycopg`, `pymysql`, `boto3`). Services (including modular `domain/services/{admin,auth,task_actions}/` subpackages) depend strictly on pure Python `Protocol` ports in [`domain/ports.py`](../../core/backend/oncue/domain/ports.py) and [`domain/commercial.py`](../../core/backend/oncue/domain/commercial.py). Pure-stdlib localization lives under `domain/i18n/` (`locale.py`, `catalog.py`, `locales/`) using request-scoped `ContextVar` state.
 - **`orchestrator/`** imports only `domain/` and `langgraph`—never database drivers or FastAPI router objects.
-- **`api/`** translates HTTP/SSE/JSON-RPC inputs into `Principal` requests and maps `DomainError` subclasses into RFC 7807 `application/problem+json`.
-- **`infra/`** provides concrete implementations for storage backends (`SQLiteStorageBackendFactory`, `PostgreSQLStorageBackendFactory`, `MySQLStorageBackendFactory`), shared SQL repositories & dialects (`infra/sql/`), durable checkpoints (`SQLCheckpointer`), attachment storage (`LocalBlobStorage`, `S3BlobStorage`), LLM calls (`OpenAICompatibleLLMProvider`), encryption (`FernetSecretCipher`), and password hashing (`ScryptPasswordHasher`).
+- **`api/`** translates HTTP/SSE/JSON-RPC inputs into `Principal` requests using modular `api/schemas/`, batched read hydration (`api/hydration.py`), and RFC 7807 `application/problem+json` error mapping.
+- **`infra/`** provides concrete implementations for storage backends (`SQLiteStorageBackendFactory`, `PostgreSQLStorageBackendFactory`, `MySQLStorageBackendFactory`), shared SQL repositories & dialects (`infra/sql/`), durable checkpoints (`SQLCheckpointer`), attachment storage (`LocalBlobStorage`, `S3BlobStorage`), outbound SSRF guards and `SlidingWindowRateLimiter` (`infra/net_guard.py`), LLM calls (`OpenAICompatibleLLMProvider`), encryption (`FernetSecretCipher`), and password hashing (`ScryptPasswordHasher`).
 
 ---
 
@@ -106,17 +106,17 @@ sequenceDiagram
 
 ---
 
-## 4. Multilingual Reconciliation, Budgets & Prompts (`domain.reconcile`)
+## 4. Multilingual Reconciliation, Width Limits & Prompts (`domain.rules.reconcile`)
 
 Every LLM extraction passes through `reconcile_draft_proposals()` ([`core/backend/oncue/domain/rules/reconcile.py`](../../core/backend/oncue/domain/rules/reconcile.py)) before `interrupt()` or persistence:
 
-1. **Schema-First Semantic Attribution & Deterministic Guards (`perspective.py`)**:
-   - **Structured Semantic Contract**: The LLM emits explicit `assignee_relation` (`self`, `addressee`, `delegated_member`, `outsider`, `ambiguous`, `unspecified`) alongside candidate `user_id` or `"UNASSIGNED"` across Chinese, English, Japanese, and mixed-language inputs.
-   - **Candidate Mapping (`_resolve_member_candidate`)**: Unique `@mentions`, display names, handles, aliases, and unambiguous whitespace name tokens resolve to opaque `user_id`s.
-   - **Member Grounding (`_is_member_grounded`)**: In `self_composer`, a `delegated_member` candidate is accepted only if that member's name, handle, alias, or unique surname token appears in the raw text; ungrounded names or unknown outsiders clamp to `UNASSIGNED`.
-   - **Ambiguity Guard (`_has_ambiguous_name_reference`)**: When multiple members share a surname (e.g., `王伟` and `王磊`) or Latin given name (e.g., `Alex Chen` and `Alex Kim`), ambiguous references (`"小王"` / `"Alex"`) clamp to `UNASSIGNED`.
-   - **Multi-Speaker Group Logs (`_resolve_speaker_header_owner`)**: Speaker prefixes (`老陈:`, `Alex Chen 14:20:`, `佐藤健司:`) attribute first-person tasks line by line, clamping external speakers to `UNASSIGNED`.
-2. **Unicode East-Asian Visual Budget (`text_width.py`)**:
+1. **Structured Attribution & Deterministic Guards (`perspective.py`)**:
+   - **Typed relation contract**: The LLM emits an explicit `assignee_relation` (`self`, `addressee`, `delegated_member`, `outsider`, `ambiguous`, `unspecified`) alongside candidate `user_id` or `"UNASSIGNED"` across Chinese, English, Japanese, and mixed-language inputs.
+   - **Candidate resolution**: Unique `@mentions`, display names, handles, aliases, and unambiguous whitespace name tokens resolve to opaque `user_id` values.
+   - **Member grounding**: In direct composer mode, a delegated member candidate is accepted only if that member's name, handle, alias, or unique surname token appears in the raw text; ungrounded names or unknown outsiders clamp to `UNASSIGNED`.
+   - **Ambiguity guard (`has_ambiguous_name_reference`)**: When multiple members share a surname (e.g., `王伟` and `王磊`) or Latin given name (e.g., `Alex Chen` and `Alex Kim`), ambiguous references (`"小王"` / `"Alex"`) clamp to `UNASSIGNED`.
+   - **Multi-speaker chat logs**: Speaker prefixes (`老陈:`, `Alex Chen 14:20:`, `佐藤健司:`) attribute first-person tasks line by line, clamping external speakers to `UNASSIGNED`.
+2. **Display-Width Limits (`text_width.py`)**:
    - Titles enforce `MAX_TITLE_VISUAL_UNITS = 30` (`15` fullwidth CJK characters or `30` ASCII/Latin characters), and checklist items enforce `MAX_CHECKLIST_ITEM_VISUAL_UNITS = 50`.
 3. **Schedule Anchors & Flexible Windows (`time_resolver.py`)**:
    - When `(anchor_date, anchor)` are present, `resolve_anchor_datetime()` computes timezone-aware timestamps from `UserPreferences` (`WORK_START`, `NOON`, `WORK_END`, `EVENING`).
@@ -131,8 +131,8 @@ Every LLM extraction passes through `reconcile_draft_proposals()` ([`core/backen
 
 ## 5. Multi-Database Persistence, Blobs & Durable Checkpoints
 
-- [SQLUnitOfWork](../../core/backend/oncue/infra/sql/uow.py) binds all repositories to one connection. The first write requests a transaction. Callers commit explicitly. Leaving the context rolls back pending changes before releasing the connection.
-- Each [SQL repository](../../core/backend/oncue/infra/sql/repositories/) implements one [domain port](../../core/backend/oncue/domain/ports.py). Keep queries and row conversion with the owning repository. Shared conversions live in `repositories/mapping.py`.
-- [SQLDialect](../../core/backend/oncue/infra/sql/dialect.py) handles backend-specific statements and transaction control. SQLite uses WAL and FTS5 (migrations `0001`–`0009`). PostgreSQL and MySQL 8.0+ / MariaDB 10.6+ use connection pools and serialize migrations (`0001`–`0002`) with `pg_advisory_lock` and `GET_LOCK`, respectively.
-- **Task Attachment Blobs (`infra/blob/`)**: Pluggable `LocalBlobStorage` (default) and `S3BlobStorage` (`boto3`) store binary task attachments decoupled from SQL transaction state.
-- **Durable Graph Checkpoints**: `IngestGraph`, `PlannerGraph`, and `NegotiationGraph` persist checkpoints via `SQLCheckpointer` (using `langgraph-checkpoint-sqlite` when running on SQLite, or `lg_checkpoints` / `lg_checkpoint_writes` tables on PostgreSQL/MySQL) under thread keys `{run_id}:{graph_name}` for restart-safe `POST /api/v1/runs/{run_id}/resume`.
+- **Unit of Work & Transactions ([`infra/sql/uow.py`](../../core/backend/oncue/infra/sql/uow.py))**: `SQLUnitOfWork` binds all repositories to one connection, opens a transaction on the first write, exposes `current_uow_connection` for read-only extension queries without nested pool contention, commits explicitly, and rolls back pending work on context exit before releasing the connection.
+- **Repositories ([`infra/sql/repositories/`](../../core/backend/oncue/infra/sql/repositories/))**: Each SQL repository implements one domain port and keeps its queries and row conversions self-contained, with shared conversions in `repositories/mapping.py`. Batched schedule/inbox hydration lives in `api/hydration.py` to avoid N+1 queries.
+- **SQL Dialects & Migrations ([`infra/sql/dialect.py`](../../core/backend/oncue/infra/sql/dialect.py))**: SQLite uses WAL and FTS5 (migrations `0001`–`0011`). PostgreSQL and MySQL 8.0+ / MariaDB 10.6+ use connection pools and serialize migrations (`0001`–`0004`) via `pg_advisory_lock` and `GET_LOCK`, respectively.
+- **Task Attachment Blobs (`infra/blob/`)**: Pluggable `LocalBlobStorage` (default) and `S3BlobStorage` (`boto3`) store binary task attachments outside SQL transaction locks.
+- **Durable Graph Checkpoints**: `IngestGraph`, `PlannerGraph`, and `NegotiationGraph` persist checkpoints via `SQLCheckpointer` (using `langgraph-checkpoint-sqlite` on SQLite, or `lg_checkpoints` / `lg_checkpoint_writes` tables on PostgreSQL/MySQL) under thread keys `{run_id}:{graph_name}` for restart-safe `POST /api/v1/runs/{run_id}/resume`.
