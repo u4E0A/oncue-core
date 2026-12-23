@@ -4,6 +4,7 @@ import { useT } from "../../../i18n";
 import { copyTextWithToast } from "../../../lib/clipboard";
 import type { BillingChannelAdmin, BillingGatewayFieldSpec } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
+import { CueSelect } from "../../ui/CueSelect";
 import { CueSwitch } from "../../ui/CueSwitch";
 import type { ChannelDraft } from "./billingTypes";
 
@@ -104,18 +105,17 @@ export function BillingChannelsPanel({
         </div>
 
         {spec.input_type === "select" ? (
-          <select
-            aria-label={spec.label}
+          <CueSelect
+            ariaLabel={spec.label}
+            size="sm"
             value={val || spec.default_value}
-            onChange={(e) => updateVal(e.target.value)}
-            className="w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-xs text-[#111827]"
-          >
-            {spec.options.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            onValueChange={updateVal}
+            className="w-full"
+            options={spec.options.map((opt) => ({
+              value: opt.value,
+              label: opt.label,
+            }))}
+          />
         ) : spec.input_type === "textarea" ? (
           <textarea
             aria-label={spec.label}
@@ -203,23 +203,25 @@ export function BillingChannelsPanel({
               </div>
 
               <div className="flex items-center gap-3">
-                <select
-                  aria-label={t("billing.channels.envAria", { name: ch.display_name })}
+                <CueSelect<"production" | "sandbox">
+                  ariaLabel={t("billing.channels.envAria", { name: ch.display_name })}
+                  size="sm"
+                  align="end"
                   value={draft.environment}
-                  onChange={(e) =>
+                  onValueChange={(next) =>
                     setChannelDrafts((prev) => ({
                       ...prev,
                       [ch.channel_id]: {
                         ...prev[ch.channel_id],
-                        environment: e.target.value as "production" | "sandbox",
+                        environment: next,
                       },
                     }))
                   }
-                  className="rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs"
-                >
-                  <option value="production">{t("billing.channels.envProd")}</option>
-                  <option value="sandbox">{t("billing.channels.envSandbox")}</option>
-                </select>
+                  options={[
+                    { value: "production", label: t("billing.channels.envProd") },
+                    { value: "sandbox", label: t("billing.channels.envSandbox") },
+                  ]}
+                />
                 <CueSwitch
                   checked={draft.enabled}
                   onCheckedChange={(checked) =>

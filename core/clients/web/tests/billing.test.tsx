@@ -353,6 +353,11 @@ function mockAdminBilling() {
   return { overview, channels, orders };
 }
 
+async function selectCueOption(trigger: HTMLElement, optionName: string | RegExp) {
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("option", { name: optionName }));
+}
+
 describe("Contract-driven commercial billing UI visibility and flows", () => {
   beforeEach(() => {
     vi.spyOn(api, "listNotifications").mockResolvedValue({ items: [], unread_count: 0, total: 0 });
@@ -540,7 +545,7 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
     render(<AdminBillingTab syncTick={0} />);
     fireEvent.click(await screen.findByRole("button", { name: "币种与规则" }));
     fireEvent.change(screen.getByLabelText("代码"), { target: { value: "JPY" } });
-    fireEvent.change(screen.getByLabelText("小数位"), { target: { value: "0" } });
+    await selectCueOption(screen.getByRole("combobox", { name: "小数位" }), "0");
     fireEvent.click(screen.getByRole("button", { name: "+ 添加币种" }));
     fireEvent.click(screen.getByRole("button", { name: "保存规则与币种" }));
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
@@ -555,7 +560,7 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
     render(<AdminBillingTab syncTick={0} />);
     fireEvent.click(await screen.findByRole("button", { name: "付费套餐" }));
     fireEvent.click(screen.getAllByRole("button", { name: "编辑" })[1]);
-    fireEvent.change(screen.getByLabelText("主定价币种"), { target: { value: "USD" } });
+    await selectCueOption(screen.getByRole("combobox", { name: "主定价币种" }), "USD ($)");
     const monthly = screen.getByLabelText("月付价格（USD）");
     expect(monthly).toHaveValue("6.00");
     const submit = screen.getByRole("button", { name: "保存套餐" });
@@ -626,14 +631,14 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "按年订阅" }));
     expect(screen.getByText("¥390.00 / 年")).toBeInTheDocument();
 
-    const currencySelect = screen.getByLabelText("选择结算币种") as HTMLSelectElement;
-    fireEvent.change(currencySelect, { target: { value: "USD" } });
+    const currencySelect = screen.getByRole("combobox", { name: "选择结算币种" });
+    await selectCueOption(currencySelect, /USD/);
     await waitFor(() => {
       expect(listPlansSpy).toHaveBeenCalledWith("USD");
     });
 
     // Switch back to CNY + Alipay and trigger QR checkout
-    fireEvent.change(currencySelect, { target: { value: "CNY" } });
+    await selectCueOption(currencySelect, /CNY/);
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "立即开通" })).toBeInTheDocument();
     });
@@ -682,12 +687,12 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
     render(<AdminBillingTab syncTick={0} />);
 
     fireEvent.click(await screen.findByRole("button", { name: "订单与订阅" }));
-    const planSelect = await screen.findByLabelText("目标套餐");
+    const planSelect = await screen.findByRole("combobox", { name: "目标套餐" });
     expect(overview).toHaveBeenCalledTimes(1);
 
-    fireEvent.change(planSelect, { target: { value: "free" } });
+    await selectCueOption(planSelect, "免费版 (free)");
     await waitFor(() => {
-      expect((planSelect as HTMLSelectElement).value).toBe("free");
+      expect(planSelect).toHaveTextContent("免费版 (free)");
     });
     expect(overview).toHaveBeenCalledTimes(1);
   });
@@ -706,8 +711,8 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
     expect(appIdInput.value).toBe("202199999");
 
     fireEvent.click(screen.getByRole("button", { name: "订单与订阅" }));
-    const statusSelect = await screen.findByDisplayValue("全部状态");
-    fireEvent.change(statusSelect, { target: { value: "paid" } });
+    const statusSelect = await screen.findByRole("combobox", { name: "全部状态" });
+    await selectCueOption(statusSelect, "已支付");
 
     await waitFor(() => {
       expect(orders).toHaveBeenCalledTimes(2);

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useT } from "../../../i18n";
 import type { BillingCurrency, BillingSettings } from "../../../lib/types";
+import { CueSelect } from "../../ui/CueSelect";
 import { CueSwitch } from "../../ui/CueSwitch";
 
 interface BillingCurrenciesPanelProps {
@@ -33,20 +34,19 @@ export function BillingCurrenciesPanel({
         <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="text-[#374151]">
             {t("billing.cur.defaultLabel")}
-            <select
-              aria-label={t("billing.cur.defaultLabel")}
+            <CueSelect
+              ariaLabel={t("billing.cur.defaultLabel")}
+              size="sm"
               value={settingsDraft.default_currency}
-              onChange={(e) =>
-                setSettingsDraft({ ...settingsDraft, default_currency: e.target.value })
+              onValueChange={(v) =>
+                setSettingsDraft({ ...settingsDraft, default_currency: v })
               }
-              className="mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
-            >
-              {enabledCurrencies.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.code} · {c.name} ({c.symbol})
-                </option>
-              ))}
-            </select>
+              className="mt-1 w-full"
+              options={enabledCurrencies.map((c) => ({
+                value: c.code,
+                label: `${c.code} · ${c.name} (${c.symbol})`,
+              }))}
+            />
           </label>
         </div>
 
@@ -128,19 +128,19 @@ export function BillingCurrenciesPanel({
               className="mt-0.5 block w-24 rounded border border-[#D1D5DB] px-2 py-1 text-xs"
             />
           </label>
-          <label className="text-[11px] text-[#4B5563]">
+          <label className="flex flex-col gap-0.5 text-[11px] text-[#4B5563]">
             {t("billing.cur.decimals")}
-            <select
+            <CueSelect
+              ariaLabel={t("billing.cur.decimals")}
+              size="sm"
               value={newCurMinor}
-              onChange={(e) => setNewCurMinor(e.target.value)}
-              className="font-mono-num mt-0.5 block w-16 rounded border border-[#D1D5DB] px-2 py-1 text-xs"
-            >
-              {[0, 1, 2, 3, 4].map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
+              onValueChange={setNewCurMinor}
+              className="font-mono-num w-16"
+              options={[0, 1, 2, 3, 4].map((n) => ({
+                value: String(n),
+                label: String(n),
+              }))}
+            />
           </label>
           <button
             type="button"

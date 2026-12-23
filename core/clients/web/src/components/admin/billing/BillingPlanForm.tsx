@@ -1,6 +1,7 @@
 import type { ChangeEvent, Dispatch, SetStateAction } from "react";
 import { useT } from "../../../i18n";
 import type { BillingCurrency, PlanTier } from "../../../lib/types";
+import { CueSelect } from "../../ui/CueSelect";
 import type { PlanFormState } from "./billingTypes";
 
 interface BillingPlanFormProps {
@@ -73,30 +74,33 @@ export function BillingPlanForm({
         </label>
         <label className="text-[#374151]">
           {t("billing.form.tier")}
-          <select
+          <CueSelect<PlanTier>
+            ariaLabel={t("billing.form.tier")}
+            size="sm"
             value={planForm.tier}
-            onChange={(e) => setPlanForm({ ...planForm, tier: e.target.value as PlanTier })}
-            className="mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
-          >
-            <option value="free">{t("billing.form.tierFree")}</option>
-            <option value="pro">{t("billing.form.tierPro")}</option>
-            <option value="unlimited">{t("billing.form.tierUnlimited")}</option>
-          </select>
+            onValueChange={(v) => setPlanForm({ ...planForm, tier: v })}
+            className="mt-1 w-full"
+            options={[
+              { value: "free", label: t("billing.form.tierFree") },
+              { value: "pro", label: t("billing.form.tierPro") },
+              { value: "unlimited", label: t("billing.form.tierUnlimited") },
+            ]}
+          />
         </label>
 
         <label className="text-[#374151]">
           {t("billing.form.currency")}
-          <select
+          <CueSelect
+            ariaLabel={t("billing.form.currency")}
+            size="sm"
             value={planForm.currency}
-            onChange={(e) => setPlanForm({ ...planForm, currency: e.target.value })}
-            className="mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
-          >
-            {enabledCurrencies.map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.code} ({c.symbol})
-              </option>
-            ))}
-          </select>
+            onValueChange={(v) => setPlanForm({ ...planForm, currency: v })}
+            className="mt-1 w-full"
+            options={enabledCurrencies.map((c) => ({
+              value: c.code,
+              label: `${c.code} (${c.symbol})`,
+            }))}
+          />
         </label>
         <label className="text-[#374151]">
           {t("billing.form.monthlyPrice", { currency: planForm.currency })}

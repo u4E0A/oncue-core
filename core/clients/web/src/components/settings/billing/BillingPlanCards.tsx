@@ -2,6 +2,7 @@ import { Check } from "lucide-react";
 import { useT } from "../../../i18n";
 import { formatBillingPrice } from "../../../lib/billingApi";
 import { resolvePriceCents } from "../../../lib/billingLabels";
+import { CueSelect } from "../../ui/CueSelect";
 import type {
   BillingChannelPublic,
   BillingCurrency,
@@ -65,33 +66,30 @@ export function BillingPlanCards({
 
         <div className="flex flex-wrap items-center gap-2">
           {currencies.length > 1 && (
-            <select
-              aria-label={t("billing.plans.currencyAria")}
+            <CueSelect
+              ariaLabel={t("billing.plans.currencyAria")}
+              size="sm"
+              align="end"
               value={selectedCurrency}
-              onChange={(e) => onCurrencyChange(e.target.value)}
-              className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
-            >
-              {currencies.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.code} · {c.name} ({c.symbol})
-                </option>
-              ))}
-            </select>
+              onValueChange={onCurrencyChange}
+              options={currencies.map((c) => ({
+                value: c.code,
+                label: `${c.code} · ${c.name} (${c.symbol})`,
+              }))}
+            />
           )}
           {availableChannels.length > 0 && (
-            <select
-              aria-label={t("billing.plans.channelAria")}
+            <CueSelect
+              ariaLabel={t("billing.plans.channelAria")}
+              size="sm"
+              align="end"
               value={selectedChannel}
-              onChange={(e) => setSelectedChannel(e.target.value)}
-              className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
-            >
-              {availableChannels.map((ch) => (
-                <option key={ch.channel_id} value={ch.channel_id}>
-                  {ch.display_name}
-                  {ch.environment === "sandbox" ? t("billing.plans.sandboxSuffix") : ""}
-                </option>
-              ))}
-            </select>
+              onValueChange={setSelectedChannel}
+              options={availableChannels.map((ch) => ({
+                value: ch.channel_id,
+                label: `${ch.display_name}${ch.environment === "sandbox" ? t("billing.plans.sandboxSuffix") : ""}`,
+              }))}
+            />
           )}
         </div>
       </div>

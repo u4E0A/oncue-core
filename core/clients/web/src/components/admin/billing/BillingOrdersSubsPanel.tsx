@@ -12,6 +12,7 @@ import type {
   BillingPlan,
 } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
+import { CueSelect } from "../../ui/CueSelect";
 import { InlineConfirm } from "../../ui/InlineConfirm";
 import { formatDateTime } from "../adminShared";
 
@@ -110,19 +111,19 @@ export function BillingOrdersSubsPanel({
               className="mt-1 block w-48 rounded border border-[#D1D5DB] px-2.5 py-1.5 text-xs"
             />
           </label>
-          <label className="text-[11px] text-[#374151]">
+          <label className="flex flex-col gap-1 text-[11px] text-[#374151]">
             {t("billing.admOrders.planLabel")}
-            <select
+            <CueSelect
+              ariaLabel={t("billing.admOrders.planLabel")}
+              size="sm"
               value={grantPlanId}
-              onChange={(e) => setGrantPlanId(e.target.value)}
-              className="mt-1 block w-40 rounded border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-xs"
-            >
-              {plans.map((p) => (
-                <option key={p.plan_id} value={p.plan_id}>
-                  {p.display_name} ({p.plan_id})
-                </option>
-              ))}
-            </select>
+              onValueChange={setGrantPlanId}
+              className="w-44"
+              options={plans.map((p) => ({
+                value: p.plan_id,
+                label: `${p.display_name} (${p.plan_id})`,
+              }))}
+            />
           </label>
           <label className="text-[11px] text-[#374151]">
             {t("billing.admOrders.daysLabel")}
@@ -208,29 +209,34 @@ export function BillingOrdersSubsPanel({
             {t("billing.admOrders.ordersHeading")}
           </h3>
           <div className="flex items-center gap-2">
-            <select
+            <CueSelect
+              ariaLabel={t("billing.admOrders.allStatuses")}
+              size="sm"
+              align="end"
               value={orderStatusFilter}
-              onChange={(e) => setOrderStatusFilter(e.target.value)}
-              className="rounded border border-[#D1D5DB] bg-white px-2 py-1 text-[11px]"
-            >
-              <option value="all">{t("billing.admOrders.allStatuses")}</option>
-              <option value="paid">{ORDER_STATUS_LABELS.paid}</option>
-              <option value="pending">{ORDER_STATUS_LABELS.pending}</option>
-              <option value="expired">{ORDER_STATUS_LABELS.expired}</option>
-              <option value="refunded">{ORDER_STATUS_LABELS.refunded}</option>
-            </select>
-            <select
+              onValueChange={setOrderStatusFilter}
+              options={[
+                { value: "all", label: t("billing.admOrders.allStatuses") },
+                { value: "paid", label: ORDER_STATUS_LABELS.paid },
+                { value: "pending", label: ORDER_STATUS_LABELS.pending },
+                { value: "expired", label: ORDER_STATUS_LABELS.expired },
+                { value: "refunded", label: ORDER_STATUS_LABELS.refunded },
+              ]}
+            />
+            <CueSelect
+              ariaLabel={t("billing.admOrders.allChannels")}
+              size="sm"
+              align="end"
               value={orderChannelFilter}
-              onChange={(e) => setOrderChannelFilter(e.target.value)}
-              className="rounded border border-[#D1D5DB] bg-white px-2 py-1 text-[11px]"
-            >
-              <option value="all">{t("billing.admOrders.allChannels")}</option>
-              {channels.map((c) => (
-                <option key={c.channel_id} value={c.channel_id}>
-                  {c.display_name}
-                </option>
-              ))}
-            </select>
+              onValueChange={setOrderChannelFilter}
+              options={[
+                { value: "all", label: t("billing.admOrders.allChannels") },
+                ...channels.map((c) => ({
+                  value: c.channel_id,
+                  label: c.display_name,
+                })),
+              ]}
+            />
           </div>
         </div>
         <div className="overflow-x-auto rounded-lg border border-[#E5E7EB]">
