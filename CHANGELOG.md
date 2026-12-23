@@ -6,12 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+Adds bilingual English and Simplified Chinese (`en` / `zh-CN`) localization across the backend, Web workspace, emails, notifications, and deterministic suggestions, defaulting to `ONCUE_DEFAULT_LOCALE=en`. Locale preference migrations run automatically on startup across SQLite (`0011`), PostgreSQL (`0004`), and MySQL (`0004`); `oncue-client >= 0.1.0` remains compatible (`>= 0.3.0` for synced account locale preferences).
+
 ### Added
 - **Bilingual English & Simplified Chinese Support (`en` / `zh-CN`)**:
   - Localized backend errors, emails, notifications, audit summaries, and deterministic suggestions using `Accept-Language` negotiation (`Content-Language` and `Vary: Accept-Language` headers) and `ONCUE_DEFAULT_LOCALE` (default `en`).
   - Added database migrations for per-user and instance locale preferences across SQLite (`0011`), PostgreSQL (`0004`), and MySQL (`0004`).
   - Migrated the Web app to typed, lazy-loaded `en` and `zh-CN` catalogs with `Intl` date/number formatting and an in-app language switcher (`System`, `English`, `简体中文`).
   - Added [Localization & Translation Guide](docs/guides/localization.md) for contributors adding new languages.
+
+### Changed
+- **Release Pipeline & Packaging Hygiene**: Upgraded Release workflow GitHub Actions to Node.js 24 versions and updated `core/backend/pyproject.toml` to PEP 639 SPDX license metadata (`setuptools>=77.0.0`).
 
 ### Fixed
 - **Chinese `/私事` Slash Command Boundary**: Required a whitespace boundary after `/私事` so normal words beginning with the same characters do not trigger the command accidentally.

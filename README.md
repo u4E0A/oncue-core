@@ -64,7 +64,7 @@
 
 ### Docker (Recommended)
 
-Multi-architecture images (`linux/amd64`, `linux/arm64`) are published to Docker Hub (`u4e0a/oncue:latest`) and GHCR (`ghcr.io/u4e0a/oncue:latest`) with tags aligned to each release (such as `:v0.2.1`):
+Multi-architecture images (`linux/amd64`, `linux/arm64`) are published to Docker Hub (`u4e0a/oncue:latest`) and GHCR (`ghcr.io/u4e0a/oncue:latest`) with tags aligned to each release (such as `:v0.3.0`):
 
 ```bash
 docker run -d \
@@ -87,7 +87,7 @@ docker compose up -d
 curl -s http://127.0.0.1:8000/readyz
 ```
 
-Pin a specific tag or GHCR mirror with `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.2.1`, or add `--build` (`docker compose up -d --build`) to build from source.
+Pin a specific tag or GHCR mirror with `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.3.0`, or add `--build` (`docker compose up -d --build`) to build from source.
 
 Open `http://127.0.0.1:8000` to create your first admin account and start your personal and default team workspaces. PostgreSQL, MySQL, and MinIO stacks (`docker-compose.*.yml`) plus Nginx/Caddy HTTPS proxy examples live in [Container Deployment & Reverse Proxy](docs/guides/deployment.md).
 

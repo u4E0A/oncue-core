@@ -64,7 +64,7 @@
 
 ### Docker 一键运行（推荐）
 
-官方多架构镜像（`linux/amd64`、`linux/arm64`）同步发布至 Docker Hub（`u4e0a/oncue:latest`）与 GHCR（`ghcr.io/u4e0a/oncue:latest`），标签与 Release 版本对齐（如 `:v0.2.1`）：
+官方多架构镜像（`linux/amd64`、`linux/arm64`）同步发布至 Docker Hub（`u4e0a/oncue:latest`）与 GHCR（`ghcr.io/u4e0a/oncue:latest`），标签与 Release 版本对齐（如 `:v0.3.0`）：
 
 ```bash
 docker run -d \
@@ -87,7 +87,7 @@ docker compose up -d
 curl -s http://127.0.0.1:8000/readyz
 ```
 
-可通过 `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.2.1` 锁定版本或切换镜像源；本地源码构建时追加 `--build`（`docker compose up -d --build`）。
+可通过 `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.3.0` 锁定版本或切换镜像源；本地源码构建时追加 `--build`（`docker compose up -d --build`）。
 
 访问 `http://127.0.0.1:8000` 创建首个管理员账号即可开始使用。PostgreSQL / MySQL / MinIO 编排文件（`docker-compose.*.yml`）和 Nginx/Caddy HTTPS 反向代理示例见 [容器部署与反向代理指南](docs/guides/deployment.md)。
 
