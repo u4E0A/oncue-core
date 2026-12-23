@@ -140,7 +140,7 @@ export function AdminSidebar({
           <div className="font-mono-num truncate text-[11px] text-[#6B7280]">@{user.username}</div>
         </div>
         <div className="flex flex-col gap-1">
-          <LanguageSwitcher variant="compact" className="mb-1 w-full justify-between" />
+          <LanguageSwitcher variant="compact" align="start" className="mb-1 w-full" />
           <button
             type="button"
             onClick={onBackWorkspace}

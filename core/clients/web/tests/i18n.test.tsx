@@ -146,19 +146,28 @@ describe("Web i18n architecture and English mode", () => {
   it("switches locale without reload, persists preference, updates html[lang], and triggers sync callback", async () => {
     const syncSpy = vi.fn(async () => {});
     const { unmount } = render(<LanguageSwitcher variant="compact" onLocaleSynced={syncSpy} />);
-    fireEvent.change(screen.getByRole("combobox", { name: /语言|Language/ }), {
-      target: { value: "en" },
-    });
+    const compactTrigger = screen.getByRole("combobox", { name: /语言|Language/ });
+    expect(compactTrigger).toHaveAttribute("aria-haspopup", "listbox");
+    fireEvent.click(compactTrigger);
+    await screen.findByRole("listbox", { name: /语言|Language/ });
+    fireEvent.click(screen.getByRole("option", { name: "English" }));
     await waitFor(() => expect(syncSpy).toHaveBeenCalledWith("en"));
     unmount();
+
+    const { unmount: unmountSelect } = render(<LanguageSwitcher variant="select" />);
+    const selectTrigger = screen.getByRole("combobox", { name: /语言|Language/ });
+    expect(selectTrigger).toHaveAttribute("aria-haspopup", "listbox");
+    unmountSelect();
 
     await setLocalePreference("zh-CN");
     render(<AuthScreen initialized={true} onAuthenticated={vi.fn()} />);
 
     expect(screen.getByText("团队协作与日程协调系统")).toBeInTheDocument();
 
-    const select = screen.getByRole("combobox", { name: /语言|Language/ });
-    fireEvent.change(select, { target: { value: "en" } });
+    const authTrigger = screen.getByRole("combobox", { name: /语言|Language/ });
+    fireEvent.click(authTrigger);
+    await screen.findByRole("listbox", { name: /语言|Language/ });
+    fireEvent.click(screen.getByRole("option", { name: "English" }));
 
     await waitFor(() => {
       expect(getActiveLocale()).toBe("en");
