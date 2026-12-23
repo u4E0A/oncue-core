@@ -1,3 +1,3 @@
 """OnCue — AI-native dynamic memo and deterministic schedule coordinator."""
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"

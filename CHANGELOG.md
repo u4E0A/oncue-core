@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-23
+
+Unifies language switcher and optional subscription/admin dropdown controls in the Web UI with consistent custom select styling. No backend or database changes; `oncue-client >= 0.1.0` remains compatible.
+
+### Fixed
+- **Web Language Switcher & Dropdown Consistency**: Replaced remaining native browser `<select>` controls in the Web language switcher and optional subscription/admin panels (plan, currency, channel, and order/subscription selectors) with the styled `CueSelect` dropdown for consistent dark-mode and cross-platform rendering.
+
 ## [0.3.0] - 2026-12-23
 
 Adds bilingual English and Simplified Chinese (`en` / `zh-CN`) localization across the backend, Web workspace, emails, notifications, and deterministic suggestions, defaulting to `ONCUE_DEFAULT_LOCALE=en`. Locale preference migrations run automatically on startup across SQLite (`0011`), PostgreSQL (`0004`), and MySQL (`0004`); `oncue-client >= 0.1.0` remains compatible (`>= 0.3.0` for synced account locale preferences).

@@ -20,7 +20,7 @@ On every tagged release (`v*`), GitHub Actions builds and publishes multi-archit
 - **Docker Hub**: `u4e0a/oncue`
 - **GitHub Container Registry**: `ghcr.io/u4e0a/oncue`
 
-Published tags stay aligned with the GitHub Release tag (for example, releasing `v0.3.0` publishes `:v0.3.0`, `:0.3.0`, `:0.3`, and `:latest`, while pre-release tags such as `v0.2.0-rc.1` omit floating aliases).
+Published tags stay aligned with the GitHub Release tag (for example, releasing `v0.3.1` publishes `:v0.3.1`, `:0.3.1`, `:0.3`, and `:latest`, while pre-release tags such as `v0.2.0-rc.1` omit floating aliases).
 
 ```bash
 # Quick start with the prebuilt image (no local build required)
@@ -33,8 +33,8 @@ docker run -d \
   u4e0a/oncue:latest
 
 # Or pin a specific release tag
-docker pull u4e0a/oncue:v0.3.0
-# Or pull from GHCR: docker pull ghcr.io/u4e0a/oncue:v0.3.0
+docker pull u4e0a/oncue:v0.3.1
+# Or pull from GHCR: docker pull ghcr.io/u4e0a/oncue:v0.3.1
 ```
 
 ### Compose Pull or Build (Default SQLite Stack)
@@ -101,8 +101,8 @@ docker compose up -d --build
 Pin a specific published tag with Compose:
 
 ```bash
-ONCUE_IMAGE=u4e0a/oncue:v0.3.0 docker compose pull
-ONCUE_IMAGE=u4e0a/oncue:v0.3.0 docker compose up -d
+ONCUE_IMAGE=u4e0a/oncue:v0.3.1 docker compose pull
+ONCUE_IMAGE=u4e0a/oncue:v0.3.1 docker compose up -d
 ```
 
 ### Direct `docker build` / `docker run` (Without Compose)
