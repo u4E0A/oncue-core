@@ -75,9 +75,16 @@ async def test_batched_schedule_hydration_avoids_n_plus_one_queries(
             select_queries: list[str] = []
             orig_execute = DBAPIConnectionAdapter.execute
 
+            background_tables = (
+                "pending_notifications",
+                "webhook_deliveries",
+                "webhook_subscriptions",
+            )
+
             def recording_execute(self: Any, sql: str, params: Any = ()) -> Any:
                 clean = sql.strip()
-                if clean.upper().startswith("SELECT"):
+                lower = clean.lower()
+                if lower.startswith("select") and not any(tbl in lower for tbl in background_tables):
                     select_queries.append(clean)
                 return orig_execute(self, sql, params)
 
