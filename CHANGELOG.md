@@ -6,10 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-24
+
+Fixes personal schedule flexible-task filtering and conflict visibility, protects unsaved Web task inspector drafts across live refreshes, and improves short overlapping event separation in the week grid. No database migrations required; `oncue-client >= 0.1.0` remains compatible.
+
 ### Fixed
-- Personal schedules now include flexible conflicts and honor the completed-task filter for flexible tasks.
-- The Web inspector keeps drafts when a newer version arrives and saves only edited fields. Closed tasks are read-only.
-- Week view separates short events that overlap visually. The ready-only filter consistently shows executable tasks.
+- **Personal Flexible Schedules**: Included flexible tasks in personal conflict detection and applied the completed-task filter consistently to flexible tasks.
+- **Web Inspector Draft Protection & Read-Only Closed Tasks**: Preserved unsaved edits when newer task versions arrive, sent only modified fields against the opened version on save, and locked closed tasks as read-only.
+- **Week Grid & Ready-Only Filter**: Separated visually overlapping short events in the 7-day week view and kept the ready-only filter aligned on executable tasks.
 
 ## [0.3.1] - 2026-12-23
 
