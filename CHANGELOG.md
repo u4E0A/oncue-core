@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Personal schedules now include flexible conflicts and honor the completed-task filter for flexible tasks.
+- The Web inspector keeps drafts when a newer version arrives and saves only edited fields. Closed tasks are read-only.
+- Week view separates short events that overlap visually. The ready-only filter consistently shows executable tasks.
+
 ## [0.3.1] - 2026-12-23
 
 Unifies language switcher and optional subscription/admin dropdown controls in the Web UI with consistent custom select styling. No backend or database changes; `oncue-client >= 0.1.0` remains compatible.

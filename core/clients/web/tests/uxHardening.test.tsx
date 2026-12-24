@@ -112,6 +112,58 @@ afterEach(() => {
 });
 
 describe("Batch 1 UX hardening regressions", () => {
+  it("allows reading attachments and dependencies on completed tasks without editing", async () => {
+    const upstream = makeTask({ task_id: "up", title: "上游文档" });
+    const task = makeTask({ task_id: "t_1", state: "DONE", depends_on: ["up"] });
+    vi.spyOn(api, "listTaskAttachments").mockResolvedValue({ items: [{
+      attachment_id: "att_1", task_id: "t_1", scope_id: "default", uploader_id: "u_me",
+      filename: "计划.pdf", content_type: "application/pdf", size_bytes: 2048,
+      sha256: "abc123", storage_backend: "local", download_url: "/api/v1/attachments/att_1/download",
+      created_at: "2026-12-03T10:00:00+08:00",
+    }] });
+    vi.spyOn(api, "listTaskNegotiations").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "taskHistory").mockResolvedValue({ items: [] });
+    useUIStore.setState({ inspectedTaskId: "t_1" });
+    render(
+      <InspectorDrawer task={task} scope={SCOPES[0]} members={MEMBERS}
+        scopeTasks={[upstream, task]} currentUserId="u_me" onPatchTask={vi.fn()}
+        onAction={vi.fn()} onAckFact={vi.fn()} />
+    );
+    expect(await screen.findByRole("button", { name: "下载附件 计划.pdf" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "上游文档" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "删除附件 计划.pdf" })).toBeDisabled();
+    expect(screen.getByLabelText("上传任务附件")).toBeDisabled();
+    expect(screen.getByLabelText("任务标题")).toBeDisabled();
+    expect(screen.getByLabelText("添加执行步骤")).toBeDisabled();
+  });
+
+  it("keeps the local draft when a newer version arrives during a rejected save", async () => {
+    vi.spyOn(api, "listTaskAttachments").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "listTaskNegotiations").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "taskHistory").mockResolvedValue({ items: [] });
+    const original = makeTask({ task_id: "t_1", title: "计划", version: 1 });
+    let finish!: (success: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => { finish = resolve; });
+    const patch = vi.fn(() => pending);
+    const drawer = (task: TaskCard) => (
+      <InspectorDrawer task={task} scope={SCOPES[0]} members={MEMBERS}
+        scopeTasks={[task]} currentUserId="u_me" onPatchTask={patch}
+        onAction={vi.fn()} onAckFact={vi.fn()} />
+    );
+    useUIStore.setState({ inspectedTaskId: "t_1" });
+    const { rerender } = render(drawer(original));
+    const title = await screen.findByLabelText("任务标题");
+    fireEvent.change(title, { target: { value: "草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: /保存更改/ }));
+    expect(patch).toHaveBeenCalledWith("t_1", { title: "草稿" }, 1);
+    expect(title).toBeDisabled();
+    rerender(drawer({ ...original, version: 2, checklist: ["远端清单"] }));
+    await act(async () => { finish(false); await pending; });
+    expect(screen.getByLabelText("任务标题")).toHaveValue("草稿");
+    expect(screen.getByRole("button", { name: /保存更改/ })).toBeDisabled();
+    expect(screen.getByText(/任务已有新版本（v2）/)).toBeInTheDocument();
+  });
+
   it("preserves InspectorDrawer edits across refetches, guards dirty close, renders missing_slots & depends_on, and stays open on failed actions", async () => {
     vi.spyOn(api, "listTaskAttachments").mockResolvedValue({ items: [] });
     vi.spyOn(api, "listTaskNegotiations").mockResolvedValue({ items: [] });
@@ -184,6 +236,8 @@ describe("Batch 1 UX hardening regressions", () => {
     );
     expect(await screen.findByText(/任务已有新版本（v2）/)).toBeInTheDocument();
     expect((screen.getByLabelText("任务标题") as HTMLInputElement).value).toBe("修改后的未保存标题");
+
+    expect(screen.getByRole("button", { name: /保存更改/ })).toBeDisabled();
 
     // Closing while dirty triggers confirmation instead of losing edits
     fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));

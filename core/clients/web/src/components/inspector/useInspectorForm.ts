@@ -27,7 +27,7 @@ interface UseInspectorFormOptions {
     taskId: string,
     payload: Record<string, unknown>,
     expectedVersion?: number
-  ) => Promise<boolean | void>;
+  ) => Promise<TaskCard | boolean | void>;
   onAction: (
     task: TaskCard,
     action: TaskAction,
@@ -75,12 +75,14 @@ export function useInspectorForm({
 
   const ghostInputRef = useRef<HTMLInputElement | null>(null);
   const subFormsRef = useRef<HTMLDivElement | null>(null);
-  const loadedTaskIdRef = useRef<string | null>(null);
-  const loadedVersionRef = useRef<number | null>(null);
-  const savedFromVersionRef = useRef<number | null>(null);
+  const [base, setBase] = useState<TaskCard | null>(null);
   const isDirtyRef = useRef(false);
+  const activeTaskId = useRef(task?.task_id);
+  const [previewPending, setPreviewPending] = useState(false);
 
   const resetFormFromTask = (src: TaskCard) => {
+    setBase(src);
+    setExternalUpdateAvailable(false);
     setTitle(src.title);
     setChecklist(src.checklist);
     setDraftStep("");
@@ -95,35 +97,26 @@ export function useInspectorForm({
   };
 
   useEffect(() => {
+    activeTaskId.current = task?.task_id;
     if (!task) {
-      loadedTaskIdRef.current = null;
-      loadedVersionRef.current = null;
-      savedFromVersionRef.current = null;
+      setBase(null);
       setExternalUpdateAvailable(false);
       return;
     }
-    const isNewTask = loadedTaskIdRef.current !== task.task_id;
-    const versionChanged = loadedVersionRef.current !== task.version;
-    if (!isNewTask && !versionChanged) return;
-    const ownSaveCompleted =
-      !isNewTask &&
-      savedFromVersionRef.current !== null &&
-      task.version > savedFromVersionRef.current;
-    if (!isNewTask && versionChanged && isDirtyRef.current && !ownSaveCompleted) {
-      setExternalUpdateAvailable(true);
-      return;
+    if (base && base.task_id === task.task_id) {
+      if (task.version <= base.version) return;
+      if (isDirtyRef.current) {
+        setExternalUpdateAvailable(true);
+        return;
+      }
     }
-    loadedTaskIdRef.current = task.task_id;
-    loadedVersionRef.current = task.version;
-    savedFromVersionRef.current = null;
-    setExternalUpdateAvailable(false);
     resetFormFromTask(task);
     setMoreMenuOpen(false);
     setActiveSubForm(null);
     setDeclineReason("");
     setDiscardConfirmOpen(false);
     setRipple(null);
-  }, [task]);
+  }, [task, base]);
 
   useEffect(() => {
     if (activeSubForm !== null) {
@@ -132,12 +125,14 @@ export function useInspectorForm({
   }, [activeSubForm]);
 
   useEffect(() => {
+    setRipple(null);
+    setPreviewPending(false);
     if (!task || timeMode !== "EXACT" || !dueLocal) {
-      setRipple(null);
       return;
     }
     const iso = fromDatetimeLocalValue(dueLocal);
     if (!iso) return;
+    setPreviewPending(true);
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
@@ -145,6 +140,8 @@ export function useInspectorForm({
         if (!cancelled) setRipple(res);
       } catch {
         if (!cancelled) setRipple(null);
+      } finally {
+        if (!cancelled) setPreviewPending(false);
       }
     }, 200);
     return () => {
@@ -189,29 +186,35 @@ export function useInspectorForm({
   }, [checklist, draftStep, maxChecklistItems]);
 
   const dependsChanged =
-    !!task && JSON.stringify(dependsOn) !== JSON.stringify(task.depends_on || []);
+    !!base && JSON.stringify(dependsOn) !== JSON.stringify(base.depends_on || []);
 
+  const closed = task?.state === "DONE" || task?.state === "CANCELLED_NOTICE";
   const isDirty =
-    !!task &&
-    (title.trim() !== task.title ||
-      (deliverable.trim() || "") !== (task.deliverable || "") ||
-      timeMode !== task.time_mode ||
-      durationMin !== task.duration_minutes ||
-      (timeMode === "EXACT" && dueLocal !== toDatetimeLocalValue(task.due_at)) ||
+    !!base &&
+    (title.trim() !== base.title ||
+      (deliverable.trim() || "") !== (base.deliverable || "") ||
+      timeMode !== base.time_mode ||
+      durationMin !== base.duration_minutes ||
+      (timeMode === "EXACT" && dueLocal !== toDatetimeLocalValue(base.due_at)) ||
       dependsChanged ||
-      JSON.stringify(effectiveChecklist) !== JSON.stringify(task.checklist));
+      JSON.stringify(effectiveChecklist) !== JSON.stringify(base.checklist));
   isDirtyRef.current = isDirty;
 
+  const scheduleChanged =
+    !!base && (base.time_mode !== timeMode || base.duration_minutes !== durationMin ||
+      toDatetimeLocalValue(base.due_at) !== dueLocal);
   const saveDisabled =
-    !task ||
+    !task || closed || externalUpdateAvailable ||
+    base?.task_id !== task.task_id || base.version !== task.version ||
+    (scheduleChanged && previewPending) ||
     busyAction !== null ||
-    Boolean(ripple?.has_hard_conflict) ||
+    (scheduleChanged && Boolean(ripple?.has_hard_conflict)) ||
     (timeMode === "EXACT" && !dueLocal) ||
     !title.trim() ||
     visualWidth(title.trim()) > maxTitleUnits;
 
   const saveEdits = async (): Promise<boolean> => {
-    if (!task || busyAction) return false;
+    if (!task || !base || saveDisabled || !isDirty) return false;
     const validationErr = validateTaskFields(
       { title, checklist: effectiveChecklist, deliverable },
       capabilities
@@ -227,31 +230,35 @@ export function useInspectorForm({
     }
     const cleanDeliverable = deliverable.trim();
     const cleanDue = timeMode === "EXACT" ? fromDatetimeLocalValue(dueLocal) : null;
-    const patchPayload: Record<string, unknown> = {
-      title: cleanTitle,
-      checklist: effectiveChecklist,
-      deliverable: cleanDeliverable || null,
-      clear_deliverable: !cleanDeliverable,
-      time_mode: timeMode,
-      due_at: cleanDue,
-      clear_due_at: timeMode !== "EXACT",
-      duration_minutes: durationMin,
-    };
+    const patchPayload: Record<string, unknown> = {};
+    if (cleanTitle !== task.title) patchPayload.title = cleanTitle;
+    if (JSON.stringify(effectiveChecklist) !== JSON.stringify(task.checklist)) {
+      patchPayload.checklist = effectiveChecklist;
+    }
+    if (cleanDeliverable !== (task.deliverable || "")) {
+      if (cleanDeliverable) patchPayload.deliverable = cleanDeliverable;
+      else patchPayload.clear_deliverable = true;
+    }
+    if (timeMode !== task.time_mode) patchPayload.time_mode = timeMode;
+    if (timeMode === "EXACT" && (timeMode !== task.time_mode || dueLocal !== toDatetimeLocalValue(task.due_at))) {
+      if (!cleanDue) return false;
+      patchPayload.due_at = cleanDue;
+    } else if (timeMode !== task.time_mode && timeMode !== "EXACT" && task.due_at) {
+      patchPayload.clear_due_at = true;
+    }
+    if (durationMin !== task.duration_minutes) patchPayload.duration_minutes = durationMin;
     if (dependsChanged) patchPayload.depends_on = dependsOn;
 
     setBusyAction("save");
     try {
-      savedFromVersionRef.current = task.version;
-      const result = await onPatchTask(task.task_id, patchPayload, task.version);
-      if (result === false) {
-        savedFromVersionRef.current = null;
-        return false;
-      }
-      setDraftStep("");
+      const result = await onPatchTask(task.task_id, patchPayload, base.version);
+      if (result === false || activeTaskId.current !== task.task_id) return false;
+      // A concurrent refetch may arrive before the mutation resolves. Only
+      // the response to our PATCH can confirm which draft was persisted.
+      if (typeof result === "object") resetFormFromTask(result);
       setDiscardConfirmOpen(false);
       return true;
     } catch {
-      savedFromVersionRef.current = null;
       return false;
     } finally {
       setBusyAction(null);
@@ -300,13 +307,12 @@ export function useInspectorForm({
   };
 
   const dismissExternalUpdate = () => {
-    if (!task) return;
-    loadedVersionRef.current = task.version;
-    setExternalUpdateAvailable(false);
+    if (!task || busyAction === "save") return;
     resetFormFromTask(task);
   };
 
   return {
+    editingDisabled: closed || busyAction === "save",
     title,
     setTitle,
     checklist,

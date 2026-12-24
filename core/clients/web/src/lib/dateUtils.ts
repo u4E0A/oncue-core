@@ -284,14 +284,14 @@ export interface DayLaneInfo {
 /**
  * Computes side-by-side visual lanes for overlapping tasks within one calendar day.
  */
-export function computeDayLanes(dayTasks: TaskCard[]): Map<string, DayLaneInfo> {
+export function computeDayLanes(dayTasks: TaskCard[], minVisualMinutes = 15): Map<string, DayLaneInfo> {
   const result = new Map<string, DayLaneInfo>();
   const intervals = dayTasks
     .filter((t) => !!t.due_at)
     .map((t) => {
       const dt = new Date(t.due_at!);
       const startMin = dt.getHours() * 60 + dt.getMinutes();
-      const endMin = Math.max(startMin + 15, startMin + Math.max(15, t.duration_minutes));
+      const endMin = Math.max(startMin + minVisualMinutes, startMin + Math.max(15, t.duration_minutes));
       return { taskId: t.task_id, startMin, endMin };
     })
     .sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin || a.taskId.localeCompare(b.taskId));

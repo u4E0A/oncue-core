@@ -19,6 +19,7 @@ interface TaskAttachmentsProps {
 
 export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmentsProps) {
   const { t } = useT();
+  const closed = task.state === "DONE" || task.state === "CANCELLED_NOTICE";
   const pushToast = useUIStore((s) => s.pushToast);
   const {
     items: attachments,
@@ -41,6 +42,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
   }
 
   async function remove(att: TaskAttachmentItem) {
+    if (closed) return false;
     let ok = false;
     await run(
       async () => {
@@ -59,7 +61,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
 
   const uploadFiles = useCallback(
     async (files: File[]) => {
-      if (!files.length || attachmentsLoading || uploadingAttachment) {
+      if (closed || !files.length || attachmentsLoading || uploadingAttachment) {
         return;
       }
       const maxCount = capabilities?.max_attachments_per_task ?? 20;
@@ -121,6 +123,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
       attachments.length,
       attachmentsLoading,
       uploadingAttachment,
+      closed,
       capabilities,
       task.task_id,
       setAttachments,
@@ -151,6 +154,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
   }, []);
 
   useEffect(() => {
+    if (closed) return;
     const onWindowPaste = (e: ClipboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -169,7 +173,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
     };
     window.addEventListener("paste", onWindowPaste);
     return () => window.removeEventListener("paste", onWindowPaste);
-  }, [extractClipboardImages, uploadFiles]);
+  }, [closed, extractClipboardImages, uploadFiles]);
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -185,6 +189,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
         </span>
         <div>
           <input
+            disabled={closed}
             ref={attachmentInputRef}
             type="file"
             multiple
@@ -198,7 +203,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
           />
           <button
             type="button"
-            disabled={attachmentsLoading || uploadingAttachment}
+            disabled={closed || attachmentsLoading || uploadingAttachment}
             onClick={() => attachmentInputRef.current?.click()}
             className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] transition-colors hover:border-[#0E7490] hover:text-[#0E7490] disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -219,7 +224,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
       <div
         onDragOver={(e) => {
           e.preventDefault();
-          setAttachmentDragOver(true);
+          if (!closed) setAttachmentDragOver(true);
         }}
         onDragLeave={() => setAttachmentDragOver(false)}
         onDrop={async (e) => {
@@ -231,6 +236,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
           await uploadFiles(dropped);
         }}
         onPaste={(e) => {
+          if (closed) return;
           const images = extractClipboardImages(e.clipboardData);
           if (images.length > 0) {
             e.preventDefault();
@@ -304,7 +310,7 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
                   <InlineConfirm
                     variant="icon"
                     size="xs"
-                    disabled={deleting}
+                    disabled={closed || deleting}
                     busy={deleting}
                     triggerAriaLabel={t("inspector.attach.deleteAria", { name: att.filename })}
                     triggerTitle={t("inspector.attach.deleteTitle")}

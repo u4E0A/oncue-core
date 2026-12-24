@@ -115,6 +115,40 @@ async def test_batched_schedule_hydration_avoids_n_plus_one_queries(
 
 
 @pytest.mark.asyncio
+async def test_completed_flexible_tasks_follow_schedule_filters(tmp_path: Path) -> None:
+    app = create_app(Settings(data_dir=tmp_path / "flex_schedule"))
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            reg = await client.post(
+                "/api/v1/auth/register",
+                json={"username": "alice", "display_name": "Alice", "password": "password-123"},
+            )
+            assert reg.status_code == 200
+            headers = {"Authorization": f"Bearer {reg.json()['session_token']}"}
+            task = await client.post(
+                "/api/v1/scopes/default/tasks",
+                headers=headers,
+                json={"title": "Review", "assignee_id": reg.json()["user"]["user_id"], "time_mode": "FLEXIBLE"},
+            )
+            assert task.status_code == 201
+            task_id = task.json()["task"]["task_id"]
+            done = await client.post(
+                f"/api/v1/tasks/{task_id}/actions", headers=headers, json={"action": "complete"}
+            )
+            assert done.status_code == 200
+            for query, visible in [
+                ("", False),
+                ("?include_done=true", True),
+                ("?include_done=true&include_flex=false", False),
+            ]:
+                schedule = await client.get("/api/v1/me/schedule" + query, headers=headers)
+                assert schedule.status_code == 200
+                items = schedule.json()["flex_tasks"]
+                assert any(item["task_id"] == task_id and item["state"] == "DONE" for item in items) is visible
+
+
+@pytest.mark.asyncio
 async def test_admin_audit_logs_and_users_search_pagination(tmp_path: Path) -> None:
     app = create_app(Settings(data_dir=tmp_path / "batch3_admin_page"))
     async with app.router.lifespan_context(app):

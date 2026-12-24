@@ -56,7 +56,7 @@ interface InspectorDrawerProps {
     taskId: string,
     payload: Record<string, unknown>,
     version: number
-  ) => Promise<boolean | void> | void;
+  ) => Promise<TaskCard | boolean | void> | void;
   onAction: (
     task: TaskCard,
     action: TaskAction,
@@ -332,6 +332,7 @@ export function InspectorDrawer({
                         </span>
                         <button
                           type="button"
+                          disabled={form.busyAction === "save"}
                           onClick={form.dismissExternalUpdate}
                           className="shrink-0 font-semibold text-[#B45309] underline"
                         >
@@ -359,6 +360,7 @@ export function InspectorDrawer({
                             aria-label={t("inspector.taskTitleAria")}
                             maxLength={30}
                             value={form.title}
+                            disabled={form.editingDisabled}
                             onChange={(e) => form.setTitle(e.target.value)}
                             className="min-w-0 flex-1 bg-transparent text-lg font-semibold text-[#0F172A] outline-none"
                           />
@@ -380,9 +382,7 @@ export function InspectorDrawer({
                               <span className="font-medium text-[#BE123C]">
                                 {t("inspector.unassigned")}
                               </span>
-                              {task.permissions?.can_assign_others !== false &&
-                                task.state !== "DONE" &&
-                                task.state !== "CANCELLED_NOTICE" && (
+                              {task.permissions?.can_assign_others !== false && !form.editingDisabled && (
                                   <CueSelect
                                     ariaLabel={t("inspector.reassignAria")}
                                     size="sm"
@@ -458,6 +458,7 @@ export function InspectorDrawer({
                             </span>
                             <button
                               type="button"
+                              disabled={form.editingDisabled}
                               onClick={() =>
                                 void onPatchTask(
                                   task.task_id,
@@ -649,57 +650,60 @@ export function InspectorDrawer({
                         </div>
                       )}
 
-                      <InspectorChecklistSection
-                        task={task}
-                        capabilities={capabilities}
-                        checklist={form.checklist}
-                        setChecklist={form.setChecklist}
-                        draftStep={form.draftStep}
-                        setDraftStep={form.setDraftStep}
-                        effectiveChecklistCount={form.effectiveChecklist.length}
-                        maxChecklistItems={form.maxChecklistItems}
-                        maxChecklistItemChars={form.maxChecklistItemChars}
-                        ghostInputRef={form.ghostInputRef}
-                        onCommitDraftStep={form.commitDraftStep}
-                        deliverable={form.deliverable}
-                        setDeliverable={form.setDeliverable}
-                        onAttachmentsChanged={() => form.setHistoryRevision((r) => r + 1)}
-                      />
+                      <fieldset disabled={form.busyAction === "save"} className="contents">
+                        <InspectorChecklistSection
+                          task={task}
+                          capabilities={capabilities}
+                          checklist={form.checklist}
+                          setChecklist={form.setChecklist}
+                          draftStep={form.draftStep}
+                          setDraftStep={form.setDraftStep}
+                          effectiveChecklistCount={form.effectiveChecklist.length}
+                          maxChecklistItems={form.maxChecklistItems}
+                          maxChecklistItemChars={form.maxChecklistItemChars}
+                          ghostInputRef={form.ghostInputRef}
+                          onCommitDraftStep={form.commitDraftStep}
+                          deliverable={form.deliverable}
+                          setDeliverable={form.setDeliverable}
+                          onAttachmentsChanged={() => form.setHistoryRevision((r) => r + 1)}
+                        />
 
-                      <InspectorScheduleSection
-                        task={task}
-                        timeMode={form.timeMode}
-                        setTimeMode={form.setTimeMode}
-                        dueLocal={form.dueLocal}
-                        setDueLocal={form.setDueLocal}
-                        durationMin={form.durationMin}
-                        setDurationMin={form.setDurationMin}
-                        ripple={form.ripple}
-                      />
+                        <fieldset disabled={form.editingDisabled} className="contents">
+                          <InspectorScheduleSection
+                            task={task}
+                            timeMode={form.timeMode}
+                            setTimeMode={form.setTimeMode}
+                            dueLocal={form.dueLocal}
+                            setDueLocal={form.setDueLocal}
+                            durationMin={form.durationMin}
+                            setDurationMin={form.setDurationMin}
+                            ripple={form.ripple}
+                          />
+                        </fieldset>
 
-                      <InspectorDependenciesSection
-                        task={task}
-                        isPersonal={isPersonal}
-                        currentUserId={currentUserId}
-                        members={members}
-                        memberOptions={memberOptions}
-                        scopeTasksById={scopeTasksById}
-                        busyAction={form.busyAction}
-                        slotDrafts={form.slotDrafts}
-                        setSlotDrafts={form.setSlotDrafts}
-                        slotSaveAsFact={form.slotSaveAsFact}
-                        setSlotSaveAsFact={form.setSlotSaveAsFact}
-                        handoffTarget={form.handoffTarget}
-                        setHandoffTarget={form.setHandoffTarget}
-                        handoffRadar={form.handoffRadar}
-                        dependsOn={form.dependsOn}
-                        setDependsOn={form.setDependsOn}
-                        availableDepCandidates={availableDepCandidates}
-                        onRunTaskAction={form.runTaskAction}
-                        onNavigateToDependency={form.navigateToDependency}
-                        onAckFact={onAckFact}
-                      />
-
+                        <InspectorDependenciesSection
+                          task={task}
+                          isPersonal={isPersonal}
+                          currentUserId={currentUserId}
+                          members={members}
+                          memberOptions={memberOptions}
+                          scopeTasksById={scopeTasksById}
+                          busyAction={form.busyAction}
+                          slotDrafts={form.slotDrafts}
+                          setSlotDrafts={form.setSlotDrafts}
+                          slotSaveAsFact={form.slotSaveAsFact}
+                          setSlotSaveAsFact={form.setSlotSaveAsFact}
+                          handoffTarget={form.handoffTarget}
+                          setHandoffTarget={form.setHandoffTarget}
+                          handoffRadar={form.handoffRadar}
+                          dependsOn={form.dependsOn}
+                          setDependsOn={form.setDependsOn}
+                          availableDepCandidates={availableDepCandidates}
+                          onRunTaskAction={form.runTaskAction}
+                          onNavigateToDependency={form.navigateToDependency}
+                          onAckFact={onAckFact}
+                        />
+                      </fieldset>
                       <TaskNegotiations
                         key={"negotiations-" + task.task_id}
                         task={task}
@@ -765,7 +769,7 @@ export function InspectorDrawer({
                             <button
                               type="button"
                               onClick={() => {
-                                form.resetFormFromTask(task);
+                                form.dismissExternalUpdate();
                                 form.setDiscardConfirmOpen(false);
                               }}
                               className="rounded-lg px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9]"

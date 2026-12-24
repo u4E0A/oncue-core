@@ -152,12 +152,12 @@ export function useWorkspaceActions({
     taskId: string,
     payload: Record<string, unknown>,
     version: number
-  ): Promise<boolean> => {
+  ): Promise<TaskCard | false> => {
     try {
-      await api.patchTask(taskId, payload, version);
+      const { task } = await api.patchTask(taskId, payload, version);
       invalidateScheduleAndTask(taskId);
       pushToast({ message: t("workspace.action.taskUpdated"), tone: "success" });
-      return true;
+      return task;
     } catch (err) {
       handleApiError(err);
       return false;

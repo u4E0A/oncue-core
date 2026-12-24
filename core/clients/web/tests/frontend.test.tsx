@@ -388,6 +388,13 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       duration_minutes: 60,
     });
 
+    const shortTasks = [
+      { ...tOverlapA, duration_minutes: 15 },
+      { ...tOverlapB, due_at: "2026-12-03T14:15:00", duration_minutes: 15 },
+    ];
+    const visualLanes = computeDayLanes(shortTasks, 48);
+    expect(visualLanes.get("t_ov_a")?.lane).not.toBe(visualLanes.get("t_ov_b")?.lane);
+    expect(computeDayLanes(shortTasks).get("t_ov_b")?.laneCount).toBe(1);
     const lanes = computeDayLanes([tSolo, tOverlapA, tOverlapB]);
     expect(lanes.get("t_solo")).toEqual({ lane: 0, laneCount: 1 });
 
@@ -1513,9 +1520,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     });
     expect(onPatchTask).toHaveBeenCalledWith(
       "t_insp",
-      expect.objectContaining({
-        checklist: ["核对周网格样式", "检查浏览器适配"],
-      }),
+      { checklist: ["核对周网格样式", "检查浏览器适配"] },
       1
     );
 

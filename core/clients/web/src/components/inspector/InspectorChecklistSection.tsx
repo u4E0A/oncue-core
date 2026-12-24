@@ -38,6 +38,7 @@ export function InspectorChecklistSection({
   onAttachmentsChanged,
 }: InspectorChecklistSectionProps) {
   const { t } = useT();
+  const closed = task.state === "DONE" || task.state === "CANCELLED_NOTICE";
   return (
     <div className="flex flex-col gap-3 border-t border-[#E2E8F0] pt-3.5 text-xs">
       <div className="flex items-center justify-between text-[#475569]">
@@ -57,6 +58,7 @@ export function InspectorChecklistSection({
               {idx + 1}
             </span>
             <input
+              disabled={closed}
               type="text"
               aria-label={t("inspector.checklist.itemAria", { index: idx + 1 })}
               maxLength={maxChecklistItemChars}
@@ -78,6 +80,7 @@ export function InspectorChecklistSection({
               className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
             />
             <button
+              disabled={closed}
               type="button"
               aria-label={t("inspector.checklist.removeAria", { index: idx + 1 })}
               onClick={() => setChecklist((prev) => prev.filter((_, i) => i !== idx))}
@@ -98,6 +101,7 @@ export function InspectorChecklistSection({
             </span>
             <input
               ref={ghostInputRef}
+              disabled={closed}
               type="text"
               aria-label={t("inspector.checklist.addAria")}
               maxLength={maxChecklistItemChars}
@@ -125,6 +129,7 @@ export function InspectorChecklistSection({
           <FileText className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
           <input
             id="inspector-deliverable"
+            disabled={closed}
             type="text"
             value={deliverable}
             onChange={(e) => setDeliverable(e.target.value)}
@@ -133,6 +138,7 @@ export function InspectorChecklistSection({
           />
           {deliverable.trim().length > 0 && (
             <button
+              disabled={closed}
               type="button"
               aria-label={t("inspector.checklist.clearDeliverable")}
               onClick={() => setDeliverable("")}

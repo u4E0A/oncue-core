@@ -132,7 +132,7 @@ export function useWorkspaceQueries({
 
   const visibleViewTasks = useMemo(() => {
     return rawViewTasks.filter((t) => {
-      if (hideWaiting && t.state === "WAITING") return false;
+      if (hideWaiting && t.state !== "READY") return false;
       if (calMode !== "board" && t.state === "DONE") return false;
       if (calMode !== "board" && activeTeamScopeId && t.time_mode === "FLEXIBLE") return false;
       if (t.state === "CANCELLED_NOTICE") return false;
@@ -145,10 +145,10 @@ export function useWorkspaceQueries({
       ? rawViewTasks.filter((t) => t.time_mode === "FLEXIBLE")
       : flexTasks.filter((t) => (scopeFilter !== "ALL" ? t.scope_id === scopeFilter : true));
     return base.filter((t) => {
-      if (hideWaiting && t.state === "WAITING") return false;
-      return t.state !== "DONE" && t.state !== "CANCELLED_NOTICE";
+      if (hideWaiting && t.state !== "READY") return false;
+      return (calMode === "board" || t.state !== "DONE") && t.state !== "CANCELLED_NOTICE";
     });
-  }, [activeTeamScopeId, rawViewTasks, flexTasks, scopeFilter, hideWaiting]);
+  }, [activeTeamScopeId, rawViewTasks, flexTasks, scopeFilter, hideWaiting, calMode]);
 
   const boardTasks = useMemo(() => {
     if (activeTeamScopeId) return visibleViewTasks;

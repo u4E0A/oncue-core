@@ -95,12 +95,7 @@ class ScheduleService:
             }
             scheduled = [t for t in items if t.time_mode != TimeMode.FLEXIBLE and t.state in active_states]
             flex = (
-                [
-                    t
-                    for t in items
-                    if t.time_mode == TimeMode.FLEXIBLE
-                    and t.state in {TaskState.READY, TaskState.WAITING, TaskState.PENDING_CONFIRM}
-                ]
+                [t for t in items if t.time_mode == TimeMode.FLEXIBLE and t.state in active_states]
                 if include_flex
                 else []
             )

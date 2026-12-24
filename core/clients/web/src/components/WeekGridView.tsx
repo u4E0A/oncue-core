@@ -224,7 +224,7 @@ export function WeekGridView({
                     t.time_mode !== "FLEXIBLE" &&
                     toLocalDateKey(new Date(t.due_at)) === d.isoDate
                 );
-                const lanesMap = computeDayLanes(dayTasks);
+                const lanesMap = computeDayLanes(dayTasks, Math.ceil((48 * 60) / PX_PER_HOUR));
                 const isDragTargetCol = Boolean(drag?.moved && drag.currentDayIdx === dayIdx);
 
                 return (
