@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from oncue.domain.models import WebhookDelivery, WebhookSubscription
@@ -53,15 +53,27 @@ class SQLWebhookRepository(SQLRepository):
         cur = self._conn.execute("DELETE FROM webhook_subscriptions WHERE webhook_id = ?", (webhook_id,))
         return cur.rowcount > 0
 
-    def enqueue_delivery(self, delivery: WebhookDelivery) -> None:
+    def enqueue_delivery(self, delivery: WebhookDelivery) -> bool:
         self._begin_write()
-        self._conn.execute(
-            """
-            INSERT INTO webhook_deliveries (
-              delivery_id, webhook_id, event_id, event_uid, status, attempt_count,
-              next_retry_at, last_status_code, last_error, payload_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
+        sql = self._dialect.insert_ignore_sql(
+            "webhook_deliveries",
+            (
+                "delivery_id",
+                "webhook_id",
+                "event_id",
+                "event_uid",
+                "status",
+                "attempt_count",
+                "next_retry_at",
+                "last_status_code",
+                "last_error",
+                "payload_json",
+                "created_at",
+                "updated_at",
+            ),
+        )
+        cur = self._conn.execute(
+            sql,
             (
                 delivery.delivery_id,
                 delivery.webhook_id,
@@ -77,6 +89,7 @@ class SQLWebhookRepository(SQLRepository):
                 delivery.updated_at.isoformat(),
             ),
         )
+        return cur.rowcount == 1
 
     def list_deliveries(self, webhook_id: str, limit: int = 50) -> list[WebhookDelivery]:
         rows = self._conn.execute(
@@ -88,6 +101,45 @@ class SQLWebhookRepository(SQLRepository):
     def get_delivery(self, delivery_id: str) -> WebhookDelivery | None:
         row = self._conn.execute("SELECT * FROM webhook_deliveries WHERE delivery_id = ?", (delivery_id,)).fetchone()
         return self._to_deliv(row) if row else None
+
+    def claim_due_deliveries(
+        self,
+        now: datetime,
+        *,
+        holder_id: str,
+        lease_seconds: int = 60,
+        limit: int = 50,
+    ) -> list[WebhookDelivery]:
+        self._begin_write()
+        now_iso = now.isoformat()
+        exp_iso = (now + timedelta(seconds=max(10, lease_seconds))).isoformat()
+        suffix = self._dialect.lock_row_suffix()
+        rows = self._conn.execute(
+            f"""
+            SELECT * FROM webhook_deliveries
+            WHERE status IN ('PENDING', 'RETRYING')
+              AND (next_retry_at IS NULL OR next_retry_at <= ?)
+              AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at <= ?)
+            ORDER BY created_at ASC LIMIT ?{suffix}
+            """,
+            (now_iso, now_iso, limit),
+        ).fetchall()
+        claimed: list[WebhookDelivery] = []
+        for r in rows:
+            did = str(r["delivery_id"])
+            upd = self._conn.execute(
+                """
+                UPDATE webhook_deliveries
+                SET claimed_by = ?, claim_expires_at = ?
+                WHERE delivery_id = ?
+                  AND status IN ('PENDING', 'RETRYING')
+                  AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at <= ?)
+                """,
+                (holder_id, exp_iso, did, now_iso),
+            )
+            if upd.rowcount == 1:
+                claimed.append(self._to_deliv(r))
+        return claimed
 
     def list_due_deliveries(self, now: datetime, limit: int = 50) -> list[WebhookDelivery]:
         rows = self._conn.execute(
@@ -107,7 +159,8 @@ class SQLWebhookRepository(SQLRepository):
             """
             UPDATE webhook_deliveries SET
               status = ?, attempt_count = ?, next_retry_at = ?,
-              last_status_code = ?, last_error = ?, updated_at = ?
+              last_status_code = ?, last_error = ?, updated_at = ?,
+              claimed_by = NULL, claim_expires_at = NULL
             WHERE delivery_id = ?
             """,
             (

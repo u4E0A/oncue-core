@@ -129,9 +129,6 @@ const commonZh = {
   "common.role.collaborator": "协作者",
   "common.role.prerequisite": "前置任务",
 
-  "common.planTier.free": "免费版",
-  "common.planTier.pro": "专业版",
-  "common.planTier.unlimited": "无限额",
 
   "common.negField.title": "任务名称",
   "common.negField.due_at": "交付时间",
@@ -218,6 +215,11 @@ const commonZh = {
   "common.coach.demo.assigneeChip": "阿杰",
   "common.coach.demo.clinicCheck": "医院复查",
   "common.coach.demo.locked": "已锁",
+  "common.action.accept": "接受",
+  "common.action.approve": "批准",
+  "common.action.decline": "拒绝",
+  "common.action.reject": "驳回",
+  "common.action.revoke": "撤回",
 } as const satisfies Record<keyof typeof commonEn, string>;
 
 const _check: AssertCatalogMatch<typeof commonEn, typeof commonZh> = commonZh;

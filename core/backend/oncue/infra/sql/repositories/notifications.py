@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
 from oncue.domain.models import NotificationCategory, PendingNotification, UserNotification
@@ -49,6 +49,64 @@ class SQLNotificationRepository(SQLRepository):
             (cancelled_at.isoformat(), task_id, trigger_kind),
         )
         return cur.rowcount
+
+    def claim_due(
+        self,
+        now: datetime,
+        *,
+        holder_id: str,
+        lease_seconds: int = 60,
+        limit: int = 50,
+    ) -> list[PendingNotification]:
+        self._begin_write()
+        now_iso = now.isoformat()
+        exp_iso = (now + timedelta(seconds=max(10, lease_seconds))).isoformat()
+        suffix = self._dialect.lock_row_suffix()
+        rows = self._conn.execute(
+            f"""
+            SELECT * FROM pending_notifications
+            WHERE cancelled_at IS NULL AND dispatched_at IS NULL
+              AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at <= ?)
+            ORDER BY scheduled_after ASC{suffix}
+            """,
+            (now_iso,),
+        ).fetchall()
+        claimed: list[PendingNotification] = []
+        for r in rows:
+            sched = decode_required_datetime(r["scheduled_after"])
+            sched_cmp = sched if sched.tzinfo is not None else sched.replace(tzinfo=now.tzinfo)
+            if sched_cmp > now:
+                continue
+            nid = str(r["notif_id"])
+            upd = self._conn.execute(
+                """
+                UPDATE pending_notifications
+                SET claimed_by = ?, claim_expires_at = ?
+                WHERE notif_id = ? AND dispatched_at IS NULL AND cancelled_at IS NULL
+                  AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at <= ?)
+                """,
+                (holder_id, exp_iso, nid, now_iso),
+            )
+            if upd.rowcount != 1:
+                continue
+            claimed.append(
+                PendingNotification(
+                    notif_id=nid,
+                    user_id=str(r["user_id"]),
+                    task_id=str(r["task_id"]),
+                    trigger_kind=cast(
+                        Literal["UNLOCKED", "CONFLICT", "CANCELLED", "DUE_SOON", "REBALANCE", "SLOT_REQUEST"],
+                        str(r["trigger_kind"]),
+                    ),
+                    title=str(r["title"]),
+                    body=str(r["body"]),
+                    scheduled_after=sched,
+                    created_at=decode_required_datetime(r["created_at"]),
+                )
+            )
+            if len(claimed) >= limit:
+                break
+        return claimed
 
     def list_due(self, now: datetime, limit: int = 50) -> list[PendingNotification]:
         rows = self._conn.execute(
@@ -101,7 +159,11 @@ class SQLNotificationRepository(SQLRepository):
     def mark_dispatched(self, notif_id: str, dispatched_at: datetime) -> None:
         self._begin_write()
         self._conn.execute(
-            "UPDATE pending_notifications SET dispatched_at = ? WHERE notif_id = ?",
+            """
+            UPDATE pending_notifications
+            SET dispatched_at = ?, claimed_by = NULL, claim_expires_at = NULL
+            WHERE notif_id = ?
+            """,
             (dispatched_at.isoformat(), notif_id),
         )
 

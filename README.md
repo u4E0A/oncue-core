@@ -56,7 +56,8 @@
 - **Bilingual UI**: Ships with English and Simplified Chinese interfaces across both the server and Web app, with automatic browser-language detection and a contributor guide for adding locales.
 - **Multilingual intake with review**: Parse Chinese, English, or Japanese chat logs and notes into structured drafts with member disambiguation and side-by-side source review before saving.
 - **Clear team workflows**: Manage workspace roles, member removal, and claimable invite seats. Separate simple declines from reschedule or handoff proposals, link tasks to shared project facts, and upload attachments with safe image previews and clipboard screenshot paste.
-- **Security and open integrations**: Includes self-service email password recovery, built-in rate limiting, outbound SSRF guards, a step-up authenticated `/admin` console, OpenAPI `/api/v1`, live event sync, HMAC-SHA256 webhooks, `.ics` calendar feeds, MCP (`oncue mcp`), and Python plugin entry points.
+- **Organizations, privacy & Bot isolation**: Group workspaces under lightweight organizations with seat tracking, explicit audit-logged admin joins, outside-organization search/invite privacy defaults, and scoped personal, workspace, and organization Bots.
+- **Security and open integrations**: Includes self-service email password recovery, built-in rate limiting, outbound SSRF guards, a step-up authenticated `/admin` console, OpenAPI `/api/v1`, live event sync (with optional Redis multi-instance coordination), HMAC-SHA256 webhooks, `.ics` calendar feeds, MCP (`oncue mcp`), and Python plugin entry points.
 
 ---
 

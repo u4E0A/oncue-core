@@ -107,6 +107,7 @@ async def generate_scope_ai_suggestions(
     async with user_ai_call(
         container,
         principal,
+        scope_id=scope_id,
         role="extraction",
         prompt_key="task_assign_suggest",
         unconfigured_detail=t("sched.unconfigured_suggest"),
@@ -175,23 +176,40 @@ async def list_members(
     return {"items": [member_to_dto(m) for m in members]}
 
 
-@router.post("/scopes/{scope_id:path}/members/add-user", status_code=201)
+@router.post("/scopes/{scope_id:path}/members/add-user")
 async def add_registered_member(
     scope_id: str,
     body: AddRegisteredMemberRequest,
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    member, reclaimed, events = container.scope_service.add_registered_member(
+    outcome, member, invite, reclaimed, events = container.scope_service.add_registered_member(
         principal,
         scope_id,
         target_username=body.target_username,
         target_user_id=body.target_user_id,
         unique_aliases=body.unique_aliases,
         claim_shadow_user_id=body.claim_shadow_user_id,
+        role=body.role,
     )
     await container.event_bus.publish(events)
-    return {"member": member_to_dto(member), "reclaimed_tasks": reclaimed}
+    return {
+        "outcome": outcome,
+        "member": member_to_dto(member) if member is not None else None,
+        "invite": (
+            {
+                "invite_id": invite.invite_id,
+                "scope_id": invite.scope_id,
+                "status": invite.status,
+                "target_user_id": invite.target_user_id,
+                "shadow_user_id": invite.shadow_user_id,
+                "expires_at": invite.expires_at.isoformat(),
+            }
+            if invite is not None
+            else None
+        ),
+        "reclaimed_tasks": reclaimed,
+    }
 
 
 @router.post("/scopes/{scope_id:path}/members", status_code=201)
@@ -210,6 +228,16 @@ async def add_shadow_member(
     return {"member": member_to_dto(member)}
 
 
+@router.get("/scopes/{scope_id:path}/invites")
+async def list_scope_invites(
+    scope_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    items = container.scope_service.list_scope_invites(principal, scope_id)
+    return {"items": items}
+
+
 @router.post("/scopes/{scope_id:path}/invites", status_code=201)
 async def create_invite(
     scope_id: str,
@@ -224,11 +252,24 @@ async def create_invite(
         expires_days=body.expires_days,
     )
     return {
+        "invite_id": inv.invite_id,
         "invite_code": raw_code,
         "scope_id": inv.scope_id,
         "shadow_user_id": inv.shadow_user_id,
         "expires_at": inv.expires_at.isoformat(),
     }
+
+
+@router.delete("/scopes/{scope_id:path}/invites/{invite_id}")
+async def revoke_scope_invite(
+    scope_id: str,
+    invite_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    inv, events = container.scope_service.revoke_invite(principal, scope_id, invite_id)
+    await container.event_bus.publish(events)
+    return {"invite_id": inv.invite_id, "status": inv.status}
 
 
 @router.patch("/scopes/{scope_id:path}/members/{member_user_id}/role")
@@ -258,6 +299,7 @@ async def remove_member(
 ) -> dict[str, object]:
     res, events = container.scope_service.remove_member(principal, scope_id, member_user_id)
     await container.event_bus.publish(events)
+    await container.event_bus.revoke_connections(user_id=member_user_id, scope_ids=[scope_id])
     return res
 
 

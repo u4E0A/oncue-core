@@ -654,6 +654,8 @@ export function InspectorDrawer({
                         <InspectorChecklistSection
                           task={task}
                           capabilities={capabilities}
+                          scopeMembers={members}
+                          organizationId={scope?.organization_id}
                           checklist={form.checklist}
                           setChecklist={form.setChecklist}
                           draftStep={form.draftStep}

@@ -36,7 +36,6 @@ class AuthService(
         cipher: SecretCipher,
         mailer: EmailSender | None = None,
         *,
-        quota_enforcement_enabled: bool = False,
         billing_provider: BillingProvider | None = None,
         url_validator: Callable[[str], str] | None = None,
     ) -> None:
@@ -46,7 +45,6 @@ class AuthService(
         self._hasher = password_hasher
         self._cipher = cipher
         self._mailer = mailer
-        self._quota_enforcement_enabled = quota_enforcement_enabled
         self._billing_provider = billing_provider
         self._url_validator = url_validator
 

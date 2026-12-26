@@ -1,5 +1,11 @@
 import { formatIntlList, useT } from "../../i18n";
-import type { AdminAuditLogItem, AdminSettings, AdminStats, CommercialInfo } from "../../lib/types";
+import type {
+  AdminAuditLogItem,
+  AdminRuntimeStatus,
+  AdminSettings,
+  AdminStats,
+  CommercialInfo,
+} from "../../lib/types";
 import {
   formatAuditSummary,
   formatBytes,
@@ -14,6 +20,7 @@ interface OverviewTabProps {
   settings: AdminSettings;
   storageBackend?: "sqlite" | "postgresql" | "mysql";
   blobBackend?: "local" | "s3";
+  runtime?: AdminRuntimeStatus | null;
   commercial: CommercialInfo | null;
   auditLogs: AdminAuditLogItem[];
   onNavigate: (nav: AdminNav) => void;
@@ -30,6 +37,7 @@ export function OverviewTab({
   settings,
   storageBackend = "sqlite",
   blobBackend = "local",
+  runtime,
   commercial,
   auditLogs,
   onNavigate,
@@ -132,6 +140,21 @@ export function OverviewTab({
               })}
             </span>
           </div>
+          {runtime && (
+            <div className="flex items-center justify-between gap-3 px-4 py-3">
+              <span className="text-[#6B7280]">{t("admin.overview.runtimeLabel")}</span>
+              <span className="font-mono-num text-[#111827]">
+                {runtime.coordination_mode === "redis"
+                  ? `${t("admin.overview.coordRedis")} · ${
+                      runtime.redis_healthy
+                        ? t("admin.overview.redisHealthy")
+                        : t("admin.overview.redisUnhealthy")
+                    }`
+                  : t("admin.overview.coordMemory")}
+                {runtime.node_id ? ` · ${runtime.node_id}` : ""}
+              </span>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-3 px-4 py-3">
             <span className="text-[#6B7280]">{t("admin.overview.regLabel")}</span>
             <div className="flex items-center gap-4">

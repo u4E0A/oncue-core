@@ -4,6 +4,7 @@ import { adminApi, setAdminUnauthorizedHandler } from "../../lib/adminApi";
 import { ApiProblemError, formatFriendlyError } from "../../lib/api";
 import type {
   AdminAuditLogItem,
+  AdminRuntimeStatus,
   AdminSettings,
   AdminStats,
   AdminUser,
@@ -43,6 +44,7 @@ export function useAdminConsoleState({
   const [settings, setSettings] = useState<AdminSettings | null>(null);
   const [storageBackend, setStorageBackend] = useState<"sqlite" | "postgresql" | "mysql">("sqlite");
   const [blobBackend, setBlobBackend] = useState<"local" | "s3">("local");
+  const [runtime, setRuntime] = useState<AdminRuntimeStatus | null>(null);
   const [commercial, setCommercial] = useState<CommercialInfo | null>(null);
   const [overviewAuditLogs, setOverviewAuditLogs] = useState<AdminAuditLogItem[]>([]);
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
@@ -60,6 +62,7 @@ export function useAdminConsoleState({
         setSettings(ov.settings);
         setStorageBackend(ov.storage_backend ?? "sqlite");
         setBlobBackend(ov.blob_backend ?? "local");
+        setRuntime(ov.runtime ?? null);
         setCommercial(ov.commercial ?? null);
         adminApi
           .auditLogs(10)
@@ -193,6 +196,7 @@ export function useAdminConsoleState({
     settings,
     storageBackend,
     blobBackend,
+    runtime,
     commercial,
     billingEnabled,
     quotaEnabled,

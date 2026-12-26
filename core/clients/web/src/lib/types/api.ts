@@ -11,12 +11,16 @@ export interface CommercialExtensionSummary {
   extension_id: string;
   display_name: string;
   version: string;
+  spi_version?: number;
   admin_panels?: Array<{ id: string; label: string; path?: string }>;
 }
 
 export interface CommercialInfo {
   edition: "community" | "commercial";
   billing_enabled: boolean;
+  subscription_management: boolean;
+  checkout_enabled: boolean;
+  quota_enforcement_enabled: boolean;
   extensions: CommercialExtensionSummary[];
 }
 
@@ -48,6 +52,7 @@ export interface Capabilities {
   admin_enabled?: boolean;
   allow_user_byok?: boolean;
   quota_enforcement_enabled?: boolean;
+  coordination_mode?: "memory" | "redis";
   site?: SiteConfig;
   i18n?: CapabilitiesI18n;
   commercial?: CommercialInfo;

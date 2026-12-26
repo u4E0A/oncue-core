@@ -13,6 +13,7 @@ from oncue import __version__
 from oncue.api.deps import AppContainer, enforce_ai_rate_limit, get_container, get_principal
 from oncue.api.schemas import fact_to_dto, task_to_dto
 from oncue.domain.models import PerspectiveMeta, Principal, TaskAction, TimeMode
+from oncue.domain.rules.privacy import ensure_not_non_personal_bot
 
 router = APIRouter(prefix="/api/v1")
 
@@ -149,12 +150,14 @@ async def handle_mcp_request(
         elif method == "resources/read":
             uri = str(params.get("uri", ""))
             if uri == "oncue://me/schedule":
+                ensure_not_non_personal_bot(principal)
                 data = container.schedule_service.get_my_schedule(principal)
                 payload = {
                     "scheduled_tasks": [task_to_dto(t) for t in data["scheduled_tasks"]],
                     "flex_tasks": [task_to_dto(t) for t in data["flex_tasks"]],
                 }
             elif uri == "oncue://me/inbox":
+                ensure_not_non_personal_bot(principal)
                 inbox = container.schedule_service.get_my_inbox(principal)
                 payload = {
                     "cancelled_notices": [task_to_dto(t) for t in inbox["cancelled_notices"]],
@@ -205,6 +208,7 @@ async def _call_tool(
     request: Request | None = None,
 ) -> dict[str, Any]:
     if name == "get_my_schedule":
+        ensure_not_non_personal_bot(principal)
         res = container.schedule_service.get_my_schedule(
             principal,
             scope_id=args.get("scope_id"),
@@ -215,6 +219,7 @@ async def _call_tool(
             "flex_tasks": [task_to_dto(t) for t in res["flex_tasks"]],
         }
     if name == "get_inbox":
+        ensure_not_non_personal_bot(principal)
         inbox = container.schedule_service.get_my_inbox(principal)
         return {
             "cancelled_notices": [task_to_dto(t) for t in inbox["cancelled_notices"]],

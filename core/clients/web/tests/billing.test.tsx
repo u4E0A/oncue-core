@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AdminConsole } from "../src/components/AdminConsole";
 import { BillingTab as AdminBillingTab } from "../src/components/admin/BillingTab";
 import { AppShell } from "../src/components/AppShell";
@@ -41,6 +41,8 @@ const ADMIN_USER: User = {
     quiet_end_min: 540,
     cooldown_minutes: 240,
     due_soon_minutes: 120,
+    search_visibility: "exact_username",
+    direct_add_policy: "confirm_always",
   },
 };
 
@@ -120,7 +122,6 @@ const ADMIN_USER_ROW: AdminUser = {
   email: "linxi@oncue.dev",
   is_instance_admin: true,
   is_disabled: false,
-  plan_tier: "free",
   email_verified: true,
   email_verified_at: null,
   created_at: null,
@@ -134,7 +135,11 @@ const SAMPLE_CURRENCIES = [
 const SAMPLE_PLANS: BillingPlan[] = [
   {
     plan_id: "free",
-    tier: "free",
+    subject_type: "user",
+
+    max_org_seats: null,
+
+    max_free_orgs: 2,
     display_name: "免费版",
     description: "个人与轻度试用",
     currency: "CNY",
@@ -153,7 +158,11 @@ const SAMPLE_PLANS: BillingPlan[] = [
   },
   {
     plan_id: "pro",
-    tier: "pro",
+    subject_type: "user",
+
+    max_org_seats: null,
+
+    max_free_orgs: 2,
     display_name: "专业版 Pro",
     description: "高频 AI 编排与团队协作",
     currency: "CNY",
@@ -236,7 +245,6 @@ const SAMPLE_ADMIN_OVERVIEW: AdminBillingOverview = {
     pending_orders: 0,
     revenue_by_currency: { CNY: 3900 },
     active_subscriptions: 1,
-    active_subscriptions_by_tier: { pro: 1 },
   },
   settings: {
     default_currency: "CNY",
@@ -244,6 +252,8 @@ const SAMPLE_ADMIN_OVERVIEW: AdminBillingOverview = {
     order_expire_minutes: 30,
     grace_period_days: 3,
     enforcement_enabled: false,
+    subscription_management_enabled: true,
+    checkout_enabled: true,
     contact_email: "billing@oncue.test",
     invoice_note: "如需发票请联系管理员",
     updated_at: null,
@@ -258,26 +268,31 @@ const SAMPLE_BILLING_ME: BillingUserSummary = {
     default_currency: "CNY",
     enabled_currencies: SAMPLE_CURRENCIES,
     enforcement_enabled: true,
+    subscription_management_enabled: true,
+    checkout_enabled: true,
     grace_period_days: 3,
     contact_email: "billing@oncue.test",
     invoice_note: "",
   },
   subscription: {
     subscription_id: null,
+    subject_type: "user",
+    subject_id: "u_admin_1",
     plan_id: "free",
     plan_name: "免费版",
-    plan_tier: "free",
     billing_cycle: "manual",
     status: "free",
     channel_id: "",
+    external_subscription_active: false,
     current_period_start: null,
     current_period_end: null,
     cancel_at_period_end: false,
   },
   entitlement: {
+    subject_type: "user",
+    subject_id: "u_admin_1",
     plan_id: "free",
     plan_name: "免费版",
-    plan_tier: "free",
     subscription_status: "free",
     daily_ai_limit: 20,
     used_ai_today: 2,
@@ -285,6 +300,8 @@ const SAMPLE_BILLING_ME: BillingUserSummary = {
     unlimited_reason: null,
     max_team_members: 5,
     max_owned_scope_members: 1,
+    max_org_seats: null,
+    max_free_orgs: 2,
     max_attachment_bytes: 10 * 1024 * 1024,
     max_storage_bytes: 200 * 1024 * 1024,
     used_storage_bytes: 1024,
@@ -296,6 +313,8 @@ const SAMPLE_BILLING_PLANS_RES: BillingPlansResponse = {
   default_currency: "CNY",
   enabled_currencies: SAMPLE_CURRENCIES,
   enforcement_enabled: true,
+  subscription_management_enabled: true,
+  checkout_enabled: true,
   plans: SAMPLE_PLANS,
   channels: [
     {
@@ -328,6 +347,9 @@ function makeCapabilities(billingEnabled: boolean): Capabilities {
       ? {
           edition: "commercial",
           billing_enabled: true,
+          subscription_management: true,
+          checkout_enabled: true,
+          quota_enforcement_enabled: true,
           extensions: [
             {
               extension_id: "example-billing",
@@ -340,6 +362,9 @@ function makeCapabilities(billingEnabled: boolean): Capabilities {
       : {
           edition: "community",
           billing_enabled: false,
+          subscription_management: false,
+          checkout_enabled: false,
+          quota_enforcement_enabled: false,
           extensions: [],
         },
   };
@@ -355,12 +380,16 @@ function mockAdminBilling() {
 
 async function selectCueOption(trigger: HTMLElement, optionName: string | RegExp) {
   fireEvent.click(trigger);
-  fireEvent.click(await screen.findByRole("option", { name: optionName }));
+  const option = await screen.findByRole("option", { name: optionName });
+  await act(async () => {
+    fireEvent.click(option);
+  });
 }
 
 describe("Contract-driven commercial billing UI visibility and flows", () => {
   beforeEach(() => {
     vi.spyOn(api, "listNotifications").mockResolvedValue({ items: [], unread_count: 0, total: 0 });
+    vi.spyOn(api, "listOrganizations").mockResolvedValue({ items: [] });
     useUIStore.setState({
       settingsOpen: false,
       settingsTab: "account",
@@ -606,6 +635,38 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
       qr_code_url: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
       expires_at: "2026-12-02T17:00:00+08:00",
     };
+    const quoteSpy = vi.spyOn(billingApi, "quoteCheckout").mockResolvedValue({
+      quote: {
+        eligible: true,
+        subject_type: "user",
+        subject_id: "u_admin_1",
+        plan_id: "pro",
+        plan_name: "专业版 Pro",
+        billing_cycle: "yearly",
+        order_kind: "new",
+        currency: "CNY",
+        standard_price_cents: 39000,
+        credit_applied_cents: 0,
+        amount_cents: 39000,
+        current_plan_id: "free",
+        current_plan_name: "免费版",
+        current_billing_cycle: "manual",
+        current_period_end: null,
+        projected_period_start: "2026-12-02T00:00:00+08:00",
+        projected_period_end: "2027-12-02T00:00:00+08:00",
+        next_renewal_price_cents: 39000,
+        quota_decreases: [
+          { field: "daily_ai_limit", current_limit: 50, new_limit: 30 },
+        ],
+        requires_quota_decrease_ack: true,
+        scheduled_segments_count: 0,
+        reason_code: null,
+        reason_message: null,
+        quote_snapshot_hash: "qhash_123",
+        expires_at: "2026-12-02T17:00:00+08:00",
+        credit_items: [],
+      },
+    });
     const checkoutSpy = vi.spyOn(billingApi, "checkout").mockResolvedValue(checkoutRes);
 
     useUIStore.setState({ settingsOpen: true, settingsTab: "billing" });
@@ -633,30 +694,46 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
 
     const currencySelect = screen.getByRole("combobox", { name: "选择结算币种" });
     await selectCueOption(currencySelect, /USD/);
-    await waitFor(() => {
-      expect(listPlansSpy).toHaveBeenCalledWith("USD");
-    });
+    expect(listPlansSpy).toHaveBeenCalledWith("USD", "user");
 
-    // Switch back to CNY + Alipay and trigger QR checkout
+    // Switch back to CNY + Alipay and request quote -> confirm decrease ack -> QR checkout
     await selectCueOption(currencySelect, /CNY/);
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "立即开通" })).toBeInTheDocument();
-    });
+    expect(listPlansSpy).toHaveBeenCalledWith("CNY", "user");
+    expect(screen.getByRole("button", { name: "立即开通" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "立即开通" }));
     await waitFor(() => {
+      expect(quoteSpy).toHaveBeenCalledWith({
+        subject_type: "user",
+        subject_id: undefined,
+        plan_id: "pro",
+        billing_cycle: "yearly",
+        currency: "CNY",
+      });
+      expect(screen.getByText("确认并支付")).toBeDisabled();
+    });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "确认并支付" }));
+    await waitFor(() => {
       expect(checkoutSpy).toHaveBeenCalledWith(
         expect.objectContaining({
+          subject_type: "user",
           plan_id: "pro",
           billing_cycle: "yearly",
           payment_channel: "alipay",
           currency: "CNY",
+          quote_snapshot_hash: "qhash_123",
+          ack_quota_decrease: true,
         }),
         expect.stringMatching(/^chk_/)
       );
       const qrImg = screen.getByAltText("支付二维码") as HTMLImageElement;
       expect(qrImg).toBeInTheDocument();
       expect(qrImg.src).toContain("data:image/svg+xml;base64,");
+      expect(getMeSpy).toHaveBeenCalledTimes(2);
+    });
+    await act(async () => {
+      await Promise.resolve();
     });
   });
 

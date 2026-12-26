@@ -61,6 +61,8 @@ class ScheduleService:
         include_flex: bool = True,
     ) -> ScheduleOverviewDict:
         ensure_permission(principal, "schedule:read")
+        if principal.principal_type == "bot" and principal.bot_kind != "personal":
+            raise ForbiddenScopeError(tr("privacy.bot_personal_endpoint_denied"), code="BOT_PERSONAL_ENDPOINT_DENIED")
         if not principal.user_id:
             raise ForbiddenScopeError(tr("sched.personal_user_required"))
         uid = principal.user_id
@@ -126,6 +128,8 @@ class ScheduleService:
 
     def get_my_inbox(self, principal: Principal) -> InboxSnapshotDict:
         ensure_permission(principal, "schedule:read")
+        if principal.principal_type == "bot" and principal.bot_kind != "personal":
+            raise ForbiddenScopeError(tr("privacy.bot_personal_endpoint_denied"), code="BOT_PERSONAL_ENDPOINT_DENIED")
         if not principal.user_id:
             raise ForbiddenScopeError(tr("sched.inbox_user_required"))
         uid = principal.user_id
@@ -245,12 +249,16 @@ class ScheduleService:
         limit: int = 20,
     ) -> SearchResultDict:
         ensure_permission(principal, "tasks:read")
+        if principal.principal_type == "bot" and principal.bot_kind != "personal":
+            raise ForbiddenScopeError(tr("privacy.bot_personal_endpoint_denied"), code="BOT_PERSONAL_ENDPOINT_DENIED")
         q = query.strip()
         if not q:
             return {"tasks": [], "facts": [], "members": []}
 
         with self._uow() as uow:
-            if principal.user_id:
+            if principal.principal_type == "bot":
+                scope_ids = list(principal.allowed_scope_ids or ())
+            elif principal.user_id:
                 user = uow.users.get_by_id(principal.user_id)
                 scope_ids = list_accessible_scope_ids(uow, user) if user else []
             else:
@@ -258,7 +266,7 @@ class ScheduleService:
 
             if principal.allowed_scope_ids is not None:
                 scope_ids = [s for s in scope_ids if s in principal.allowed_scope_ids]
-            if principal.principal_type == "bot":
+            if principal.principal_type == "bot" and principal.bot_kind != "personal":
                 scope_ids = [s for s in scope_ids if not is_personal_scope(s)]
 
             tasks = uow.tasks.search_tasks(q, scope_ids, include_archive=include_archive, limit=limit)

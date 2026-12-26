@@ -24,12 +24,33 @@ def personal_scope_owner(scope_id: str) -> str | None:
     return scope_id.split("/", 1)[1]
 
 
-def ensure_permission(principal: Principal, perm: str) -> None:
-    if not principal.has_perm(perm):
+def ensure_permission(principal: Principal, perm: str, *, scope_id: str | None = None) -> None:
+    if not principal.has_perm(perm, scope_id=scope_id):
         raise ForbiddenScopeError(
             t("privacy.missing_permission"),
-            meta={"required_permission": perm},
+            meta={"required_permission": perm, **({"scope_id": scope_id} if scope_id else {})},
         )
+
+
+def ensure_not_non_personal_bot(principal: Principal, detail: str | None = None) -> None:
+    """Reject workspace and organization Bots from `/me/*` and personal endpoints."""
+    if principal.principal_type == "bot" and principal.bot_kind != "personal":
+        raise ForbiddenScopeError(
+            detail or t("privacy.bot_personal_endpoint_denied"),
+            code="BOT_PERSONAL_ENDPOINT_DENIED",
+        )
+
+
+def ensure_human_or_pat(principal: Principal, detail: str | None = None, *, allow_pat: bool = True) -> None:
+    """Ensure caller is an interactive user session (or optionally PAT), never a Bot or bridge."""
+    allowed = {"user", "pat"} if allow_pat else {"user"}
+    if principal.principal_type not in allowed or not principal.user_id:
+        if principal.principal_type == "bot":
+            raise ForbiddenScopeError(
+                detail or t("privacy.bot_action_denied"),
+                code="BOT_PERSONAL_ENDPOINT_DENIED",
+            )
+        raise ForbiddenScopeError(detail or t("privacy.missing_permission"))
 
 
 def _has_shared_peer_access(
@@ -58,11 +79,25 @@ def ensure_scope_access(
     member_scope_ids: set[str] | None = None,
     write: bool = False,
 ) -> None:
-    """Enforce personal isolation, token scope pinning, and 3-tier scope boundaries."""
+    """Enforce personal isolation, Bot explicit grants, token scope pinning, and 3-tier scope boundaries."""
     if principal.principal_type == "bridge":
         raise ForbiddenScopeError(t("privacy.bridge_endpoint_denied"))
 
-    if principal.allowed_scope_ids is not None and scope_id not in principal.allowed_scope_ids:
+    # Bots must have an explicit, active scope grant; empty or None fails closed.
+    if principal.principal_type == "bot":
+        if principal.allowed_scope_ids is None or scope_id not in principal.allowed_scope_ids:
+            raise ForbiddenScopeError(
+                t("privacy.token_scope_denied"),
+                code="BOT_SCOPE_DENIED",
+                meta={"scope_id": scope_id},
+            )
+        if principal.bot_scope_grants is not None and scope_id not in principal.bot_scope_grants:
+            raise ForbiddenScopeError(
+                t("privacy.token_scope_denied"),
+                code="BOT_SCOPE_DENIED",
+                meta={"scope_id": scope_id},
+            )
+    elif principal.allowed_scope_ids is not None and scope_id not in principal.allowed_scope_ids:
         raise ForbiddenScopeError(
             t("privacy.token_scope_denied"),
             meta={"scope_id": scope_id},
@@ -71,9 +106,25 @@ def ensure_scope_access(
     if is_personal_scope(scope_id):
         owner = personal_scope_owner(scope_id)
         if principal.principal_type == "bot":
-            raise ForbiddenScopeError(t("privacy.bot_personal_denied"))
+            if principal.bot_kind != "personal" or principal.user_id != owner:
+                raise ForbiddenScopeError(t("privacy.bot_personal_denied"), code="BOT_PERSONAL_DENIED")
+            if write and not principal.allow_direct_write:
+                raise ForbiddenScopeError(
+                    t("privacy.bot_direct_write_denied"),
+                    code="BOT_DIRECT_WRITE_REQUIRES_GRANT",
+                )
+            return
         if principal.user_id != owner:
             raise ForbiddenScopeError(t("privacy.personal_owner_only"))
+        return
+
+    # Bots with explicit scope grants operate strictly on granted scopes (never via SHARED peer expansion).
+    if principal.principal_type == "bot":
+        if principal.bot_kind == "personal":
+            if not is_member:
+                raise ForbiddenScopeError(t("privacy.scope_denied"), meta={"scope_id": scope_id})
+            return
+        # Workspace & organization Bots are authorized strictly by their active scope grant.
         return
 
     if is_member:

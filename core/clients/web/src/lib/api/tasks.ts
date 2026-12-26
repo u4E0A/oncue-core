@@ -163,6 +163,13 @@ export const tasksApi = {
       body: JSON.stringify(payload),
       signal: options?.signal,
     }),
+  listRuns: (status?: string, limit = 30) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (status) qs.set("status", status);
+    return request<{ items: RunRecord[] }>(`/api/v1/runs?${qs}`);
+  },
+  getRun: (runId: string) =>
+    request<{ run: RunRecord }>(`/api/v1/runs/${encodeURIComponent(runId)}`),
   resumeRun: (runId: string, resume: Record<string, unknown>) =>
     request<{ run: RunRecord }>(`/api/v1/runs/${encodeURIComponent(runId)}/resume`, {
       method: "POST",
@@ -184,6 +191,14 @@ export const tasksApi = {
       { method: "POST", body: fd }
     );
   },
+  transferTaskAttachment: (
+    attachmentId: string,
+    payload: { to_owner_type: "user" | "organization"; to_owner_id: string; reason?: string }
+  ) =>
+    request<{ attachment: TaskAttachmentItem; audit: Record<string, unknown> }>(
+      `/api/v1/attachments/${encodeURIComponent(attachmentId)}/transfer`,
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
   deleteTaskAttachment: (attachmentId: string) =>
     request<{ deleted: boolean; attachment_id: string }>(
       `/api/v1/attachments/${encodeURIComponent(attachmentId)}`,

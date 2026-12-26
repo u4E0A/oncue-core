@@ -87,7 +87,7 @@ class MySQLConnectionPool:
         try:
             try:
                 raw = self._idle.get_nowait()
-                raw.ping(reconnect=True)
+                raw.ping(reconnect=False)
             except queue.Empty:
                 raw = self._new_conn()
             except Exception:

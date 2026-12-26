@@ -103,12 +103,15 @@ OnCue runs all core scheduling, dependency checks, inbox triage, attachments, an
 | `ONCUE_S3_PRESIGN_TTL_SECONDS` | `300` | Presigned URL validity in seconds (`30`–`3600`) |
 | `ONCUE_S3_AUTO_CREATE_BUCKET` | `false` | Automatically create missing bucket on startup |
 
-### Extension & Quota Runtime Flags
+### Extension & Multi-Instance Coordination Flags
 
 | Variable | Default | Description |
 | -------- | ------- | ----------- |
-| `ONCUE_QUOTA_ENFORCEMENT_ENABLED` | `false` | Keeps community self-hosted deployments unlimited unless overridden by an extension |
-| `ONCUE_COMMERCIAL_EXTENSIONS_ENABLED` | `true` | Enables discovering packages registered under the `oncue.extensions.commercial` Python SPI |
+| `ONCUE_COMMERCIAL_EXTENSIONS_ENABLED` | `true` | Enables discovering packages registered under the `oncue.extensions.commercial` Python SPI (v2) |
+| `ONCUE_REQUIRE_COMMERCIAL_EXTENSION` | `false` | Fail startup when no compatible commercial extension is loaded |
+| `ONCUE_REDIS_URL` | `""` | Optional Redis DSN enabling multi-instance coordination (`redis://...`); requires PostgreSQL/MySQL and S3 storage |
+| `ONCUE_REDIS_KEY_PREFIX` | `oncue` | Key namespace prefix for Redis Pub/Sub channels, rate limits, and cancellation signals |
+| `ONCUE_NODE_ID` | *(auto-generated)* | Optional explicit node identifier reported in `/readyz` and `/api/v1/admin/overview` |
 
 ### MCP CLI Environment Variable
 

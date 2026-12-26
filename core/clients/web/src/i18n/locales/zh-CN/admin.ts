@@ -287,7 +287,7 @@ const adminZh = {
   "admin.ai.byokAria": "允许用户自定义个人 API Key",
   "admin.ai.freeDailyLimit": "免费版每日 AI 额度（次/天）",
   "admin.ai.proDailyLimit": "专业版每日 AI 额度（次/天）",
-  "admin.ai.quotaOffNote": "当前未启用每日调用限额；如需开启配额控制，请配置环境变量 ONCUE_QUOTA_ENFORCEMENT_ENABLED=true。",
+  "admin.ai.quotaOffNote": "当前为社区模式，未启用每日调用限额。",
   "admin.ai.savedQuota": "站点 AI 模型与额度设置已保存",
   "admin.ai.saved": "AI 模型配置已保存",
   "admin.ai.saveBtn": "保存 AI 配置",
@@ -365,6 +365,12 @@ const adminZh = {
   "admin.audit.empty": "暂无审计记录",
   "admin.audit.pagination_one": "共 {total} 条记录 · 第 {page} / {pages} 页",
   "admin.audit.pagination_other": "共 {total} 条记录 · 第 {page} / {pages} 页",
+  "admin.ai.quotaManagedNote": "每日 AI 配额与套餐上限由已启用的商业计费扩展统一维护。",
+  "admin.overview.runtimeLabel": "协同模式",
+  "admin.overview.coordMemory": "单进程（内存）",
+  "admin.overview.coordRedis": "多实例（Redis）",
+  "admin.overview.redisHealthy": "正常",
+  "admin.overview.redisUnhealthy": "不可达",
 } as const satisfies Record<keyof typeof adminEn, string>;
 
 const _check: AssertCatalogMatch<typeof adminEn, typeof adminZh> = adminZh;

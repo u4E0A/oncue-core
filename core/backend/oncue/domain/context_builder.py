@@ -1,4 +1,4 @@
-"""Deterministic ContextBuilder: enforces 3-tier scope isolation and <=2K token hot-graph budget."""
+"""Deterministic ContextBuilder: enforces 3-tier scope isolation, Bot grant intersection, and <=2K token budget."""
 
 from __future__ import annotations
 
@@ -44,6 +44,9 @@ class ContextBuilder:
         principal: Principal,
         scope_id: str,
     ) -> BuiltContext:
+        is_bot = principal.principal_type == "bot"
+        granted_scopes: frozenset[str] | None = principal.allowed_scope_ids
+
         if is_personal_scope(scope_id):
             ensure_scope_access(principal, scope_id, is_member=True, write=False)
             hot = [t for t in uow.tasks.list_tasks_in_scope(scope_id, include_done=False) if t.state != TaskState.DONE]
@@ -65,7 +68,7 @@ class ContextBuilder:
         links = uow.scopes.list_links(scope_id)
         member_scope_ids = (
             {s.scope_id for s in uow.scopes.list_scopes_for_user(principal.user_id)}
-            if (not is_member and links and principal.user_id)
+            if (not is_member and not is_bot and links and principal.user_id)
             else None
         )
         ensure_scope_access(
@@ -76,13 +79,15 @@ class ContextBuilder:
         fact_scope_ids: list[str] = [scope_id]
         hot_tasks: list[TaskCard] = list(uow.tasks.list_tasks_in_scope(scope_id, include_done=False))
 
-        # Traverse parent chain for SCOPED public facts inheritance
+        # Traverse parent chain for SCOPED public facts inheritance.
+        # For Bots and scope-pinned tokens, ONLY include parents explicitly granted to this principal.
         parent_scopes: list[str] = []
         cursor_parent = scope.parent_scope_id if scope else None
         visited_parents: set[str] = set()
         while cursor_parent and cursor_parent not in visited_parents:
             visited_parents.add(cursor_parent)
-            parent_scopes.append(cursor_parent)
+            if granted_scopes is None or cursor_parent in granted_scopes:
+                parent_scopes.append(cursor_parent)
             p_scope = uow.scopes.get_scope(cursor_parent)
             cursor_parent = p_scope.parent_scope_id if p_scope else None
 
@@ -91,6 +96,12 @@ class ContextBuilder:
             for link in links
             if link.tier == ScopeTier.SHARED
         ]
+        # Never expand SHARED peers beyond a Bot's or pinned token's explicit scope grant intersection.
+        if is_bot or granted_scopes is not None:
+            shared_peer_ids = [
+                pid for pid in shared_peer_ids if granted_scopes is not None and pid in granted_scopes
+            ]
+
         scoped_peer_ids = [
             (link.target_scope_id if link.source_scope_id == scope_id else link.source_scope_id)
             for link in links
@@ -172,7 +183,6 @@ class ContextBuilder:
 
         used_tokens = _estimate_tokens(str(members) + str(fact_dicts))
         packed_tasks: list[dict[str, Any]] = []
-        # Deterministic sort: soonest due tasks first, then latest created
         sorted_tasks = sorted(
             hot_tasks,
             key=lambda t: (

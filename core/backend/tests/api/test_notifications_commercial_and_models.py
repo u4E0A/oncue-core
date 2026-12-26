@@ -14,14 +14,16 @@ from fastapi import APIRouter
 from oncue.adapters.registry import PluginRegistry, discover_plugins
 from oncue.api.app import create_app
 from oncue.domain.commercial import (
+    COMMERCIAL_SPI_VERSION,
     CheckoutSessionRequest,
     CheckoutSessionResult,
+    CommercialCapabilities,
     EntitlementSnapshot,
     PaymentWebhookResult,
     PlanDefinition,
 )
 from oncue.domain.errors import AIQuotaExceededError
-from oncue.domain.models import InstanceSettings, User
+from oncue.domain.models import InstanceSettings, SubjectType
 from oncue.infra.config import Settings
 
 
@@ -71,13 +73,15 @@ async def test_notification_center_lifecycle_and_star_broadcast(tmp_path: Path) 
             assert sc_resp.status_code == 201
             scope_id = sc_resp.json()["scope"]["scope_id"]
 
+            r_mem_hdr = member_hdr
+            await client.patch("/api/v1/me/preferences", json={"direct_add_policy": "anyone"}, headers=r_mem_hdr)
             async with container.event_bus.subscribe(user_id=member_id, scope_id=None) as (_, added):
                 add_resp = await client.post(
                     f"/api/v1/scopes/{scope_id}/members/add-user",
                     json={"target_username": "zhouyue"},
                     headers=admin_hdr,
                 )
-                assert add_resp.status_code == 201
+                assert add_resp.status_code == 200
                 event = added.get_nowait()
                 assert event.event_type == "member.added"
                 assert event.scope_id == scope_id
@@ -328,11 +332,20 @@ async def test_commercial_spi_extension_wiring_and_capabilities(
     class _SampleBillingProvider:
         provider_id = "sample_billing"
 
-        def list_plans(self) -> list[PlanDefinition]:
+        def capabilities(self) -> CommercialCapabilities:
+            return CommercialCapabilities(
+                billing_enabled=True,
+                subscription_management=True,
+                checkout_enabled=True,
+                quota_enforcement_enabled=True,
+            )
+
+        def list_plans(self, *, subject_type: SubjectType | None = None) -> list[PlanDefinition]:
+            _ = subject_type
             return [
                 PlanDefinition(
                     plan_id="pro_monthly",
-                    tier="pro",
+                    subject_type="user",
                     display_name="专业版",
                     monthly_price_cents=4900,
                     daily_ai_limit=500,
@@ -340,15 +353,22 @@ async def test_commercial_spi_extension_wiring_and_capabilities(
             ]
 
         def resolve_entitlement(
-            self, user: User, settings: InstanceSettings
+            self, subject_type: SubjectType, subject_id: str, settings: InstanceSettings
         ) -> EntitlementSnapshot:
-            _ = user, settings
+            _ = settings
             return EntitlementSnapshot(
-                plan_tier="pro",
+                subject_type=subject_type,
+                subject_id=subject_id,
                 daily_limit=500,
                 unlimited_reason=None,
                 subscription_status="active",
+                plan_id="pro_monthly",
+                plan_name="专业版",
             )
+
+        def has_active_paid_obligations(self, subject_type: SubjectType, subject_id: str) -> bool:
+            _ = subject_type, subject_id
+            return False
 
         def create_checkout(self, req: CheckoutSessionRequest) -> CheckoutSessionResult:
             return CheckoutSessionResult(
@@ -368,12 +388,14 @@ async def test_commercial_spi_extension_wiring_and_capabilities(
         extension_id = "oncue-cloud-billing"
         display_name = "OnCue Cloud Billing"
         version = "1.0.0"
+        spi_version = COMMERCIAL_SPI_VERSION
 
         def __init__(self) -> None:
-            self.migrated_path: Path | None = None
+            self.migrated = False
 
-        def run_migrations(self, db_path: Path) -> None:
-            self.migrated_path = db_path
+        def run_storage_migrations(self, container: Any) -> None:
+            _ = container
+            self.migrated = True
 
         def billing_provider(self, container: Any) -> _SampleBillingProvider:
             _ = container
@@ -404,13 +426,12 @@ async def test_commercial_spi_extension_wiring_and_capabilities(
 
     settings = Settings(
         data_dir=tmp_path / "commercial_spi_data",
-        quota_enforcement_enabled=False,
         commercial_extensions_enabled=True,
     )
     app = create_app(settings)
 
     async with app.router.lifespan_context(app):
-        assert sample_ext.migrated_path == settings.sqlite_path
+        assert sample_ext.migrated is True
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             # First user admin, second user normal member so billing entitlement is exercised
@@ -450,7 +471,7 @@ async def test_commercial_spi_extension_wiring_and_capabilities(
             assert caps_json["commercial"]["edition"] == "commercial"
             assert caps_json["commercial"]["billing_enabled"] is True
             assert caps_json["commercial"]["extensions"][0]["extension_id"] == "oncue-cloud-billing"
-            assert caps_json["ai_quota"]["plan_tier"] == "pro"
+            assert caps_json["ai_quota"]["plan_id"] == "pro_monthly"
             assert caps_json["ai_quota"]["daily_limit"] == 500
 
             # Admin overview exposes commercial info
@@ -479,15 +500,25 @@ async def test_commercial_spi_storage_migrations_and_member_attachment_limits(
     class _QuotaBillingProvider:
         provider_id = "quota_billing"
 
-        def list_plans(self) -> list[PlanDefinition]:
+        def capabilities(self) -> CommercialCapabilities:
+            return CommercialCapabilities(
+                billing_enabled=True,
+                subscription_management=True,
+                checkout_enabled=True,
+                quota_enforcement_enabled=True,
+            )
+
+        def list_plans(self, *, subject_type: SubjectType | None = None) -> list[PlanDefinition]:
+            _ = subject_type
             return []
 
         def resolve_entitlement(
-            self, user: User, settings: InstanceSettings
+            self, subject_type: SubjectType, subject_id: str, settings: InstanceSettings
         ) -> EntitlementSnapshot:
-            _ = user, settings
+            _ = settings
             return EntitlementSnapshot(
-                plan_tier="free",
+                subject_type=subject_type,
+                subject_id=subject_id,
                 daily_limit=10,
                 subscription_status="free",
                 plan_id="free",
@@ -496,6 +527,10 @@ async def test_commercial_spi_storage_migrations_and_member_attachment_limits(
                 max_attachment_bytes=12,
                 max_storage_bytes=16,
             )
+
+        def has_active_paid_obligations(self, subject_type: SubjectType, subject_id: str) -> bool:
+            _ = subject_type, subject_id
+            return False
 
         def create_checkout(self, req: CheckoutSessionRequest) -> CheckoutSessionResult:
             return CheckoutSessionResult(
@@ -515,12 +550,10 @@ async def test_commercial_spi_storage_migrations_and_member_attachment_limits(
         extension_id = "storage-aware-ext"
         display_name = "Storage Aware Ext"
         version = "1.0.0"
+        spi_version = COMMERCIAL_SPI_VERSION
 
         def __init__(self) -> None:
             self.storage_migrated_backend: str | None = None
-
-        def run_migrations(self, db_path: Path) -> None:
-            _ = db_path
 
         def run_storage_migrations(self, container: Any) -> None:
             self.storage_migrated_backend = container.storage_backend
@@ -584,11 +617,15 @@ async def test_commercial_spi_storage_migrations_and_member_attachment_limits(
                 json={"username": "member1", "display_name": "成员1", "password": "password123"},
             )
             assert r_m1.status_code == 200
+            m1_hdr = {"Authorization": f"Bearer {r_m1.json()['session_token']}"}
+            await client.patch("/api/v1/me/preferences", json={"direct_add_policy": "anyone"}, headers=m1_hdr)
             r_m2 = await client.post(
                 "/api/v1/auth/register",
                 json={"username": "member2", "display_name": "成员2", "password": "password123"},
             )
             assert r_m2.status_code == 200
+            m2_hdr = {"Authorization": f"Bearer {r_m2.json()['session_token']}"}
+            await client.patch("/api/v1/me/preferences", json={"direct_add_policy": "anyone"}, headers=m2_hdr)
 
             sc_resp = await client.post(
                 "/api/v1/scopes",
@@ -604,7 +641,7 @@ async def test_commercial_spi_storage_migrations_and_member_attachment_limits(
                 json={"target_username": "member1"},
                 headers=owner_hdr,
             )
-            assert add1.status_code == 201
+            assert add1.status_code == 200
 
             # 3rd member blocked with PLAN_LIMIT_EXCEEDED
             add2 = await client.post(
@@ -686,38 +723,60 @@ async def test_commercial_spi_storage_migrations_and_member_attachment_limits(
 
 @pytest.mark.asyncio
 async def test_atomic_ai_quota_concurrency_race_protection(tmp_path: Path) -> None:
-    settings = Settings(
-        data_dir=tmp_path / "ai_race_data",
-        quota_enforcement_enabled=True,
-    )
+    settings = Settings(data_dir=tmp_path / "ai_race_data")
     app = create_app(settings)
+
+    class _RaceBillingProvider:
+        provider_id = "race_billing"
+
+        def capabilities(self) -> CommercialCapabilities:
+            return CommercialCapabilities(
+                billing_enabled=True,
+                subscription_management=False,
+                checkout_enabled=False,
+                quota_enforcement_enabled=True,
+            )
+
+        def list_plans(self, *, subject_type: SubjectType | None = None) -> list[PlanDefinition]:
+            _ = subject_type
+            return []
+
+        def resolve_entitlement(
+            self, subject_type: SubjectType, subject_id: str, inst: InstanceSettings
+        ) -> EntitlementSnapshot:
+            _ = inst
+            return EntitlementSnapshot(
+                subject_type=subject_type,
+                subject_id=subject_id,
+                daily_limit=3,
+                subscription_status="free",
+                plan_id="free",
+                plan_name="Free",
+            )
+
+        def has_active_paid_obligations(self, subject_type: SubjectType, subject_id: str) -> bool:
+            _ = subject_type, subject_id
+            return False
+
+        def create_checkout(self, req: CheckoutSessionRequest) -> CheckoutSessionResult:
+            raise AssertionError(req)
+
+        def handle_webhook(self, *, headers: dict[str, str], raw_body: bytes) -> PaymentWebhookResult:
+            raise AssertionError(headers)
+
+        def health_summary(self) -> dict[str, Any]:
+            return {"ok": True}
 
     async with app.router.lifespan_context(app):
         container = app.state.container
+        container.billing_provider = _RaceBillingProvider()
+        container.auth_service.set_billing_provider(container.billing_provider)
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            r_adm = await client.post(
+            await client.post(
                 "/api/v1/auth/register",
                 json={"username": "raceadmin", "display_name": "Admin", "password": "password123"},
             )
-            adm_tok = r_adm.json()["session_token"]
-            adm_step = await client.post(
-                "/api/v1/admin/auth/step-up",
-                json={"password": "password123"},
-                headers={"Authorization": f"Bearer {adm_tok}"},
-            )
-            adm_hdr = {
-                "Authorization": f"Bearer {adm_tok}",
-                "X-Admin-Token": adm_step.json()["admin_token"],
-            }
-            assert (
-                await client.patch(
-                    "/api/v1/admin/settings",
-                    json={"free_daily_ai_limit": 3},
-                    headers=adm_hdr,
-                )
-            ).status_code == 200
-
             r_usr = await client.post(
                 "/api/v1/auth/register",
                 json={"username": "burstuser", "display_name": "Burst", "password": "password123"},

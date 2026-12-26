@@ -73,8 +73,6 @@ class InstanceSettingsPatch:
     llm_api_key: str | None = None
     clear_llm_api_key: bool = False
     allow_user_byok: bool | None = None
-    free_daily_ai_limit: int | None = None
-    pro_daily_ai_limit: int | None = None
 
 
 class _FieldPatchTracker:
@@ -225,14 +223,6 @@ def _apply_llm_settings(
         summary_parts.append(
             t("admin.audit.byok_on" if patch.allow_user_byok else "admin.audit.byok_off", locale=audit_locale)
         )
-    if patch.free_daily_ai_limit is not None:
-        if not (0 <= patch.free_daily_ai_limit <= 100000):
-            raise ValidationError(t("admin.ai_limit_free_range"))
-        llm_changed |= tracker.set_if_changed("free_daily_ai_limit", patch.free_daily_ai_limit)
-    if patch.pro_daily_ai_limit is not None:
-        if not (0 <= patch.pro_daily_ai_limit <= 1000000):
-            raise ValidationError(t("admin.ai_limit_pro_range"))
-        llm_changed |= tracker.set_if_changed("pro_daily_ai_limit", patch.pro_daily_ai_limit)
     return llm_changed
 
 
@@ -381,8 +371,6 @@ class AdminSettingsMixin:
         llm_api_key: str | None = None,
         clear_llm_api_key: bool = False,
         allow_user_byok: bool | None = None,
-        free_daily_ai_limit: int | None = None,
-        pro_daily_ai_limit: int | None = None,
     ) -> tuple[InstanceSettings, bool, list[DomainEvent]]:
         if patch is None:
             patch = InstanceSettingsPatch(
@@ -412,8 +400,6 @@ class AdminSettingsMixin:
                 llm_api_key=llm_api_key,
                 clear_llm_api_key=clear_llm_api_key,
                 allow_user_byok=allow_user_byok,
-                free_daily_ai_limit=free_daily_ai_limit,
-                pro_daily_ai_limit=pro_daily_ai_limit,
             )
 
         summary_parts: list[str] = []

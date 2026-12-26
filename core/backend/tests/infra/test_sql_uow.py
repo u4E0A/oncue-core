@@ -41,7 +41,6 @@ def test_user_and_event_share_commit_and_implicit_rollback(sqlite_uow_factory: C
         created_at=now,
         email_verified_at=now,
         is_instance_admin=True,
-        plan_tier="pro",
     )
     with sqlite_uow_factory() as uow:
         _save_user_and_event(uow, user, "committed")

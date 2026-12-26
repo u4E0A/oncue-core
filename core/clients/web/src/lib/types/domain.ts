@@ -24,11 +24,18 @@ export type Rigidity = "HARD_LOCK" | "NEGOTIABLE";
 export type TimeMode = "EXACT" | "FLEXIBLE" | "TBD";
 export type ScopeTier = "SHARED" | "SCOPED" | "FEDERATED";
 export type CalMode = "timeline" | "week" | "board";
-export type NavTarget = "me" | "inbox" | "facts" | `team:${string}`;
-export type PlanTier = "free" | "pro" | "unlimited";
+export type NavTarget = "me" | "inbox" | "facts" | "orgs" | `team:${string}`;
+export type SubjectType = "user" | "organization";
+export type BotKind = "personal" | "workspace" | "organization";
+export type OrgRole = "OWNER" | "ADMIN" | "MEMBER";
+export type SearchVisibility = "public" | "exact_username" | "shared_scope_only" | "hidden";
+export type DirectAddPolicy = "anyone" | "shared_scope_only" | "confirm_always" | "self_join_only";
 
 export interface AIQuotaInfo {
-  plan_tier: PlanTier;
+  owner_type: SubjectType;
+  owner_id: string;
+  plan_id: string | null;
+  plan_name: string | null;
   daily_limit: number | null;
   used_today: number;
   remaining_today: number | null;
@@ -45,6 +52,8 @@ export interface UserPreferences {
   cooldown_minutes: number;
   due_soon_minutes: number;
   locale?: string | null;
+  search_visibility: SearchVisibility;
+  direct_add_policy: DirectAddPolicy;
 }
 
 export interface User {
@@ -53,7 +62,6 @@ export interface User {
   email: string | null;
   display_name: string;
   is_instance_admin?: boolean;
-  plan_tier?: PlanTier;
   email_verified?: boolean;
   email_verified_at?: string | null;
   personal_scope_id: string;
@@ -74,6 +82,7 @@ export interface Scope {
   scope_id: string;
   name: string;
   parent_scope_id: string | null;
+  organization_id?: string | null;
   liaison_user_id: string;
   accent_color: string;
   default_work_preset: string;
@@ -95,10 +104,177 @@ export interface ScopeMember {
 }
 
 export interface DirectoryUser {
+  user_id?: string | null;
   username: string;
   display_name: string;
   email_masked: string | null;
   already_in_scope: boolean;
+}
+
+export interface ScopeTargetedInvite {
+  invite_id: string;
+  scope_id: string;
+  scope_name: string;
+  inviter_name: string;
+  shadow_user_id: string | null;
+  shadow_display_name: string | null;
+  status: "pending" | "accepted" | "declined" | "revoked" | "expired";
+  expires_at: string;
+  created_at: string | null;
+}
+
+export interface Organization {
+  org_id: string;
+  name: string;
+  slug: string | null;
+  status: "active" | "archived";
+  created_by: string;
+  archived_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  my_role?: OrgRole;
+  my_status?: "active" | "suspended";
+}
+
+export interface OrganizationMember {
+  org_id: string;
+  user_id: string;
+  username?: string | null;
+  display_name?: string | null;
+  role: OrgRole;
+  status: "active" | "suspended";
+  joined_at: string | null;
+  updated_at: string | null;
+}
+
+export interface OrganizationInvite {
+  invite_id: string;
+  org_id: string;
+  org_name: string | null;
+  target_user_id?: string | null;
+  target_username?: string | null;
+  target_display_name?: string | null;
+  inviter_name?: string | null;
+  role: "ADMIN" | "MEMBER";
+  invited_by?: string;
+  status: "pending" | "accepted" | "declined" | "revoked" | "expired";
+  expires_at: string;
+  decided_at?: string | null;
+  created_at: string | null;
+}
+
+export interface MyInvitesResponse {
+  scope_invites: ScopeTargetedInvite[];
+  org_invites: OrganizationInvite[];
+}
+
+export interface OrganizationScopeRow extends Scope {
+  joined: boolean;
+  member_count: number;
+  storage_bytes: number;
+}
+
+export interface OrganizationScopeTransfer {
+  transfer_id: string;
+  scope_id: string;
+  org_id: string;
+  kind: "adopt" | "detach";
+  status: "pending" | "approved" | "rejected" | "cancelled" | "expired";
+  from_org_id: string | null;
+  to_org_id: string | null;
+  transfer_existing_attachments: boolean;
+  attachment_policy: string;
+  requested_by: string;
+  approved_by: string | null;
+  reason: string;
+  snapshot: Record<string, unknown>;
+  expires_at: string;
+  effective_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface OrganizationUsageSummary {
+  owner_type: "organization";
+  owner_id: string;
+  plan_id: string | null;
+  plan_name: string | null;
+  occupied_seats: number;
+  max_org_seats: number | null;
+  workspace_count: number;
+  max_workspace_members: number;
+  max_team_members: number | null;
+  used_storage_bytes: number;
+  max_storage_bytes: number | null;
+  max_attachment_bytes: number | null;
+  used_ai_today: number;
+  daily_ai_limit: number | null;
+  remaining_ai_today: number | null;
+}
+
+export interface OrganizationAuditLog {
+  log_id: string;
+  org_id: string;
+  actor_user_id: string;
+  actor_label: string;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  summary: string;
+  meta: Record<string, unknown>;
+  created_at: string | null;
+}
+
+export interface BotScopeGrant {
+  grant_id: string;
+  token_id: string;
+  scope_id: string;
+  status: "pending" | "active" | "paused" | "revoked";
+  permissions: string[];
+  resource_owner_type: SubjectType;
+  resource_owner_id: string;
+  granted_by: string;
+  approved_by: string | null;
+  expires_at: string | null;
+  grant_version: number;
+  created_at: string | null;
+  updated_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface BotAuditLog {
+  log_id: string;
+  token_id: string;
+  bot_kind: BotKind;
+  org_id: string | null;
+  scope_id: string | null;
+  actor_user_id: string | null;
+  action: string;
+  target_id: string | null;
+  grant_version: number;
+  decision: "allowed" | "denied";
+  summary: string;
+  meta: Record<string, unknown>;
+  created_at: string | null;
+}
+
+export interface ApiTokenItem {
+  token_id: string;
+  token_type: "pat" | "bot" | string;
+  name: string;
+  token_prefix: string;
+  permissions?: string[];
+  allowed_scope_ids?: string[] | null;
+  bot_kind?: BotKind | null;
+  organization_id?: string | null;
+  responsible_user_id?: string | null;
+  allow_direct_write?: boolean;
+  grant_version?: number;
+  grants?: BotScopeGrant[];
+  created_at: string;
+  expires_at?: string | null;
+  revoked_at: string | null;
+  last_used_at?: string | null;
 }
 
 export interface LinkedFactSnapshot {
@@ -255,6 +431,8 @@ export interface TaskAttachmentItem {
   task_id: string;
   scope_id: string;
   uploader_id: string;
+  resource_owner_type: SubjectType;
+  resource_owner_id: string;
   filename: string;
   content_type: string;
   size_bytes: number;
@@ -427,6 +605,9 @@ export interface RunRecord {
   scope_id: string | null;
   status: "RUNNING" | "WAITING_HUMAN" | "COMPLETED" | "FAILED" | "CANCELLED";
   stage: string;
+  initiator_principal_type?: string;
+  initiator_bot_kind?: BotKind | null;
+  draft_hash?: string | null;
   interrupt_payload: {
     kind: string;
     drafts?: DraftProposal[];

@@ -1,6 +1,6 @@
 import type { ChangeEvent, Dispatch, SetStateAction } from "react";
 import { useT } from "../../../i18n";
-import type { BillingCurrency, PlanTier } from "../../../lib/types";
+import type { BillingCurrency, SubjectType } from "../../../lib/types";
 import { CueSelect } from "../../ui/CueSelect";
 import type { PlanFormState } from "./billingTypes";
 
@@ -73,17 +73,17 @@ export function BillingPlanForm({
           />
         </label>
         <label className="text-[#374151]">
-          {t("billing.form.tier")}
-          <CueSelect<PlanTier>
-            ariaLabel={t("billing.form.tier")}
+          {t("billing.form.subjectType")}
+          <CueSelect<SubjectType>
+            ariaLabel={t("billing.form.subjectType")}
             size="sm"
-            value={planForm.tier}
-            onValueChange={(v) => setPlanForm({ ...planForm, tier: v })}
+            disabled={!planForm.creating}
+            value={planForm.subject_type}
+            onValueChange={(v) => setPlanForm({ ...planForm, subject_type: v })}
             className="mt-1 w-full"
             options={[
-              { value: "free", label: t("billing.form.tierFree") },
-              { value: "pro", label: t("billing.form.tierPro") },
-              { value: "unlimited", label: t("billing.form.tierUnlimited") },
+              { value: "user", label: t("billing.subject.user") },
+              { value: "organization", label: t("billing.subject.organization") },
             ]}
           />
         </label>
@@ -139,6 +139,29 @@ export function BillingPlanForm({
             className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
           />
         </label>
+        {planForm.subject_type === "organization" ? (
+          <label className="text-[#374151]">
+            {t("billing.form.maxOrgSeats")}
+            <input
+              type="number"
+              min={1}
+              value={planForm.max_org_seats}
+              onChange={(e) => setPlanForm({ ...planForm, max_org_seats: e.target.value })}
+              className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
+            />
+          </label>
+        ) : (
+          <label className="text-[#374151]">
+            {t("billing.form.maxFreeOrgs")}
+            <input
+              type="number"
+              min={0}
+              value={planForm.max_free_orgs}
+              onChange={(e) => setPlanForm({ ...planForm, max_free_orgs: e.target.value })}
+              className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
+            />
+          </label>
+        )}
         <label className="text-[#374151]">
           {t("billing.form.maxAttachMb")}
           <input

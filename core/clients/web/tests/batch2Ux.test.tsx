@@ -121,7 +121,6 @@ function makeUser(partial: Partial<User> = {}): User {
     email: "linxi@oncue.dev",
     display_name: "林希",
     is_instance_admin: false,
-    plan_tier: "free",
     personal_scope_id: "personal/u_me",
     preferences: {
       work_preset: "STANDARD_9_18",
@@ -132,6 +131,8 @@ function makeUser(partial: Partial<User> = {}): User {
       quiet_end_min: 540,
       cooldown_minutes: 30,
       due_soon_minutes: 120,
+    search_visibility: "exact_username",
+    direct_add_policy: "confirm_always",
     },
     ...partial,
   };

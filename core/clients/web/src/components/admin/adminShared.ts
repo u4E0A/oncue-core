@@ -1,6 +1,5 @@
 import { formatIntlDate, formatIntlList, t, tPlural } from "../../i18n";
 import type { AdminAuditLogItem, AdminSettings } from "../../lib/types";
-export { PLAN_TIER_LABELS as PLAN_LABELS } from "../../lib/constants";
 export { formatBytes } from "../../lib/format";
 
 export type AdminNav =

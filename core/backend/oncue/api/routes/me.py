@@ -1,4 +1,4 @@
-"""Current-user profile lookup, preferences, BYOK LLM config, notifications, and API tokens."""
+"""Current-user profile, privacy preferences, usage, invites, BYOK LLM, notifications, and Bot/PAT tokens."""
 
 from __future__ import annotations
 
@@ -19,7 +19,13 @@ from oncue.api.schemas import (
     LLMModelsFetchRequest,
     LLMTestRequest,
     NotificationMarkAllReadRequest,
+    PatchBotGrantRequest,
     PreferencesPatchRequest,
+    UpsertBotGrantRequest,
+    bot_audit_to_dto,
+    bot_grant_to_dto,
+    organization_invite_to_dto,
+    organization_member_to_dto,
     quota_to_dto,
     token_to_dto,
     user_notification_to_dto,
@@ -28,20 +34,9 @@ from oncue.api.schemas import (
 from oncue.domain.errors import ForbiddenScopeError, UnauthorizedError
 from oncue.domain.i18n import t
 from oncue.domain.models import NotificationCategory, Principal
+from oncue.domain.rules.privacy import ensure_not_non_personal_bot
 
 router = APIRouter(prefix="/api/v1")
-
-
-def _mask_email(email: str | None, query: str) -> str | None:
-    if not email:
-        return None
-    if query.strip().lower() == email.lower():
-        return email
-    local, _, domain = email.partition("@")
-    if not domain:
-        return email
-    prefix = local[:2] if len(local) >= 2 else local[:1]
-    return f"{prefix}***@{domain}"
 
 
 @router.get("/auth/me")
@@ -50,13 +45,87 @@ async def get_me(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    ensure_not_non_personal_bot(principal)
     if not principal.user_id:
         raise UnauthorizedError(t("auth.no_personal_context"))
     user, prefs = container.auth_service.get_user_and_prefs(principal.user_id)
     return {
         "principal_type": principal.principal_type,
+        "bot_kind": principal.bot_kind,
         "user": user_to_dto(user, prefs),
     }
+
+
+@router.get("/me/usage")
+async def get_my_usage(
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    ensure_not_non_personal_bot(principal)
+    uid = require_user_id(principal, t("auth.session_required"), allow_pat=True)
+    summary = container.auth_service.get_user_usage_summary(uid)
+    ai_quota = summary["ai_quota"]
+    return {
+        **summary,
+        "ai_quota": quota_to_dto(ai_quota),  # type: ignore[arg-type]
+    }
+
+
+@router.get("/me/invites")
+async def list_my_invites(
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    ensure_not_non_personal_bot(principal)
+    require_user_id(principal, t("auth.session_required"))
+    return container.scope_service.list_my_invites(principal)
+
+
+@router.post("/me/invites/{invite_id}/accept")
+async def accept_targeted_invite(
+    invite_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    require_user_id(principal, t("auth.session_required"))
+    claimed, events = container.scope_service.accept_targeted_invite(principal, invite_id)
+    await container.event_bus.publish(events)
+    return claimed
+
+
+@router.post("/me/invites/{invite_id}/decline")
+async def decline_targeted_invite(
+    invite_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    require_user_id(principal, t("auth.session_required"))
+    inv, events = container.scope_service.decline_targeted_invite(principal, invite_id)
+    await container.event_bus.publish(events)
+    return {"invite_id": inv.invite_id, "status": inv.status}
+
+
+@router.post("/me/org-invites/{invite_id}/accept")
+async def accept_org_invite(
+    invite_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    require_user_id(principal, t("auth.session_required"))
+    mem, events = container.organization_service.accept_invite(principal, invite_id)
+    await container.event_bus.publish(events)
+    return {"member": organization_member_to_dto(mem)}
+
+
+@router.post("/me/org-invites/{invite_id}/decline")
+async def decline_org_invite(
+    invite_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    require_user_id(principal, t("auth.session_required"))
+    inv = container.organization_service.decline_invite(principal, invite_id)
+    return {"invite": organization_invite_to_dto(inv)}
 
 
 @router.get("/users/search")
@@ -67,22 +136,35 @@ async def search_users_directory(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    if not principal.user_id:
+    ensure_not_non_personal_bot(principal)
+    if not principal.user_id or principal.principal_type == "bot":
         raise ForbiddenScopeError(t("auth.directory_requires_user"))
-    matches = container.auth_service.search_directory(q, limit=limit)
+    matches, is_org_roster = container.auth_service.search_directory(
+        q,
+        caller_user_id=principal.user_id,
+        scope_id=scope_id,
+        limit=limit,
+    )
     active_ids: set[str] = set()
     if scope_id:
-        active_ids = container.scope_service.list_active_member_ids(principal, scope_id)
+        active_ids = container.scope_service.list_active_member_ids(
+            principal,
+            scope_id,
+            allow_org_admin=is_org_roster,
+        )
     return {
+        "is_org_roster": is_org_roster,
         "items": [
             {
+                "user_id": u.user_id if is_org_roster else None,
                 "username": u.username,
                 "display_name": u.display_name,
-                "email_masked": _mask_email(u.email, q),
+                # Never leak unrelated emails in directory search.
+                "email_masked": None,
                 "already_in_scope": u.user_id in active_ids,
             }
             for u in matches
-        ]
+        ],
     }
 
 
@@ -107,6 +189,8 @@ async def patch_preferences(
         due_soon_minutes=body.due_soon_minutes,
         locale=body.locale,
         locale_provided=("locale" in body.model_fields_set),
+        search_visibility=body.search_visibility,
+        direct_add_policy=body.direct_add_policy,
     )
     return {"user": user_to_dto(user, prefs)}
 
@@ -269,12 +353,13 @@ async def mark_my_notification_read(
 
 @router.get("/tokens")
 async def list_tokens(
+    organization_id: str | None = Query(default=None),
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     uid = require_user_id(principal, t("auth.tokens_list_session_only"))
-    toks = container.auth_service.list_tokens(uid)
-    return {"items": [token_to_dto(t) for t in toks]}
+    entries = container.auth_service.list_tokens_with_grants(uid, organization_id=organization_id)
+    return {"items": [token_to_dto(tok, grants) for tok, grants in entries]}
 
 
 @router.post("/tokens", status_code=201)
@@ -284,15 +369,18 @@ async def create_token(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     require_user_id(principal, t("auth.tokens_create_user_only"))
-    tok, raw = container.auth_service.create_api_token(
+    tok, raw, grants = container.auth_service.create_api_token(
         principal,
         token_type=body.token_type,
         name=body.name,
         permissions=set(body.permissions),
         allowed_scope_ids=set(body.allowed_scope_ids) if body.allowed_scope_ids else None,
         expires_days=body.expires_days,
+        bot_kind=body.bot_kind,
+        organization_id=body.organization_id,
+        allow_direct_write=body.allow_direct_write,
     )
-    return {"token": raw, "meta": token_to_dto(tok)}
+    return {"token": raw, "meta": token_to_dto(tok, grants)}
 
 
 @router.delete("/tokens/{token_id}")
@@ -303,4 +391,79 @@ async def revoke_token(
 ) -> dict[str, str]:
     uid = require_user_id(principal, t("auth.tokens_revoke_owner_only"))
     container.auth_service.revoke_token(token_id, uid)
+    await container.event_bus.revoke_connections(token_id=token_id)
     return {"status": "revoked"}
+
+
+@router.post("/tokens/{token_id}/grants", status_code=201)
+async def upsert_bot_grant(
+    token_id: str,
+    body: UpsertBotGrantRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    require_user_id(principal, t("auth.tokens_create_user_only"))
+    grant = container.auth_service.upsert_bot_grant(
+        principal,
+        token_id,
+        scope_id=body.scope_id,
+        permissions=set(body.permissions),
+        expires_days=body.expires_days,
+    )
+    if grant.status != "active":
+        await container.event_bus.revoke_connections(token_id=token_id, scope_ids=[grant.scope_id])
+    return {"grant": bot_grant_to_dto(grant)}
+
+
+@router.patch("/tokens/{token_id}/grants/{grant_id}")
+async def patch_bot_grant(
+    token_id: str,
+    grant_id: str,
+    body: PatchBotGrantRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    require_user_id(principal, t("auth.tokens_create_user_only"))
+    grant = container.auth_service.update_bot_grant(
+        principal,
+        token_id,
+        grant_id,
+        status=body.status,
+        permissions=set(body.permissions) if body.permissions is not None else None,
+    )
+    if grant.status != "active":
+        await container.event_bus.revoke_connections(token_id=token_id, scope_ids=[grant.scope_id])
+    return {"grant": bot_grant_to_dto(grant)}
+
+
+@router.delete("/tokens/{token_id}/grants/{grant_id}")
+async def revoke_bot_grant(
+    token_id: str,
+    grant_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    require_user_id(principal, t("auth.tokens_create_user_only"))
+    grant = container.auth_service.update_bot_grant(
+        principal,
+        token_id,
+        grant_id,
+        status="revoked",
+    )
+    await container.event_bus.revoke_connections(token_id=token_id, scope_ids=[grant.scope_id])
+    return {"grant": bot_grant_to_dto(grant)}
+
+
+@router.get("/tokens/{token_id}/audit-logs")
+async def list_bot_audit_logs(
+    token_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    uid = require_user_id(principal, t("auth.tokens_list_session_only"))
+    owned = {tok.token_id for tok in container.auth_service.list_tokens(uid)}
+    if token_id not in owned:
+        raise ForbiddenScopeError(t("auth.token_not_found"))
+    logs = container.auth_service.list_bot_audits(token_id=token_id, limit=limit)
+    return {"items": [bot_audit_to_dto(item) for item in logs]}

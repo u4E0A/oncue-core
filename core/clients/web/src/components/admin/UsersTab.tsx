@@ -3,7 +3,7 @@ import { Search } from "lucide-react";
 import { useT } from "../../i18n";
 import { adminApi } from "../../lib/adminApi";
 import type { AdminUser } from "../../lib/types";
-import { PLAN_LABELS, formatShortDate } from "./adminShared";
+import { formatShortDate } from "./adminShared";
 
 type UserStatusFilter = "all" | "active" | "disabled" | "unverified" | "admin";
 
@@ -34,7 +34,7 @@ export function UsersTab({
   setUserQuery: controlledSetQuery,
   userStatus: controlledStatus,
   setUserStatus: controlledSetStatus,
-  quotaEnabled,
+  quotaEnabled: _quotaEnabled,
   onSelectUser,
   onUsersLoaded,
 }: UsersTabProps) {
@@ -201,11 +201,6 @@ export function UsersTab({
                         ? t("admin.users.roleAdmin")
                         : t("admin.users.roleMember")}
                     </div>
-                    {quotaEnabled && (
-                      <div className="text-[11px] text-[#6B7280]">
-                        {PLAN_LABELS[u.plan_tier || "free"]}
-                      </div>
-                    )}
                   </td>
                   <td className="px-4 py-3">
                     <span className="inline-flex items-center gap-1.5">

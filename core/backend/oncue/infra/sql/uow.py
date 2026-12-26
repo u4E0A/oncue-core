@@ -8,6 +8,7 @@ from typing import Any
 
 from oncue.infra.sql.dialect import DBConnection, SQLDialect
 from oncue.infra.sql.repositories.admin import SQLAdminRepository
+from oncue.infra.sql.repositories.ai_runs import SQLAIRunRepository
 from oncue.infra.sql.repositories.attachments import SQLAttachmentRepository
 from oncue.infra.sql.repositories.availability import SQLAvailabilityRepository
 from oncue.infra.sql.repositories.bridges import SQLBridgeRepository
@@ -16,6 +17,7 @@ from oncue.infra.sql.repositories.facts import SQLFactRepository
 from oncue.infra.sql.repositories.idempotency import SQLIdempotencyRepository
 from oncue.infra.sql.repositories.negotiations import SQLTaskNegotiationRepository
 from oncue.infra.sql.repositories.notifications import SQLNotificationRepository
+from oncue.infra.sql.repositories.organizations import SQLOrganizationRepository
 from oncue.infra.sql.repositories.rebalances import SQLRebalanceRepository
 from oncue.infra.sql.repositories.scopes import SQLScopeRepository
 from oncue.infra.sql.repositories.tasks import SQLTaskRepository
@@ -25,6 +27,7 @@ from oncue.infra.sql.repositories.webhooks import SQLWebhookRepository
 
 # Preserve the original imports used by the SQLite adapter and downstream callers.
 __all__ = [
+    "SQLAIRunRepository",
     "SQLAdminRepository",
     "SQLAttachmentRepository",
     "SQLAvailabilityRepository",
@@ -33,6 +36,7 @@ __all__ = [
     "SQLFactRepository",
     "SQLIdempotencyRepository",
     "SQLNotificationRepository",
+    "SQLOrganizationRepository",
     "SQLRebalanceRepository",
     "SQLScopeRepository",
     "SQLTaskNegotiationRepository",
@@ -95,6 +99,8 @@ class SQLUnitOfWork:
         self.bridges = SQLBridgeRepository(*repo_args)
         self.idempotency = SQLIdempotencyRepository(*repo_args)
         self.admin = SQLAdminRepository(*repo_args)
+        self.organizations = SQLOrganizationRepository(*repo_args)
+        self.ai_runs = SQLAIRunRepository(*repo_args)
         self.attachments = SQLAttachmentRepository(*repo_args)
         return self
 

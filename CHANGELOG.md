@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Lightweight Organizations & Management Console**: Added `/api/v1/organizations/*` and dedicated Web management panel for member rosters, invites, workspace assignments, adopt/detach transfers with single-shot `current_password` confirmation, explicit audit-logged admin joins, org Bots, usage summaries, and organization audit logs.
+- **Privacy Controls & Targeted Invites**: Added persisted `search_visibility` (default `exact_username`) and `direct_add_policy` (default `confirm_always`) governing outside-organization discovery and adds; added `invite_id` primary key on `scope_invites`, `GET /api/v1/me/invites`, and accept/decline/revoke lifecycle endpoints.
+- **Resource Ownership & Idempotent AI Usage Ledger**: Added `resource_owner_type` (`"user"` / `"organization"`) and `resource_owner_id` on task attachments with single-counting queries, ownership transfer (`POST /api/v1/attachments/{id}/transfer`), auto-transfer to workspace owner on independent-scope exit, and `(owner_type, owner_id, usage_date)` AI usage ledger with `request_id`-keyed idempotent refunds.
+- **Three Bot Kinds & Isolation**: Split `bot_kind` into `personal`, `workspace`, and `organization` with grant records (`/api/v1/tokens/{id}/grants`), audit logs, strict isolation blocking workspace/org Bots from `/me/*` and creator BYOK keys, human-confirmed draft resume (`BOT_SELF_APPROVAL_DENIED` on Bot self-resume), ContextBuilder/search/MCP grant intersection filtering, and active SSE revocation tracking.
+- **Persistent AI Runs & Optional Redis Coordination**: Persisted AI runs in SQL `ai_runs` (`GET /api/v1/runs`) and added optional `ONCUE_REDIS_URL` multi-instance coordination (`coordination_mode`, `redis_healthy`, `node_id`, `503 COORDINATION_UNAVAILABLE` on outage; rejects `sqlite` and `local` attachment storage when enabled).
+- **Commercial SPI v2 & Four-State Capabilities**: Added `COMMERCIAL_SPI_VERSION = 2`, `ONCUE_REQUIRE_COMMERCIAL_EXTENSION`, and validated `commercial` capability flags (`billing_enabled`, `subscription_management`, `checkout_enabled`, `quota_enforcement_enabled`).
+
+### Changed
+- **Breaking — Removed Legacy Login Invite Codes & Fixed Plan Tiers**: Removed `LoginRequest.invite_code` (registration `invite_code` retained for `invite_only` admission), removed runtime `PlanTier` / `plan_tier` / `ONCUE_QUOTA_ENFORCEMENT_ENABLED` / `free_daily_ai_limit` / `pro_daily_ai_limit`, and removed legacy `run_migrations(db_path)` extension hook.
+- **Breaking — Client Version Baseline**: Clients reporting older than `0.4.0` are gated to upgrade; Web displays an upgrade-required screen when connected to servers `< 0.4.0`.
+- **Database Migrations**: Added one-time incremental migrations `sqlite 0012`, `postgres 0005`, and `mysql 0005` (including SQLite table rebuild for `scope_invites` primary key, revocation of legacy 0.3.x Bot tokens missing grants, and backfill of attachment ownership).
+
+### Fixed
+- **Nginx SSE Proxy Header Inheritance**: Repeated `Host`, `X-Real-IP`, `X-Forwarded-For`, and `X-Forwarded-Proto` inside both SSE and root `location` blocks in `docs/guides/deployment.md`.
+- **LangGraph SQL Checkpoint Handoff & Concurrency**: Allowed `graph_name` updates during `auto -> planner` handoff in `SQLAIRunRepository`, bound run context via `ContextVar` to block creator BYOK leakage inside graph nodes, enforced per-user concurrency limits locally when no external slot hook is provided, and checked fresh run state on cancellation.
+
 ## [0.3.2] - 2026-12-24
 
 Fixes personal schedule flexible-task filtering and conflict visibility, protects unsaved Web task inspector drafts across live refreshes, and improves short overlapping event separation in the week grid. No database migrations required; `oncue-client >= 0.1.0` remains compatible.

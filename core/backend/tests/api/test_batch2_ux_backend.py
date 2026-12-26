@@ -425,7 +425,6 @@ async def test_graph_runner_chunk_progress_cancel_and_llm_quota_refund(
         id_gen,
         hasher,
         cipher,
-        quota_enforcement_enabled=True,
     )
     scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
     task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
@@ -483,7 +482,7 @@ async def test_graph_runner_chunk_progress_cancel_and_llm_quota_refund(
     try:
         driver_mode = "ok"
 
-        def _llm_factory(_uid: str | None) -> Any:
+        def _llm_factory(_p: Any, _s: str | None) -> Any:
             return _BatchDriver(mode=driver_mode)
 
         runner = GraphRunner(
@@ -491,9 +490,13 @@ async def test_graph_runner_chunk_progress_cancel_and_llm_quota_refund(
             clock=fixed_clock,
             id_gen=id_gen,
             llm_factory=_llm_factory,
-            llm_configured_fn=lambda _uid: True,
-            quota_check_fn=lambda uid, units=1: auth.consume_ai_quota_or_raise(uid, units=units),
-            quota_refund_fn=lambda uid, units=1: auth.refund_ai_quota(uid, units=units),
+            llm_configured_fn=lambda _p, _s: True,
+            quota_check_fn=lambda owner_id, owner_type="user", request_id="", units=1, **_kw: (
+                auth.consume_ai_quota_or_raise(
+                    owner_id, owner_type=owner_type, request_id=request_id or None, units=units
+                )[1]
+            ),
+            quota_refund_fn=lambda req_id: auth.refund_ai_quota_by_request(req_id),
             task_service=task_svc,
             fact_service=fact_svc,
             rebalance_service=reb_svc,

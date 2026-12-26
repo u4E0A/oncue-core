@@ -31,7 +31,7 @@ from oncue.domain.i18n import t
 from oncue.domain.models import DomainEvent, Principal
 from oncue.domain.ports import ExternalBusySlot, IngestionParser
 from oncue.domain.rules.perspective import needs_perspective_prompt
-from oncue.domain.rules.privacy import ensure_permission
+from oncue.domain.rules.privacy import ensure_not_non_personal_bot, ensure_permission
 from oncue.domain.services.common import require_scope_access
 
 router = APIRouter(prefix="/api/v1")
@@ -59,10 +59,11 @@ async def stream_my_events(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> StreamingResponse:
+    ensure_not_non_personal_bot(principal)
     ensure_permission(principal, "schedule:read")
     if not principal.user_id:
         raise ForbiddenScopeError(t("integ.sse_user_required"))
-    return _sse_response(request, container, principal.user_id, None, after_event_id, last_event_id)
+    return _sse_response(request, container, principal, None, after_event_id, last_event_id)
 
 
 @router.get("/scopes/{scope_id:path}/events")
@@ -74,17 +75,17 @@ async def stream_scope_events(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> StreamingResponse:
-    ensure_permission(principal, "schedule:read")
+    ensure_permission(principal, "schedule:read", scope_id=scope_id)
     with container.uow_factory() as uow:
         require_scope_access(uow, principal, scope_id, write=False, require_exists=False)
 
-    return _sse_response(request, container, principal.user_id, scope_id, after_event_id, last_event_id)
+    return _sse_response(request, container, principal, scope_id, after_event_id, last_event_id)
 
 
 def _sse_response(
     request: Request,
     container: AppContainer,
-    user_id: str | None,
+    principal: Principal,
     scope_id: str | None,
     after_event_id: int | None,
     last_event_id: str | None,
@@ -92,27 +93,40 @@ def _sse_response(
     cursor_id = after_event_id
     if cursor_id is None and last_event_id and last_event_id.isdigit():
         cursor_id = int(last_event_id)
-    container.event_bus.ensure_connection_capacity(user_id)
+    container.event_bus.ensure_connection_capacity(principal.user_id)
 
     async def event_gen() -> AsyncIterator[str]:
-        async with container.event_bus.subscribe(
-            user_id=user_id, scope_id=scope_id, after_event_id=cursor_id
-        ) as (backlog, queue):
-            replayed_through = 0
+        async with container.event_bus.subscribe_stream(
+            user_id=principal.user_id,
+            scope_id=scope_id,
+            after_event_id=cursor_id,
+            token_id=principal.token_id,
+            bot_kind=principal.bot_kind,
+            allowed_scope_ids=principal.allowed_scope_ids,
+        ) as (backlog, queue, closed_event, mark_seen):
             async for ev in backlog:
-                if await request.is_disconnected():
+                if closed_event.is_set() or await request.is_disconnected():
                     return
-                replayed_through = ev.event_id
                 yield _format_sse(ev)
-            while True:
+            while not closed_event.is_set():
                 if await request.is_disconnected():
                     break
-                try:
-                    ev = await asyncio.wait_for(queue.get(), timeout=15.0)
-                    # A commit during replay can also arrive in the live queue.
-                    if ev.event_id > replayed_through:
+                get_task = asyncio.create_task(queue.get())
+                close_task = asyncio.create_task(closed_event.wait())
+                done, pending = await asyncio.wait(
+                    {get_task, close_task},
+                    timeout=15.0,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for p in pending:
+                    p.cancel()
+                if closed_event.is_set() or close_task in done:
+                    return
+                if get_task in done:
+                    ev = get_task.result()
+                    if mark_seen(ev.event_uid):
                         yield _format_sse(ev)
-                except TimeoutError:
+                else:
                     yield ": ping\n\n"
 
     return StreamingResponse(
@@ -205,6 +219,7 @@ async def get_ics_feed(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> Response:
+    ensure_not_non_personal_bot(principal)
     ics = container.calendar_service.render_ics_feed(principal, privacy=privacy)
     return Response(content=ics, media_type="text/calendar; charset=utf-8")
 
@@ -215,6 +230,7 @@ async def sync_external_blocks(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    ensure_not_non_personal_bot(principal)
     slots = [
         ExternalBusySlot(
             external_event_id=s.external_event_id,

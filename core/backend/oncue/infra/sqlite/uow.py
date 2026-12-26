@@ -7,6 +7,7 @@ from pathlib import Path
 from oncue.infra.sql.dialect import DBAPIConnectionAdapter, SQLiteDialect
 from oncue.infra.sql.uow import (
     SQLAdminRepository,
+    SQLAIRunRepository,
     SQLAttachmentRepository,
     SQLAvailabilityRepository,
     SQLBridgeRepository,
@@ -14,6 +15,7 @@ from oncue.infra.sql.uow import (
     SQLFactRepository,
     SQLIdempotencyRepository,
     SQLNotificationRepository,
+    SQLOrganizationRepository,
     SQLRebalanceRepository,
     SQLScopeRepository,
     SQLTaskNegotiationRepository,
@@ -39,7 +41,9 @@ SQLiteWebhookRepository = SQLWebhookRepository
 SQLiteBridgeRepository = SQLBridgeRepository
 SQLiteIdempotencyRepository = SQLIdempotencyRepository
 SQLiteAdminRepository = SQLAdminRepository
+SQLiteAIRunRepository = SQLAIRunRepository
 SQLiteAttachmentRepository = SQLAttachmentRepository
+SQLiteOrganizationRepository = SQLOrganizationRepository
 
 
 class SQLiteUnitOfWork(SQLUnitOfWork):

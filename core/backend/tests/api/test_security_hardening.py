@@ -10,8 +10,16 @@ from typing import Any
 import httpx
 import pytest
 from oncue.api.app import create_app
+from oncue.domain.commercial import (
+    CheckoutSessionRequest,
+    CheckoutSessionResult,
+    CommercialCapabilities,
+    EntitlementSnapshot,
+    PaymentWebhookResult,
+    PlanDefinition,
+)
 from oncue.domain.errors import RateLimitedError, ValidationError
-from oncue.domain.models import Scope, ScopeMember, User
+from oncue.domain.models import InstanceSettings, Principal, Scope, ScopeMember, SubjectType, User
 from oncue.infra.config import Settings
 from oncue.infra.net_guard import SlidingWindowRateLimiter, validate_outbound_url
 from oncue.orchestrator.runner import GraphRunner
@@ -82,6 +90,10 @@ class _StubLLMProvider:
 
     def for_user(self, user_id: str | None) -> _StubLLMClient:
         del user_id
+        return self._client
+
+    def for_principal(self, principal: Principal, *, scope_id: str | None = None) -> _StubLLMClient:
+        del principal, scope_id
         return self._client
 
     def for_instance(self) -> _StubLLMClient:
@@ -168,12 +180,56 @@ def test_sliding_window_rate_limiter_enforces_limit_and_caps_buckets() -> None:
     assert len(limiter._events) <= 100
 
 
+class _DailyLimitBillingProvider:
+    provider_id = "test_daily_limit"
+
+    def __init__(self, daily_limit: int) -> None:
+        self._daily_limit = daily_limit
+
+    def capabilities(self) -> CommercialCapabilities:
+        return CommercialCapabilities(
+            billing_enabled=True,
+            subscription_management=False,
+            checkout_enabled=False,
+            quota_enforcement_enabled=True,
+        )
+
+    def list_plans(self, *, subject_type: SubjectType | None = None) -> list[PlanDefinition]:
+        del subject_type
+        return []
+
+    def resolve_entitlement(
+        self, subject_type: SubjectType, subject_id: str, settings: InstanceSettings
+    ) -> EntitlementSnapshot:
+        del settings
+        return EntitlementSnapshot(
+            subject_type=subject_type,
+            subject_id=subject_id,
+            daily_limit=self._daily_limit,
+            subscription_status="free",
+            plan_id="free",
+            plan_name="Free",
+        )
+
+    def has_active_paid_obligations(self, subject_type: SubjectType, subject_id: str) -> bool:
+        del subject_type, subject_id
+        return False
+
+    def create_checkout(self, req: CheckoutSessionRequest) -> CheckoutSessionResult:
+        raise AssertionError(req)
+
+    def handle_webhook(self, *, headers: dict[str, str], raw_body: bytes) -> PaymentWebhookResult:
+        raise AssertionError(headers)
+
+    def health_summary(self) -> dict[str, Any]:
+        return {"ok": True}
+
+
 @pytest.mark.asyncio
 async def test_p0_input_chunk_quota_units_mcp_parser_and_body_limits(tmp_path: Path) -> None:
     cfg = Settings(
         data_dir=tmp_path / "sec_p0",
         commercial_extensions_enabled=False,
-        quota_enforcement_enabled=True,
         ingest_max_chars=5000,
         plan_max_chars=300,
         ingest_chunk_size=1000,
@@ -189,6 +245,8 @@ async def test_p0_input_chunk_quota_units_mcp_parser_and_body_limits(tmp_path: P
     async with app.router.lifespan_context(app):
         container = app.state.container
         container.llm_provider = _StubLLMProvider(stub_llm)  # type: ignore[assignment]
+        container.billing_provider = _DailyLimitBillingProvider(daily_limit=3)
+        container.auth_service.set_billing_provider(container.billing_provider)
 
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
@@ -206,23 +264,17 @@ async def test_p0_input_chunk_quota_units_mcp_parser_and_body_limits(tmp_path: P
             # Register admin + normal free user (admin is unlimited; normal user hits quota limits)
             _, admin_hdr = await _register(client, "admin1", "管理员")
             user_id, user_hdr = await _register(client, "member1", "研发")
+            await client.patch("/api/v1/me/preferences", json={"direct_add_policy": "anyone"}, headers=user_hdr)
             sc_id = (
                 await client.post("/api/v1/scopes", json={"name": "安全验证组"}, headers=admin_hdr)
             ).json()["scope"]["scope_id"]
-            await client.post(
+            add_res = await client.post(
                 f"/api/v1/scopes/{sc_id}/members/add-user",
                 json={"target_username": "member1"},
                 headers=admin_hdr,
             )
-
-            # Restrict daily AI quota to 3 units for free tier
-            step = await client.post("/api/v1/admin/auth/step-up", json={"password": "password123"}, headers=admin_hdr)
-            adm_hdr = {**admin_hdr, "X-Admin-Token": step.json()["admin_token"]}
-            await client.patch(
-                "/api/v1/admin/settings",
-                json={"free_daily_ai_limit": 3},
-                headers=adm_hdr,
-            )
+            assert add_res.status_code == 200
+            assert add_res.json()["outcome"] == "joined"
 
             # 1. Oversized REST /ingest (> 5000 chars) rejected with 413 INPUT_TOO_LARGE before any LLM call
             oversized = await client.post(
@@ -402,8 +454,8 @@ async def test_llm_max_output_tokens_and_runner_concurrency_plus_eviction(
         uow_factory=sqlite_uow_factory,
         clock=clock,
         id_gen=id_gen,
-        llm_factory=lambda _uid: slow_llm,
-        llm_configured_fn=lambda _uid: True,
+        llm_factory=lambda _p, _s: slow_llm,
+        llm_configured_fn=lambda _p, _s: True,
         task_service=task_svc,
         fact_service=fact_svc,
         rebalance_service=reb_svc,
@@ -703,7 +755,7 @@ async def test_byok_discovery_isolation_and_scope_search_authz(
             assert search_denied.json()["code"] == "FORBIDDEN_SCOPE"
 
             search_ok = await client.get(
-                f"/api/v1/users/search?q=bob&scope_id={alice_scope_id}",
+                f"/api/v1/users/search?q=bob_sec_scope&scope_id={alice_scope_id}",
                 headers=hdr_alice,
             )
             assert search_ok.status_code == 200

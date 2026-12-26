@@ -20,8 +20,6 @@ interface AiConfigDraft {
   llmApiKey: string;
   clearLlmApiKey: boolean;
   allowUserByok: boolean;
-  freeDailyAiLimit: string;
-  proDailyAiLimit: string;
 }
 
 const toAiDraft = (s: AdminSettings): AiConfigDraft => ({
@@ -32,8 +30,6 @@ const toAiDraft = (s: AdminSettings): AiConfigDraft => ({
   llmApiKey: "",
   clearLlmApiKey: false,
   allowUserByok: Boolean(s.allow_user_byok),
-  freeDailyAiLimit: String(s.free_daily_ai_limit ?? 20),
-  proDailyAiLimit: String(s.pro_daily_ai_limit ?? 200),
 });
 
 interface AiConfigTabProps {
@@ -57,11 +53,8 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
       d.llmNegModel.trim() !== (s.llm_negotiation_model || "") ||
       d.llmApiKey.trim().length > 0 ||
       d.clearLlmApiKey ||
-      d.allowUserByok !== Boolean(s.allow_user_byok) ||
-      (quotaEnabled &&
-        ((Number(d.freeDailyAiLimit) || 0) !== (s.free_daily_ai_limit ?? 20) ||
-          (Number(d.proDailyAiLimit) || 0) !== (s.pro_daily_ai_limit ?? 200))),
-    [quotaEnabled]
+      d.allowUserByok !== Boolean(s.allow_user_byok),
+    []
   );
 
   const { draft, setDraft, dirty: aiDirty, resetFrom } = useSettingsForm(
@@ -87,12 +80,6 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
         llm_api_key: draft.llmApiKey.trim() || undefined,
         clear_llm_api_key: draft.clearLlmApiKey,
         allow_user_byok: draft.allowUserByok,
-        ...(quotaEnabled
-          ? {
-              free_daily_ai_limit: Math.max(0, Number(draft.freeDailyAiLimit) || 0),
-              pro_daily_ai_limit: Math.max(0, Number(draft.proDailyAiLimit) || 0),
-            }
-          : {}),
       });
       resetFrom(res.settings);
       await onSettingsSaved(res.settings);
@@ -234,36 +221,9 @@ export function AiConfigTab({ settings, quotaEnabled, onSettingsSaved }: AiConfi
             />
           </div>
 
-          {quotaEnabled ? (
-            <div className="grid grid-cols-1 gap-4 border-t border-[#E5E7EB] pt-4 sm:grid-cols-2">
-              <label className="text-[#374151]">
-                {t("admin.ai.freeDailyLimit")}
-                <input
-                  type="number"
-                  min={0}
-                  max={100000}
-                  value={draft.freeDailyAiLimit}
-                  onChange={(e) => setDraft((p) => ({ ...p, freeDailyAiLimit: e.target.value }))}
-                  className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
-                />
-              </label>
-              <label className="text-[#374151]">
-                {t("admin.ai.proDailyLimit")}
-                <input
-                  type="number"
-                  min={0}
-                  max={1000000}
-                  value={draft.proDailyAiLimit}
-                  onChange={(e) => setDraft((p) => ({ ...p, proDailyAiLimit: e.target.value }))}
-                  className="mt-1 w-full rounded-md border border-[#D1D5DB] px-3 py-1.5 font-mono-num"
-                />
-              </label>
-            </div>
-          ) : (
-            <div className="border-t border-[#E5E7EB] pt-3 text-[11px] text-[#6B7280]">
-              {t("admin.ai.quotaOffNote")}
-            </div>
-          )}
+          <div className="border-t border-[#E5E7EB] pt-3 text-[11px] text-[#6B7280]">
+            {quotaEnabled ? t("admin.ai.quotaManagedNote") : t("admin.ai.quotaOffNote")}
+          </div>
         </div>
       </section>
 

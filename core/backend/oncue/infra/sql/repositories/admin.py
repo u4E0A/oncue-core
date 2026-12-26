@@ -10,6 +10,7 @@ from typing import Any, Literal, TypeVar, cast
 
 from oncue.domain.models import (
     AdminAuditLog,
+    AIUsageLedgerEntry,
     EmailVerificationTokenRecord,
     InstanceSettings,
     InstanceStats,
@@ -17,6 +18,7 @@ from oncue.domain.models import (
     PromptKey,
     PromptTemplateRecord,
     RegistrationMode,
+    SubjectType,
     User,
 )
 from oncue.infra.sql.dialect import RowMapping, escape_like_pattern
@@ -57,8 +59,6 @@ class SQLAdminRepository(SQLRepository):
             llm_negotiation_model=str(row_get(row, cols, "llm_negotiation_model", "") or ""),
             llm_api_key_encrypted=str(row_get(row, cols, "llm_api_key_encrypted", "") or ""),
             allow_user_byok=bool(row_get(row, cols, "allow_user_byok", False)),
-            free_daily_ai_limit=int(row_get(row, cols, "free_daily_ai_limit", 20)),
-            pro_daily_ai_limit=int(row_get(row, cols, "pro_daily_ai_limit", 200)),
             updated_at=decode_datetime(row["updated_at"]),
         )
 
@@ -92,8 +92,6 @@ class SQLAdminRepository(SQLRepository):
                 "llm_negotiation_model": settings.llm_negotiation_model,
                 "llm_api_key_encrypted": settings.llm_api_key_encrypted,
                 "allow_user_byok": 1 if settings.allow_user_byok else 0,
-                "free_daily_ai_limit": settings.free_daily_ai_limit,
-                "pro_daily_ai_limit": settings.pro_daily_ai_limit,
                 "updated_at": updated,
             },
             ("singleton_id",),
@@ -351,94 +349,168 @@ class SQLAdminRepository(SQLRepository):
         ]
         return items, total
 
-    def get_daily_ai_usage(self, user_id: str, usage_date: str) -> int:
+    def get_daily_ai_usage(self, owner_type: SubjectType, owner_id: str, usage_date: str) -> int:
         row = self._conn.execute(
-            "SELECT call_count FROM ai_usage_daily WHERE user_id = ? AND usage_date = ?",
-            (user_id, usage_date),
+            "SELECT call_count FROM ai_usage_daily WHERE owner_type = ? AND owner_id = ? AND usage_date = ?",
+            (owner_type, owner_id, usage_date),
         ).fetchone()
         return int(row["call_count"]) if row else 0
 
-    def increment_daily_ai_usage(
-        self,
-        user_id: str,
-        usage_date: str,
-        now: datetime,
-        delta: int = 1,
-    ) -> int:
-        step = max(1, int(delta))
-        self._begin_write()
-        sql = self._dialect.upsert_sql(
-            "ai_usage_daily",
-            ("user_id", "usage_date", "call_count", "updated_at"),
-            ("user_id", "usage_date"),
-            ("call_count", "updated_at"),
-            expr_overrides={"call_count": self._dialect.increment_column_expr("ai_usage_daily", "call_count")},
-        )
-        self._conn.execute(sql, (user_id, usage_date, step, now.isoformat()))
+    def get_ai_usage_ledger(self, request_id: str) -> AIUsageLedgerEntry | None:
         row = self._conn.execute(
-            "SELECT call_count FROM ai_usage_daily WHERE user_id = ? AND usage_date = ?",
-            (user_id, usage_date),
+            "SELECT * FROM ai_usage_ledger WHERE request_id = ?",
+            (request_id,),
         ).fetchone()
-        return int(row["call_count"]) if row else 1
+        if not row:
+            return None
+        return AIUsageLedgerEntry(
+            request_id=str(row["request_id"]),
+            owner_type=cast(SubjectType, str(row["owner_type"])),
+            owner_id=str(row["owner_id"]),
+            usage_date=str(row["usage_date"]),
+            units=int(row["units"]),
+            scope_id=str(row["scope_id"]) if row["scope_id"] is not None else None,
+            actor_user_id=str(row["actor_user_id"]) if row["actor_user_id"] is not None else None,
+            token_id=str(row["token_id"]) if row["token_id"] is not None else None,
+            created_at=decode_datetime(row["created_at"]),
+            refunded_at=decode_datetime(row["refunded_at"]),
+        )
 
     def consume_daily_ai_usage_if_within_limit(
         self,
-        user_id: str,
+        *,
+        request_id: str,
+        owner_type: SubjectType,
+        owner_id: str,
         usage_date: str,
         now: datetime,
-        *,
-        limit: int,
+        limit: int | None,
         delta: int = 1,
-    ) -> tuple[bool, int]:
+        scope_id: str | None = None,
+        actor_user_id: str | None = None,
+        token_id: str | None = None,
+    ) -> tuple[bool, int, bool]:
+        """Atomically charge usage once per `request_id`; returns `(consumed, current_used, already_charged)`."""
         step = max(1, int(delta))
-        cap = max(0, int(limit))
         now_iso = now.isoformat()
         self._begin_write()
+        existing = self.get_ai_usage_ledger(request_id)
+        if existing is not None:
+            current = self.get_daily_ai_usage(existing.owner_type, existing.owner_id, existing.usage_date)
+            return (True, current, True)
+
         seed_sql = self._dialect.insert_ignore_sql(
             "ai_usage_daily",
-            ("user_id", "usage_date", "call_count", "updated_at"),
+            ("owner_type", "owner_id", "usage_date", "call_count", "updated_at"),
         )
-        self._conn.execute(seed_sql, (user_id, usage_date, 0, now_iso))
-        upd_cur = self._conn.execute(
-            """
-            UPDATE ai_usage_daily
-            SET call_count = call_count + ?, updated_at = ?
-            WHERE user_id = ? AND usage_date = ? AND call_count + ? <= ?
-            """,
-            (step, now_iso, user_id, usage_date, step, cap),
-        )
+        self._conn.execute(seed_sql, (owner_type, owner_id, usage_date, 0, now_iso))
+
         suffix = self._dialect.lock_row_suffix()
+        if limit is None:
+            self._conn.execute(
+                """
+                UPDATE ai_usage_daily
+                SET call_count = call_count + ?, updated_at = ?
+                WHERE owner_type = ? AND owner_id = ? AND usage_date = ?
+                """,
+                (step, now_iso, owner_type, owner_id, usage_date),
+            )
+            consumed = True
+        else:
+            cap = max(0, int(limit))
+            upd_cur = self._conn.execute(
+                """
+                UPDATE ai_usage_daily
+                SET call_count = call_count + ?, updated_at = ?
+                WHERE owner_type = ? AND owner_id = ? AND usage_date = ? AND call_count + ? <= ?
+                """,
+                (step, now_iso, owner_type, owner_id, usage_date, step, cap),
+            )
+            consumed = upd_cur.rowcount == 1
+
         row = self._conn.execute(
-            f"SELECT call_count FROM ai_usage_daily WHERE user_id = ? AND usage_date = ?{suffix}",
-            (user_id, usage_date),
+            f"""
+            SELECT call_count FROM ai_usage_daily
+            WHERE owner_type = ? AND owner_id = ? AND usage_date = ?{suffix}
+            """,
+            (owner_type, owner_id, usage_date),
         ).fetchone()
         current = int(row["call_count"]) if row else 0
-        return (upd_cur.rowcount == 1, current)
+        if consumed:
+            self._conn.execute(
+                """
+                INSERT INTO ai_usage_ledger (
+                  request_id, owner_type, owner_id, usage_date, units,
+                  scope_id, actor_user_id, token_id, created_at, refunded_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                """,
+                (
+                    request_id,
+                    owner_type,
+                    owner_id,
+                    usage_date,
+                    step,
+                    scope_id,
+                    actor_user_id,
+                    token_id,
+                    now_iso,
+                ),
+            )
+        return (consumed, current, False)
 
-    def refund_daily_ai_usage(
-        self,
-        user_id: str,
-        usage_date: str,
-        now: datetime,
-        delta: int = 1,
-    ) -> int:
-        step = max(1, int(delta))
-        now_iso = now.isoformat()
+    def refund_ai_usage_by_request(self, request_id: str, now: datetime) -> AIUsageLedgerEntry | None:
+        """Idempotently refund exact original `(owner_type, owner_id, usage_date, units)` once."""
         self._begin_write()
+        entry = self.get_ai_usage_ledger(request_id)
+        if entry is None or entry.refunded_at is not None:
+            return None
+        now_iso = now.isoformat()
+        cur = self._conn.execute(
+            "UPDATE ai_usage_ledger SET refunded_at = ? WHERE request_id = ? AND refunded_at IS NULL",
+            (now_iso, request_id),
+        )
+        if cur.rowcount != 1:
+            return None
         self._conn.execute(
             """
             UPDATE ai_usage_daily
             SET call_count = CASE WHEN call_count >= ? THEN call_count - ? ELSE 0 END,
                 updated_at = ?
-            WHERE user_id = ? AND usage_date = ?
+            WHERE owner_type = ? AND owner_id = ? AND usage_date = ?
             """,
-            (step, step, now_iso, user_id, usage_date),
+            (entry.units, entry.units, now_iso, entry.owner_type, entry.owner_id, entry.usage_date),
         )
-        row = self._conn.execute(
-            "SELECT call_count FROM ai_usage_daily WHERE user_id = ? AND usage_date = ?",
-            (user_id, usage_date),
-        ).fetchone()
-        return int(row["call_count"]) if row else 0
+        entry.refunded_at = now
+        return entry
+
+    def acquire_worker_lease(
+        self,
+        lease_name: str,
+        holder_id: str,
+        now: datetime,
+        *,
+        ttl_seconds: int = 60,
+    ) -> bool:
+        """Acquire or renew an exclusive database lease for non-partitioned background scans."""
+        from datetime import timedelta
+
+        self._begin_write()
+        now_iso = now.isoformat()
+        exp_iso = (now + timedelta(seconds=max(10, ttl_seconds))).isoformat()
+        seed_sql = self._dialect.insert_ignore_sql(
+            "worker_leases",
+            ("lease_name", "holder_id", "expires_at", "updated_at"),
+        )
+        self._conn.execute(seed_sql, (lease_name, holder_id, exp_iso, now_iso))
+        cur = self._conn.execute(
+            """
+            UPDATE worker_leases
+            SET holder_id = ?, expires_at = ?, updated_at = ?
+            WHERE lease_name = ? AND (holder_id = ? OR expires_at <= ?)
+            """,
+            (holder_id, exp_iso, now_iso, lease_name, holder_id, now_iso),
+        )
+        return cur.rowcount == 1
 
     def collect_stats(self, now: datetime, db_path: Path | None = None) -> InstanceStats:
         now_iso = now.isoformat()

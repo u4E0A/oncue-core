@@ -153,7 +153,26 @@ For source installs in `.venv/`, install database drivers inside the project vir
 
 Supported `ONCUE_DATABASE_URL` schemes include `sqlite:///`, `postgresql://` (`postgres://`, `postgresql+psycopg://`), and `mysql://` (`mysql+pymysql://`, `mariadb://`; append `&ssl=true` or `&ssl_ca=/path/ca.pem` for MySQL TLS). Pool tuning flags (`ONCUE_DATABASE_POOL_SIZE`, `ONCUE_DATABASE_POOL_TIMEOUT`) are documented in [Configuration & CLI Reference](configuration.md#database-backends-sqlite--postgresql--mysql).
 
-Migrations run automatically at startup under an engine-native advisory lock (`pg_advisory_lock` on PostgreSQL, `GET_LOCK` on MySQL). Note that in-memory SSE event fanout assumes a single application worker unless paired with an external event bus, even though storage and LangGraph checkpoints support external databases.
+Migrations run automatically at startup under an engine-native advisory lock (`pg_advisory_lock` on PostgreSQL, `GET_LOCK` on MySQL). By default OnCue uses in-memory SSE fanout and rate limits suitable for a single worker process; for multi-instance deployments, enable Redis coordination as described below.
+
+### Optional Redis Multi-Instance Deployment
+
+Setting `ONCUE_REDIS_URL` switches OnCue from single-process memory mode to multi-instance coordination (`coordination_mode: "redis"`). In this mode:
+
+- **PostgreSQL or MySQL + S3 required**: Startup rejects `sqlite` (file locking and `-shm` visibility) and `local` attachment storage (cross-node file visibility and cleanup races).
+- **Shared runtime state**: AI run records persist in the `ai_runs` SQL table, `DELETE /api/v1/runs/{run_id}` broadcasts cancellation signals via Redis, and SSE revocation events disconnect affected streams across every replica.
+- **No silent fallback**: If Redis becomes unreachable after explicit opt-in, `/readyz` reports `"redis_healthy": false` and coordination-backed operations return `503 COORDINATION_UNAVAILABLE`.
+
+Use [`docker-compose.redis.yml`](../../docker-compose.redis.yml) to launch PostgreSQL, MinIO (S3), Redis, and two OnCue replicas behind your reverse proxy:
+
+```bash
+ONCUE_PG_PASSWORD=strong_pg_pw \
+ONCUE_S3_ACCESS_KEY_ID=oncueadmin \
+ONCUE_S3_SECRET_ACCESS_KEY=strong_s3_pw \
+docker compose -f docker-compose.redis.yml up -d --scale oncue=2
+```
+
+Verify readiness (`coordination_mode` and `redis_healthy`) on each node via `GET /readyz`.
 
 ### Backups by Engine
 
@@ -241,10 +260,16 @@ server {
     proxy_set_header X-Forwarded-Proto $scheme;
 
     # Dedicated unbuffered block for Server-Sent Events (SSE)
+    # Note: proxy_set_header in a location block overrides server-level directives,
+    # so repeat Host and X-Forwarded-* headers inside both location blocks.
     location ~ ^/api/v1/(me|scopes/.+)/events$ {
         proxy_pass http://oncue_upstream;
         proxy_http_version 1.1;
-        proxy_set_header Connection "";
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection        "";
 
         proxy_buffering off;
         proxy_cache off;
@@ -259,7 +284,11 @@ server {
     location / {
         proxy_pass http://oncue_upstream;
         proxy_http_version 1.1;
-        proxy_set_header Connection "";
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection        "";
         proxy_read_timeout 120s;
     }
 }

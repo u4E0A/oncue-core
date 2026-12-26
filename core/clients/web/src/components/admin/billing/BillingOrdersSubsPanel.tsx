@@ -10,6 +10,7 @@ import type {
   BillingChannelAdmin,
   BillingCurrency,
   BillingPlan,
+  SubjectType,
 } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
 import { CueSelect } from "../../ui/CueSelect";
@@ -27,6 +28,10 @@ interface BillingOrdersSubsPanelProps {
   setOrderStatusFilter: (v: string) => void;
   orderChannelFilter: string;
   setOrderChannelFilter: (v: string) => void;
+  subjectTypeFilter: string;
+  setSubjectTypeFilter: (v: string) => void;
+  grantSubjectType: SubjectType;
+  setGrantSubjectType: (v: SubjectType) => void;
   grantIdent: string;
   setGrantIdent: (v: string) => void;
   grantPlanId: string;
@@ -52,6 +57,10 @@ export function BillingOrdersSubsPanel({
   setOrderStatusFilter,
   orderChannelFilter,
   setOrderChannelFilter,
+  subjectTypeFilter,
+  setSubjectTypeFilter,
+  grantSubjectType,
+  setGrantSubjectType,
   grantIdent,
   setGrantIdent,
   grantPlanId,
@@ -101,13 +110,33 @@ export function BillingOrdersSubsPanel({
           <span>{t("billing.admOrders.grantHeading")}</span>
         </div>
         <div className="flex flex-wrap items-end gap-2.5">
+          <label className="flex flex-col gap-1 text-[11px] text-[#374151]">
+            {t("billing.form.subjectType")}
+            <CueSelect<SubjectType>
+              ariaLabel={t("billing.form.subjectType")}
+              size="sm"
+              value={grantSubjectType}
+              onValueChange={setGrantSubjectType}
+              className="w-32"
+              options={[
+                { value: "user", label: t("billing.subject.user") },
+                { value: "organization", label: t("billing.subject.organization") },
+              ]}
+            />
+          </label>
           <label className="text-[11px] text-[#374151]">
-            {t("billing.admOrders.userLabel")}
+            {grantSubjectType === "organization"
+              ? t("billing.admOrders.orgIdLabel")
+              : t("billing.admOrders.userLabel")}
             <input
               type="text"
               value={grantIdent}
               onChange={(e) => setGrantIdent(e.target.value)}
-              placeholder={t("billing.admOrders.userPlaceholder")}
+              placeholder={
+                grantSubjectType === "organization"
+                  ? "org_..."
+                  : t("billing.admOrders.userPlaceholder")
+              }
               className="mt-1 block w-48 rounded border border-[#D1D5DB] px-2.5 py-1.5 text-xs"
             />
           </label>
@@ -143,6 +172,7 @@ export function BillingOrdersSubsPanel({
               setGranting(true);
               try {
                 await adminBillingApi.grantSubscription({
+                  subject_type: grantSubjectType,
                   target_ident: grantIdent.trim(),
                   plan_id: grantPlanId,
                   duration_days: Number(grantDays) || 30,
@@ -174,6 +204,7 @@ export function BillingOrdersSubsPanel({
               setGranting(true);
               try {
                 await adminBillingApi.grantSubscription({
+                  subject_type: grantSubjectType,
                   target_ident: grantIdent.trim(),
                   action: "revoke",
                 });
@@ -209,6 +240,18 @@ export function BillingOrdersSubsPanel({
             {t("billing.admOrders.ordersHeading")}
           </h3>
           <div className="flex items-center gap-2">
+            <CueSelect
+              ariaLabel={t("billing.admOrders.allSubjects")}
+              size="sm"
+              align="end"
+              value={subjectTypeFilter}
+              onValueChange={setSubjectTypeFilter}
+              options={[
+                { value: "all", label: t("billing.admOrders.allSubjects") },
+                { value: "user", label: t("billing.subject.user") },
+                { value: "organization", label: t("billing.subject.organization") },
+              ]}
+            />
             <CueSelect
               ariaLabel={t("billing.admOrders.allStatuses")}
               size="sm"
@@ -265,12 +308,15 @@ export function BillingOrdersSubsPanel({
                       {o.order_id}
                     </td>
                     <td className="px-3 py-2">
-                      {o.user_display_name || o.user_id}
-                      {o.username && (
+                      {o.subject_label || o.subject_id}
+                      {o.buyer_username && (
                         <span className="font-mono-num ml-1 text-[11px] text-[#6B7280]">
-                          @{o.username}
+                          @{o.buyer_username}
                         </span>
                       )}
+                      <span className="ml-1 rounded bg-[#F1F5F9] px-1 py-0.5 text-[10px] text-[#475569]">
+                        {t(`billing.subject.${o.subject_type}`)}
+                      </span>
                     </td>
                     <td className="px-3 py-2">
                       {o.plan_name_snapshot} ·{" "}
@@ -319,10 +365,10 @@ export function BillingOrdersSubsPanel({
                 subscriptions.map((s) => (
                   <tr key={s.subscription_id}>
                     <td className="px-3 py-2">
-                      {s.user_display_name} (@{s.username})
+                      {s.subject_label} ({s.subject_handle}) · {t(`billing.subject.${s.subject_type}`)}
                     </td>
                     <td className="px-3 py-2">
-                      {s.plan_name} ({s.plan_tier})
+                      {s.plan_name} ({s.plan_id})
                     </td>
                     <td className="px-3 py-2">{SUB_STATUS_LABELS[s.status] ?? s.status}</td>
                     <td className="font-mono-num px-3 py-2 text-[11px] text-[#6B7280]">

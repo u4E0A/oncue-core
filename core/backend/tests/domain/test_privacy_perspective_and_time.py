@@ -213,10 +213,11 @@ def test_sanitized_radar_bot_personal_ban_and_three_tier_context_builder(
     assert not hasattr(radar.blocks[0], "title")
     assert "医院" not in str(radar)
 
-    # Bot token is strictly forbidden from reading personal scope
-    bot_tok, _ = auth.create_api_token(
-        p_wang,
+    # Bot token is strictly forbidden from reading personal scope (unless explicitly authorized personal Bot)
+    bot_tok, _, _ = auth.create_api_token(
+        p_chen,
         token_type="bot",
+        bot_kind="workspace",
         name="ci-bot",
         permissions={"schedule:read", "tasks:read"},
         allowed_scope_ids={s_fe.scope_id},

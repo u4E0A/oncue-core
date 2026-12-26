@@ -1,12 +1,14 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { FileText, Plus, X } from "lucide-react";
 import { useT } from "../../i18n";
-import type { Capabilities, TaskCard } from "../../lib/types";
+import type { Capabilities, ScopeMember, TaskCard } from "../../lib/types";
 import { TaskAttachments } from "./TaskAttachments";
 
 interface InspectorChecklistSectionProps {
   task: TaskCard;
   capabilities?: Capabilities;
+  scopeMembers?: ScopeMember[];
+  organizationId?: string | null;
   checklist: string[];
   setChecklist: Dispatch<SetStateAction<string[]>>;
   draftStep: string;
@@ -24,6 +26,8 @@ interface InspectorChecklistSectionProps {
 export function InspectorChecklistSection({
   task,
   capabilities,
+  scopeMembers = [],
+  organizationId,
   checklist,
   setChecklist,
   draftStep,
@@ -154,6 +158,8 @@ export function InspectorChecklistSection({
         key={task.task_id}
         task={task}
         capabilities={capabilities}
+        scopeMembers={scopeMembers}
+        organizationId={organizationId}
         onChanged={onAttachmentsChanged}
       />
     </div>

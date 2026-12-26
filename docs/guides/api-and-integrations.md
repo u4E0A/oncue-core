@@ -17,7 +17,7 @@ Pass credentials via HttpOnly `oncue_session` cookie or `Authorization: Bearer <
 | ------------ | -------------- | ------------ | ------------ |
 | Session token | `user` | Web SPA / Native clients | Full user workspaces including `personal/{user_id}` |
 | `oc_pat_*` | `pat` | CLI, scripts, IDE MCP (`oncue mcp`) | Inherits user workspaces & selected permissions |
-| `oc_bot_*` | `bot` | CI bots & team integrations | Scoped via `allowed_scope_ids`; blocked from `personal/*` |
+| `oc_bot_*` | `bot` | CI bots & team integrations (`personal` / `workspace` / `organization`) | Intersected with active workspace grants; workspace/org Bots blocked from `/me/*`, `personal/*`, and creator BYOK keys; Bots cannot self-approve `resume` |
 | `oc_brg_*` | `bridge` | External `FEDERATED` contract partners | Single linked contract card only |
 
 ---
@@ -55,7 +55,13 @@ Account locale preferences can be supplied during registration (`POST /api/v1/au
 
 ## 3. Core REST Walkthrough
 
-### Login & Personal Access Tokens
+### Login, Targeted Invites, Organizations & Personal Access Tokens
+
+`POST /api/v1/auth/login` accepts only `username_or_email` and `password` (the legacy `invite_code` field was removed in v0.4.0; `invite_code` remains on `POST /api/v1/auth/register` for `invite_only` admission). Outside-organization discovery and adds respect persisted `search_visibility` (default `exact_username`) and `direct_add_policy` (default `confirm_always`) preferences.
+
+- **Targeted & org invites**: `GET /api/v1/me/invites`, `POST /api/v1/me/invites/{invite_id}/accept|decline`, `POST /api/v1/me/org-invites/{invite_id}/accept|decline`, `GET /api/v1/scopes/{scope_id}/invites`, `DELETE /api/v1/scopes/{scope_id}/invites/{invite_id}`.
+- **Organizations**: `/api/v1/organizations` (create, list, rename, transfer ownership, archive), `/members`, `/invites`, `/scopes` (create, `join-explicit`, member assignment), `/scope-transfers` (adopt/detach/approve/reject/cancel), `/usage`, and `/audit-logs`. High-risk operations require single-shot `current_password`.
+- **Bot grants & persistent runs**: `POST /api/v1/tokens/{token_id}/grants`, `PATCH|DELETE /api/v1/tokens/{token_id}/grants/{grant_id}`, `GET /api/v1/tokens/{token_id}/audit-logs`, `GET /api/v1/runs`, and `POST /api/v1/attachments/{attachment_id}/transfer`.
 
 ```bash
 curl -s -X POST http://127.0.0.1:8000/api/v1/auth/login \

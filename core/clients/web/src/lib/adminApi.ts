@@ -8,13 +8,13 @@ import {
 import type {
   AdminAuditLogItem,
   AdminPromptItem,
+  AdminRuntimeStatus,
   AdminSettings,
   AdminStats,
   AdminUser,
   CommercialInfo,
   LLMModelsResponse,
   NotificationCategory,
-  PlanTier,
 } from "./types";
 
 let adminUnauthorizedHandler: (() => void) | null = null;
@@ -86,6 +86,7 @@ export const adminApi = {
       settings: AdminSettings;
       storage_backend?: "sqlite" | "postgresql" | "mysql";
       blob_backend?: "local" | "s3";
+      runtime?: AdminRuntimeStatus;
       commercial?: CommercialInfo;
     }>("/overview"),
   listUsers: (
@@ -108,7 +109,6 @@ export const adminApi = {
       is_disabled?: boolean;
       is_instance_admin?: boolean;
       email_verified?: boolean;
-      plan_tier?: PlanTier;
     }
   ) =>
     adminRequest<{ user: AdminUser }>(`/users/${encodeURIComponent(userId)}`, {
@@ -153,8 +153,6 @@ export const adminApi = {
     llm_api_key?: string;
     clear_llm_api_key?: boolean;
     allow_user_byok?: boolean;
-    free_daily_ai_limit?: number;
-    pro_daily_ai_limit?: number;
   }) =>
     adminRequest<{ settings: AdminSettings }>("/settings", {
       method: "PATCH",

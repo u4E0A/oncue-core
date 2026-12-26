@@ -90,7 +90,9 @@ export function AppShell({
         ? t("workspace.nav.inbox")
         : activeNav === "facts"
           ? t("workspace.nav.facts")
-          : activeTeam?.name || t("workspace.nav.teamFallback");
+          : activeNav === "orgs"
+            ? t("workspace.nav.orgs")
+            : activeTeam?.name || t("workspace.nav.teamFallback");
 
   const isWideWeekGrid =
     calMode === "week" && (activeNav === "me" || activeNav.startsWith("team:"));

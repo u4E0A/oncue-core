@@ -131,12 +131,13 @@ async def admin_session_status(
 
 def _settings_dto(container: AppContainer, settings: Any, smtp_configured: bool) -> dict[str, Any]:
     inst_llm = container.llm_provider.for_instance()
+    comm = commercial_to_dto(container.commercial_extensions, container.billing_provider)
     return admin_settings_to_dto(
         settings,
         smtp_configured,
         llm_configured=inst_llm.is_configured("extraction"),
         llm_source=inst_llm.resolve_admin_source("extraction"),
-        quota_enforcement_enabled=container.settings.quota_enforcement_enabled,
+        quota_enforcement_enabled=bool(comm["quota_enforcement_enabled"]),
     )
 
 
@@ -146,12 +147,18 @@ async def admin_overview(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     stats, settings, smtp_configured = container.admin_service.get_overview()
+    redis_healthy = await container.coordination.ping() if container.coordination.mode == "redis" else True
     return {
         "admin": admin_user_to_dto(admin_user),
         "stats": admin_stats_to_dto(stats),
         "settings": _settings_dto(container, settings, smtp_configured),
         "storage_backend": container.storage_backend,
         "blob_backend": container.blob_backend,
+        "runtime": {
+            "coordination_mode": container.coordination.mode,
+            "redis_healthy": redis_healthy,
+            "node_id": container.coordination.node_id,
+        },
         "commercial": commercial_to_dto(
             container.commercial_extensions, container.billing_provider
         ),
@@ -310,7 +317,6 @@ async def admin_patch_user(
         is_disabled=body.is_disabled,
         is_instance_admin=body.is_instance_admin,
         email_verified=body.email_verified,
-        plan_tier=body.plan_tier,
     )
     extra: list[DomainEvent] = []
     if created_notification:

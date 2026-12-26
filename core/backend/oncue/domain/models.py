@@ -110,6 +110,38 @@ PromptKey = Literal[
 ]
 
 
+SubjectType = Literal["user", "organization"]
+SearchVisibility = Literal["public", "exact_username", "shared_scope_only", "hidden"]
+DirectAddPolicy = Literal["anyone", "shared_scope_only", "confirm_always", "self_join_only"]
+BotKind = Literal["personal", "workspace", "organization"]
+InviteKind = Literal["link", "targeted"]
+InviteStatus = Literal["pending", "accepted", "declined", "revoked", "expired"]
+OrgRole = Literal["OWNER", "ADMIN", "MEMBER"]
+OrgStatus = Literal["active", "archived"]
+OrgMemberStatus = Literal["active", "suspended"]
+TransferKind = Literal["adopt", "detach"]
+TransferStatus = Literal["pending", "approved", "rejected", "cancelled", "expired"]
+BotGrantStatus = Literal["pending", "active", "paused", "revoked"]
+
+
+@dataclass(frozen=True, slots=True)
+class BotScopeGrant:
+    grant_id: str
+    token_id: str
+    scope_id: str
+    status: BotGrantStatus
+    permissions: frozenset[str]
+    resource_owner_type: SubjectType
+    resource_owner_id: str
+    granted_by: str
+    approved_by: str | None = None
+    expires_at: datetime | None = None
+    grant_version: int = 1
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    revoked_at: datetime | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class Principal:
     principal_type: Literal["user", "pat", "bot", "bridge"]
@@ -119,12 +151,21 @@ class Principal:
     allowed_scope_ids: frozenset[str] | None = None
     bridge_id: str | None = None
     is_instance_admin: bool = False
+    bot_kind: BotKind | None = None
+    organization_id: str | None = None
+    allow_direct_write: bool = False
+    grant_version: int = 1
+    bot_scope_grants: dict[str, BotScopeGrant] | None = None
 
-    def has_perm(self, perm: str) -> bool:
-        return "*" in self.permissions or perm in self.permissions
-
-
-PlanTier = Literal["free", "pro", "unlimited"]
+    def has_perm(self, perm: str, *, scope_id: str | None = None) -> bool:
+        if "*" not in self.permissions and perm not in self.permissions:
+            return False
+        if self.principal_type == "bot" and scope_id is not None and self.bot_scope_grants is not None:
+            grant = self.bot_scope_grants.get(scope_id)
+            if grant is None or grant.status != "active":
+                return False
+            return "*" in grant.permissions or perm in grant.permissions
+        return True
 
 
 @dataclass(slots=True)
@@ -139,7 +180,6 @@ class User:
     is_instance_admin: bool = False
     is_disabled: bool = False
     email_verified_at: datetime | None = None
-    plan_tier: PlanTier = "free"
 
     @property
     def personal_scope_id(self) -> str:
@@ -166,6 +206,8 @@ class UserPreferences:
     cooldown_minutes: int = DEFAULT_COOLDOWN_MINUTES
     due_soon_minutes: int = DEFAULT_DUE_SOON_MINUTES
     locale: str | None = None
+    search_visibility: SearchVisibility = "exact_username"
+    direct_add_policy: DirectAddPolicy = "confirm_always"
 
 
 @dataclass(slots=True)
@@ -193,6 +235,11 @@ class ApiToken:
     expires_at: datetime | None = None
     revoked_at: datetime | None = None
     last_used_at: datetime | None = None
+    bot_kind: BotKind | None = None
+    organization_id: str | None = None
+    responsible_user_id: str | None = None
+    allow_direct_write: bool = False
+    grant_version: int = 1
 
 
 ScopeGovernanceMode = Literal["FLAT", "HIERARCHICAL"]
@@ -221,6 +268,7 @@ class Scope:
     extensions: dict[str, dict[str, Any]] = field(default_factory=dict)
     created_at: datetime | None = None
     governance: ScopeGovernancePolicy = field(default_factory=ScopeGovernancePolicy)
+    organization_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -236,13 +284,168 @@ class ScopeMember:
 
 @dataclass(slots=True)
 class ScopeInvite:
-    invite_code_hash: str
+    invite_id: str
     scope_id: str
     created_by: str
-    shadow_user_id: str | None
     expires_at: datetime
+    invite_kind: InviteKind = "link"
+    invite_code_hash: str | None = None
+    target_user_id: str | None = None
+    bound_user_id: str | None = None
+    shadow_user_id: str | None = None
+    unique_aliases: list[str] = field(default_factory=list)
+    status: InviteStatus = "pending"
     accepted_by_user_id: str | None = None
     accepted_at: datetime | None = None
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    revoked_by: str | None = None
+    revoked_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class Organization:
+    org_id: str
+    name: str
+    created_by: str
+    slug: str | None = None
+    status: OrgStatus = "active"
+    archived_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class OrganizationMember:
+    org_id: str
+    user_id: str
+    role: OrgRole = "MEMBER"
+    status: OrgMemberStatus = "active"
+    joined_at: datetime | None = None
+    updated_at: datetime | None = None
+    username: str | None = None
+    display_name: str | None = None
+
+
+@dataclass(slots=True)
+class OrganizationInvite:
+    invite_id: str
+    org_id: str
+    target_user_id: str
+    invited_by: str
+    expires_at: datetime
+    role: Literal["ADMIN", "MEMBER"] = "MEMBER"
+    status: InviteStatus = "pending"
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    created_at: datetime | None = None
+    org_name: str | None = None
+    inviter_name: str | None = None
+    target_username: str | None = None
+    target_display_name: str | None = None
+
+
+@dataclass(slots=True)
+class OrganizationScopeTransfer:
+    transfer_id: str
+    scope_id: str
+    org_id: str
+    kind: TransferKind
+    requested_by: str
+    expires_at: datetime
+    status: TransferStatus = "pending"
+    from_org_id: str | None = None
+    to_org_id: str | None = None
+    transfer_existing_attachments: bool = False
+    attachment_policy: str = "keep_existing"
+    approved_by: str | None = None
+    reason: str = ""
+    snapshot: dict[str, Any] = field(default_factory=dict)
+    effective_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class OrganizationAuditLog:
+    log_id: str
+    org_id: str
+    actor_user_id: str
+    actor_label: str
+    action: str
+    target_type: str
+    target_id: str | None
+    summary: str
+    meta: dict[str, Any] = field(default_factory=dict)
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class BotAuditLog:
+    log_id: str
+    token_id: str
+    bot_kind: BotKind
+    action: str
+    decision: Literal["allowed", "denied"]
+    summary: str
+    org_id: str | None = None
+    scope_id: str | None = None
+    actor_user_id: str | None = None
+    target_id: str | None = None
+    grant_version: int = 1
+    meta: dict[str, Any] = field(default_factory=dict)
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class AttachmentTransferAudit:
+    transfer_audit_id: str
+    attachment_id: str
+    scope_id: str
+    from_owner_type: SubjectType
+    from_owner_id: str
+    to_owner_type: SubjectType
+    to_owner_id: str
+    actor_user_id: str | None
+    reason: str = ""
+    created_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class AIUsageLedgerEntry:
+    request_id: str
+    owner_type: SubjectType
+    owner_id: str
+    usage_date: str
+    units: int
+    scope_id: str | None = None
+    actor_user_id: str | None = None
+    token_id: str | None = None
+    created_at: datetime | None = None
+    refunded_at: datetime | None = None
+
+
+@dataclass(slots=True)
+class AIRunRecord:
+    run_id: str
+    graph_name: Literal["ingest", "planner", "negotiation"]
+    owner_user_id: str
+    status: Literal["RUNNING", "WAITING_HUMAN", "COMPLETED", "FAILED", "CANCELLED"]
+    stage: str
+    initiator_principal_type: Literal["user", "pat", "bot", "bridge"] = "user"
+    initiator_token_id: str | None = None
+    initiator_bot_kind: BotKind | None = None
+    scope_id: str | None = None
+    quota_request_id: str | None = None
+    charged_units: int = 0
+    interrupt_payload: dict[str, Any] | None = None
+    draft_hash: str | None = None
+    result: dict[str, Any] = field(default_factory=dict)
+    error_code: str | None = None
+    error_detail: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -579,17 +782,18 @@ class InstanceSettings:
     llm_negotiation_model: str = ""
     llm_api_key_encrypted: str = ""
     allow_user_byok: bool = False
-    free_daily_ai_limit: int = 20
-    pro_daily_ai_limit: int = 200
     updated_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class AIQuotaSnapshot:
-    plan_tier: PlanTier
+    owner_type: SubjectType
+    owner_id: str
     daily_limit: int | None
     used_today: int
     remaining_today: int | None
+    plan_id: str | None = None
+    plan_name: str | None = None
     unlimited_reason: str | None = None
 
 
@@ -671,6 +875,8 @@ class TaskAttachment:
     sha256: str
     storage_backend: str
     object_key: str
+    resource_owner_type: SubjectType = "user"
+    resource_owner_id: str = ""
     created_at: datetime | None = None
 
 

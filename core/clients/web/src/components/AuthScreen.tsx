@@ -284,14 +284,8 @@ export function AuthScreen({
     try {
       const cleanInvite = inviteCode.trim() || undefined;
       if (mode === "login") {
-        const res = await api.login(username.trim(), password, cleanInvite);
+        const res = await api.login(username.trim(), password);
         setStoredToken(res.session_token);
-        if (res.invite_claimed) {
-          pushToast({
-            message: tPlural("auth.inviteClaimed", res.invite_claimed.reclaimed_tasks),
-            tone: "success",
-          });
-        }
       } else {
         let detectedTz: string | undefined;
         try {

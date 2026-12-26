@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
-from oncue.domain.models import PlanTier, User
+from oncue.domain.models import User
 from oncue.infra.sql.dialect import RowMapping
 from oncue.infra.sql.repositories.base import row_get
 
@@ -27,8 +27,6 @@ def decode_required_datetime(val: object) -> datetime:
 
 def user_from_row(row: RowMapping) -> User:
     cols = set(row.keys())
-    raw_tier = str(row_get(row, cols, "plan_tier", "free") or "free")
-    plan_tier: PlanTier = "pro" if raw_tier == "pro" else ("unlimited" if raw_tier == "unlimited" else "free")
     return User(
         user_id=str(row["user_id"]),
         username=str(row["username"]),
@@ -40,5 +38,4 @@ def user_from_row(row: RowMapping) -> User:
         is_instance_admin=bool(row_get(row, cols, "is_instance_admin", False)),
         is_disabled=bool(row_get(row, cols, "is_disabled", False)),
         email_verified_at=decode_datetime(row_get(row, cols, "email_verified_at")),
-        plan_tier=plan_tier,
     )

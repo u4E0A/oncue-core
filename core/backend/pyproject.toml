@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oncue"
-version = "0.3.2"
+version = "0.4.0"
 description = "Open-source AI-native dynamic memo and deterministic schedule coordinator powered by LangGraph"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -48,11 +48,15 @@ databases = [
 s3 = [
   "boto3>=1.35.0",
 ]
+redis = [
+  "redis>=5.0.0",
+]
 all = [
   "psycopg[binary]>=3.2.0",
   "psycopg_pool>=3.2.0",
   "pymysql>=1.1.1",
   "boto3>=1.35.0",
+  "redis>=5.0.0",
 ]
 dev = [
   "pytest>=8.3.0",
@@ -124,12 +128,6 @@ module = [
   "psycopg.*",
   "psycopg_pool",
   "psycopg_pool.*",
-  "pymysql",
-  "pymysql.*",
-  "boto3",
-  "boto3.*",
-  "botocore",
-  "botocore.*",
 ]
 ignore_missing_imports = true
 follow_untyped_imports = true
@@ -138,8 +136,12 @@ follow_untyped_imports = true
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+  "ignore:'asyncio\\.iscoroutinefunction' is deprecated:DeprecationWarning:langsmith\\..*",
+]
 markers = [
   "live_llm: end-to-end tests requiring a live BYOK LLM endpoint configured via ONCUE_TEST_LLM_* env vars",
   "live_db: end-to-end tests requiring a live PostgreSQL or MySQL instance via ONCUE_TEST_POSTGRES_URL / ONCUE_TEST_MYSQL_URL env vars",
   "live_s3: end-to-end tests requiring a live S3 or MinIO endpoint configured via ONCUE_TEST_S3_ENDPOINT and ONCUE_TEST_S3_BUCKET env vars",
+  "live_redis: end-to-end tests requiring a live Redis instance via ONCUE_TEST_REDIS_URL env var",
 ]

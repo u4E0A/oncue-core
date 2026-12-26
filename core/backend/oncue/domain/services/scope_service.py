@@ -1,8 +1,9 @@
-"""Scope management, member roster, SHADOW -> ACTIVE atomic claim, and 3-tier ScopeLink service."""
+"""Scope management, permanent single-user personal space, privacy-aware invites, and ScopeLinks."""
 
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Literal
 
 from oncue.domain.commercial import BillingProvider
 from oncue.domain.errors import (
@@ -13,6 +14,7 @@ from oncue.domain.errors import (
 )
 from oncue.domain.i18n import t
 from oncue.domain.models import (
+    AttachmentTransferAudit,
     DomainEvent,
     MemberStatus,
     Principal,
@@ -67,25 +69,42 @@ class ScopeService:
     def _uow(self) -> UnitOfWork:
         return self._uow_factory()
 
+    @staticmethod
+    def _is_org_admin_for_scope(uow: UnitOfWork, scope: Scope | None, user_id: str | None) -> bool:
+        if scope is None or not scope.organization_id or not user_id:
+            return False
+        org_mem = uow.organizations.get_member(scope.organization_id, user_id)
+        return org_mem is not None and org_mem.status == "active" and org_mem.role in {"OWNER", "ADMIN"}
+
     def _enforce_member_limit(self, uow: UnitOfWork, scope_id: str) -> None:
         if self._billing_provider is None or is_personal_scope(scope_id):
             return
         uow.scopes.lock_scope(scope_id)
+        scope = uow.scopes.get_scope(scope_id)
         members = uow.scopes.list_members(scope_id)
-        owner_id = resolve_scope_quota_owner_id(uow, scope_id)
-        owner = uow.users.get_by_id(owner_id) if owner_id else None
-        if owner is None or owner.is_instance_admin:
-            return
         inst = uow.admin.get_settings()
-        ent = self._billing_provider.resolve_entitlement(owner, inst)
+        if scope is not None and scope.organization_id:
+            ent = self._billing_provider.resolve_entitlement("organization", scope.organization_id, inst)
+            owner_type = "organization"
+            owner_id = scope.organization_id
+        else:
+            owner_uid = resolve_scope_quota_owner_id(uow, scope_id)
+            owner = uow.users.get_by_id(owner_uid) if owner_uid else None
+            if owner is None or owner.is_instance_admin:
+                return
+            ent = self._billing_provider.resolve_entitlement("user", owner.user_id, inst)
+            owner_type = "user"
+            owner_id = owner.user_id
         if ent.max_team_members is not None and len(members) >= ent.max_team_members:
             raise PlanLimitExceededError(
                 t("scope.member_limit", current=len(members), limit=ent.max_team_members),
                 meta={
                     "limit_kind": "max_team_members",
+                    "owner_type": owner_type,
+                    "owner_id": owner_id,
                     "current": len(members),
                     "limit": ent.max_team_members,
-                    "plan_tier": ent.plan_tier,
+                    "plan_id": ent.plan_id,
                     "plan_name": ent.plan_name,
                 },
             )
@@ -94,21 +113,26 @@ class ScopeService:
         ensure_permission(principal, "schedule:read")
         with self._uow() as uow:
             results: list[VisibleScopeEntry] = []
-            if principal.user_id and principal.principal_type in {"user", "pat"}:
-                p_scope = uow.scopes.get_scope(f"personal/{principal.user_id}")
-                if p_scope and (principal.allowed_scope_ids is None or p_scope.scope_id in principal.allowed_scope_ids):
+            if principal.user_id and (
+                principal.principal_type in {"user", "pat"}
+                or (principal.principal_type == "bot" and principal.bot_kind == "personal")
+            ):
+                p_sid = f"personal/{principal.user_id}"
+                p_scope = uow.scopes.get_scope(p_sid)
+                if p_scope and (principal.allowed_scope_ids is None or p_sid in principal.allowed_scope_ids):
                     results.append({"scope": p_scope, "effective_tier": "PERSONAL"})
 
-            if principal.user_id:
-                scopes = uow.scopes.list_scopes_for_user(principal.user_id)
-            else:
+            if principal.principal_type == "bot":
+                allowed = principal.allowed_scope_ids or frozenset()
                 scopes = [
                     s
-                    for s in uow.scopes.list_all_scopes()
-                    if principal.allowed_scope_ids is not None
-                    and s.scope_id in principal.allowed_scope_ids
-                    and not is_personal_scope(s.scope_id)
+                    for sid in sorted(allowed)
+                    if not is_personal_scope(sid) and (s := uow.scopes.get_scope(sid)) is not None
                 ]
+            elif principal.user_id:
+                scopes = uow.scopes.list_scopes_for_user(principal.user_id)
+            else:
+                scopes = []
 
             for s in scopes:
                 if is_personal_scope(s.scope_id):
@@ -129,12 +153,13 @@ class ScopeService:
         return ScopeTier.SHARED.value
 
     def get_visible_scope(self, principal: Principal, scope_id: str) -> VisibleScopeEntry:
-        """Load a single scope if visible to principal (without scanning links of all scopes)."""
-        ensure_permission(principal, "schedule:read")
+        ensure_permission(principal, "schedule:read", scope_id=scope_id)
         if principal.allowed_scope_ids is not None and scope_id not in principal.allowed_scope_ids:
             raise NotFoundError(t("scope.not_found_or_denied"))
         if is_personal_scope(scope_id):
-            if not principal.user_id or principal.principal_type not in {"user", "pat"}:
+            if not principal.user_id or (
+                principal.principal_type == "bot" and principal.bot_kind != "personal"
+            ):
                 raise NotFoundError(t("scope.not_found_or_denied"))
             if scope_id != f"personal/{principal.user_id}":
                 raise NotFoundError(t("scope.not_found_or_denied"))
@@ -148,10 +173,9 @@ class ScopeService:
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
                 raise NotFoundError(t("scope.not_found_or_denied"))
-            if principal.user_id:
-                if uow.scopes.get_member(scope_id, principal.user_id) is None:
-                    raise NotFoundError(t("scope.not_found_or_denied"))
-            elif principal.allowed_scope_ids is None:
+            if principal.principal_type != "bot" and (
+                not principal.user_id or uow.scopes.get_member(scope_id, principal.user_id) is None
+            ):
                 raise NotFoundError(t("scope.not_found_or_denied"))
             links = uow.scopes.list_links(scope_id)
             return {"scope": scope, "effective_tier": self._effective_tier_from_links(links)}
@@ -167,7 +191,7 @@ class ScopeService:
         default_work_preset: WorkPreset = WorkPreset.STANDARD_9_18,
     ) -> Scope:
         ensure_permission(principal, "scopes:admin")
-        if not principal.user_id:
+        if not principal.user_id or principal.principal_type == "bot":
             raise ValidationError(t("scope.create_user_required"))
         if not name.strip():
             raise ValidationError(t("scope.name_required"))
@@ -204,13 +228,14 @@ class ScopeService:
                     unique_aliases=[],
                     status=MemberStatus.ACTIVE,
                     role="OWNER",
+                    username=user.username if user else None,
                 )
             )
             uow.commit()
             return scope
 
     def list_members(self, principal: Principal, scope_id: str) -> list[ScopeMember]:
-        ensure_permission(principal, "schedule:read")
+        ensure_permission(principal, "schedule:read", scope_id=scope_id)
         with self._uow() as uow:
             _, is_member, links, _ = require_scope_access(
                 uow,
@@ -219,8 +244,11 @@ class ScopeService:
                 write=False,
                 not_found_message=t("scope.not_found", scope_id=scope_id),
             )
-            # FEDERATED strictly hides external member roster
-            if not is_member and any(lk.tier == ScopeTier.FEDERATED for lk in links):
+            if (
+                not is_member
+                and principal.principal_type != "bot"
+                and any(lk.tier == ScopeTier.FEDERATED for lk in links)
+            ):
                 return []
             return uow.scopes.list_members(scope_id)
 
@@ -232,7 +260,11 @@ class ScopeService:
         display_name: str,
         unique_aliases: list[str] | None = None,
     ) -> ScopeMember:
-        ensure_permission(principal, "scopes:admin")
+        ensure_permission(principal, "scopes:admin", scope_id=scope_id)
+        if is_personal_scope(scope_id):
+            raise ValidationError(t("scope.personal_no_external_member"))
+        if principal.principal_type == "bot":
+            raise ForbiddenScopeError(t("privacy.bot_action_denied"))
         clean_name = display_name.strip()
         if not clean_name:
             raise ValidationError(t("scope.member_name_required"))
@@ -278,9 +310,12 @@ class ScopeService:
         target_user_id: str | None = None,
         unique_aliases: list[str] | None = None,
         claim_shadow_user_id: str | None = None,
-    ) -> tuple[ScopeMember, int, list[DomainEvent]]:
-        """Pull an existing registered account directly into a workspace (with optional SHADOW takeover)."""
-        ensure_permission(principal, "scopes:admin")
+        role: ScopeRole = "MEMBER",
+    ) -> tuple[Literal["joined", "pending"], ScopeMember | None, ScopeInvite | None, int, list[DomainEvent]]:
+        """Add registered account respecting org-inside roster vs org-outside privacy policy."""
+        ensure_permission(principal, "scopes:admin", scope_id=scope_id)
+        if not principal.user_id or principal.principal_type == "bot":
+            raise ForbiddenScopeError(t("scope.member_manage_user_required"))
         if is_personal_scope(scope_id):
             raise ValidationError(t("scope.personal_no_external_member"))
         clean_username = normalize_handle(target_username)
@@ -288,15 +323,16 @@ class ScopeService:
         if not clean_username and not clean_uid:
             raise ValidationError(t("scope.target_handle_required"))
 
+        now = self._clock.now()
         with self._uow() as uow:
             uow.scopes.lock_scope(scope_id)
-            require_scope_access(
-                uow,
-                principal,
-                scope_id,
-                write=True,
-                not_found_message=t("scope.not_found", scope_id=scope_id),
-            )
+            scope = uow.scopes.get_scope(scope_id)
+            if scope is None:
+                raise NotFoundError(t("scope.not_found", scope_id=scope_id))
+            actor_member = uow.scopes.get_member(scope_id, principal.user_id)
+            is_org_admin = self._is_org_admin_for_scope(uow, scope, principal.user_id)
+            if not is_org_admin and (actor_member is None or actor_member.role not in {"OWNER", "ADMIN"}):
+                raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
 
             target = (
                 uow.users.get_by_username(clean_username)
@@ -310,10 +346,6 @@ class ScopeService:
             if existing_self is not None and existing_self.status == MemberStatus.ACTIVE:
                 raise ValidationError(t("scope.target_already_member", name=target.display_name))
 
-            if not claim_shadow_user_id:
-                self._enforce_member_limit(uow, scope_id)
-
-            reclaimed_count = 0
             merged_aliases: list[str] = []
             for raw_alias in unique_aliases or []:
                 cleaned_a = raw_alias.strip()
@@ -324,60 +356,88 @@ class ScopeService:
                 shadow_m = uow.scopes.get_member(scope_id, claim_shadow_user_id)
                 if shadow_m is None or shadow_m.status != MemberStatus.SHADOW:
                     raise ValidationError(t("scope.not_shadow_member"))
-                for sa in shadow_m.unique_aliases:
-                    if sa.strip() and sa.strip() not in merged_aliases:
-                        merged_aliases.append(sa.strip())
-                self._validate_aliases_unique(
-                    uow,
-                    scope_id,
-                    merged_aliases,
-                    exclude_user_ids={target.user_id, shadow_m.user_id},
-                )
-                member, reclaimed_count = self._takeover_shadow_member(
-                    uow,
-                    scope_id=scope_id,
-                    shadow_user_id=shadow_m.user_id,
-                    user_id=target.user_id,
-                    display_name=target.display_name,
-                    unique_aliases=merged_aliases,
-                    role="MEMBER",
-                    username=target.username,
-                )
-            else:
-                self._validate_aliases_unique(
-                    uow,
-                    scope_id,
-                    merged_aliases,
-                    exclude_user_ids={target.user_id},
-                )
-                member = ScopeMember(
-                    scope_id=scope_id,
-                    user_id=target.user_id,
-                    display_name=target.display_name,
-                    unique_aliases=merged_aliases,
-                    status=MemberStatus.ACTIVE,
-                    role="MEMBER",
-                    username=target.username,
-                )
-                uow.scopes.save_member(member)
 
+            if scope.organization_id:
+                # Inside an org: target must be an active org member; external anti-stranger prefs do not block.
+                target_org_mem = uow.organizations.get_member(scope.organization_id, target.user_id)
+                if target_org_mem is None or target_org_mem.status != "active":
+                    raise ForbiddenScopeError(
+                        t("org.membership_required_for_scope"),
+                        code="ORG_MEMBERSHIP_REQUIRED",
+                    )
+                should_join_directly = claim_shadow_user_id is None
+            else:
+                # Outside an organization: strictly respect target's direct_add_policy; shadow claims always confirm.
+                target_prefs = uow.users.get_preferences(target.user_id)
+                policy = target_prefs.direct_add_policy if target_prefs is not None else "confirm_always"
+                if policy == "self_join_only":
+                    raise ForbiddenScopeError(t("scope.direct_add_denied"), code="DIRECT_ADD_DENIED")
+                if claim_shadow_user_id is not None:
+                    should_join_directly = False
+                elif policy == "anyone":
+                    should_join_directly = True
+                elif policy == "shared_scope_only":
+                    should_join_directly = uow.scopes.share_non_personal_scope(principal.user_id, target.user_id)
+                else:
+                    should_join_directly = False
+
+            if not should_join_directly:
+                existing_inv = uow.scopes.find_pending_targeted_invite(scope_id, target.user_id)
+                if existing_inv is not None and existing_inv.expires_at > now:
+                    return "pending", None, existing_inv, 0, []
+                inv = ScopeInvite(
+                    invite_id=self._id_gen.new_id("inv"),
+                    invite_kind="targeted",
+                    invite_code_hash=None,
+                    scope_id=scope_id,
+                    created_by=principal.user_id,
+                    target_user_id=target.user_id,
+                    bound_user_id=target.user_id,
+                    shadow_user_id=claim_shadow_user_id,
+                    unique_aliases=merged_aliases,
+                    status="pending",
+                    expires_at=now + timedelta(days=7),
+                    created_at=now,
+                )
+                uow.scopes.save_invite(inv)
+                ev = emit_domain_event(
+                    uow,
+                    self._id_gen,
+                    self._clock,
+                    event_type="invite.created",
+                    scope_id=None,
+                    actor_id=principal.user_id,
+                    target_user_ids=(target.user_id,),
+                    payload={"invite_id": inv.invite_id, "invite_type": "scope", "scope_id": scope_id},
+                )
+                uow.commit()
+                return "pending", None, inv, 0, [ev]
+
+            self._enforce_member_limit(uow, scope_id)
+            self._validate_aliases_unique(uow, scope_id, merged_aliases, exclude_user_ids={target.user_id})
+            assign_role: ScopeRole = role if role in {"ADMIN", "MEMBER"} else "MEMBER"
+            member = ScopeMember(
+                scope_id=scope_id,
+                user_id=target.user_id,
+                display_name=target.display_name,
+                unique_aliases=merged_aliases,
+                status=MemberStatus.ACTIVE,
+                role=assign_role,
+                username=target.username,
+            )
+            uow.scopes.save_member(member)
             event = emit_domain_event(
                 uow,
                 self._id_gen,
                 self._clock,
-                event_type="member.shadow_promoted" if claim_shadow_user_id else "member.added",
+                event_type="member.added",
                 scope_id=scope_id,
-                actor_id=principal.user_id or target.user_id,
+                actor_id=principal.user_id,
                 target_user_ids=(target.user_id,),
-                payload={
-                    "scope_id": scope_id,
-                    "user_id": target.user_id,
-                    "shadow_user_id": claim_shadow_user_id,
-                    "reclaimed_tasks": reclaimed_count,
-                },
+                payload={"scope_id": scope_id, "user_id": target.user_id, "reclaimed_tasks": 0},
             )
             uow.commit()
-            return member, reclaimed_count, [event]
+            return "joined", member, None, 0, [event]
 
     @staticmethod
     def _validate_aliases_unique(
@@ -442,19 +502,22 @@ class ScopeService:
         shadow_user_id: str | None = None,
         expires_days: int = 7,
     ) -> tuple[ScopeInvite, str]:
-        ensure_permission(principal, "scopes:admin")
-        if not principal.user_id:
+        ensure_permission(principal, "scopes:admin", scope_id=scope_id)
+        if is_personal_scope(scope_id):
+            raise ValidationError(t("scope.personal_no_external_member"))
+        if not principal.user_id or principal.principal_type == "bot":
             raise ValidationError(t("scope.invite_create_user_required"))
 
         with self._uow() as uow:
             uow.scopes.lock_scope(scope_id)
-            require_scope_access(
-                uow,
-                principal,
-                scope_id,
-                write=True,
-                not_found_message=t("scope.not_found", scope_id=scope_id),
-            )
+            scope = uow.scopes.get_scope(scope_id)
+            if scope is None:
+                raise NotFoundError(t("scope.not_found", scope_id=scope_id))
+            actor_mem = uow.scopes.get_member(scope_id, principal.user_id)
+            if not self._is_org_admin_for_scope(uow, scope, principal.user_id) and (
+                actor_mem is None or actor_mem.role not in {"OWNER", "ADMIN"}
+            ):
+                raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
 
             if shadow_user_id is not None:
                 m = uow.scopes.get_member(scope_id, shadow_user_id)
@@ -464,23 +527,159 @@ class ScopeService:
             now = self._clock.now()
             raw_code = generate_raw_token("oc_inv_")
             inv = ScopeInvite(
+                invite_id=self._id_gen.new_id("inv"),
+                invite_kind="link",
                 invite_code_hash=hash_token_sha256(raw_code),
                 scope_id=scope_id,
                 created_by=principal.user_id,
                 shadow_user_id=shadow_user_id,
-                expires_at=now + timedelta(days=expires_days),
+                status="pending",
+                expires_at=now + timedelta(days=max(1, min(90, expires_days))),
+                created_at=now,
             )
             uow.scopes.save_invite(inv)
             uow.commit()
             return inv, raw_code
 
+    def list_scope_invites(self, principal: Principal, scope_id: str) -> list[dict[str, object]]:
+        ensure_permission(principal, "scopes:admin", scope_id=scope_id)
+        if not principal.user_id or principal.principal_type == "bot":
+            raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
+        with self._uow() as uow:
+            scope = uow.scopes.get_scope(scope_id)
+            if scope is None:
+                raise NotFoundError(t("scope.not_found", scope_id=scope_id))
+            actor_mem = uow.scopes.get_member(scope_id, principal.user_id)
+            if not self._is_org_admin_for_scope(uow, scope, principal.user_id) and (
+                actor_mem is None or actor_mem.role not in {"OWNER", "ADMIN"}
+            ):
+                raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
+            invites = uow.scopes.list_invites_for_scope(scope_id)
+            now = self._clock.now()
+            user_ids = {i.target_user_id for i in invites if i.target_user_id} | {i.created_by for i in invites}
+            users = uow.users.get_by_ids(list(user_ids)) if user_ids else {}
+            out: list[dict[str, object]] = []
+            for inv in invites:
+                eff_status = "expired" if (inv.status == "pending" and inv.expires_at <= now) else inv.status
+                tgt = users.get(inv.target_user_id) if inv.target_user_id else None
+                creator = users.get(inv.created_by)
+                out.append(
+                    {
+                        "invite_id": inv.invite_id,
+                        "invite_kind": inv.invite_kind,
+                        "scope_id": inv.scope_id,
+                        "status": eff_status,
+                        "target_user_id": inv.target_user_id,
+                        "target_username": tgt.username if tgt else None,
+                        "target_display_name": tgt.display_name if tgt else None,
+                        "inviter_name": creator.display_name if creator else None,
+                        "shadow_user_id": inv.shadow_user_id,
+                        "expires_at": inv.expires_at.isoformat(),
+                        "created_at": inv.created_at.isoformat() if inv.created_at else None,
+                        "accepted_at": inv.accepted_at.isoformat() if inv.accepted_at else None,
+                    }
+                )
+            return out
+
+    def revoke_invite(
+        self,
+        principal: Principal,
+        scope_id: str,
+        invite_id: str,
+    ) -> tuple[ScopeInvite, list[DomainEvent]]:
+        ensure_permission(principal, "scopes:admin", scope_id=scope_id)
+        if not principal.user_id or principal.principal_type == "bot":
+            raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
+        now = self._clock.now()
+        with self._uow() as uow:
+            uow.scopes.lock_scope(scope_id)
+            scope = uow.scopes.get_scope(scope_id)
+            if scope is None:
+                raise NotFoundError(t("scope.not_found", scope_id=scope_id))
+            actor_mem = uow.scopes.get_member(scope_id, principal.user_id)
+            if not self._is_org_admin_for_scope(uow, scope, principal.user_id) and (
+                actor_mem is None or actor_mem.role not in {"OWNER", "ADMIN"}
+            ):
+                raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
+            inv = uow.scopes.get_invite_by_id(invite_id)
+            if inv is None or inv.scope_id != scope_id or inv.status != "pending":
+                raise NotFoundError(t("scope.invite_invalid"))
+            inv.status = "revoked"
+            inv.revoked_by = principal.user_id
+            inv.revoked_at = now
+            inv.decided_by = principal.user_id
+            inv.decided_at = now
+            uow.scopes.save_invite(inv)
+            events: list[DomainEvent] = []
+            if inv.target_user_id:
+                events.append(
+                    emit_domain_event(
+                        uow,
+                        self._id_gen,
+                        self._clock,
+                        event_type="invite.updated",
+                        scope_id=None,
+                        actor_id=principal.user_id,
+                        target_user_ids=(inv.target_user_id,),
+                        payload={"invite_id": inv.invite_id, "invite_type": "scope", "status": "revoked"},
+                    )
+                )
+            uow.commit()
+            return inv, events
+
+    def list_my_invites(self, principal: Principal) -> dict[str, list[dict[str, object]]]:
+        if not principal.user_id or principal.principal_type == "bot":
+            raise ForbiddenScopeError(t("privacy.bot_personal_endpoint_denied"), code="BOT_PERSONAL_ENDPOINT_DENIED")
+        now = self._clock.now()
+        with self._uow() as uow:
+            scope_invs = uow.scopes.list_targeted_invites_for_user(principal.user_id)
+            org_invs = uow.organizations.list_invites_for_user(principal.user_id)
+            inviter_ids = {i.created_by for i in scope_invs}
+            users = uow.users.get_by_ids(list(inviter_ids)) if inviter_ids else {}
+            s_items: list[dict[str, object]] = []
+            for inv in scope_invs:
+                scope = uow.scopes.get_scope(inv.scope_id)
+                eff_status = "expired" if (inv.status == "pending" and inv.expires_at <= now) else inv.status
+                creator = users.get(inv.created_by)
+                shadow_m = (
+                    uow.scopes.get_member(inv.scope_id, inv.shadow_user_id) if inv.shadow_user_id else None
+                )
+                s_items.append(
+                    {
+                        "invite_id": inv.invite_id,
+                        "scope_id": inv.scope_id,
+                        "scope_name": scope.name if scope else inv.scope_id,
+                        "inviter_name": creator.display_name if creator else t("scope.team_member_fallback"),
+                        "shadow_user_id": inv.shadow_user_id,
+                        "shadow_display_name": shadow_m.display_name if shadow_m else None,
+                        "status": eff_status,
+                        "expires_at": inv.expires_at.isoformat(),
+                        "created_at": inv.created_at.isoformat() if inv.created_at else None,
+                    }
+                )
+            o_items: list[dict[str, object]] = []
+            for oinv in org_invs:
+                eff_status = "expired" if (oinv.status == "pending" and oinv.expires_at <= now) else oinv.status
+                o_items.append(
+                    {
+                        "invite_id": oinv.invite_id,
+                        "org_id": oinv.org_id,
+                        "org_name": oinv.org_name or oinv.org_id,
+                        "inviter_name": oinv.inviter_name or t("scope.team_member_fallback"),
+                        "role": oinv.role,
+                        "status": eff_status,
+                        "expires_at": oinv.expires_at.isoformat(),
+                        "created_at": oinv.created_at.isoformat() if oinv.created_at else None,
+                    }
+                )
+            return {"scope_invites": s_items, "org_invites": o_items}
+
     def preview_invite(self, raw_code: str) -> dict[str, object]:
-        """Public read-only validation of an invite link before consuming it."""
         code_hash = hash_token_sha256(raw_code.strip())
         now = self._clock.now()
         with self._uow() as uow:
             inv = uow.scopes.get_invite(code_hash)
-            if inv is None or inv.accepted_at is not None or inv.expires_at <= now:
+            if inv is None or inv.invite_kind != "link" or inv.status != "pending" or inv.expires_at <= now:
                 raise NotFoundError(t("scope.invite_invalid"))
             scope = uow.scopes.get_scope(inv.scope_id)
             if scope is None:
@@ -493,11 +692,11 @@ class ScopeService:
             )
             shadow_tasks = (
                 [
-                    t
-                    for t in uow.tasks.list_tasks_in_scope(inv.scope_id, include_done=False)
+                    t_card
+                    for t_card in uow.tasks.list_tasks_in_scope(inv.scope_id, include_done=False)
                     if shadow_m is not None
                     and shadow_m.status == MemberStatus.SHADOW
-                    and t.assignee_id == shadow_m.user_id
+                    and t_card.assignee_id == shadow_m.user_id
                 ]
                 if shadow_m is not None
                 else []
@@ -517,89 +716,186 @@ class ScopeService:
                     else None
                 ),
                 "shadow_task_count": len(shadow_tasks),
+                "bound": inv.bound_user_id is not None,
                 "expires_at": inv.expires_at.isoformat(),
             }
 
+    def _consume_invite_tx(
+        self,
+        uow: UnitOfWork,
+        inv: ScopeInvite,
+        user_id: str,
+    ) -> tuple[dict[str, object], list[DomainEvent]]:
+        now = self._clock.now()
+        if is_personal_scope(inv.scope_id):
+            raise ValidationError(t("scope.personal_no_external_member"))
+        if inv.status != "pending":
+            raise NotFoundError(t("scope.invite_invalid"))
+        if inv.expires_at <= now:
+            inv.status = "expired"
+            uow.scopes.save_invite(inv)
+            uow.commit()
+            raise NotFoundError(t("scope.invite_invalid"))
+        if inv.bound_user_id is not None and inv.bound_user_id != user_id:
+            raise ForbiddenScopeError(t("scope.invite_bound_other_user"), code="INVITE_BOUND_OTHER")
+
+        user = uow.users.get_by_id(user_id)
+        if user is None:
+            raise NotFoundError(t("auth.user_not_found"))
+        settings = uow.admin.get_settings()
+        if settings.email_verification_required and not user.is_instance_admin and user.email_verified_at is None:
+            raise ForbiddenScopeError(t("auth.email_verification_required"), code="EMAIL_NOT_VERIFIED")
+
+        scope = uow.scopes.get_scope(inv.scope_id)
+        if scope is None:
+            raise NotFoundError(t("scope.invite_workspace_missing"))
+        if scope.organization_id:
+            org_mem = uow.organizations.get_member(scope.organization_id, user.user_id)
+            if org_mem is None or org_mem.status != "active":
+                raise ForbiddenScopeError(t("org.membership_required_for_scope"), code="ORG_MEMBERSHIP_REQUIRED")
+
+        shadow_m = (
+            uow.scopes.get_member(inv.scope_id, inv.shadow_user_id)
+            if inv.shadow_user_id
+            else None
+        )
+        claiming_active_shadow = shadow_m is not None and shadow_m.status == MemberStatus.SHADOW
+        already_member = uow.scopes.get_member(inv.scope_id, user.user_id) is not None
+        if not claiming_active_shadow and not already_member:
+            self._enforce_member_limit(uow, inv.scope_id)
+
+        reclaimed_count = 0
+        if claiming_active_shadow and shadow_m is not None:
+            merged_aliases = list(shadow_m.unique_aliases)
+            for a in inv.unique_aliases:
+                if a.strip() and a.strip() not in merged_aliases:
+                    merged_aliases.append(a.strip())
+            _, reclaimed_count = self._takeover_shadow_member(
+                uow,
+                scope_id=inv.scope_id,
+                shadow_user_id=shadow_m.user_id,
+                user_id=user.user_id,
+                display_name=shadow_m.display_name,
+                unique_aliases=merged_aliases,
+                role=shadow_m.role,
+                username=user.username,
+            )
+        elif not already_member:
+            uow.scopes.save_member(
+                ScopeMember(
+                    scope_id=inv.scope_id,
+                    user_id=user.user_id,
+                    display_name=user.display_name,
+                    unique_aliases=list(inv.unique_aliases),
+                    status=MemberStatus.ACTIVE,
+                    role="MEMBER",
+                    username=user.username,
+                )
+            )
+
+        inv.status = "accepted"
+        inv.accepted_by_user_id = user.user_id
+        inv.accepted_at = now
+        inv.decided_by = user.user_id
+        inv.decided_at = now
+        uow.scopes.save_invite(inv)
+
+        event = emit_domain_event(
+            uow,
+            self._id_gen,
+            self._clock,
+            event_type="member.shadow_promoted" if claiming_active_shadow else "member.added",
+            scope_id=inv.scope_id,
+            actor_id=user.user_id,
+            target_user_ids=(user.user_id,),
+            payload={
+                "scope_id": inv.scope_id,
+                "user_id": user.user_id,
+                "shadow_user_id": inv.shadow_user_id,
+                "reclaimed_tasks": reclaimed_count,
+            },
+        )
+        uow.commit()
+        return {
+            "scope_id": inv.scope_id,
+            "user_id": user.user_id,
+            "reclaimed_tasks": reclaimed_count,
+        }, [event]
+
     def accept_invite(self, principal: Principal, raw_code: str) -> tuple[dict[str, object], list[DomainEvent]]:
-        if not principal.user_id:
+        if not principal.user_id or principal.principal_type == "bot":
             raise ValidationError(t("scope.invite_accept_user_required"))
         code_hash = hash_token_sha256(raw_code.strip())
-        now = self._clock.now()
         with self._uow() as pre_uow:
             pre_inv = pre_uow.scopes.get_invite(code_hash)
-            if pre_inv is None or pre_inv.accepted_at is not None or pre_inv.expires_at <= now:
+            if pre_inv is None or pre_inv.invite_kind != "link" or pre_inv.status != "pending":
                 raise NotFoundError(t("scope.invite_invalid"))
             target_scope_id = pre_inv.scope_id
 
         with self._uow() as uow:
             uow.scopes.lock_scope(target_scope_id)
             inv = uow.scopes.get_invite(code_hash)
-            if inv is None or inv.accepted_at is not None or inv.expires_at <= now:
+            if inv is None or inv.invite_kind != "link":
                 raise NotFoundError(t("scope.invite_invalid"))
+            return self._consume_invite_tx(uow, inv, principal.user_id)
 
-            user = uow.users.get_by_id(principal.user_id)
-            if user is None:
-                raise NotFoundError(t("auth.user_not_found"))
+    def accept_targeted_invite(
+        self,
+        principal: Principal,
+        invite_id: str,
+    ) -> tuple[dict[str, object], list[DomainEvent]]:
+        if not principal.user_id or principal.principal_type == "bot":
+            raise ValidationError(t("scope.invite_accept_user_required"))
+        with self._uow() as pre_uow:
+            pre_inv = pre_uow.scopes.get_invite_by_id(invite_id)
+            if (
+                pre_inv is None
+                or pre_inv.invite_kind != "targeted"
+                or pre_inv.target_user_id != principal.user_id
+            ):
+                raise NotFoundError(t("scope.invite_invalid"))
+            target_scope_id = pre_inv.scope_id
 
-            shadow_m = (
-                uow.scopes.get_member(inv.scope_id, inv.shadow_user_id)
-                if inv.shadow_user_id
-                else None
-            )
-            claiming_active_shadow = shadow_m is not None and shadow_m.status == MemberStatus.SHADOW
-            already_member = uow.scopes.get_member(inv.scope_id, user.user_id) is not None
-            if not claiming_active_shadow and not already_member:
-                self._enforce_member_limit(uow, inv.scope_id)
+        with self._uow() as uow:
+            uow.scopes.lock_scope(target_scope_id)
+            inv = uow.scopes.get_invite_by_id(invite_id)
+            if inv is None or inv.invite_kind != "targeted" or inv.target_user_id != principal.user_id:
+                raise NotFoundError(t("scope.invite_invalid"))
+            return self._consume_invite_tx(uow, inv, principal.user_id)
 
-            reclaimed_count = 0
-            if claiming_active_shadow and shadow_m is not None:
-                _, reclaimed_count = self._takeover_shadow_member(
-                    uow,
-                    scope_id=inv.scope_id,
-                    shadow_user_id=shadow_m.user_id,
-                    user_id=user.user_id,
-                    display_name=shadow_m.display_name,
-                    unique_aliases=list(shadow_m.unique_aliases),
-                    role=shadow_m.role,
-                    username=user.username,
-                )
-            elif not already_member:
-                uow.scopes.save_member(
-                    ScopeMember(
-                        scope_id=inv.scope_id,
-                        user_id=user.user_id,
-                        display_name=user.display_name,
-                        unique_aliases=[],
-                        status=MemberStatus.ACTIVE,
-                        role="MEMBER",
-                    )
-                )
-
-            inv.accepted_by_user_id = user.user_id
-            inv.accepted_at = now
+    def decline_targeted_invite(
+        self,
+        principal: Principal,
+        invite_id: str,
+    ) -> tuple[ScopeInvite, list[DomainEvent]]:
+        if not principal.user_id or principal.principal_type == "bot":
+            raise ValidationError(t("scope.invite_accept_user_required"))
+        now = self._clock.now()
+        with self._uow() as uow:
+            inv = uow.scopes.get_invite_by_id(invite_id)
+            if (
+                inv is None
+                or inv.invite_kind != "targeted"
+                or inv.target_user_id != principal.user_id
+                or inv.status != "pending"
+            ):
+                raise NotFoundError(t("scope.invite_invalid"))
+            inv.status = "declined"
+            inv.decided_by = principal.user_id
+            inv.decided_at = now
             uow.scopes.save_invite(inv)
-
-            event = emit_domain_event(
+            ev = emit_domain_event(
                 uow,
                 self._id_gen,
                 self._clock,
-                event_type="member.shadow_promoted" if claiming_active_shadow else "member.added",
-                scope_id=inv.scope_id,
-                actor_id=user.user_id,
-                target_user_ids=(user.user_id,),
-                payload={
-                    "scope_id": inv.scope_id,
-                    "user_id": user.user_id,
-                    "shadow_user_id": inv.shadow_user_id,
-                    "reclaimed_tasks": reclaimed_count,
-                },
+                event_type="invite.updated",
+                scope_id=None,
+                actor_id=principal.user_id,
+                target_user_ids=(inv.created_by,),
+                payload={"invite_id": inv.invite_id, "invite_type": "scope", "status": "declined"},
             )
             uow.commit()
-            return {
-                "scope_id": inv.scope_id,
-                "user_id": user.user_id,
-                "reclaimed_tasks": reclaimed_count,
-            }, [event]
+            return inv, [ev]
 
     def set_scope_link(
         self,
@@ -609,9 +905,11 @@ class ScopeService:
         target_scope_id: str,
         tier: ScopeTier,
     ) -> ScopeLink:
-        ensure_permission(principal, "scopes:admin")
+        ensure_permission(principal, "scopes:admin", scope_id=source_scope_id)
         if source_scope_id == target_scope_id:
             raise ValidationError(t("scope.link_self_denied"))
+        if is_personal_scope(source_scope_id) or is_personal_scope(target_scope_id):
+            raise ValidationError(t("scope.personal_no_external_share"))
         with self._uow() as uow:
             if uow.scopes.get_scope(source_scope_id) is None or uow.scopes.get_scope(target_scope_id) is None:
                 raise NotFoundError(t("scope.link_scope_missing"))
@@ -626,7 +924,7 @@ class ScopeService:
             return link
 
     def list_links(self, principal: Principal, scope_id: str) -> list[ScopeLink]:
-        ensure_permission(principal, "schedule:read")
+        ensure_permission(principal, "schedule:read", scope_id=scope_id)
         with self._uow() as uow:
             is_member = principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None
             ensure_scope_access(principal, scope_id, is_member=is_member, write=False)
@@ -636,9 +934,25 @@ class ScopeService:
         with self._uow() as uow:
             return uow.scopes.get_scope(scope_id)
 
-    def list_active_member_ids(self, principal: Principal, scope_id: str) -> set[str]:
-        ensure_permission(principal, "schedule:read")
+    def list_active_member_ids(
+        self,
+        principal: Principal,
+        scope_id: str,
+        *,
+        allow_org_admin: bool = False,
+    ) -> set[str]:
+        ensure_permission(principal, "schedule:read", scope_id=scope_id)
         with self._uow() as uow:
+            if allow_org_admin and principal.user_id and principal.principal_type != "bot":
+                scope = uow.scopes.get_scope(scope_id)
+                if scope is not None and scope.organization_id:
+                    org_mem = uow.organizations.get_member(scope.organization_id, principal.user_id)
+                    if org_mem is not None and org_mem.status == "active" and org_mem.role in {"OWNER", "ADMIN"}:
+                        return {
+                            m.user_id
+                            for m in uow.scopes.list_members(scope_id)
+                            if m.status == MemberStatus.ACTIVE
+                        }
             require_scope_access(uow, principal, scope_id, write=False)
             return {
                 m.user_id
@@ -660,7 +974,7 @@ class ScopeService:
         allow_member_assign_others: bool | None = None,
         allow_subordinate_cancel_superior_task: bool | None = None,
     ) -> tuple[Scope, list[DomainEvent]]:
-        ensure_permission(principal, "scopes:admin")
+        ensure_permission(principal, "scopes:admin", scope_id=scope_id)
         with self._uow() as uow:
             scope, _, _, actor_member = require_scope_access(uow, principal, scope_id, write=True)
             assert scope is not None
@@ -690,6 +1004,8 @@ class ScopeService:
             if name is not None and name.strip():
                 scope.name = name.strip()[:40]
             if liaison_user_id is not None:
+                if is_personal_scope(scope_id) and liaison_user_id != scope.liaison_user_id:
+                    raise ValidationError(t("scope.personal_no_external_member"))
                 scope.liaison_user_id = liaison_user_id
             if accent_color is not None:
                 scope.accent_color = accent_color
@@ -726,27 +1042,37 @@ class ScopeService:
         target_user_id: str,
         new_role: ScopeRole,
     ) -> tuple[ScopeMember, list[DomainEvent]]:
-        ensure_permission(principal, "scopes:admin")
+        ensure_permission(principal, "scopes:admin", scope_id=scope_id)
         if is_personal_scope(scope_id):
             raise ValidationError(t("scope.personal_no_roles"))
         with self._uow() as uow:
-            _, _, _, actor_member = require_scope_access(uow, principal, scope_id, write=True)
+            scope = uow.scopes.get_scope(scope_id)
+            if scope is None:
+                raise NotFoundError(t("scope.not_found_plain"))
             members = uow.scopes.list_members(scope_id)
+            actor_member = next((m for m in members if m.user_id == principal.user_id), None)
+            is_org_admin = self._is_org_admin_for_scope(uow, scope, principal.user_id)
+            if not is_org_admin:
+                ensure_scope_access(principal, scope_id, is_member=actor_member is not None, write=True)
             target_member = next((m for m in members if m.user_id == target_user_id), None)
             if target_member is None:
                 raise NotFoundError(t("scope.member_not_found"))
 
             owner_count = sum(1 for m in members if m.role == "OWNER")
-            allowed, error_kind, reason = evaluate_member_role_change(
-                actor_member=actor_member,
-                target_member=target_member,
-                new_role=new_role,
-                owner_count=owner_count,
-            )
-            if not allowed:
-                if error_kind == "sole_owner":
-                    raise ValidationError(reason or t("scope.role_update_failed"))
-                raise ForbiddenScopeError(reason or t("scope.role_update_denied"))
+            if is_org_admin and actor_member is None:
+                if target_member.role == "OWNER" and new_role != "OWNER" and owner_count <= 1:
+                    raise ValidationError(t("scope.role_update_failed"))
+            else:
+                allowed, error_kind, reason = evaluate_member_role_change(
+                    actor_member=actor_member,
+                    target_member=target_member,
+                    new_role=new_role,
+                    owner_count=owner_count,
+                )
+                if not allowed:
+                    if error_kind == "sole_owner":
+                        raise ValidationError(reason or t("scope.role_update_failed"))
+                    raise ForbiddenScopeError(reason or t("scope.role_update_denied"))
 
             if target_member.role == new_role:
                 return target_member, []
@@ -777,20 +1103,23 @@ class ScopeService:
         scope_id: str,
         member_user_id: str,
     ) -> tuple[dict[str, object], list[DomainEvent]]:
-        ensure_permission(principal, "tasks:write")
-        if not principal.user_id:
+        ensure_permission(principal, "tasks:write", scope_id=scope_id)
+        if not principal.user_id or principal.principal_type == "bot":
             raise ValidationError(t("scope.member_manage_user_required"))
         if is_personal_scope(scope_id):
             raise ForbiddenScopeError(t("scope.personal_no_remove"))
 
         now = self._clock.now()
         with self._uow() as uow:
+            uow.scopes.lock_scope(scope_id)
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
                 raise NotFoundError(t("scope.not_found_plain"))
             members = uow.scopes.list_members(scope_id)
             actor_member = next((m for m in members if m.user_id == principal.user_id), None)
-            ensure_scope_access(principal, scope_id, is_member=actor_member is not None, write=True)
+            is_org_admin = self._is_org_admin_for_scope(uow, scope, principal.user_id)
+            if not is_org_admin:
+                ensure_scope_access(principal, scope_id, is_member=actor_member is not None, write=True)
 
             target_member = next((m for m in members if m.user_id == member_user_id), None)
             if target_member is None:
@@ -798,13 +1127,77 @@ class ScopeService:
 
             is_self = member_user_id == principal.user_id
             owner_count = sum(1 for m in members if m.role == "OWNER")
-            if not is_self:
+            if not is_self and not is_org_admin:
                 if actor_member is None or actor_member.role not in {"OWNER", "ADMIN"}:
                     raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
                 if actor_member.role == "ADMIN" and target_member.role != "MEMBER":
                     raise ForbiddenScopeError(t("scope.remove_admin_member_only"))
             if target_member.role == "OWNER" and owner_count <= 1:
                 raise ValidationError(t("scope.remove_sole_owner"))
+
+            # On independent workspaces, auto-transfer attachments owned by the departing user to workspace OWNER
+            # (preserving original uploader_id; soft-degradation allows owner overage without freezing uploads).
+            transferred_attachments = 0
+            if scope.organization_id is None:
+                remaining_owners = [
+                    m
+                    for m in members
+                    if m.user_id != member_user_id and m.role == "OWNER" and m.status == MemberStatus.ACTIVE
+                ]
+                owner_uid = (
+                    scope.liaison_user_id
+                    if any(m.user_id == scope.liaison_user_id for m in remaining_owners)
+                    else (remaining_owners[0].user_id if remaining_owners else scope.liaison_user_id)
+                )
+                if owner_uid and owner_uid != member_user_id:
+                    for att in uow.attachments.list_for_scope(scope_id):
+                        if att.resource_owner_type == "user" and att.resource_owner_id == member_user_id:
+                            uow.attachments.update_owner(att.attachment_id, owner_type="user", owner_id=owner_uid)
+                            uow.attachments.append_transfer_audit(
+                                AttachmentTransferAudit(
+                                    transfer_audit_id=self._id_gen.new_id("ata"),
+                                    attachment_id=att.attachment_id,
+                                    scope_id=scope_id,
+                                    from_owner_type="user",
+                                    from_owner_id=member_user_id,
+                                    to_owner_type="user",
+                                    to_owner_id=owner_uid,
+                                    actor_user_id=principal.user_id,
+                                    reason="member_removed_auto_transfer",
+                                    created_at=now,
+                                )
+                            )
+                            transferred_attachments += 1
+
+            # Revoke personal Bot grants bound to the departing user in this scope.
+            for grant in uow.tokens.list_grants_for_scope(scope_id):
+                tok = uow.tokens.get_by_id(grant.token_id)
+                if (
+                    tok is not None
+                    and tok.bot_kind == "personal"
+                    and tok.user_id == member_user_id
+                    and grant.status != "revoked"
+                ):
+                    revoked_grant = grant
+                    uow.tokens.save_grant(
+                        type(grant)(
+                            grant_id=revoked_grant.grant_id,
+                            token_id=revoked_grant.token_id,
+                            scope_id=revoked_grant.scope_id,
+                            status="revoked",
+                            permissions=revoked_grant.permissions,
+                            resource_owner_type=revoked_grant.resource_owner_type,
+                            resource_owner_id=revoked_grant.resource_owner_id,
+                            granted_by=revoked_grant.granted_by,
+                            approved_by=revoked_grant.approved_by,
+                            expires_at=revoked_grant.expires_at,
+                            grant_version=revoked_grant.grant_version + 1,
+                            created_at=revoked_grant.created_at,
+                            updated_at=now,
+                            revoked_at=now,
+                        )
+                    )
+                    uow.tokens.bump_grant_version(tok.token_id)
 
             scope_tasks = uow.tasks.list_tasks_in_scope(scope_id, include_done=False)
             unassigned_count = 0
@@ -859,6 +1252,7 @@ class ScopeService:
                     "user_id": member_user_id,
                     "self_leave": is_self,
                     "unassigned_tasks": unassigned_count,
+                    "transferred_attachments": transferred_attachments,
                 },
             )
             uow.commit()
@@ -868,6 +1262,7 @@ class ScopeService:
                     "scope_id": scope_id,
                     "user_id": member_user_id,
                     "unassigned_tasks": unassigned_count,
+                    "transferred_attachments": transferred_attachments,
                 },
                 [ev],
             )

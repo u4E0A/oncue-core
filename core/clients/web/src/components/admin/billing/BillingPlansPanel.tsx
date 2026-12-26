@@ -85,7 +85,7 @@ export function BillingPlansPanel({
                     )}
                   </div>
                   <div className="font-mono-num text-[11px] text-[#6B7280]">
-                    {p.plan_id} · {p.tier}
+                    {p.plan_id} · {t(`billing.subject.${p.subject_type}`)}
                   </div>
                 </td>
                 <td className="font-mono-num px-4 py-3 text-[#111827]">
@@ -107,9 +107,13 @@ export function BillingPlansPanel({
                     ? t("billing.admPlans.dailyAiVal", { count: p.daily_ai_limit })
                     : t("billing.user.unlimited")}
                   {" · "}
-                  {p.max_team_members !== null
-                    ? t("billing.admPlans.membersVal", { count: p.max_team_members })
-                    : t("billing.user.unlimited")}
+                  {p.subject_type === "organization"
+                    ? p.max_org_seats !== null
+                      ? t("billing.admPlans.seatsVal", { count: p.max_org_seats })
+                      : t("billing.user.unlimited")
+                    : p.max_team_members !== null
+                      ? t("billing.admPlans.membersVal", { count: p.max_team_members })
+                      : t("billing.user.unlimited")}
                 </td>
                 <td className="font-mono-num px-4 py-3 text-[#374151]">
                   {p.max_attachment_bytes !== null

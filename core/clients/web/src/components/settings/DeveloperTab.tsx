@@ -1,21 +1,11 @@
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
-import type { Scope } from "../../lib/types";
+import type { ApiTokenItem, Organization, Scope } from "../../lib/types";
 import { DeveloperIntegrationsSection } from "./developer/DeveloperIntegrationsSection";
 import { DeveloperTokensSection } from "./developer/DeveloperTokensSection";
 import { DeveloperWebhooksSection } from "./developer/DeveloperWebhooksSection";
 
-export interface DeveloperTokenItem {
-  token_id: string;
-  token_type: string;
-  name: string;
-  token_prefix: string;
-  permissions?: string[];
-  allowed_scope_ids?: string[] | null;
-  expires_at?: string | null;
-  revoked_at: string | null;
-  last_used_at?: string | null;
-}
+export type DeveloperTokenItem = ApiTokenItem;
 
 export interface DeveloperWebhookItem {
   webhook_id: string;
@@ -43,6 +33,7 @@ export function DeveloperTab({
 }: DeveloperTabProps) {
   const [tokens, setTokens] = useState<DeveloperTokenItem[]>(initialTokens ?? []);
   const [webhooks, setWebhooks] = useState<DeveloperWebhookItem[]>(initialWebhooks ?? []);
+  const [orgs, setOrgs] = useState<Organization[]>([]);
 
   useEffect(() => {
     if (!open || (initialTokens !== undefined && initialWebhooks !== undefined)) return;
@@ -63,6 +54,12 @@ export function DeveloperTab({
         })
         .catch(() => {});
     }
+    api
+      .listOrganizations()
+      .then((r) => {
+        if (!cancelled) setOrgs(r.items);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -74,6 +71,7 @@ export function DeveloperTab({
         tokens={tokens}
         setTokens={setTokens}
         scopes={scopes}
+        orgs={orgs}
         onCopyText={onCopyText}
       />
 

@@ -3,8 +3,8 @@ import { Cpu, ExternalLink } from "lucide-react";
 import { useT } from "../../i18n";
 import { useLlmModelDiscovery } from "../../hooks/useLlmModelDiscovery";
 import { api, formatFriendlyError, validateHttpUrlInput } from "../../lib/api";
-import { PLAN_TIER_LABELS, USER_PROVIDER_PRESETS } from "../../lib/constants";
-import type { AIQuotaInfo, Capabilities, PlanTier, User } from "../../lib/types";
+import { USER_PROVIDER_PRESETS } from "../../lib/constants";
+import type { AIQuotaInfo, Capabilities, User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { LlmProviderFields } from "../ui/LlmProviderFields";
 
@@ -106,7 +106,7 @@ export function AiServiceTab({
     validateUrl: true,
   });
 
-  const tier: PlanTier = aiQuota?.plan_tier ?? user.plan_tier ?? "free";
+  const planLabel = aiQuota?.plan_name || aiQuota?.plan_id || t("settings.ai.planDefault");
   const dailyLimit = aiQuota?.daily_limit ?? null;
   const usedToday = aiQuota?.used_today ?? 0;
   const pct =
@@ -160,7 +160,7 @@ export function AiServiceTab({
               <div className="text-[11px] text-[#64748B]">{t("settings.ai.currentPlan")}</div>
               <div className="mt-1 flex items-center gap-2">
                 <span className="text-sm font-semibold text-[#0F172A]">
-                  {PLAN_TIER_LABELS[tier]}
+                  {planLabel}
                 </span>
                 {aiQuota?.unlimited_reason === "admin" && (
                   <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">

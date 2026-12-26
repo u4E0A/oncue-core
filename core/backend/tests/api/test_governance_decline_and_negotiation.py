@@ -26,7 +26,9 @@ async def _register(client: httpx.AsyncClient, username: str, display_name: str)
     assert resp.status_code == 200, resp.text
     data = resp.json()
     tok = data["session_token"]
-    return tok, data["user"]["user_id"], {"Authorization": f"Bearer {tok}"}
+    hdr = {"Authorization": f"Bearer {tok}"}
+    await client.patch("/api/v1/me/preferences", json={"direct_add_policy": "anyone"}, headers=hdr)
+    return tok, data["user"]["user_id"], hdr
 
 
 @pytest.mark.asyncio
@@ -57,7 +59,7 @@ async def test_scope_governance_presets_switches_and_role_hierarchy(tmp_path: Pa
                     json={"target_username": uname},
                     headers=owner_hdr,
                 )
-                assert add.status_code == 201
+                assert add.status_code == 200
 
             # MEMBER cannot modify role or scope governance
             bad_role = await client.patch(
@@ -303,7 +305,8 @@ async def test_direct_decline_vs_handoff_decline_and_inbox_flow(tmp_path: Path) 
 class _StubLLMClient:
     output: TaskNegotiationParseOutput
 
-    def is_configured(self) -> bool:
+    def is_configured(self, role: str = "extraction") -> bool:
+        del role
         return True
 
     async def generate_structured(self, **kwargs: Any) -> Any:
@@ -315,6 +318,10 @@ class _StubProvider:
         self._client = _StubLLMClient(output)
 
     def for_user(self, user_id: str | None) -> _StubLLMClient:
+        return self._client
+
+    def for_principal(self, principal: Any, *, scope_id: str | None = None) -> _StubLLMClient:
+        del principal, scope_id
         return self._client
 
 

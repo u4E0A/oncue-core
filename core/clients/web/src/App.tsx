@@ -8,6 +8,7 @@ import { toLocalDateKey } from "./lib/dateUtils";
 import { FADE_QUICK } from "./lib/motion";
 import { useRealtimeEvents } from "./lib/sse";
 import { initTheme } from "./lib/theme";
+import { isServerVersionUnsupported } from "./lib/versionGate";
 import type { Capabilities, DraftProposal, InvitePreview, TaskCard, User } from "./lib/types";
 import { useInitialUrlEffects } from "./hooks/useInitialUrlEffects";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
@@ -40,6 +41,9 @@ const LazyCommandPalette = lazy(() =>
 );
 const LazyFactsView = lazy(() =>
   import("./components/FactsView").then((m) => ({ default: m.FactsView }))
+);
+const LazyOrganizationsView = lazy(() =>
+  import("./components/OrganizationsView").then((m) => ({ default: m.OrganizationsView }))
 );
 const LazyInboxView = lazy(() =>
   import("./components/InboxView").then((m) => ({ default: m.InboxView }))
@@ -206,6 +210,22 @@ function AuthenticatedWorkspace({
     teamMemberFilter,
   });
 
+  const myInvitesQuery = useQuery({
+    queryKey: ["my-invites"],
+    queryFn: api.getMyInvites,
+  });
+  const pendingRunsQuery = useQuery({
+    queryKey: ["pending-runs"],
+    queryFn: () => api.listRuns("WAITING_HUMAN"),
+  });
+  const incomingInvites = myInvitesQuery.data;
+  const pendingRuns = pendingRunsQuery.data?.items ?? [];
+  const extraInboxCount =
+    (incomingInvites?.scope_invites.filter((i) => i.status === "pending").length ?? 0) +
+    (incomingInvites?.org_invites.filter((i) => i.status === "pending").length ?? 0) +
+    pendingRuns.length;
+  const totalInboxCount = inboxCount + extraInboxCount;
+
   const {
     invalidateAll,
     handleApiError,
@@ -282,12 +302,14 @@ function AuthenticatedWorkspace({
     activeNav === "me"
       ? t("workspace.summary.me", { today: todayCount, ready: readyCount })
       : activeNav === "inbox"
-        ? inboxCount > 0
-          ? t("workspace.summary.inboxCount", { count: inboxCount })
+        ? totalInboxCount > 0
+          ? t("workspace.summary.inboxCount", { count: totalInboxCount })
           : t("workspace.summary.inboxEmpty")
         : activeNav === "facts"
           ? tPlural("workspace.summary.facts", facts.length)
-          : t("workspace.summary.team", {
+          : activeNav === "orgs"
+            ? t("workspace.nav.orgs")
+            : t("workspace.summary.team", {
               members: activeTeamMembers.length,
               tasks: visibleViewTasks.length,
             });
@@ -303,7 +325,7 @@ function AuthenticatedWorkspace({
         user={user}
         scopes={scopes}
         myScheduledCount={scheduledTasks.filter((t) => t.state !== "DONE").length}
-        inboxCount={inboxCount}
+        inboxCount={totalInboxCount}
         factsCount={facts.length}
         reconnecting={reconnecting}
         sseStatus={sseStatus}
@@ -336,7 +358,7 @@ function AuthenticatedWorkspace({
         }}
       >
         <div className="flex flex-col gap-5">
-          {activeNav !== "facts" && (
+          {activeNav !== "facts" && activeNav !== "orgs" && (
             <Composer
               scopes={scopes}
               membersByScope={membersByScope}
@@ -476,10 +498,63 @@ function AuthenticatedWorkspace({
                         myRebalances={inboxData.my_rebalances}
                         teamAApprovals={inboxData.team_a_approvals}
                         taskNegotiations={inboxData.task_negotiations || []}
+                        incomingInvites={incomingInvites}
+                        pendingRuns={pendingRuns}
                         scopesById={scopesById}
                         membersMap={membersMap}
                         membersByScope={membersByScope}
                         currentUserId={user.user_id}
+                        onAcceptScopeInvite={async (inviteId) => {
+                          try {
+                            await api.acceptTargetedInvite(inviteId);
+                            void qc.invalidateQueries({ queryKey: ["my-invites"] });
+                            invalidateAll();
+                            pushToast({ message: t("workspace.inbox.inviteAccepted"), tone: "success" });
+                          } catch (err) {
+                            handleApiError(err);
+                          }
+                        }}
+                        onDeclineScopeInvite={async (inviteId) => {
+                          try {
+                            await api.declineTargetedInvite(inviteId);
+                            void qc.invalidateQueries({ queryKey: ["my-invites"] });
+                            pushToast({ message: t("workspace.inbox.inviteDeclined"), tone: "info" });
+                          } catch (err) {
+                            handleApiError(err);
+                          }
+                        }}
+                        onAcceptOrgInvite={async (inviteId) => {
+                          try {
+                            await api.acceptOrgInvite(inviteId);
+                            void qc.invalidateQueries({ queryKey: ["my-invites"] });
+                            void qc.invalidateQueries({ queryKey: ["organizations"] });
+                            invalidateAll();
+                            pushToast({ message: t("workspace.inbox.inviteAccepted"), tone: "success" });
+                          } catch (err) {
+                            handleApiError(err);
+                          }
+                        }}
+                        onDeclineOrgInvite={async (inviteId) => {
+                          try {
+                            await api.declineOrgInvite(inviteId);
+                            void qc.invalidateQueries({ queryKey: ["my-invites"] });
+                            pushToast({ message: t("workspace.inbox.inviteDeclined"), tone: "info" });
+                          } catch (err) {
+                            handleApiError(err);
+                          }
+                        }}
+                        onResumePendingRun={(run) => {
+                          setActiveRun(run);
+                        }}
+                        onCancelPendingRun={async (runId) => {
+                          try {
+                            await api.cancelRun(runId);
+                            void qc.invalidateQueries({ queryKey: ["pending-runs"] });
+                            pushToast({ message: t("workspace.inbox.runCancelled"), tone: "info" });
+                          } catch (err) {
+                            handleApiError(err);
+                          }
+                        }}
                         onTaskAction={handleTaskAction}
                         onOpenNegotiate={(t) => setNegotiateTask(t)}
                         onResolveNegotiation={handleResolveNegotiation}
@@ -519,6 +594,19 @@ function AuthenticatedWorkspace({
                       />
                     </Suspense>
                   ) : null
+                ) : activeNav === "orgs" ? (
+                  <Suspense
+                    fallback={
+                      <div className="py-10 text-center text-xs text-[#64748B]">{t("workspace.loadingModule")}</div>
+                    }
+                  >
+                    <LazyOrganizationsView
+                      currentUserId={user.user_id}
+                      scopes={scopes}
+                      onRefreshWorkspace={invalidateAll}
+                      onOpenScope={(sid) => setActiveNav(`team:${sid}`)}
+                    />
+                  </Suspense>
                 ) : activeNav === "facts" ? (
                   <Suspense
                     fallback={
@@ -852,6 +940,26 @@ function AppGate() {
     content = (
       <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-xs text-[#64748B]">
         {t("workspace.loading")}
+      </div>
+    );
+  } else if (isServerVersionUnsupported(capabilities?.server_version)) {
+    content = (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F8FAFC] px-6 text-center text-xs text-[#475569]">
+        <div className="text-base font-semibold text-[#0F172A]">
+          {t("workspace.upgradeRequired.title")}
+        </div>
+        <p className="max-w-md leading-relaxed">
+          {t("workspace.upgradeRequired.desc", {
+            version: capabilities?.server_version || "unknown",
+          })}
+        </p>
+        <button
+          type="button"
+          onClick={() => void qc.invalidateQueries({ queryKey: ["capabilities"] })}
+          className="rounded-lg bg-[#0F172A] px-3.5 py-1.5 font-medium text-white hover:bg-[#1E293B]"
+        >
+          {t("workspace.offlineRetry")}
+        </button>
       </div>
     );
   } else if (

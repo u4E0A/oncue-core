@@ -1,9 +1,13 @@
-"""GraphRunner managing lifecycle, durable checkpoints, interrupts, and SSE progress events."""
+"""Durable GraphRunner backed by SQL `ai_runs`, LangGraph checkpoints, and idempotent quota ledger."""
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import hashlib
+import json
 import logging
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
@@ -21,16 +25,34 @@ from oncue.domain.errors import (
     ValidationError,
 )
 from oncue.domain.i18n import t
-from oncue.domain.models import BATCH_THRESHOLD_CHARS, PerspectiveMeta, Principal
+from oncue.domain.models import (
+    BATCH_THRESHOLD_CHARS,
+    AIRunRecord,
+    BotKind,
+    PerspectiveMeta,
+    Principal,
+)
 from oncue.domain.ports import Clock, EventBus, IdGenerator, LLMProvider, UoWFactory
 from oncue.domain.rules.privacy import ensure_permission
 from oncue.domain.services import FactService, RebalanceService, TaskService
 from oncue.domain.services.common import require_scope_access
+from oncue.domain.services.resource_owner import resolve_scope_resource_owner
 from oncue.orchestrator.ingest_graph import build_ingest_graph, split_ingest_chunks
 from oncue.orchestrator.negotiation_graph import build_negotiation_graph
 from oncue.orchestrator.planner_graph import build_planner_graph
 
 logger = logging.getLogger(__name__)
+_CURRENT_RUN_CTX: contextvars.ContextVar[tuple[Principal, str | None] | None] = contextvars.ContextVar(
+    "oncue_current_run_ctx",
+    default=None,
+)
+
+
+def _compute_draft_hash(payload: dict[str, Any] | None) -> str | None:
+    if payload is None:
+        return None
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 @dataclass(slots=True)
@@ -45,6 +67,33 @@ class RunRecord:
     result: dict[str, Any] = field(default_factory=dict)
     error_code: str | None = None
     error_detail: str | None = None
+    initiator_principal_type: Literal["user", "pat", "bot", "bridge"] = "user"
+    initiator_token_id: str | None = None
+    initiator_bot_kind: BotKind | None = None
+    quota_request_id: str | None = None
+    charged_units: int = 0
+    draft_hash: str | None = None
+
+    @classmethod
+    def from_sql(cls, row: AIRunRecord) -> RunRecord:
+        return cls(
+            run_id=row.run_id,
+            graph_name=row.graph_name,
+            owner_user_id=row.owner_user_id,
+            scope_id=row.scope_id,
+            status=row.status,
+            stage=row.stage,
+            interrupt_payload=row.interrupt_payload,
+            result=dict(row.result),
+            error_code=row.error_code,
+            error_detail=row.error_detail,
+            initiator_principal_type=row.initiator_principal_type,
+            initiator_token_id=row.initiator_token_id,
+            initiator_bot_kind=row.initiator_bot_kind,
+            quota_request_id=row.quota_request_id,
+            charged_units=row.charged_units,
+            draft_hash=row.draft_hash,
+        )
 
 
 class GraphRunner:
@@ -54,10 +103,13 @@ class GraphRunner:
         uow_factory: UoWFactory,
         clock: Clock,
         id_gen: IdGenerator,
-        llm_factory: Callable[[str | None], LLMProvider],
-        llm_configured_fn: Callable[[str | None], bool],
-        quota_check_fn: Callable[[str, int], Any] | None = None,
-        quota_refund_fn: Callable[[str, int], Any] | None = None,
+        llm_factory: Callable[[Principal, str | None], LLMProvider],
+        llm_configured_fn: Callable[[Principal, str | None], bool],
+        quota_check_fn: Callable[..., str] | None = None,
+        quota_refund_fn: Callable[[str | None], Any] | None = None,
+        slot_acquire_fn: Callable[[str, str], bool] | None = None,
+        slot_release_fn: Callable[[str, str], None] | None = None,
+        remote_cancel_fn: Callable[[str], Awaitable[None]] | None = None,
         task_service: TaskService,
         fact_service: FactService,
         rebalance_service: RebalanceService,
@@ -76,9 +128,11 @@ class GraphRunner:
         self._llm_configured_fn = llm_configured_fn
         self._quota_check_fn = quota_check_fn
         self._quota_refund_fn = quota_refund_fn
+        self._slot_acquire_fn = slot_acquire_fn
+        self._slot_release_fn = slot_release_fn
+        self._remote_cancel_fn = remote_cancel_fn
         self._event_bus = event_bus
         self._runs: dict[str, RunRecord] = {}
-        self._active_runs_by_user: dict[str, int] = {}
         self._active_tasks: dict[str, asyncio.Task[Any]] = {}
         self._ingest_max_chars = max(500, int(ingest_max_chars))
         self._plan_max_chars = max(200, int(plan_max_chars))
@@ -86,12 +140,29 @@ class GraphRunner:
         self._ingest_max_chunks = max(1, int(ingest_max_chunks))
         self._ai_max_concurrency_per_user = max(1, int(ai_max_concurrency_per_user))
         self._max_cached_runs = max(20, int(max_cached_runs))
+        # Track active principal context per run so graphs resolve Bot-isolated LLM providers.
+        self._run_principals: dict[str, tuple[Principal, str | None]] = {}
+        self._local_slot_lock = threading.Lock()
+        self._local_slots: dict[str, set[str]] = {}
 
+        def _graph_llm_for_user(uid: str | None) -> LLMProvider:
+            active = _CURRENT_RUN_CTX.get()
+            if active is not None:
+                return llm_factory(active[0], active[1])
+            dummy = Principal(
+                principal_type="user",
+                user_id=uid,
+                token_id=None,
+                permissions=frozenset(),
+            )
+            return llm_factory(dummy, None)
+
+        self._llm_factory_principal = llm_factory
         self._ingest_graph = build_ingest_graph(
             uow_factory=uow_factory,
             clock=clock,
             id_gen=id_gen,
-            llm_factory=llm_factory,
+            llm_factory=_graph_llm_for_user,
             task_service=task_service,
             fact_service=fact_service,
             checkpointer=checkpointer,
@@ -103,7 +174,7 @@ class GraphRunner:
         self._planner_graph = build_planner_graph(
             uow_factory=uow_factory,
             clock=clock,
-            llm_factory=llm_factory,
+            llm_factory=_graph_llm_for_user,
             task_service=task_service,
             checkpointer=checkpointer,
             event_bus=event_bus,
@@ -112,7 +183,7 @@ class GraphRunner:
         self._negotiation_graph = build_negotiation_graph(
             uow_factory=uow_factory,
             clock=clock,
-            llm_factory=llm_factory,
+            llm_factory=_graph_llm_for_user,
             rebalance_service=rebalance_service,
             checkpointer=checkpointer,
             stage_callback=self._on_stage,
@@ -122,6 +193,42 @@ class GraphRunner:
             "planner": self._planner_graph,
             "negotiation": self._negotiation_graph,
         }
+
+    def _persist_run(self, rec: RunRecord) -> None:
+        now = self._clock.now()
+        with self._uow_factory() as uow:
+            uow.ai_runs.save(
+                AIRunRecord(
+                    run_id=rec.run_id,
+                    graph_name=rec.graph_name,
+                    owner_user_id=rec.owner_user_id,
+                    initiator_principal_type=rec.initiator_principal_type,
+                    initiator_token_id=rec.initiator_token_id,
+                    initiator_bot_kind=rec.initiator_bot_kind,
+                    scope_id=rec.scope_id,
+                    quota_request_id=rec.quota_request_id,
+                    charged_units=rec.charged_units,
+                    status=rec.status,
+                    stage=rec.stage,
+                    interrupt_payload=rec.interrupt_payload,
+                    draft_hash=rec.draft_hash,
+                    result=rec.result,
+                    error_code=rec.error_code,
+                    error_detail=rec.error_detail,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            uow.commit()
+
+    def handle_remote_cancel(self, run_id: str) -> None:
+        active_task = self._active_tasks.pop(run_id, None)
+        rec = self._runs.get(run_id)
+        if rec is not None:
+            rec.status = "CANCELLED"
+            rec.stage = "cancelled"
+        if active_task is not None and not active_task.done() and active_task is not asyncio.current_task():
+            active_task.cancel()
 
     async def _emit_run_event(
         self,
@@ -148,26 +255,61 @@ class GraphRunner:
         if rec is None:
             return
         rec.stage = stage
+        self._persist_run(rec)
         payload: dict[str, Any] = {"run_id": run_id, "graph_name": rec.graph_name, "stage": stage}
         if meta:
             payload.update(meta)
         await self._emit_run_event(rec, event_type="run.stage_changed", payload=payload)
 
-    def _consume_quota(self, user_id: str, units: int) -> None:
-        if self._quota_check_fn is not None:
-            self._quota_check_fn(user_id, units)
+    def _consume_quota(
+        self,
+        principal: Principal,
+        scope_id: str | None,
+        request_id: str,
+        units: int,
+    ) -> str | None:
+        if self._quota_check_fn is None:
+            return None
+        with self._uow_factory() as uow:
+            owner_type, owner_id = resolve_scope_resource_owner(
+                uow, scope_id, principal=principal, fallback_user_id=principal.user_id
+            )
+        if not owner_id:
+            return None
+        return self._quota_check_fn(
+            owner_id=owner_id,
+            owner_type=owner_type,
+            request_id=request_id,
+            units=units,
+            scope_id=scope_id,
+            actor_user_id=principal.user_id,
+            token_id=principal.token_id,
+            allow_byok=(
+                principal.principal_type != "bot"
+                or (principal.bot_kind == "personal" and scope_id == f"personal/{principal.user_id}")
+            ),
+        )
 
-    def _refund_quota_safe(self, user_id: str, units: int) -> None:
-        if self._quota_refund_fn is None or units <= 0:
+    def _refund_quota_safe(self, quota_request_id: str | None) -> None:
+        if self._quota_refund_fn is None or not quota_request_id:
             return
         try:
-            self._quota_refund_fn(user_id, units)
+            self._quota_refund_fn(quota_request_id)
         except Exception:
-            logger.warning("Failed to refund %s AI quota units for user %s", units, user_id, exc_info=True)
+            logger.warning("Failed to refund AI quota request %s", quota_request_id, exc_info=True)
 
-    def _acquire_user_slot(self, user_id: str) -> None:
-        active = self._active_runs_by_user.get(user_id, 0)
-        if active >= self._ai_max_concurrency_per_user:
+    def _acquire_user_slot(self, user_id: str, run_id: str) -> None:
+        if self._slot_acquire_fn is not None:
+            ok = self._slot_acquire_fn(user_id, run_id)
+        else:
+            with self._local_slot_lock:
+                holders = self._local_slots.setdefault(user_id, set())
+                if run_id in holders or len(holders) < self._ai_max_concurrency_per_user:
+                    holders.add(run_id)
+                    ok = True
+                else:
+                    ok = False
+        if not ok:
             raise RateLimitedError(
                 t("orch.concurrency_limit"),
                 meta={
@@ -176,39 +318,32 @@ class GraphRunner:
                     "retry_after_seconds": 3,
                 },
             )
-        self._active_runs_by_user[user_id] = active + 1
 
-    def _release_user_slot(self, user_id: str) -> None:
-        cur = self._active_runs_by_user.get(user_id, 0)
-        if cur <= 1:
-            self._active_runs_by_user.pop(user_id, None)
-        else:
-            self._active_runs_by_user[user_id] = cur - 1
+    def _release_user_slot(self, user_id: str, run_id: str) -> None:
+        if self._slot_release_fn is not None:
+            self._slot_release_fn(user_id, run_id)
+            return
+        with self._local_slot_lock:
+            holders = self._local_slots.get(user_id)
+            if holders is not None:
+                holders.discard(run_id)
+                if not holders:
+                    self._local_slots.pop(user_id, None)
 
     def _evict_runs_if_needed(self, keep_run_id: str) -> None:
-        if len(self._runs) <= self._max_cached_runs:
-            return
-        terminal_ids = [
-            rid
-            for rid, rec in self._runs.items()
-            if rid != keep_run_id and rec.status in {"COMPLETED", "FAILED", "CANCELLED"}
-        ]
-        for rid in terminal_ids:
-            if len(self._runs) <= self._max_cached_runs:
-                break
-            del self._runs[rid]
         if len(self._runs) <= self._max_cached_runs:
             return
         for rid in list(self._runs.keys()):
             if len(self._runs) <= self._max_cached_runs:
                 break
-            if rid != keep_run_id and self._runs[rid].status != "RUNNING":
+            if rid != keep_run_id and self._runs[rid].status in {"COMPLETED", "FAILED", "CANCELLED"}:
                 del self._runs[rid]
 
     async def _execute_graph_run(
         self,
         *,
         run_id: str,
+        principal: Principal,
         graph_name: Literal["ingest", "planner", "negotiation"],
         user_id: str,
         scope_id: str | None,
@@ -216,14 +351,16 @@ class GraphRunner:
         invoke_fn: Callable[[RunRecord], Awaitable[dict[str, Any]]],
     ) -> RunRecord:
         rec: RunRecord | None = None
-        charged_units = 0
-        self._acquire_user_slot(user_id)
+        quota_req_id: str | None = None
+        self._acquire_user_slot(user_id, run_id)
         cur_task = asyncio.current_task()
         if cur_task is not None:
             self._active_tasks[run_id] = cur_task
+        self._run_principals[run_id] = (principal, scope_id)
+        ctx_tok = _CURRENT_RUN_CTX.set((principal, scope_id))
         try:
-            self._consume_quota(user_id, required_units)
-            charged_units = required_units
+            candidate_req_id = f"aiq_{run_id}"
+            quota_req_id = self._consume_quota(principal, scope_id, candidate_req_id, required_units)
             rec = RunRecord(
                 run_id=run_id,
                 graph_name=graph_name,
@@ -231,30 +368,42 @@ class GraphRunner:
                 scope_id=scope_id,
                 status="RUNNING",
                 stage="starting",
+                initiator_principal_type=principal.principal_type,
+                initiator_token_id=principal.token_id,
+                initiator_bot_kind=principal.bot_kind,
+                quota_request_id=quota_req_id,
+                charged_units=required_units if quota_req_id else 0,
             )
             self._runs[run_id] = rec
+            self._persist_run(rec)
             self._evict_runs_if_needed(run_id)
             out = await invoke_fn(rec)
             if rec.status == "CANCELLED":
                 return rec
             await self._finalize_invoke_output(rec, out)
         except asyncio.CancelledError:
-            self._refund_quota_safe(user_id, charged_units)
-            if rec is not None and rec.status == "CANCELLED":
-                return rec
+            self._refund_quota_safe(quota_req_id)
+            latest = self._runs.get(run_id)
+            if (rec is not None and rec.status == "CANCELLED") or (
+                latest is not None and latest.status == "CANCELLED"
+            ):
+                return latest or rec  # type: ignore[return-value]
             if rec is not None:
                 rec.status = "CANCELLED"
                 rec.stage = "cancelled"
+                self._persist_run(rec)
             raise
         except Exception as exc:
-            if isinstance(exc, LLMUpstreamError) and charged_units > 0:
-                self._refund_quota_safe(user_id, charged_units)
+            if isinstance(exc, LLMUpstreamError) and quota_req_id:
+                self._refund_quota_safe(quota_req_id)
             if rec is not None:
                 await self._record_failure(rec, exc)
             raise
         finally:
+            _CURRENT_RUN_CTX.reset(ctx_tok)
             self._active_tasks.pop(run_id, None)
-            self._release_user_slot(user_id)
+            self._run_principals.pop(run_id, None)
+            self._release_user_slot(user_id, run_id)
         return rec
 
     async def start_ingest(
@@ -266,11 +415,17 @@ class GraphRunner:
         mode: Literal["auto", "parse", "plan", "batch"] = "auto",
         perspective: PerspectiveMeta,
     ) -> RunRecord:
-        ensure_permission(principal, "ingest:run")
+        ensure_permission(principal, "ingest:run", scope_id=scope_id)
         if not principal.user_id:
             raise ForbiddenScopeError(t("orch.ingest_user_required"))
         with self._uow_factory() as uow:
-            require_scope_access(uow, principal, scope_id, write=True, require_exists=False)
+            require_scope_access(
+                uow,
+                principal,
+                scope_id,
+                write=(principal.principal_type != "bot" or principal.allow_direct_write),
+                require_exists=False,
+            )
 
         if not raw_text.strip():
             raise ValidationError(t("orch.input_empty"))
@@ -297,7 +452,7 @@ class GraphRunner:
                 )
             required_units = len(chunks)
 
-        if not self._llm_configured_fn(principal.user_id):
+        if not self._llm_configured_fn(principal, scope_id):
             raise LLMNotConfiguredError(t("orch.llm_unconfigured"))
 
         use_planner = mode == "plan"
@@ -333,6 +488,7 @@ class GraphRunner:
             )
             if mode == "auto" and out.get("handoff_to_planner"):
                 rec.graph_name = "planner"
+                self._persist_run(rec)
                 out = await self._planner_graph.ainvoke(
                     {**common_state, "goal_text": raw_text},
                     config={"configurable": {"thread_id": f"{run_id}:planner"}},
@@ -341,6 +497,7 @@ class GraphRunner:
 
         return await self._execute_graph_run(
             run_id=run_id,
+            principal=principal,
             graph_name=graph_name,
             user_id=principal.user_id,
             scope_id=scope_id,
@@ -355,9 +512,11 @@ class GraphRunner:
         rebalance_id: str,
     ) -> RunRecord:
         ensure_permission(principal, "rebalance:act")
+        if principal.principal_type == "bot":
+            raise ForbiddenScopeError(t("rb.bot_denied"))
         if not principal.user_id:
             raise ForbiddenScopeError(t("orch.neg_user_required"))
-        if not self._llm_configured_fn(principal.user_id):
+        if not self._llm_configured_fn(principal, None):
             raise LLMNotConfiguredError(t("orch.llm_unconfigured_short"))
 
         run_id = self._id_gen.new_id("run")
@@ -379,6 +538,7 @@ class GraphRunner:
 
         return await self._execute_graph_run(
             run_id=run_id,
+            principal=principal,
             graph_name="negotiation",
             user_id=user_id,
             scope_id=None,
@@ -386,11 +546,35 @@ class GraphRunner:
             invoke_fn=_invoke,
         )
 
+    def list_runs(
+        self,
+        principal: Principal,
+        *,
+        status: str | None = None,
+        limit: int = 30,
+    ) -> list[RunRecord]:
+        if not principal.user_id or (principal.principal_type == "bot" and principal.bot_kind != "personal"):
+            raise ForbiddenScopeError(t("privacy.bot_personal_endpoint_denied"), code="BOT_PERSONAL_ENDPOINT_DENIED")
+        with self._uow_factory() as uow:
+            rows = uow.ai_runs.list_for_owner(principal.user_id, status=status, limit=limit)
+            return [RunRecord.from_sql(r) for r in rows]
+
     def get_run(self, principal: Principal, run_id: str) -> RunRecord:
-        rec = self._runs.get(run_id)
-        if rec is None:
-            raise NotFoundError(t("orch.run_not_found"))
+        with self._uow_factory() as uow:
+            sql_row = uow.ai_runs.get(run_id)
+        if sql_row is not None:
+            rec = RunRecord.from_sql(sql_row)
+            self._runs[run_id] = rec
+        else:
+            cached = self._runs.get(run_id)
+            if cached is None:
+                raise NotFoundError(t("orch.run_not_found"))
+            rec = cached
         if rec.owner_user_id != principal.user_id:
+            raise ForbiddenScopeError(t("orch.run_forbidden"))
+        if principal.principal_type == "bot" and rec.scope_id and (
+            principal.allowed_scope_ids is None or rec.scope_id not in principal.allowed_scope_ids
+        ):
             raise ForbiddenScopeError(t("orch.run_forbidden"))
         return rec
 
@@ -404,15 +588,31 @@ class GraphRunner:
         run_id: str,
         resume_payload: dict[str, Any],
     ) -> RunRecord:
+        # Personal Bots and all other Bots are strictly forbidden from self-approving/resuming drafts.
+        if principal.principal_type == "bot":
+            raise ForbiddenScopeError(
+                t("orch.bot_self_approval_denied"),
+                code="BOT_SELF_APPROVAL_DENIED",
+            )
         rec = self.get_run(principal, run_id)
+        if rec.status != "WAITING_HUMAN":
+            raise ValidationError(t("orch.run_not_waiting"))
+        # Re-verify current scope access before committing drafts (fail-closed).
+        if rec.scope_id:
+            with self._uow_factory() as uow:
+                require_scope_access(uow, principal, rec.scope_id, write=True, require_exists=True)
+
         graph = self._graphs[rec.graph_name]
         config = {"configurable": {"thread_id": f"{run_id}:{rec.graph_name}"}}
         rec.status = "RUNNING"
+        rec.stage = "resuming"
+        self._persist_run(rec)
         effective_resume = resume_payload if resume_payload else {"confirmed": True}
-        self._acquire_user_slot(rec.owner_user_id)
+        self._acquire_user_slot(rec.owner_user_id, run_id)
         cur_task = asyncio.current_task()
         if cur_task is not None:
             self._active_tasks[run_id] = cur_task
+        ctx_tok = _CURRENT_RUN_CTX.set((principal, rec.scope_id))
         try:
             out = await graph.ainvoke(Command(resume=effective_resume), config=config)
             if self._is_cancelled(rec):
@@ -422,22 +622,33 @@ class GraphRunner:
             if not self._is_cancelled(rec):
                 rec.status = "CANCELLED"
                 rec.stage = "cancelled"
+                self._persist_run(rec)
             raise
         except Exception as exc:
             await self._record_failure(rec, exc)
             raise
         finally:
+            _CURRENT_RUN_CTX.reset(ctx_tok)
             self._active_tasks.pop(run_id, None)
-            self._release_user_slot(rec.owner_user_id)
+            self._release_user_slot(rec.owner_user_id, run_id)
         return rec
 
     async def cancel_run(self, principal: Principal, run_id: str) -> RunRecord:
         rec = self.get_run(principal, run_id)
+        was_running = rec.status == "RUNNING"
         rec.status = "CANCELLED"
         rec.stage = "cancelled"
+        with self._uow_factory() as uow:
+            uow.ai_runs.mark_cancelled(run_id, self._clock.now())
+            uow.commit()
+        self._runs[run_id] = rec
         active_task = self._active_tasks.pop(run_id, None)
         if active_task is not None and not active_task.done() and active_task is not asyncio.current_task():
             active_task.cancel()
+        if was_running and rec.quota_request_id:
+            self._refund_quota_safe(rec.quota_request_id)
+        if self._remote_cancel_fn is not None:
+            await self._remote_cancel_fn(run_id)
         await self._emit_run_event(
             rec,
             event_type="run.cancelled",
@@ -453,11 +664,13 @@ class GraphRunner:
             rec.status = "WAITING_HUMAN"
             rec.stage = "waiting_human"
             rec.interrupt_payload = payload if isinstance(payload, dict) else {"value": payload}
+            rec.draft_hash = _compute_draft_hash(rec.interrupt_payload)
             ev_type = "run.interrupted"
             ev_payload: dict[str, Any] = {
                 "run_id": rec.run_id,
                 "graph_name": rec.graph_name,
                 "interrupt": rec.interrupt_payload,
+                "draft_hash": rec.draft_hash,
             }
         else:
             rec.status = "COMPLETED"
@@ -471,6 +684,7 @@ class GraphRunner:
             ev_type = "run.completed"
             ev_payload = {"run_id": rec.run_id, "graph_name": rec.graph_name, "result": rec.result}
 
+        self._persist_run(rec)
         await self._emit_run_event(rec, event_type=ev_type, payload=ev_payload)
 
     async def _record_failure(self, rec: RunRecord, exc: Exception) -> None:
@@ -478,6 +692,7 @@ class GraphRunner:
         rec.stage = "failed"
         rec.error_code = getattr(exc, "code", "ORCHESTRATOR_ERROR")
         rec.error_detail = str(exc)
+        self._persist_run(rec)
         await self._emit_run_event(
             rec,
             event_type="run.failed",

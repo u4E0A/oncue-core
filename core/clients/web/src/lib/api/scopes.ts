@@ -59,12 +59,40 @@ export const scopesApi = {
       claim_shadow_user_id?: string | null;
     }
   ) =>
-    request<{ member: ScopeMember; reclaimed_tasks: number }>(
-      `/api/v1/scopes/${encodeURI(scopeId)}/members/add-user`,
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-      }
+    request<{
+      outcome: "joined" | "pending";
+      member: ScopeMember | null;
+      invite: {
+        invite_id: string;
+        scope_id: string;
+        status: string;
+        target_user_id: string | null;
+        shadow_user_id: string | null;
+        expires_at: string;
+      } | null;
+      reclaimed_tasks: number;
+    }>(`/api/v1/scopes/${encodeURI(scopeId)}/members/add-user`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listScopeInvites: (scopeId: string) =>
+    request<{
+      items: Array<{
+        invite_id: string;
+        invite_kind: string;
+        status: string;
+        target_user_id: string | null;
+        target_username?: string | null;
+        target_display_name?: string | null;
+        shadow_user_id: string | null;
+        expires_at: string;
+        created_at: string | null;
+      }>;
+    }>(`/api/v1/scopes/${encodeURI(scopeId)}/invites`),
+  revokeScopeInvite: (scopeId: string, inviteId: string) =>
+    request<{ invite_id: string; status: string }>(
+      `/api/v1/scopes/${encodeURI(scopeId)}/invites/${encodeURIComponent(inviteId)}`,
+      { method: "DELETE" }
     ),
   removeScopeMember: (scopeId: string, memberUserId: string) =>
     request<{ removed: boolean; scope_id: string; user_id: string; unassigned_tasks: number }>(

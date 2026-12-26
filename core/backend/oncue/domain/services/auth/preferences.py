@@ -1,4 +1,4 @@
-"""User schedule preferences, BYOK LLM configuration, and AI quota accounting."""
+"""User schedule/privacy preferences, BYOK LLM configuration, and AI quota ledger accounting."""
 
 from __future__ import annotations
 
@@ -7,83 +7,88 @@ from collections.abc import Callable
 from oncue.domain.commercial import BillingProvider
 from oncue.domain.errors import AIQuotaExceededError, ForbiddenScopeError, NotFoundError, ValidationError
 from oncue.domain.i18n import SUPPORTED_LOCALES, normalize_locale, t
-from oncue.domain.models import AIQuotaSnapshot, InstanceSettings, LLMConfigRecord, User, UserPreferences, WorkPreset
-from oncue.domain.ports import Clock, SecretCipher, UnitOfWork, UoWFactory
+from oncue.domain.models import (
+    AIQuotaSnapshot,
+    DirectAddPolicy,
+    InstanceSettings,
+    LLMConfigRecord,
+    SearchVisibility,
+    SubjectType,
+    User,
+    UserPreferences,
+    WorkPreset,
+)
+from oncue.domain.ports import Clock, IdGenerator, SecretCipher, UnitOfWork, UoWFactory
 from oncue.domain.rules.time_resolver import preset_bounds
 from oncue.domain.services.common import validate_timezone
+
+_VALID_SEARCH_VISIBILITY = {"public", "exact_username", "shared_scope_only", "hidden"}
+_VALID_DIRECT_ADD_POLICY = {"anyone", "shared_scope_only", "confirm_always", "self_join_only"}
 
 
 def compute_quota_snapshot(
     uow: UnitOfWork,
-    user: User,
+    owner_type: SubjectType,
+    owner_id: str,
     inst: InstanceSettings,
     usage_date: str,
     *,
-    quota_enforcement_enabled: bool,
     billing_provider: BillingProvider | None,
+    allow_byok: bool = True,
 ) -> AIQuotaSnapshot:
-    used_today = uow.admin.get_daily_ai_usage(user.user_id, usage_date)
-    if not quota_enforcement_enabled and billing_provider is None:
+    used_today = uow.admin.get_daily_ai_usage(owner_type, owner_id, usage_date)
+    if billing_provider is None:
         return AIQuotaSnapshot(
-            plan_tier=user.plan_tier,
+            owner_type=owner_type,
+            owner_id=owner_id,
             daily_limit=None,
             used_today=used_today,
             remaining_today=None,
+            plan_id=None,
+            plan_name=None,
             unlimited_reason="community_edition",
         )
-    has_byok = bool(inst.allow_user_byok and uow.users.get_llm_config(user.user_id) is not None)
-    if has_byok:
-        return AIQuotaSnapshot(
-            plan_tier=user.plan_tier,
-            daily_limit=None,
-            used_today=used_today,
-            remaining_today=None,
-            unlimited_reason="user_byok",
-        )
-    if user.is_instance_admin:
-        return AIQuotaSnapshot(
-            plan_tier=user.plan_tier,
-            daily_limit=None,
-            used_today=used_today,
-            remaining_today=None,
-            unlimited_reason="admin",
-        )
-    if billing_provider is not None:
-        ent = billing_provider.resolve_entitlement(user, inst)
-        remaining = max(0, ent.daily_limit - used_today) if ent.daily_limit is not None else None
-        return AIQuotaSnapshot(
-            plan_tier=ent.plan_tier,
-            daily_limit=ent.daily_limit,
-            used_today=used_today,
-            remaining_today=remaining,
-            unlimited_reason=ent.unlimited_reason,
-        )
-    if user.plan_tier == "unlimited":
-        return AIQuotaSnapshot(
-            plan_tier=user.plan_tier,
-            daily_limit=None,
-            used_today=used_today,
-            remaining_today=None,
-            unlimited_reason="unlimited_plan",
-        )
-    daily_limit = inst.pro_daily_ai_limit if user.plan_tier == "pro" else inst.free_daily_ai_limit
-    remaining = max(0, daily_limit - used_today)
+    if owner_type == "user":
+        user = uow.users.get_by_id(owner_id)
+        if allow_byok and inst.allow_user_byok and uow.users.get_llm_config(owner_id) is not None:
+            return AIQuotaSnapshot(
+                owner_type=owner_type,
+                owner_id=owner_id,
+                daily_limit=None,
+                used_today=used_today,
+                remaining_today=None,
+                unlimited_reason="user_byok",
+            )
+        if user is not None and user.is_instance_admin:
+            return AIQuotaSnapshot(
+                owner_type=owner_type,
+                owner_id=owner_id,
+                daily_limit=None,
+                used_today=used_today,
+                remaining_today=None,
+                unlimited_reason="admin",
+            )
+    ent = billing_provider.resolve_entitlement(owner_type, owner_id, inst)
+    remaining = max(0, ent.daily_limit - used_today) if ent.daily_limit is not None else None
     return AIQuotaSnapshot(
-        plan_tier=user.plan_tier,
-        daily_limit=daily_limit,
+        owner_type=owner_type,
+        owner_id=owner_id,
+        daily_limit=ent.daily_limit,
         used_today=used_today,
         remaining_today=remaining,
-        unlimited_reason=None,
+        plan_id=ent.plan_id,
+        plan_name=ent.plan_name,
+        unlimited_reason=ent.unlimited_reason,
     )
 
 
 class AuthPreferencesMixin:
-    """User preferences, BYOK LLM config, and AI quota methods mixed into AuthService."""
+    """User preferences, BYOK LLM config, and AI quota ledger methods mixed into AuthService."""
 
     _uow_factory: UoWFactory
     _clock: Clock
+    _id_gen: IdGenerator
     _cipher: SecretCipher
-    _quota_enforcement_enabled: bool
     _billing_provider: BillingProvider | None
     _url_validator: Callable[[str], str] | None
 
@@ -103,9 +108,15 @@ class AuthPreferencesMixin:
         due_soon_minutes: int | None = None,
         locale: str | None = None,
         locale_provided: bool = False,
+        search_visibility: SearchVisibility | None = None,
+        direct_add_policy: DirectAddPolicy | None = None,
     ) -> tuple[User, UserPreferences]:
         if timezone is not None:
             validate_timezone(timezone)
+        if search_visibility is not None and search_visibility not in _VALID_SEARCH_VISIBILITY:
+            raise ValidationError(t("auth.invalid_search_visibility"))
+        if direct_add_policy is not None and direct_add_policy not in _VALID_DIRECT_ADD_POLICY:
+            raise ValidationError(t("auth.invalid_direct_add_policy"))
         normalized_locale: str | None = None
         if locale_provided or locale is not None:
             if locale is None or not locale.strip():
@@ -155,6 +166,10 @@ class AuthPreferencesMixin:
                 prefs.due_soon_minutes = 0 if due_soon_minutes <= 0 else max(5, min(24 * 60, due_soon_minutes))
             if locale_provided or locale is not None:
                 prefs.locale = normalized_locale
+            if search_visibility is not None:
+                prefs.search_visibility = search_visibility
+            if direct_add_policy is not None:
+                prefs.direct_add_policy = direct_add_policy
             uow.users.save_preferences(prefs)
             uow.commit()
             return user, prefs
@@ -217,24 +232,121 @@ class AuthPreferencesMixin:
             uow.users.delete_llm_config(user_id)
             uow.commit()
 
-    def get_ai_quota_snapshot(self, user_id: str) -> AIQuotaSnapshot:
+    def get_ai_quota_snapshot(
+        self,
+        owner_id: str,
+        *,
+        owner_type: SubjectType = "user",
+        allow_byok: bool = True,
+    ) -> AIQuotaSnapshot:
         usage_date = self._clock.now().strftime("%Y-%m-%d")
         with self._uow_factory() as uow:
-            user = uow.users.get_by_id(user_id)
-            if user is None:
+            if owner_type == "user" and uow.users.get_by_id(owner_id) is None:
                 raise NotFoundError(t("auth.user_not_found"))
             inst = uow.admin.get_settings()
             return compute_quota_snapshot(
                 uow,
-                user,
+                owner_type,
+                owner_id,
                 inst,
                 usage_date,
-                quota_enforcement_enabled=self._quota_enforcement_enabled,
                 billing_provider=self._billing_provider,
+                allow_byok=allow_byok,
             )
 
-    def consume_ai_quota_or_raise(self, user_id: str, *, units: int = 1) -> AIQuotaSnapshot:
+    def consume_ai_quota_or_raise(
+        self,
+        owner_id: str,
+        *,
+        owner_type: SubjectType = "user",
+        request_id: str | None = None,
+        units: int = 1,
+        scope_id: str | None = None,
+        actor_user_id: str | None = None,
+        token_id: str | None = None,
+        allow_byok: bool = True,
+    ) -> tuple[AIQuotaSnapshot, str]:
         required = max(1, int(units))
+        now = self._clock.now()
+        usage_date = now.strftime("%Y-%m-%d")
+        req_id = request_id or self._id_gen.new_id("aiq")
+        with self._uow_factory() as uow:
+            if owner_type == "user" and uow.users.get_by_id(owner_id) is None:
+                raise NotFoundError(t("auth.user_not_found"))
+            inst = uow.admin.get_settings()
+            snap = compute_quota_snapshot(
+                uow,
+                owner_type,
+                owner_id,
+                inst,
+                usage_date,
+                billing_provider=self._billing_provider,
+                allow_byok=allow_byok,
+            )
+            consumed, current_used, _already = uow.admin.consume_daily_ai_usage_if_within_limit(
+                request_id=req_id,
+                owner_type=owner_type,
+                owner_id=owner_id,
+                usage_date=usage_date,
+                now=now,
+                limit=snap.daily_limit,
+                delta=required,
+                scope_id=scope_id,
+                actor_user_id=actor_user_id,
+                token_id=token_id,
+            )
+            if not consumed and snap.daily_limit is not None:
+                remaining = max(0, snap.daily_limit - current_used)
+                detail = (
+                    t("auth.ai_quota_exceeded", used=current_used, limit=snap.daily_limit)
+                    if required == 1
+                    else t(
+                        "auth.ai_quota_insufficient_batch",
+                        required=required,
+                        remaining=remaining,
+                        used=current_used,
+                        limit=snap.daily_limit,
+                    )
+                )
+                raise AIQuotaExceededError(
+                    detail,
+                    meta={
+                        "owner_type": owner_type,
+                        "owner_id": owner_id,
+                        "plan_id": snap.plan_id,
+                        "plan_name": snap.plan_name,
+                        "daily_limit": snap.daily_limit,
+                        "used_today": current_used,
+                        "remaining_today": remaining,
+                        "required_units": required,
+                    },
+                )
+            uow.commit()
+            return (
+                AIQuotaSnapshot(
+                    owner_type=owner_type,
+                    owner_id=owner_id,
+                    plan_id=snap.plan_id,
+                    plan_name=snap.plan_name,
+                    daily_limit=snap.daily_limit,
+                    used_today=current_used,
+                    remaining_today=max(0, snap.daily_limit - current_used) if snap.daily_limit is not None else None,
+                    unlimited_reason=snap.unlimited_reason,
+                ),
+                req_id,
+            )
+
+    def refund_ai_quota_by_request(self, request_id: str | None) -> bool:
+        if not request_id:
+            return False
+        now = self._clock.now()
+        with self._uow_factory() as uow:
+            entry = uow.admin.refund_ai_usage_by_request(request_id, now)
+            uow.commit()
+            return entry is not None
+
+    def get_user_usage_summary(self, user_id: str) -> dict[str, object]:
+        """Return canonical personal resource usage (single query source)."""
         now = self._clock.now()
         usage_date = now.strftime("%Y-%m-%d")
         with self._uow_factory() as uow:
@@ -242,61 +354,33 @@ class AuthPreferencesMixin:
             if user is None:
                 raise NotFoundError(t("auth.user_not_found"))
             inst = uow.admin.get_settings()
-            snap = compute_quota_snapshot(
+            ai_quota = compute_quota_snapshot(
                 uow,
-                user,
+                "user",
+                user_id,
                 inst,
                 usage_date,
-                quota_enforcement_enabled=self._quota_enforcement_enabled,
                 billing_provider=self._billing_provider,
             )
-            if snap.daily_limit is not None:
-                consumed, current_used = uow.admin.consume_daily_ai_usage_if_within_limit(
-                    user_id,
-                    usage_date,
-                    now,
-                    limit=snap.daily_limit,
-                    delta=required,
-                )
-                if not consumed:
-                    remaining = max(0, snap.daily_limit - current_used)
-                    detail = (
-                        t("auth.ai_quota_exceeded", used=current_used, limit=snap.daily_limit)
-                        if required == 1
-                        else t(
-                            "auth.ai_quota_insufficient_batch",
-                            required=required,
-                            remaining=remaining,
-                            used=current_used,
-                            limit=snap.daily_limit,
-                        )
-                    )
-                    raise AIQuotaExceededError(
-                        detail,
-                        meta={
-                            "plan_tier": snap.plan_tier,
-                            "daily_limit": snap.daily_limit,
-                            "used_today": current_used,
-                            "remaining_today": remaining,
-                            "required_units": required,
-                        },
-                    )
-                uow.commit()
-                return AIQuotaSnapshot(
-                    plan_tier=snap.plan_tier,
-                    daily_limit=snap.daily_limit,
-                    used_today=current_used,
-                    remaining_today=max(0, snap.daily_limit - current_used),
-                    unlimited_reason=None,
-                )
-            return snap
-
-    def refund_ai_quota(self, user_id: str, *, units: int = 1) -> None:
-        if not self._quota_enforcement_enabled and self._billing_provider is None:
-            return
-        step = max(1, int(units))
-        now = self._clock.now()
-        usage_date = now.strftime("%Y-%m-%d")
-        with self._uow_factory() as uow:
-            uow.admin.refund_daily_ai_usage(user_id, usage_date, now, delta=step)
-            uow.commit()
+            used_storage = uow.attachments.total_bytes_for_owner("user", user_id)
+            max_owned_members = uow.scopes.max_member_count_for_owned_scopes(user_id)
+            owned_orgs = uow.organizations.count_active_owned_by_user(user_id)
+            ent = (
+                self._billing_provider.resolve_entitlement("user", user_id, inst)
+                if self._billing_provider is not None
+                else None
+            )
+            return {
+                "owner_type": "user",
+                "owner_id": user_id,
+                "plan_id": ent.plan_id if ent else None,
+                "plan_name": ent.plan_name if ent else None,
+                "used_storage_bytes": used_storage,
+                "max_storage_bytes": ent.max_storage_bytes if ent else None,
+                "max_attachment_bytes": ent.max_attachment_bytes if ent else None,
+                "max_team_members": ent.max_team_members if ent else None,
+                "max_owned_scope_members": max_owned_members,
+                "owned_organizations": owned_orgs,
+                "max_free_orgs": ent.max_free_orgs if ent else None,
+                "ai_quota": ai_quota,
+            }

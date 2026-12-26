@@ -41,6 +41,7 @@ export function ScopeMembersSection({
   const [updatingRoleUid, setUpdatingRoleUid] = useState<string | null>(null);
   const [memberSearchQ, setMemberSearchQ] = useState("");
   const [memberSearchResults, setMemberSearchResults] = useState<DirectoryUser[]>([]);
+  const [isOrgRosterSearch, setIsOrgRosterSearch] = useState(false);
   const [searchingUsers, setSearchingUsers] = useState(false);
   const [addingUsername, setAddingUsername] = useState<string | null>(null);
   const [claimShadowId, setClaimShadowId] = useState("");
@@ -63,6 +64,7 @@ export function ScopeMembersSection({
       try {
         const res = await api.searchUsers(q, activeScope.scope_id);
         setMemberSearchResults(res.items);
+        setIsOrgRosterSearch(Boolean(res.is_org_roster));
       } catch {
         setMemberSearchResults([]);
       } finally {
@@ -272,10 +274,17 @@ export function ScopeMembersSection({
             type="text"
             value={memberSearchQ}
             onChange={(e) => setMemberSearchQ(e.target.value)}
-            placeholder={t("settings.members.searchPlaceholder")}
+            placeholder={
+              activeScope.organization_id
+                ? t("settings.members.searchOrgPlaceholder")
+                : t("settings.members.searchPlaceholder")
+            }
             className="cue-field w-full rounded-lg py-1.5 pl-8 pr-3 text-xs"
           />
         </div>
+        {isOrgRosterSearch && memberSearchQ.trim() && (
+          <div className="mt-1 text-[10px] text-[#0E7490]">{t("settings.members.orgRosterHint")}</div>
+        )}
         {memberSearchQ.trim() && (
           <div className="mt-2 flex flex-col gap-1.5">
             {searchingUsers ? (
@@ -320,15 +329,24 @@ export function ScopeMembersSection({
                             target_username: u.username,
                             claim_shadow_user_id: claimShadowId || null,
                           });
-                          pushToast({
-                            message:
-                              res.reclaimed_tasks > 0
-                                ? tPlural("settings.members.addedReclaimed", res.reclaimed_tasks, {
-                                    name: u.display_name,
-                                  })
-                                : t("settings.members.added", { name: u.display_name }),
-                            tone: "success",
-                          });
+                          if (res.outcome === "pending") {
+                            pushToast({
+                              message: t("settings.members.invitePendingSent", {
+                                name: u.display_name,
+                              }),
+                              tone: "info",
+                            });
+                          } else {
+                            pushToast({
+                              message:
+                                res.reclaimed_tasks > 0
+                                  ? tPlural("settings.members.addedReclaimed", res.reclaimed_tasks, {
+                                      name: u.display_name,
+                                    })
+                                  : t("settings.members.added", { name: u.display_name }),
+                              tone: "success",
+                            });
+                          }
                           setMemberSearchQ("");
                           setMemberSearchResults([]);
                           setClaimShadowId("");

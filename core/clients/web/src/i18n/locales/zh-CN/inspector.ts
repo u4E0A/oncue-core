@@ -246,6 +246,10 @@ const inspectorZh = {
   "inspector.dialog.stepsPlaceholder": "每行填写一条执行步骤…",
   "inspector.dialog.sending": "发送中…",
   "inspector.dialog.send": "发送方案",
+  "inspector.attach.ownerOrg": "组织归属",
+  "inspector.attach.ownerUser": "个人归属",
+  "inspector.attach.transferTitle": "移交附件归属",
+  "inspector.attach.transferred": "已移交附件归属。",
 } as const satisfies Record<keyof typeof inspectorEn, string>;
 
 const _check: AssertCatalogMatch<typeof inspectorEn, typeof inspectorZh> = inspectorZh;

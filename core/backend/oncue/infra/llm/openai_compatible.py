@@ -115,6 +115,18 @@ class OpenAICompatibleLLMProvider:
             force_instance=True,
         )
 
+    def for_principal(self, principal: Any, *, scope_id: str | None = None) -> OpenAICompatibleLLMProvider:
+        """Resolve LLM provider strictly isolating Bots from creator's personal BYOK key."""
+        p_type = getattr(principal, "principal_type", "user")
+        bot_kind = getattr(principal, "bot_kind", None)
+        uid = getattr(principal, "user_id", None)
+        if p_type == "bot":
+            # Workspace and organization Bots NEVER load the creator's personal BYOK credentials.
+            if bot_kind == "personal" and uid and scope_id == f"personal/{uid}":
+                return self.for_user(uid)
+            return self.for_instance()
+        return self.for_user(uid)
+
     def is_configured(self, role: LLMRole = "extraction") -> bool:
         try:
             self._resolve_endpoint_spec(role=role)

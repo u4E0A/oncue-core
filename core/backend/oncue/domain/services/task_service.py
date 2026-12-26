@@ -77,16 +77,21 @@ class TaskService:
     def get_by_external_ref(self, principal: Principal, system: str, external_id: str) -> TaskCard:
         ensure_permission(principal, "tasks:read")
         with self._uow() as uow:
-            if not principal.user_id and not principal.allowed_scope_ids:
+            if principal.principal_type == "bot":
+                scope_ids = list(principal.allowed_scope_ids or ())
+            else:
+                if not principal.user_id and not principal.allowed_scope_ids:
+                    raise NotFoundError(t("task.bridge_not_found"))
+                scope_ids = []
+                if principal.user_id:
+                    scope_ids.append(f"personal/{principal.user_id}")
+                    scope_ids.extend(s.scope_id for s in uow.scopes.list_scopes_for_user(principal.user_id))
+                if principal.allowed_scope_ids is not None:
+                    scope_ids = [s for s in scope_ids if s in principal.allowed_scope_ids] or list(
+                        principal.allowed_scope_ids
+                    )
+            if not scope_ids:
                 raise NotFoundError(t("task.bridge_not_found"))
-            scope_ids: list[str] = []
-            if principal.user_id:
-                scope_ids.append(f"personal/{principal.user_id}")
-                scope_ids.extend(s.scope_id for s in uow.scopes.list_scopes_for_user(principal.user_id))
-            if principal.allowed_scope_ids is not None:
-                scope_ids = [s for s in scope_ids if s in principal.allowed_scope_ids] or list(
-                    principal.allowed_scope_ids
-                )
             task = uow.tasks.get_by_external_ref(system, external_id, scope_ids)
             if task is None:
                 raise NotFoundError(t("task.bridge_not_found"))
@@ -225,16 +230,20 @@ class TaskService:
         extensions: dict[str, dict[str, Any]] | None = None,
         mark_conflict_on_hard_lock: bool = False,
     ) -> tuple[TaskCard, list[DomainEvent]]:
-        ensure_permission(principal, "tasks:write")
+        ensure_permission(principal, "tasks:write", scope_id=scope_id)
         actor_id = principal.user_id or "bot"
         now = self._clock.now()
 
         with self._uow() as uow:
             require_scope_access(uow, principal, scope_id, write=True, not_found_message=t("scope.not_found_plain"))
 
-            target_assignee = assignee_id or (
-                principal.user_id if is_personal_scope(scope_id) and principal.user_id else "UNASSIGNED"
-            )
+            if is_personal_scope(scope_id):
+                owner_uid = scope_id.split("/", 1)[1]
+                target_assignee = assignee_id or owner_uid
+                if target_assignee != owner_uid:
+                    raise ValidationError(t("scope.personal_no_external_member"))
+            else:
+                target_assignee = assignee_id or "UNASSIGNED"
             assignee_member = None
             if target_assignee != "UNASSIGNED":
                 assignee_member = uow.scopes.get_member(scope_id, target_assignee)

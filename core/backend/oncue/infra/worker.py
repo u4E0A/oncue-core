@@ -1,4 +1,4 @@
-"""Background asyncio worker for 5s undo-grace notifications and Outbound Webhook delivery."""
+"""Background asyncio worker with atomic multi-instance claims, leases, and stale AI run sweep."""
 
 from __future__ import annotations
 
@@ -32,6 +32,9 @@ class BackgroundDispatcher:
         cipher: SecretCipher,
         event_bus: HybridEventBus,
         url_validator: Callable[[str], str] | None = None,
+        node_id: str = "node-local",
+        ai_run_timeout_seconds: int = 900,
+        use_leases: bool = False,
     ) -> None:
         self._uow_factory = uow_factory
         self._clock = clock
@@ -39,6 +42,9 @@ class BackgroundDispatcher:
         self._cipher = cipher
         self._event_bus = event_bus
         self._url_validator = url_validator
+        self._node_id = node_id
+        self._ai_run_timeout_seconds = max(30, int(ai_run_timeout_seconds))
+        self._use_leases = use_leases
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._last_due_scan_monotonic = 0.0
@@ -72,14 +78,41 @@ class BackgroundDispatcher:
     async def run_once(self, *, scan_due_soon: bool = True) -> None:
         if scan_due_soon:
             await self._scan_due_soon_tasks()
+            await self._sweep_stale_ai_runs()
         await self._dispatch_due_notifications()
         await self._dispatch_due_webhooks()
+
+    async def _sweep_stale_ai_runs(self) -> None:
+        """Fail abandoned RUNNING ai_runs past timeout and idempotently refund their quota ledger."""
+        now = self._clock.now()
+        cutoff = now - timedelta(seconds=self._ai_run_timeout_seconds)
+        with self._uow_factory() as uow:
+            if self._use_leases and not uow.admin.acquire_worker_lease(
+                "stale_ai_runs_sweep", self._node_id, now, ttl_seconds=60
+            ):
+                return
+            stale = uow.ai_runs.list_stale_running(cutoff, limit=50)
+            for run in stale:
+                run.status = "FAILED"
+                run.stage = "failed"
+                run.error_code = "RUN_TIMEOUT"
+                run.error_detail = "Execution timed out"
+                run.updated_at = now
+                uow.ai_runs.save(run)
+                if run.quota_request_id:
+                    uow.admin.refund_ai_usage_by_request(run.quota_request_id, now)
+            uow.commit()
 
     async def _scan_due_soon_tasks(self) -> None:
         now = self._clock.now()
         with self._uow_factory() as uow:
+            if self._use_leases and not uow.admin.acquire_worker_lease(
+                "due_soon_scan", self._node_id, now, ttl_seconds=60
+            ):
+                return
             candidates = uow.tasks.list_due_soon_candidates(now, max_horizon_minutes=1440)
             if not candidates:
+                uow.commit()
                 return
             default_locale = uow.admin.get_settings().default_locale
             prefs_cache: dict[str, UserPreferences] = {}
@@ -140,7 +173,7 @@ class BackgroundDispatcher:
         now = self._clock.now()
         emitted: list[DomainEvent] = []
         with self._uow_factory() as uow:
-            due = uow.notifications.list_due(now, limit=50)
+            due = uow.notifications.claim_due(now, holder_id=self._node_id, lease_seconds=60, limit=50)
             for n in due:
                 uow.notifications.mark_dispatched(n.notif_id, now)
                 task = uow.tasks.get_task(n.task_id)
@@ -202,8 +235,9 @@ class BackgroundDispatcher:
     async def _dispatch_due_webhooks(self) -> None:
         now = self._clock.now()
         with self._uow_factory() as uow:
-            due = uow.webhooks.list_due_deliveries(now, limit=25)
+            due = uow.webhooks.claim_due_deliveries(now, holder_id=self._node_id, lease_seconds=60, limit=25)
             subs_by_id = {s.webhook_id: s for s in uow.webhooks.list_subscriptions(None)}
+            uow.commit()
         if not due:
             return
 

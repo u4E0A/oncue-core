@@ -7,6 +7,7 @@ import type {
   AdminBillingOverview,
   AdminBillingSubscriptionItem,
   BillingChannelAdmin,
+  BillingCheckoutQuote,
   BillingCheckoutResponse,
   BillingCurrency,
   BillingOrderItem,
@@ -15,7 +16,7 @@ import type {
   BillingPlansResponse,
   BillingSettings,
   BillingUserSummary,
-  PlanTier,
+  SubjectType,
 } from "./types";
 
 registerErrorLocalizer((code) => {
@@ -74,17 +75,37 @@ export function formatBillingPrice(
 }
 
 export const billingApi = {
-  listPlans: (currency?: string) => {
-    const qs = currency ? `?${new URLSearchParams({ currency })}` : "";
-    return billingRequest<BillingPlansResponse>(`/plans${qs}`);
+  listPlans: (currency?: string, subjectType?: SubjectType) => {
+    const qs = new URLSearchParams();
+    if (currency) qs.set("currency", currency);
+    if (subjectType) qs.set("subject_type", subjectType);
+    const suffix = qs.toString() ? `?${qs}` : "";
+    return billingRequest<BillingPlansResponse>(`/plans${suffix}`);
   },
   getMe: () => billingRequest<BillingUserSummary>("/me"),
+  getOrgBilling: (orgId: string) =>
+    billingRequest<BillingUserSummary>(`/organizations/${encodeURIComponent(orgId)}`),
+  quoteCheckout: (payload: {
+    subject_type: SubjectType;
+    subject_id?: string | null;
+    plan_id: string;
+    billing_cycle: "monthly" | "yearly";
+    currency?: string;
+  }) =>
+    billingRequest<{ quote: BillingCheckoutQuote }>("/quote", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   checkout: (
     payload: {
+      subject_type?: SubjectType;
+      subject_id?: string | null;
       plan_id: string;
       billing_cycle: "monthly" | "yearly";
       payment_channel?: string;
       currency?: string;
+      quote_snapshot_hash?: string | null;
+      ack_quota_decrease?: boolean;
       success_url?: string;
       cancel_url?: string;
     },
@@ -103,7 +124,7 @@ export const billingApi = {
 
 export interface AdminPlanUpsertPayload {
   plan_id: string;
-  tier: PlanTier;
+  subject_type: SubjectType;
   display_name: string;
   description: string;
   currency: string;
@@ -113,6 +134,8 @@ export interface AdminPlanUpsertPayload {
   gateway_price_map: Record<string, string>;
   daily_ai_limit: number | null;
   max_team_members: number | null;
+  max_org_seats: number | null;
+  max_free_orgs: number | null;
   max_attachment_bytes: number | null;
   max_storage_bytes: number | null;
   features: string[];
@@ -130,6 +153,8 @@ export const adminBillingApi = {
     order_expire_minutes?: number;
     grace_period_days?: number;
     enforcement_enabled?: boolean;
+    subscription_management_enabled?: boolean;
+    checkout_enabled?: boolean;
     contact_email?: string;
     invoice_note?: string;
   }) =>
@@ -176,17 +201,20 @@ export const adminBillingApi = {
       `/billing/plans/${encodeURIComponent(planId)}`,
       { method: "DELETE" }
     ),
-  listOrders: (status = "all", channelId = "all") => {
+  listOrders: (status = "all", channelId = "all", subjectType = "all") => {
     const qs = new URLSearchParams({ status, channel_id: channelId, limit: "100" });
+    if (subjectType !== "all") qs.set("subject_type", subjectType);
     return adminRequest<{ items: AdminBillingOrderItem[]; total: number }>(`/billing/orders?${qs}`);
   },
-  listSubscriptions: (status = "all") => {
+  listSubscriptions: (status = "all", subjectType = "all") => {
     const qs = new URLSearchParams({ status, limit: "100" });
+    if (subjectType !== "all") qs.set("subject_type", subjectType);
     return adminRequest<{ items: AdminBillingSubscriptionItem[]; total: number }>(
       `/billing/subscriptions?${qs}`
     );
   },
   grantSubscription: (payload: {
+    subject_type: SubjectType;
     target_ident: string;
     plan_id?: string;
     duration_days?: number;

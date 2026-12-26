@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from oncue.api.deps import AppContainer, enforce_ai_rate_limit, get_container, get_principal
 from oncue.api.schemas import (
@@ -63,6 +63,19 @@ async def ingest_text(
         perspective=persp,
     )
     return {"run": run_to_dto(rec)}
+
+
+@router.get("/runs")
+async def list_runs(
+    status: str | None = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if container.graph_runner is None:
+        raise ValidationError(t("error.engine_not_started"))
+    recs = container.graph_runner.list_runs(principal, status=status, limit=limit)
+    return {"items": [run_to_dto(r) for r in recs]}
 
 
 @router.get("/runs/{run_id}")

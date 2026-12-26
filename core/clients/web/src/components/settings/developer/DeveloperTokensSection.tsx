@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { ChevronDown, ChevronUp, Plus } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, ShieldCheck } from "lucide-react";
 import { formatIntlList, useT } from "../../../i18n";
 import { api, formatFriendlyError } from "../../../lib/api";
 import { formatShortDateTime } from "../../../lib/dateUtils";
-import type { Scope } from "../../../lib/types";
+import type { BotAuditLog, BotKind, Organization, Scope } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
 import { CueSelect } from "../../ui/CueSelect";
+import { CueSwitch } from "../../ui/CueSwitch";
 import { InlineConfirm } from "../../ui/InlineConfirm";
 import type { DeveloperTokenItem } from "../DeveloperTab";
 
@@ -35,6 +36,7 @@ interface DeveloperTokensSectionProps {
   tokens: DeveloperTokenItem[];
   setTokens: (items: DeveloperTokenItem[]) => void;
   scopes: Scope[];
+  orgs?: Organization[];
   onCopyText: (txt: string, label: string) => Promise<void>;
 }
 
@@ -42,26 +44,57 @@ export function DeveloperTokensSection({
   tokens,
   setTokens,
   scopes,
+  orgs = [],
   onCopyText,
 }: DeveloperTokensSectionProps) {
   const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
+  const personalScope = scopes.find((s) => s.effective_tier === "PERSONAL");
   const teamScopes = scopes.filter((s) => s.effective_tier !== "PERSONAL");
   const scopeNameMap = Object.fromEntries(scopes.map((s) => [s.scope_id, s.name]));
 
   const [newTokenName, setNewTokenName] = useState("");
   const [newTokenType, setNewTokenType] = useState<"pat" | "bot">("pat");
+  const [botKind, setBotKind] = useState<BotKind>("workspace");
+  const [botOrgId, setBotOrgId] = useState<string>("");
+  const [allowDirectWrite, setAllowDirectWrite] = useState(false);
   const [selectedScopeIds, setSelectedScopeIds] = useState<string[]>([]);
   const [selectedPerms, setSelectedPerms] = useState<string[]>(DEFAULT_TOKEN_PERMISSIONS);
   const [expiresDays, setExpiresDays] = useState<string>("");
   const [showAdvancedTokenOpts, setShowAdvancedTokenOpts] = useState(false);
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [confirmRevokeTokenId, setConfirmRevokeTokenId] = useState<string | null>(null);
+  const [auditOpenTokenId, setAuditOpenTokenId] = useState<string | null>(null);
+  const [auditLogsByToken, setAuditLogsByToken] = useState<Record<string, BotAuditLog[]>>({});
+
+  const selectableScopes =
+    newTokenType === "bot" && botKind === "personal"
+      ? personalScope
+        ? [personalScope]
+        : []
+      : newTokenType === "bot" && botKind === "organization" && botOrgId
+        ? teamScopes.filter((s) => s.organization_id === botOrgId)
+        : teamScopes;
 
   const toggleTokenType = (nextType: "pat" | "bot") => {
     setNewTokenType(nextType);
-    if (nextType === "bot" && selectedScopeIds.length === 0 && teamScopes.length === 1) {
+    setSelectedScopeIds([]);
+    setAllowDirectWrite(false);
+    if (nextType === "bot" && botKind === "workspace" && teamScopes.length === 1) {
       setSelectedScopeIds([teamScopes[0].scope_id]);
+    }
+  };
+
+  const toggleBotKind = (nextKind: BotKind) => {
+    setBotKind(nextKind);
+    setAllowDirectWrite(false);
+    if (nextKind === "personal" && personalScope) {
+      setSelectedScopeIds([personalScope.scope_id]);
+    } else {
+      setSelectedScopeIds([]);
+    }
+    if (nextKind === "organization" && !botOrgId && orgs.length > 0) {
+      setBotOrgId(orgs[0].org_id);
     }
   };
 
@@ -77,10 +110,19 @@ export function DeveloperTokensSection({
     );
   };
 
+  const refreshTokens = async () => {
+    const list = await api.listTokens();
+    setTokens(list.items);
+  };
+
   const handleCreateToken = async () => {
     const name = newTokenName.trim();
     if (!name || name.length > 60) {
       pushToast({ message: t("settings.dev.errNameLen"), tone: "warn" });
+      return;
+    }
+    if (newTokenType === "bot" && botKind === "organization" && !botOrgId) {
+      pushToast({ message: t("settings.dev.errBotOrg"), tone: "warn" });
       return;
     }
     if (newTokenType === "bot" && selectedScopeIds.length === 0) {
@@ -98,11 +140,13 @@ export function DeveloperTokensSection({
         permissions: selectedPerms,
         allowed_scope_ids: selectedScopeIds.length > 0 ? selectedScopeIds : null,
         expires_days: expiresDays ? Number(expiresDays) : null,
+        bot_kind: newTokenType === "bot" ? botKind : undefined,
+        organization_id: newTokenType === "bot" && botKind === "organization" ? botOrgId : undefined,
+        allow_direct_write: newTokenType === "bot" && botKind === "personal" ? allowDirectWrite : false,
       });
       setRevealedToken(res.token);
       setNewTokenName("");
-      const list = await api.listTokens();
-      setTokens(list.items);
+      await refreshTokens();
       pushToast({ message: t("settings.dev.tokenIssued"), tone: "success" });
     } catch (err) {
       pushToast({
@@ -112,11 +156,23 @@ export function DeveloperTokensSection({
     }
   };
 
+  const handleToggleAudit = async (tokenId: string) => {
+    if (auditOpenTokenId === tokenId) {
+      setAuditOpenTokenId(null);
+      return;
+    }
+    setAuditOpenTokenId(tokenId);
+    try {
+      const res = await api.listBotAudits(tokenId, 30);
+      setAuditLogsByToken((prev) => ({ ...prev, [tokenId]: res.items }));
+    } catch {
+      setAuditLogsByToken((prev) => ({ ...prev, [tokenId]: [] }));
+    }
+  };
+
   return (
     <div>
-      <div className="mb-2 font-semibold text-[#0F172A]">
-        {t("settings.dev.tokensHeading")}
-      </div>
+      <div className="mb-2 font-semibold text-[#0F172A]">{t("settings.dev.tokensHeading")}</div>
       <div className="flex flex-wrap gap-2">
         <CueSelect
           ariaLabel={t("settings.dev.tokenTypeAria")}
@@ -128,6 +184,32 @@ export function DeveloperTokensSection({
             { value: "bot", label: t("settings.dev.tokenTypeBot") },
           ]}
         />
+        {newTokenType === "bot" && (
+          <CueSelect<BotKind>
+            ariaLabel={t("settings.dev.botKindAria")}
+            size="sm"
+            value={botKind}
+            onValueChange={toggleBotKind}
+            options={[
+              { value: "personal", label: t("settings.dev.botKindPersonal") },
+              { value: "workspace", label: t("settings.dev.botKindWorkspace") },
+              { value: "organization", label: t("settings.dev.botKindOrg") },
+            ]}
+          />
+        )}
+        {newTokenType === "bot" && botKind === "organization" && (
+          <CueSelect
+            ariaLabel={t("settings.dev.botOrgAria")}
+            size="sm"
+            value={botOrgId}
+            onValueChange={setBotOrgId}
+            options={
+              orgs.length > 0
+                ? orgs.map((o) => ({ value: o.org_id, label: o.name }))
+                : [{ value: "", label: t("settings.dev.noOrgsOption") }]
+            }
+          />
+        )}
         <input
           type="text"
           value={newTokenName}
@@ -150,7 +232,11 @@ export function DeveloperTokensSection({
         />
         <button
           type="button"
-          disabled={!newTokenName.trim() || (newTokenType === "bot" && selectedScopeIds.length === 0)}
+          disabled={
+            !newTokenName.trim() ||
+            (newTokenType === "bot" && selectedScopeIds.length === 0) ||
+            (newTokenType === "bot" && botKind === "organization" && !botOrgId)
+          }
           onClick={() => void handleCreateToken()}
           className="inline-flex items-center gap-1 rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
         >
@@ -182,11 +268,11 @@ export function DeveloperTokensSection({
               )}
             </button>
           </div>
-          {teamScopes.length === 0 ? (
+          {selectableScopes.length === 0 ? (
             <div className="text-[#94A3B8]">{t("settings.dev.noTeamScopes")}</div>
           ) : (
             <div className="flex flex-wrap gap-2">
-              {teamScopes.map((sc) => (
+              {selectableScopes.map((sc) => (
                 <label
                   key={sc.scope_id}
                   className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#E2E8F0] bg-white px-2 py-0.5 text-[#0F172A]"
@@ -197,9 +283,23 @@ export function DeveloperTokensSection({
                     onChange={() => toggleScopeSelection(sc.scope_id)}
                     className="accent-[#0E7490]"
                   />
-                  <span>{sc.name}</span>
+                  <span>{sc.effective_tier === "PERSONAL" ? t("common.personalSpace") : sc.name}</span>
                 </label>
               ))}
+            </div>
+          )}
+          {newTokenType === "bot" && botKind === "personal" && (
+            <div className="mt-2 flex items-center justify-between gap-3 rounded border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-2">
+              <div>
+                <div className="font-medium text-[#92400E]">{t("settings.dev.directWriteTitle")}</div>
+                <div className="text-[10px] text-[#B45309]">{t("settings.dev.directWriteDesc")}</div>
+              </div>
+              <CueSwitch
+                checked={allowDirectWrite}
+                onCheckedChange={setAllowDirectWrite}
+                ariaLabel={t("settings.dev.directWriteTitle")}
+                tone="ink"
+              />
             </div>
           )}
           {showAdvancedTokenOpts && (
@@ -239,71 +339,170 @@ export function DeveloperTokensSection({
       )}
 
       {tokens.length > 0 && (
-        <div className="mt-2 flex flex-col gap-1">
+        <div className="mt-2 flex flex-col gap-1.5">
           {tokens.map((tok) => {
             const scopeNames = tok.allowed_scope_ids
               ? formatIntlList(tok.allowed_scope_ids.map((id) => scopeNameMap[id] || id))
               : "";
+            const isBot = tok.token_type === "bot";
+            const audits = auditLogsByToken[tok.token_id] ?? [];
             return (
               <div
                 key={tok.token_id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] px-3 py-1.5"
+                className="flex flex-col gap-2 rounded-lg border border-[#E2E8F0] px-3 py-2"
               >
-                <div className="min-w-0">
-                  <span className="font-medium text-[#0F172A]">{tok.name}</span>
-                  <span className="ml-2 font-mono-num text-[11px] text-[#64748B]">
-                    {tok.token_prefix}… · {tok.token_type.toUpperCase()}
-                  </span>
-                  <div className="mt-0.5 flex flex-wrap gap-2 text-[10px] text-[#64748B]">
-                    {scopeNames && (
-                      <span>{t("settings.dev.scopesPrefix", { names: scopeNames })}</span>
-                    )}
-                    <span>
-                      {tok.expires_at
-                        ? t("settings.dev.expiresPrefix", {
-                            date: formatShortDateTime(tok.expires_at),
-                          })
-                        : t("settings.dev.neverExpires")}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="font-medium text-[#0F172A]">{tok.name}</span>
+                    <span className="ml-2 font-mono-num text-[11px] text-[#64748B]">
+                      {tok.token_prefix}... · {tok.token_type.toUpperCase()}
+                      {tok.bot_kind ? ` · ${t(`settings.dev.botKindBadge.${tok.bot_kind}`)}` : ""}
                     </span>
-                    {tok.last_used_at && (
+                    <div className="mt-0.5 flex flex-wrap gap-2 text-[10px] text-[#64748B]">
+                      {scopeNames && (
+                        <span>{t("settings.dev.scopesPrefix", { names: scopeNames })}</span>
+                      )}
+                      {isBot && tok.bot_kind === "personal" && (
+                        <span>
+                          {tok.allow_direct_write
+                            ? t("settings.dev.directWriteOn")
+                            : t("settings.dev.directWriteOff")}
+                        </span>
+                      )}
                       <span>
-                        {t("settings.dev.lastUsedPrefix", {
-                          date: formatShortDateTime(tok.last_used_at),
-                        })}
+                        {tok.expires_at
+                          ? t("settings.dev.expiresPrefix", {
+                              date: formatShortDateTime(tok.expires_at),
+                            })
+                          : t("settings.dev.neverExpires")}
                       </span>
+                      {tok.last_used_at && (
+                        <span>
+                          {t("settings.dev.lastUsedPrefix", {
+                            date: formatShortDateTime(tok.last_used_at),
+                          })}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isBot && (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleAudit(tok.token_id)}
+                        className="inline-flex items-center gap-1 text-[11px] text-[#0E7490] hover:underline"
+                      >
+                        <ShieldCheck className="h-3 w-3" />
+                        {t("settings.dev.auditBtn")}
+                      </button>
+                    )}
+                    {tok.revoked_at ? (
+                      <span className="text-[11px] text-[#94A3B8]">{t("settings.dev.revoked")}</span>
+                    ) : (
+                      <InlineConfirm
+                        confirming={confirmRevokeTokenId === tok.token_id}
+                        onConfirmingChange={(next) =>
+                          setConfirmRevokeTokenId(next ? tok.token_id : null)
+                        }
+                        onConfirm={async () => {
+                          try {
+                            await api.revokeToken(tok.token_id);
+                            await refreshTokens();
+                            pushToast({ message: t("settings.dev.revokedToast"), tone: "info" });
+                          } catch (err) {
+                            pushToast({
+                              message: formatFriendlyError(err, t("settings.dev.revokeFailed")),
+                              tone: "warn",
+                            });
+                            return false;
+                          }
+                        }}
+                        triggerLabel={t("settings.dev.revokeBtn")}
+                        confirmLabel={t("settings.dev.revokeConfirm")}
+                        cancelLabel={t("common.action.cancel")}
+                        triggerClassName="text-[11px] text-[#DC2626] hover:underline"
+                        confirmClassName="rounded bg-[#DC2626] px-2 py-0.5 text-[11px] font-medium text-white"
+                        cancelClassName="text-[11px] text-[#64748B] hover:text-[#0F172A]"
+                        confirmWrapperClassName="flex items-center gap-1.5"
+                      />
                     )}
                   </div>
                 </div>
-                {tok.revoked_at ? (
-                  <span className="text-[11px] text-[#94A3B8]">{t("settings.dev.revoked")}</span>
-                ) : (
-                  <InlineConfirm
-                    confirming={confirmRevokeTokenId === tok.token_id}
-                    onConfirmingChange={(next) =>
-                      setConfirmRevokeTokenId(next ? tok.token_id : null)
-                    }
-                    onConfirm={async () => {
-                      try {
-                        await api.revokeToken(tok.token_id);
-                        const list = await api.listTokens();
-                        setTokens(list.items);
-                        pushToast({ message: t("settings.dev.revokedToast"), tone: "info" });
-                      } catch (err) {
-                        pushToast({
-                          message: formatFriendlyError(err, t("settings.dev.revokeFailed")),
-                          tone: "warn",
-                        });
-                        return false;
-                      }
-                    }}
-                    triggerLabel={t("settings.dev.revokeBtn")}
-                    confirmLabel={t("settings.dev.revokeConfirm")}
-                    cancelLabel={t("common.action.cancel")}
-                    triggerClassName="text-[11px] text-[#DC2626] hover:underline"
-                    confirmClassName="rounded bg-[#DC2626] px-2 py-0.5 text-[11px] font-medium text-white"
-                    cancelClassName="text-[11px] text-[#64748B] hover:text-[#0F172A]"
-                    confirmWrapperClassName="flex items-center gap-1.5"
-                  />
+
+                {isBot && tok.grants && tok.grants.length > 0 && (
+                  <div className="flex flex-col gap-1 border-t border-[#F1F5F9] pt-1.5 text-[10px]">
+                    {tok.grants.map((g) => (
+                      <div key={g.grant_id} className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[#475569]">
+                          {scopeNameMap[g.scope_id] || g.scope_id} ·{" "}
+                          <span className="font-medium">{g.status}</span> · v{g.grant_version}
+                        </span>
+                        {!tok.revoked_at && g.status !== "revoked" && (
+                          <div className="flex items-center gap-2">
+                            {g.status !== "active" && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await api.patchBotGrant(tok.token_id, g.grant_id, {
+                                    status: "active",
+                                  });
+                                  await refreshTokens();
+                                }}
+                                className="text-[#047857] hover:underline"
+                              >
+                                {t("settings.dev.grantApprove")}
+                              </button>
+                            )}
+                            {g.status === "active" && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await api.patchBotGrant(tok.token_id, g.grant_id, {
+                                    status: "paused",
+                                  });
+                                  await refreshTokens();
+                                }}
+                                className="text-[#B45309] hover:underline"
+                              >
+                                {t("settings.dev.grantPause")}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.revokeBotGrant(tok.token_id, g.grant_id);
+                                await refreshTokens();
+                              }}
+                              className="text-[#DC2626] hover:underline"
+                            >
+                              {t("common.action.revoke")}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {auditOpenTokenId === tok.token_id && (
+                  <div className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-[10px]">
+                    {audits.length === 0 ? (
+                      <div className="text-[#94A3B8]">{t("settings.dev.auditEmpty")}</div>
+                    ) : (
+                      <div className="flex flex-col gap-1">
+                        {audits.map((a) => (
+                          <div key={a.log_id} className="flex justify-between gap-2 text-[#475569]">
+                            <span className="truncate">
+                              [{a.decision}] {a.action} · {a.summary}
+                            </span>
+                            <span className="shrink-0 font-mono-num text-[#94A3B8]">
+                              {a.created_at ? formatShortDateTime(a.created_at) : ""}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             );

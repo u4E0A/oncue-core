@@ -72,9 +72,13 @@ class WebhookService:
         events: list[str],
         scope_id: str | None = None,
     ) -> tuple[WebhookSubscription, str]:
-        ensure_permission(principal, "webhooks:manage")
+        ensure_permission(principal, "webhooks:manage", scope_id=scope_id)
         if not principal.user_id:
             raise ValidationError(t("integ.webhook_user_required"))
+        if principal.principal_type == "bot" and not scope_id:
+            raise ForbiddenScopeError(t("privacy.bot_personal_endpoint_denied"), code="BOT_PERSONAL_ENDPOINT_DENIED")
+        if scope_id and is_personal_scope(scope_id):
+            raise ValidationError(t("scope.personal_no_external_share"))
         if self._url_validator is not None:
             clean_url = self._url_validator(url)
         else:

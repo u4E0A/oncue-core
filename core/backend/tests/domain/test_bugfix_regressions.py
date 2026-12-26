@@ -400,6 +400,7 @@ async def test_api_rebalance_initiate_strips_team_a_details_for_team_b_creator(t
             hdr_b = {"Authorization": f"Bearer {r2.json()['session_token']}"}
             hdr_c = {"Authorization": f"Bearer {r3.json()['session_token']}"}
             bob_id = r2.json()["user"]["user_id"]
+            await client.patch("/api/v1/me/preferences", json={"direct_add_policy": "anyone"}, headers=hdr_b)
 
             sc_a = (
                 await client.post("/api/v1/scopes", json={"name": "机密部门A", "scope_id": "sec_a"}, headers=hdr_a)
@@ -413,13 +414,13 @@ async def test_api_rebalance_initiate_strips_team_a_details_for_team_b_creator(t
                 json={"target_username": "bob_med"},
                 headers=hdr_a,
             )
-            assert m1.status_code == 201
+            assert m1.status_code == 200
             m2 = await client.post(
                 f"/api/v1/scopes/{sc_b}/members/add-user",
                 json={"target_username": "bob_med"},
                 headers=hdr_c,
             )
-            assert m2.status_code == 201
+            assert m2.status_code == 200
 
             slot = (datetime.now(UTC) + timedelta(days=1)).replace(hour=6, minute=0, second=0, microsecond=0)
             t_a_resp = await client.post(
@@ -471,6 +472,9 @@ def test_update_task_due_at_and_assignee_checks_new_assignee_hard_lock(
     alice_p = Principal("user", alice_user.user_id, None, ALL_USER_PERMISSIONS)
     bob_p = Principal("user", bob_user.user_id, None, ALL_USER_PERMISSIONS)
     scope = scope_svc.create_scope(alice_p, name="排期冲突组")
+    bob_prefs = auth.get_user_and_prefs(bob_user.user_id)[1]
+    auth.update_preferences(bob_user.user_id, direct_add_policy="anyone")
+    del bob_prefs
     scope_svc.add_registered_member(alice_p, scope.scope_id, target_username="bob_lock")
 
     slot_locked = fixed_clock.now() + timedelta(days=1, hours=2)

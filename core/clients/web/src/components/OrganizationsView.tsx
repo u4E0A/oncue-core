@@ -1,0 +1,742 @@
+import { useCallback, useEffect, useState } from "react";
+import { Building2, LogIn, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { useT } from "../i18n";
+import { api, formatFriendlyError } from "../lib/api";
+import { formatShortDateTime } from "../lib/dateUtils";
+import { formatBytes } from "../lib/format";
+import type {
+  ApiTokenItem,
+  Organization,
+  OrganizationAuditLog,
+  OrganizationInvite,
+  OrganizationMember,
+  OrganizationScopeRow,
+  OrganizationScopeTransfer,
+  OrganizationUsageSummary,
+  OrgRole,
+  Scope,
+} from "../lib/types";
+import { useUIStore } from "../store/uiStore";
+import { CueSelect } from "./ui/CueSelect";
+import { PasswordInput } from "./ui/PasswordInput";
+
+interface OrganizationsViewProps {
+  currentUserId: string;
+  scopes: Scope[];
+  onRefreshWorkspace: () => void;
+  onOpenScope: (scopeId: string) => void;
+}
+
+type OrgSubTab = "overview" | "members" | "scopes" | "bots" | "audit";
+
+export function OrganizationsView({
+  currentUserId,
+  scopes,
+  onRefreshWorkspace,
+  onOpenScope,
+}: OrganizationsViewProps) {
+  const { t } = useT();
+  const pushToast = useUIStore((s) => s.pushToast);
+
+  const [orgs, setOrgs] = useState<Organization[]>([]);
+  const [selectedOrgId, setSelectedOrgId] = useState<string>("");
+  const [subTab, setSubTab] = useState<OrgSubTab>("overview");
+  const [newOrgName, setNewOrgName] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const [members, setMembers] = useState<OrganizationMember[]>([]);
+  const [invites, setInvites] = useState<OrganizationInvite[]>([]);
+  const [orgScopes, setOrgScopes] = useState<OrganizationScopeRow[]>([]);
+  const [transfers, setTransfers] = useState<OrganizationScopeTransfer[]>([]);
+  const [usage, setUsage] = useState<OrganizationUsageSummary | null>(null);
+  const [audits, setAudits] = useState<OrganizationAuditLog[]>([]);
+  const [orgBots, setOrgBots] = useState<ApiTokenItem[]>([]);
+
+  const [inviteUsername, setInviteUsername] = useState("");
+  const [inviteRole, setInviteRole] = useState<"ADMIN" | "MEMBER">("MEMBER");
+  const [newScopeName, setNewScopeName] = useState("");
+  const [adoptScopeId, setAdoptScopeId] = useState("");
+  const [adoptTransferAttachments, setAdoptTransferAttachments] = useState(false);
+  const [passwordModal, setPasswordModal] = useState<{
+    title: string;
+    desc: string;
+    onConfirm: (password: string) => Promise<void>;
+  } | null>(null);
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const loadOrgs = useCallback(async () => {
+    try {
+      const res = await api.listOrganizations();
+      setOrgs(res.items);
+      setSelectedOrgId((prev) =>
+        res.items.some((o) => o.org_id === prev) ? prev : res.items[0]?.org_id || ""
+      );
+    } catch (err) {
+      pushToast({ message: formatFriendlyError(err, t("orgs.loadFailed")), tone: "warn" });
+    } finally {
+      setLoading(false);
+    }
+  }, [pushToast, t]);
+
+  const selectedOrg = orgs.find((o) => o.org_id === selectedOrgId) || null;
+  const isOwner = selectedOrg?.my_role === "OWNER";
+  const isAdmin = isOwner || selectedOrg?.my_role === "ADMIN";
+
+  const loadOrgDetail = useCallback(async () => {
+    if (!selectedOrgId) return;
+    try {
+      const [mRes, sRes] = await Promise.all([
+        api.listOrgMembers(selectedOrgId),
+        api.listOrgScopes(selectedOrgId),
+      ]);
+      setMembers(mRes.items);
+      setOrgScopes(sRes.items);
+      if (isAdmin) {
+        const [iRes, tRes, uRes, aRes, bRes] = await Promise.all([
+          api.listOrgInvites(selectedOrgId),
+          api.listOrgTransfers(selectedOrgId),
+          api.getOrgUsage(selectedOrgId),
+          api.listOrgAuditLogs(selectedOrgId, { limit: 50 }),
+          api.listTokens(selectedOrgId),
+        ]);
+        setInvites(iRes.items);
+        setTransfers(tRes.items);
+        setUsage(uRes);
+        setAudits(aRes.items);
+        setOrgBots(bRes.items);
+      } else {
+        setInvites([]);
+        setTransfers([]);
+        setUsage(null);
+        setAudits([]);
+        setOrgBots([]);
+      }
+    } catch (err) {
+      pushToast({ message: formatFriendlyError(err, t("orgs.loadFailed")), tone: "warn" });
+    }
+  }, [selectedOrgId, isAdmin, pushToast, t]);
+
+  useEffect(() => {
+    void loadOrgs();
+  }, [loadOrgs]);
+
+  useEffect(() => {
+    void loadOrgDetail();
+  }, [loadOrgDetail]);
+
+  const adoptableScopes = scopes.filter(
+    (s) => s.effective_tier !== "PERSONAL" && !s.organization_id
+  );
+
+  const handleCreateOrg = async () => {
+    const clean = newOrgName.trim();
+    if (!clean) return;
+    try {
+      const res = await api.createOrganization({ name: clean });
+      setNewOrgName("");
+      await loadOrgs();
+      setSelectedOrgId(res.organization.org_id);
+      pushToast({ message: t("orgs.created"), tone: "success" });
+    } catch (err) {
+      pushToast({ message: formatFriendlyError(err, t("orgs.createFailed")), tone: "warn" });
+    }
+  };
+
+  if (loading) {
+    return <div className="py-10 text-center text-xs text-[#64748B]">{t("common.action.loading")}</div>;
+  }
+
+  return (
+    <div className="flex flex-col gap-5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white p-4">
+        <div className="flex items-center gap-2">
+          <Building2 className="h-4 w-4 text-[#0E7490]" />
+          <span className="text-sm font-semibold text-[#0F172A]">{t("orgs.title")}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={newOrgName}
+            onChange={(e) => setNewOrgName(e.target.value)}
+            placeholder={t("orgs.newPlaceholder")}
+            className="cue-field w-44 rounded-lg px-2.5 py-1.5 text-xs"
+          />
+          <button
+            type="button"
+            disabled={!newOrgName.trim()}
+            onClick={() => void handleCreateOrg()}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t("common.action.create")}
+          </button>
+        </div>
+      </div>
+
+      {orgs.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-white px-6 py-12 text-center text-[#64748B]">
+          {t("orgs.empty")}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {orgs.map((o) => (
+              <button
+                key={o.org_id}
+                type="button"
+                onClick={() => setSelectedOrgId(o.org_id)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  o.org_id === selectedOrgId
+                    ? "border-[#0E7490] bg-[#ECFEFF] text-[#0E7490]"
+                    : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-[#F8FAFC]"
+                }`}
+              >
+                {o.name}
+                {o.my_role && <span className="ml-1.5 text-[10px] opacity-80">({o.my_role})</span>}
+              </button>
+            ))}
+          </div>
+
+          {selectedOrg && (
+            <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-3">
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      { id: "overview", label: t("orgs.tabOverview") },
+                      { id: "members", label: t("orgs.tabMembers") },
+                      { id: "scopes", label: t("orgs.tabScopes") },
+                      ...(isAdmin
+                        ? [
+                            { id: "bots" as const, label: t("orgs.tabBots") },
+                            { id: "audit" as const, label: t("orgs.tabAudit") },
+                          ]
+                        : []),
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setSubTab(tab.id)}
+                      className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+                        subTab === tab.id
+                          ? "bg-[#F1F5F9] text-[#0F172A]"
+                          : "text-[#64748B] hover:text-[#0F172A]"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                {isOwner && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmPassword("");
+                      setPasswordModal({
+                        title: t("orgs.archiveTitle"),
+                        desc: t("orgs.archiveDesc", { name: selectedOrg.name }),
+                        onConfirm: async (pw) => {
+                          await api.archiveOrganization(selectedOrg.org_id, pw);
+                          await loadOrgs();
+                          onRefreshWorkspace();
+                          pushToast({ message: t("orgs.archivedToast"), tone: "info" });
+                        },
+                      });
+                    }}
+                    className="rounded-lg border border-[#FECACA] px-2.5 py-1 text-[11px] text-[#DC2626] hover:bg-[#FEF2F2]"
+                  >
+                    {t("orgs.archiveBtn")}
+                  </button>
+                )}
+              </div>
+
+              {subTab === "overview" && (
+                <div className="flex flex-col gap-3">
+                  <div className="text-[11px] text-[#64748B]">{t("orgs.privacyNotice")}</div>
+                  {usage ? (
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      <div className="rounded-lg border border-[#E2E8F0] p-3">
+                        <div className="text-[10px] text-[#64748B]">{t("orgs.usageSeats")}</div>
+                        <div className="font-mono-num mt-1 font-semibold text-[#0F172A]">
+                          {usage.max_org_seats !== null
+                            ? `${usage.occupied_seats} / ${usage.max_org_seats}`
+                            : usage.occupied_seats}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-[#E2E8F0] p-3">
+                        <div className="text-[10px] text-[#64748B]">{t("orgs.usageScopes")}</div>
+                        <div className="font-mono-num mt-1 font-semibold text-[#0F172A]">
+                          {usage.workspace_count}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-[#E2E8F0] p-3">
+                        <div className="text-[10px] text-[#64748B]">{t("orgs.usageStorage")}</div>
+                        <div className="font-mono-num mt-1 font-semibold text-[#0F172A]">
+                          {usage.max_storage_bytes !== null
+                            ? `${formatBytes(usage.used_storage_bytes)} / ${formatBytes(usage.max_storage_bytes)}`
+                            : formatBytes(usage.used_storage_bytes)}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-[#E2E8F0] p-3">
+                        <div className="text-[10px] text-[#64748B]">{t("orgs.usageAi")}</div>
+                        <div className="font-mono-num mt-1 font-semibold text-[#0F172A]">
+                          {usage.daily_ai_limit !== null
+                            ? `${usage.used_ai_today} / ${usage.daily_ai_limit}`
+                            : usage.used_ai_today}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-[#64748B]">
+                      {t("orgs.memberViewSummary", {
+                        role: selectedOrg.my_role || "MEMBER",
+                        count: members.length,
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {subTab === "members" && (
+                <div className="flex flex-col gap-3">
+                  {isAdmin && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                      <input
+                        type="text"
+                        value={inviteUsername}
+                        onChange={(e) => setInviteUsername(e.target.value)}
+                        placeholder={t("orgs.invitePlaceholder")}
+                        className="cue-field min-w-[160px] flex-1 rounded-lg px-2.5 py-1.5"
+                      />
+                      <CueSelect<"ADMIN" | "MEMBER">
+                        ariaLabel={t("orgs.inviteRoleAria")}
+                        size="sm"
+                        value={inviteRole}
+                        onValueChange={setInviteRole}
+                        options={[
+                          { value: "MEMBER", label: "MEMBER" },
+                          { value: "ADMIN", label: "ADMIN" },
+                        ]}
+                      />
+                      <button
+                        type="button"
+                        disabled={!inviteUsername.trim()}
+                        onClick={async () => {
+                          try {
+                            await api.createOrgInvite(selectedOrg.org_id, {
+                              target_username: inviteUsername.trim(),
+                              role: inviteRole,
+                            });
+                            setInviteUsername("");
+                            await loadOrgDetail();
+                            pushToast({ message: t("orgs.inviteSent"), tone: "success" });
+                          } catch (err) {
+                            pushToast({
+                              message: formatFriendlyError(err, t("orgs.inviteFailed")),
+                              tone: "warn",
+                            });
+                          }
+                        }}
+                        className="rounded-lg bg-[#0E7490] px-3 py-1.5 font-medium text-white disabled:opacity-40"
+                      >
+                        {t("orgs.inviteBtn")}
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-1.5">
+                    {members.map((m) => (
+                      <div
+                        key={m.user_id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] px-3 py-2"
+                      >
+                        <div>
+                          <span className="font-medium text-[#0F172A]">
+                            {m.display_name || m.user_id}
+                          </span>
+                          {m.username && (
+                            <span className="font-mono-num ml-1.5 text-[11px] text-[#64748B]">
+                              @{m.username}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {isOwner && m.user_id !== currentUserId ? (
+                            <>
+                              <CueSelect<OrgRole>
+                                ariaLabel={t("orgs.roleAria")}
+                                size="sm"
+                                value={m.role}
+                                onValueChange={async (role) => {
+                                  if (role === "OWNER") {
+                                    setConfirmPassword("");
+                                    setPasswordModal({
+                                      title: t("orgs.transferOwnerTitle"),
+                                      desc: t("orgs.transferOwnerDesc", {
+                                        name: m.display_name || m.username || m.user_id,
+                                      }),
+                                      onConfirm: async (pw) => {
+                                        await api.transferOrgOwnership(selectedOrg.org_id, {
+                                          target_user_id: m.user_id,
+                                          current_password: pw,
+                                        });
+                                        await loadOrgs();
+                                        await loadOrgDetail();
+                                        pushToast({
+                                          message: t("orgs.ownerTransferred"),
+                                          tone: "success",
+                                        });
+                                      },
+                                    });
+                                    return;
+                                  }
+                                  await api.updateOrgMemberRole(selectedOrg.org_id, m.user_id, role);
+                                  await loadOrgDetail();
+                                }}
+                                options={[
+                                  { value: "MEMBER", label: "MEMBER" },
+                                  { value: "ADMIN", label: "ADMIN" },
+                                  { value: "OWNER", label: "OWNER" },
+                                ]}
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await api.removeOrgMember(selectedOrg.org_id, m.user_id);
+                                  await loadOrgDetail();
+                                  onRefreshWorkspace();
+                                }}
+                                className="rounded p-1 text-[#DC2626] hover:bg-[#FEF2F2]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          ) : (
+                            <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
+                              {m.role}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {invites.filter((i) => i.status === "pending").length > 0 && (
+                    <div className="mt-2 flex flex-col gap-1.5 border-t border-[#E2E8F0] pt-3">
+                      <div className="font-semibold text-[#0F172A]">{t("orgs.pendingInvites")}</div>
+                      {invites
+                        .filter((i) => i.status === "pending")
+                        .map((i) => (
+                          <div
+                            key={i.invite_id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5"
+                          >
+                            <span>
+                              {i.target_display_name || i.target_username || i.target_user_id} ·{" "}
+                              {i.role}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.revokeOrgInvite(selectedOrg.org_id, i.invite_id);
+                                await loadOrgDetail();
+                              }}
+                              className="text-[11px] text-[#DC2626] hover:underline"
+                            >
+                              {t("common.action.revoke")}
+                            </button>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {subTab === "scopes" && (
+                <div className="flex flex-col gap-4">
+                  {isAdmin && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                      <input
+                        type="text"
+                        value={newScopeName}
+                        onChange={(e) => setNewScopeName(e.target.value)}
+                        placeholder={t("orgs.newScopePlaceholder")}
+                        className="cue-field min-w-[160px] flex-1 rounded-lg px-2.5 py-1.5"
+                      />
+                      <button
+                        type="button"
+                        disabled={!newScopeName.trim()}
+                        onClick={async () => {
+                          await api.createOrgScope(selectedOrg.org_id, {
+                            name: newScopeName.trim(),
+                          });
+                          setNewScopeName("");
+                          await loadOrgDetail();
+                          onRefreshWorkspace();
+                          pushToast({ message: t("orgs.scopeCreated"), tone: "success" });
+                        }}
+                        className="rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
+                      >
+                        {t("orgs.createScopeBtn")}
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-2">
+                    {orgScopes.map((sc) => (
+                      <div
+                        key={sc.scope_id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] px-3 py-2"
+                      >
+                        <div>
+                          <div className="font-medium text-[#0F172A]">{sc.name}</div>
+                          <div className="font-mono-num text-[10px] text-[#64748B]">
+                            {sc.member_count} members · {formatBytes(sc.storage_bytes)}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {sc.joined ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenScope(sc.scope_id)}
+                              className="rounded-md border border-[#CBD5E1] px-2.5 py-1 text-[11px] font-medium text-[#0F172A]"
+                            >
+                              {t("orgs.openScope")}
+                            </button>
+                          ) : isAdmin ? (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.explicitJoinOrgScope(selectedOrg.org_id, sc.scope_id);
+                                await loadOrgDetail();
+                                onRefreshWorkspace();
+                                pushToast({ message: t("orgs.explicitJoinedToast"), tone: "info" });
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white"
+                            >
+                              <LogIn className="h-3 w-3" />
+                              {t("orgs.explicitJoinBtn")}
+                            </button>
+                          ) : null}
+                          {isOwner && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.requestDetachScope(selectedOrg.org_id, {
+                                  scope_id: sc.scope_id,
+                                });
+                                await loadOrgDetail();
+                                pushToast({ message: t("orgs.detachRequested"), tone: "info" });
+                              }}
+                              className="text-[11px] text-[#B45309] hover:underline"
+                            >
+                              {t("orgs.detachBtn")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {isAdmin && adoptableScopes.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-[#CBD5E1] p-3">
+                      <CueSelect
+                        ariaLabel={t("orgs.adoptScopeAria")}
+                        size="sm"
+                        value={adoptScopeId}
+                        onValueChange={setAdoptScopeId}
+                        options={[
+                          { value: "", label: t("orgs.adoptSelectPlaceholder") },
+                          ...adoptableScopes.map((s) => ({ value: s.scope_id, label: s.name })),
+                        ]}
+                      />
+                      <label className="inline-flex items-center gap-1 text-[11px] text-[#475569]">
+                        <input
+                          type="checkbox"
+                          checked={adoptTransferAttachments}
+                          onChange={(e) => setAdoptTransferAttachments(e.target.checked)}
+                        />
+                        {t("orgs.adoptTransferAttachments")}
+                      </label>
+                      <button
+                        type="button"
+                        disabled={!adoptScopeId}
+                        onClick={async () => {
+                          await api.requestAdoptScope(selectedOrg.org_id, {
+                            scope_id: adoptScopeId,
+                            transfer_existing_attachments: adoptTransferAttachments,
+                          });
+                          setAdoptScopeId("");
+                          await loadOrgDetail();
+                          pushToast({ message: t("orgs.adoptRequested"), tone: "info" });
+                        }}
+                        className="rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
+                      >
+                        {t("orgs.adoptRequestBtn")}
+                      </button>
+                    </div>
+                  )}
+
+                  {transfers.filter((tx) => tx.status === "pending").length > 0 && (
+                    <div className="flex flex-col gap-1.5 border-t border-[#E2E8F0] pt-3">
+                      <div className="font-semibold text-[#0F172A]">{t("orgs.pendingTransfers")}</div>
+                      {transfers
+                        .filter((tx) => tx.status === "pending")
+                        .map((tx) => (
+                          <div
+                            key={tx.transfer_id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2"
+                          >
+                            <span>
+                              {tx.kind.toUpperCase()} · {tx.scope_id}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmPassword("");
+                                  setPasswordModal({
+                                    title: t("orgs.approveTransferTitle"),
+                                    desc: t("orgs.approveTransferDesc", {
+                                      kind: tx.kind,
+                                      scopeId: tx.scope_id,
+                                    }),
+                                    onConfirm: async (pw) => {
+                                      await api.approveOrgTransfer(
+                                        selectedOrg.org_id,
+                                        tx.transfer_id,
+                                        pw
+                                      );
+                                      await loadOrgDetail();
+                                      onRefreshWorkspace();
+                                      pushToast({ message: t("orgs.transferApproved"), tone: "success" });
+                                    },
+                                  });
+                                }}
+                                className="rounded bg-[#0E7490] px-2 py-0.5 text-[11px] font-medium text-white"
+                              >
+                                {t("common.action.approve")}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await api.rejectOrgTransfer(selectedOrg.org_id, tx.transfer_id);
+                                  await loadOrgDetail();
+                                }}
+                                className="text-[11px] text-[#DC2626] hover:underline"
+                              >
+                                {t("common.action.reject")}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {subTab === "bots" && (
+                <div className="flex flex-col gap-2">
+                  {orgBots.length === 0 ? (
+                    <div className="text-[#64748B]">{t("orgs.botsEmpty")}</div>
+                  ) : (
+                    orgBots.map((b) => (
+                      <div
+                        key={b.token_id}
+                        className="flex items-center justify-between rounded-lg border border-[#E2E8F0] px-3 py-2"
+                      >
+                        <div>
+                          <div className="font-medium text-[#0F172A]">{b.name}</div>
+                          <div className="font-mono-num text-[10px] text-[#64748B]">
+                            {b.token_prefix}... · {b.bot_kind || "organization"}
+                          </div>
+                        </div>
+                        <span className="text-[10px] text-[#64748B]">
+                          {b.revoked_at ? t("settings.dev.revoked") : `${b.grants?.length ?? 0} grants`}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {subTab === "audit" && (
+                <div className="flex flex-col gap-1.5">
+                  {audits.length === 0 ? (
+                    <div className="text-[#64748B]">{t("orgs.auditEmpty")}</div>
+                  ) : (
+                    audits.map((a) => (
+                      <div
+                        key={a.log_id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-[11px]"
+                      >
+                        <span>
+                          <strong>{a.actor_label}</strong> · {a.action} · {a.summary}
+                        </span>
+                        <span className="font-mono-num text-[10px] text-[#94A3B8]">
+                          {a.created_at ? formatShortDateTime(a.created_at) : ""}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {passwordModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-[1px]">
+          <div className="w-full max-w-sm rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xl">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[#0F172A]">
+              <ShieldAlert className="h-4 w-4 text-[#B45309]" />
+              <span>{passwordModal.title}</span>
+            </div>
+            <p className="mt-1.5 text-xs text-[#475569]">{passwordModal.desc}</p>
+            <div className="mt-3">
+              <PasswordInput
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder={t("orgs.confirmPasswordPlaceholder")}
+                className="cue-field w-full rounded-lg px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPasswordModal(null)}
+                className="rounded-lg border border-[#CBD5E1] px-3 py-1.5 text-xs text-[#475569]"
+              >
+                {t("common.action.cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={!confirmPassword || confirmBusy}
+                onClick={async () => {
+                  setConfirmBusy(true);
+                  try {
+                    await passwordModal.onConfirm(confirmPassword);
+                    setPasswordModal(null);
+                  } catch (err) {
+                    pushToast({
+                      message: formatFriendlyError(err, t("orgs.confirmFailed")),
+                      tone: "warn",
+                    });
+                  } finally {
+                    setConfirmBusy(false);
+                  }
+                }}
+                className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+              >
+                {t("common.action.confirm")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

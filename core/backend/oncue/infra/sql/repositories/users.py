@@ -1,15 +1,27 @@
-"""Users, preferences, model configuration and sign-in sessions."""
+"""Users, preferences (including privacy settings), model configuration and sign-in sessions."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Sequence
 from datetime import datetime
+from typing import cast
 
-from oncue.domain.models import AuthSession, LLMConfigRecord, User, UserPreferences, WorkPreset
+from oncue.domain.models import (
+    AuthSession,
+    DirectAddPolicy,
+    LLMConfigRecord,
+    SearchVisibility,
+    User,
+    UserPreferences,
+    WorkPreset,
+)
 from oncue.infra.sql.dialect import escape_like_pattern
 from oncue.infra.sql.repositories.base import SQLRepository, row_get
 from oncue.infra.sql.repositories.mapping import decode_datetime, encode_datetime, user_from_row
+
+_VALID_VISIBILITY = {"public", "exact_username", "shared_scope_only", "hidden"}
+_VALID_DIRECT_ADD = {"anyone", "shared_scope_only", "confirm_always", "self_join_only"}
 
 
 class SQLUserRepository(SQLRepository):
@@ -42,90 +54,24 @@ class SQLUserRepository(SQLRepository):
         rows = self._conn.execute("SELECT * FROM users ORDER BY created_at").fetchall()
         return [user_from_row(r) for r in rows]
 
-    def _run_ranked_user_search(
-        self,
-        branches: list[tuple[str, Sequence[object]]],
-        *,
-        order_by: str,
-        limit: int,
-    ) -> list[User]:
-        union_sql = "\n                    UNION ALL\n                    ".join(sql for sql, _ in branches)
-        params: list[object] = []
-        for _, branch_params in branches:
-            params.extend(branch_params)
-        params.append(limit)
-        rows = self._conn.execute(
-            f"""
-            WITH hits AS (
-                {union_sql}
-            )
-            SELECT u.* FROM (
-                SELECT user_id, MIN(rk) AS best_rk FROM hits GROUP BY user_id
-            ) h
-            JOIN users u ON u.user_id = h.user_id
-            ORDER BY {order_by}
-            LIMIT ?
-            """,
-            tuple(params),
-        ).fetchall()
-        return [user_from_row(r) for r in rows]
-
     def search_users(self, query: str, *, limit: int = 10) -> list[User]:
-        raw = query.strip()
-        if not raw:
-            return []
-        starts_at = raw.startswith("@")
-        clean = raw.lstrip("@").strip().lower()
+        """Candidate user lookup by exact username or display_name (never fuzzy email)."""
+        clean = query.strip().lstrip("@").strip().lower()
         if not clean:
             return []
-        last_ord = ord(clean[-1])
-        prefix_hi = f"{clean[:-1]}{chr(last_ord + 1)}" if last_ord < 0x10FFFF else None
         escaped = escape_like_pattern(clean)
-
-        if starts_at:
-            if prefix_hi is not None:
-                return self._run_ranked_user_search(
-                    [
-                        ("SELECT user_id, 0 AS rk FROM users WHERE is_disabled = 0 AND username = ?", (clean,)),
-                        (
-                            "SELECT user_id, 1 AS rk FROM users WHERE is_disabled = 0"
-                            " AND username >= ? AND username < ?",
-                            (clean, prefix_hi),
-                        ),
-                    ],
-                    order_by="h.best_rk ASC, u.username ASC, u.created_at ASC",
-                    limit=limit,
-                )
-            rows = self._conn.execute(
-                """
-                SELECT * FROM users
-                WHERE is_disabled = 0 AND LOWER(username) LIKE ? ESCAPE '!'
-                ORDER BY CASE WHEN username = ? THEN 0 ELSE 1 END, username ASC
-                LIMIT ?
-                """,
-                (f"{escaped}%", clean, limit),
-            ).fetchall()
-            return [user_from_row(r) for r in rows]
-
         name_like = f"%{escaped}%"
-        branches: list[tuple[str, Sequence[object]]] = [
-            ("SELECT user_id, 0 AS rk FROM users WHERE is_disabled = 0 AND username = ?", (clean,)),
-            ("SELECT user_id, 1 AS rk FROM users WHERE is_disabled = 0 AND email = ?", (clean,)),
-        ]
-        if prefix_hi is not None:
-            branches.append(
-                (
-                    "SELECT user_id, 2 AS rk FROM users WHERE is_disabled = 0 AND username >= ? AND username < ?",
-                    (clean, prefix_hi),
-                )
-            )
-        branches.append(
-            (
-                "SELECT user_id, 3 AS rk FROM users WHERE is_disabled = 0 AND LOWER(display_name) LIKE ? ESCAPE '!'",
-                (name_like,),
-            )
-        )
-        return self._run_ranked_user_search(branches, order_by="h.best_rk ASC, u.created_at ASC", limit=limit)
+        rows = self._conn.execute(
+            """
+            SELECT u.* FROM users u
+            WHERE u.is_disabled = 0
+              AND (LOWER(u.username) = ? OR LOWER(u.display_name) LIKE ? ESCAPE '!')
+            ORDER BY CASE WHEN LOWER(u.username) = ? THEN 0 ELSE 1 END, u.username ASC
+            LIMIT ?
+            """,
+            (clean, name_like, clean, max(1, limit)),
+        ).fetchall()
+        return [user_from_row(r) for r in rows]
 
     def save(self, user: User) -> None:
         self._begin_write()
@@ -142,7 +88,6 @@ class SQLUserRepository(SQLRepository):
                 "is_instance_admin": 1 if user.is_instance_admin else 0,
                 "is_disabled": 1 if user.is_disabled else 0,
                 "email_verified_at": encode_datetime(user.email_verified_at),
-                "plan_tier": user.plan_tier,
             },
             ("user_id",),
         )
@@ -153,6 +98,10 @@ class SQLUserRepository(SQLRepository):
             return None
         cols = set(row.keys())
         raw_locale = row_get(row, cols, "locale", None)
+        raw_vis = str(row_get(row, cols, "search_visibility", "exact_username") or "exact_username")
+        raw_add = str(row_get(row, cols, "direct_add_policy", "confirm_always") or "confirm_always")
+        search_vis = cast(SearchVisibility, raw_vis if raw_vis in _VALID_VISIBILITY else "exact_username")
+        direct_add = cast(DirectAddPolicy, raw_add if raw_add in _VALID_DIRECT_ADD else "confirm_always")
         return UserPreferences(
             user_id=str(row["user_id"]),
             work_preset=WorkPreset(row["work_preset"]),
@@ -164,6 +113,8 @@ class SQLUserRepository(SQLRepository):
             cooldown_minutes=int(row["cooldown_minutes"]),
             due_soon_minutes=int(row["due_soon_minutes"]),
             locale=str(raw_locale) if raw_locale else None,
+            search_visibility=search_vis,
+            direct_add_policy=direct_add,
         )
 
     def save_preferences(self, prefs: UserPreferences) -> None:
@@ -181,6 +132,8 @@ class SQLUserRepository(SQLRepository):
                 "cooldown_minutes": prefs.cooldown_minutes,
                 "due_soon_minutes": prefs.due_soon_minutes,
                 "locale": prefs.locale,
+                "search_visibility": prefs.search_visibility,
+                "direct_add_policy": prefs.direct_add_policy,
             },
             ("user_id",),
         )

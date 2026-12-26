@@ -22,6 +22,7 @@ interface BillingPlanCardsProps {
   selectedChannel: string;
   setSelectedChannel: (channelId: string) => void;
   submittingPlanId: string | null;
+  checkoutEnabled?: boolean;
   onCheckout: (plan: BillingPlan) => void;
 }
 
@@ -37,6 +38,7 @@ export function BillingPlanCards({
   selectedChannel,
   setSelectedChannel,
   submittingPlanId,
+  checkoutEnabled = true,
   onCheckout,
 }: BillingPlanCardsProps) {
   const { t } = useT();
@@ -146,6 +148,7 @@ export function BillingPlanCards({
                   <button
                     type="button"
                     disabled={
+                      !checkoutEnabled ||
                       !price.supported ||
                       price.cents === null ||
                       availableChannels.length === 0 ||
@@ -156,11 +159,13 @@ export function BillingPlanCards({
                   >
                     {submittingPlanId === plan.plan_id
                       ? t("billing.plans.submitting")
-                      : availableChannels.length === 0
-                        ? t("billing.plans.noPayment")
-                        : isCurrent
-                          ? t("billing.plans.renew")
-                          : t("billing.plans.subscribe")}
+                      : !checkoutEnabled
+                        ? t("billing.user.checkoutPausedShort")
+                        : availableChannels.length === 0
+                          ? t("billing.plans.noPayment")
+                          : isCurrent
+                            ? t("billing.plans.renew")
+                            : t("billing.plans.subscribe")}
                   </button>
                 )}
               </div>

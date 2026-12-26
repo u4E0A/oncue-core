@@ -36,7 +36,6 @@ services:
       ONCUE_DATABASE_POOL_SIZE: "10"
       ONCUE_DATABASE_POOL_TIMEOUT: "30"
       ONCUE_ADMIN_ENABLED: "true"
-      ONCUE_QUOTA_ENFORCEMENT_ENABLED: "false"
       ONCUE_DEFAULT_TIMEZONE: "Asia/Shanghai"
     volumes:
       # Still stores auto-generated .secret_key unless ONCUE_SECRET_KEY is supplied in env.

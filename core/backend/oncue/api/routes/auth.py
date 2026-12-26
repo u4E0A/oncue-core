@@ -1,4 +1,4 @@
-"""Authentication, registration, session management, email verification, and password resets."""
+"""Authentication, registration (invite admission only, no auto-join), sessions, and password resets."""
 
 from __future__ import annotations
 
@@ -29,33 +29,14 @@ from oncue.api.schemas import (
     user_to_dto,
 )
 from oncue.domain.i18n import t
-from oncue.domain.models import Principal, User
-from oncue.domain.services import ALL_USER_PERMISSIONS
+from oncue.domain.models import Principal
+from oncue.domain.services.common import hash_token_sha256
 
 router = APIRouter(prefix="/api/v1")
 
 
 def _clean_invite_code(raw: str | None) -> str | None:
     return raw.strip() if raw and raw.strip() else None
-
-
-async def _claim_invite_if_present(
-    container: AppContainer,
-    user: User,
-    invite_code: str | None,
-) -> dict[str, object] | None:
-    if not invite_code:
-        return None
-    p = Principal(
-        "user",
-        user.user_id,
-        None,
-        ALL_USER_PERMISSIONS,
-        is_instance_admin=user.is_instance_admin,
-    )
-    claimed, events = container.scope_service.accept_invite(p, invite_code)
-    await container.event_bus.publish(events)
-    return claimed
 
 
 def _set_session_cookie(response: Response, request: Request, raw_session: str) -> None:
@@ -84,10 +65,10 @@ async def register(
         detail=t("auth.rate_register"),
     )
     invite_code = _clean_invite_code(body.invite_code)
-    if invite_code:
-        # Validate invite before creating any user record so bad/expired invites never orphan an account.
-        container.scope_service.preview_invite(invite_code)
+    invite_hash = hash_token_sha256(invite_code) if invite_code else None
 
+    # v0.4.0: invite_code atomically binds registration admission to this single account,
+    # and NEVER auto-joins any workspace or claims shadow tasks. User confirms explicitly later.
     outcome = container.auth_service.register_user_with_policy(
         username=body.username,
         display_name=body.display_name,
@@ -97,18 +78,18 @@ async def register(
         timezone=body.timezone,
         locale=body.locale,
         create_default_workspace=(invite_code is None),
-        has_valid_invite=(invite_code is not None),
+        has_valid_invite=False,
+        invite_code_hash=invite_hash,
         base_url_fallback=str(request.base_url).rstrip("/"),
     )
     user = outcome.user
-    claimed = await _claim_invite_if_present(container, user, invite_code)
     _, prefs = container.auth_service.get_user_and_prefs(user.user_id)
     if outcome.session_token is not None:
         _set_session_cookie(response, request, outcome.session_token)
     return {
         "user": user_to_dto(user, prefs),
         "session_token": outcome.session_token,
-        "invite_claimed": claimed,
+        "invite_bound": bool(invite_code),
         "verification_required": outcome.verification_required,
         "verification_delivery": outcome.verification_delivery,
         "message": outcome.message,
@@ -129,21 +110,15 @@ async def login(
         limit=container.settings.auth_rate_limit_per_min,
         detail=t("auth.rate_login"),
     )
-    invite_code = _clean_invite_code(body.invite_code)
-    if invite_code:
-        container.scope_service.preview_invite(invite_code)
-
     user, raw_session = container.auth_service.login(
         username_or_email=body.username_or_email,
         password=body.password,
     )
-    claimed = await _claim_invite_if_present(container, user, invite_code)
     _, prefs = container.auth_service.get_user_and_prefs(user.user_id)
     _set_session_cookie(response, request, raw_session)
     return {
         "user": user_to_dto(user, prefs),
         "session_token": raw_session,
-        "invite_claimed": claimed,
     }
 
 
@@ -176,6 +151,7 @@ async def logout_all(
     revoked = container.auth_service.logout_all(uid, keep_session_id=current_sid)
     if not body.keep_current:
         response.delete_cookie("oncue_session")
+    await container.event_bus.revoke_connections(user_id=uid)
     return {"revoked_sessions": revoked, "kept_current": body.keep_current}
 
 
@@ -258,6 +234,7 @@ async def reset_password(
         raw_token=body.token,
         new_password=body.new_password,
     )
+    await container.event_bus.revoke_connections(user_id=user.user_id)
     return {"reset": True, "username": user.username}
 
 

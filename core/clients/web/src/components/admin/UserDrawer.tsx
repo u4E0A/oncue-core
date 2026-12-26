@@ -3,13 +3,12 @@ import { Copy, KeyRound, X } from "lucide-react";
 import { useT } from "../../i18n";
 import { adminApi } from "../../lib/adminApi";
 import { copyTextWithToast } from "../../lib/clipboard";
-import type { AdminUser, PlanTier } from "../../lib/types";
+import type { AdminUser } from "../../lib/types";
 import { useAsyncRunner } from "../../hooks/useAsyncRunner";
 import { useUIStore } from "../../store/uiStore";
-import { CueSelect } from "../ui/CueSelect";
 import { CueSwitch } from "../ui/CueSwitch";
 import { InlineConfirm } from "../ui/InlineConfirm";
-import { PLAN_LABELS, formatDateTime } from "./adminShared";
+import { formatDateTime } from "./adminShared";
 
 interface UserDrawerProps {
   selectedUser: AdminUser | null;
@@ -22,7 +21,7 @@ interface UserDrawerProps {
 export function UserDrawer({
   selectedUser,
   currentUserId,
-  quotaEnabled,
+  quotaEnabled: _quotaEnabled,
   onClose,
   onMutated,
 }: UserDrawerProps) {
@@ -212,42 +211,6 @@ export function UserDrawer({
                   }
                 />
               </div>
-
-              {quotaEnabled && (
-                <div className="flex items-center justify-between gap-3 border-t border-[#F3F4F6] pt-3">
-                  <div>
-                    <div className="font-medium text-[#111827]">
-                      {t("admin.drawer.planLabel")}
-                    </div>
-                    <div className="text-[11px] text-[#6B7280]">{t("admin.drawer.planHint")}</div>
-                  </div>
-                  <CueSelect
-                    ariaLabel={t("admin.drawer.planAria")}
-                    size="sm"
-                    disabled={busyAction}
-                    value={(selectedUser.plan_tier || "free") as PlanTier}
-                    onValueChange={(nextTier) =>
-                      void run(async () => {
-                        await adminApi.patchUser(selectedUser.user_id, {
-                          plan_tier: nextTier,
-                        });
-                        await onMutated();
-                        pushToast({
-                          message: t("admin.drawer.planUpdated", { tier: PLAN_LABELS[nextTier] }),
-                          tone: "success",
-                        });
-                      })
-                    }
-                    options={[
-                      { value: "free", label: PLAN_LABELS.free },
-                      { value: "pro", label: PLAN_LABELS.pro },
-                      { value: "unlimited", label: PLAN_LABELS.unlimited },
-                    ]}
-                    className="w-28"
-                    align="end"
-                  />
-                </div>
-              )}
             </div>
           </section>
 

@@ -117,6 +117,8 @@ describe("Batch 1 UX hardening regressions", () => {
     const task = makeTask({ task_id: "t_1", state: "DONE", depends_on: ["up"] });
     vi.spyOn(api, "listTaskAttachments").mockResolvedValue({ items: [{
       attachment_id: "att_1", task_id: "t_1", scope_id: "default", uploader_id: "u_me",
+            resource_owner_type: "user",
+            resource_owner_id: "u_1",
       filename: "计划.pdf", content_type: "application/pdf", size_bytes: 2048,
       sha256: "abc123", storage_backend: "local", download_url: "/api/v1/attachments/att_1/download",
       created_at: "2026-12-03T10:00:00+08:00",

@@ -136,7 +136,11 @@ export function SettingsDialog({
                   </div>
                 }
               >
-                <LazyBillingSettingsTab open={open} onChanged={onChanged} />
+                <LazyBillingSettingsTab
+                  open={open}
+                  capabilities={capabilities}
+                  onChanged={onChanged}
+                />
               </Suspense>
             )}
 

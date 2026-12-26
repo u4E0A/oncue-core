@@ -121,6 +121,23 @@ export function useRealtimeEvents(userId: string | undefined) {
             return;
           } else if (parsed.event_type === "scope.updated" || parsed.event_type.startsWith("member.")) {
             refresh("scopes", "members-all");
+          } else if (parsed.event_type === "scope.member_removed") {
+            refresh("scopes", "members-all", "my-schedule", "my-inbox", "scope-schedule");
+            const targetUid = String(parsed.payload?.user_id || "");
+            const removedScopeId = String(parsed.payload?.scope_id || "");
+            const store = useUIStore.getState();
+            if (targetUid === userId && removedScopeId && store.activeNav === `team:${removedScopeId}`) {
+              store.setActiveNav("me");
+            }
+          } else if (parsed.event_type === "invite.created" || parsed.event_type === "invite.updated") {
+            refresh("my-invites", "scopes", "organizations");
+          } else if (
+            parsed.event_type === "organization.updated" ||
+            parsed.event_type === "organization.member_removed"
+          ) {
+            refresh("organizations", "scopes", "my-invites", "tokens");
+          } else if (parsed.event_type === "bot.grant_updated") {
+            refresh("tokens", "organizations");
           } else if (parsed.event_type === "notification.created") {
             refresh("notifications", "admin");
             const evKey = ev.lastEventId || String(parsed.payload?.title || "");
@@ -205,6 +222,12 @@ export function useRealtimeEvents(userId: string | undefined) {
         "run.cancelled",
         "member.added",
         "member.shadow_promoted",
+        "scope.member_removed",
+        "invite.created",
+        "invite.updated",
+        "organization.updated",
+        "organization.member_removed",
+        "bot.grant_updated",
         "notification.dispatched",
         "notification.created",
         "instance.settings_updated",

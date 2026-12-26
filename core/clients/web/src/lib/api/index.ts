@@ -1,5 +1,6 @@
 import { authApi } from "./auth";
 import { integrationsApi } from "./integrations";
+import { orgsApi } from "./orgs";
 import { scopesApi } from "./scopes";
 import { tasksApi } from "./tasks";
 
@@ -21,6 +22,7 @@ export {
 
 export const api = {
   ...authApi,
+  ...orgsApi,
   ...scopesApi,
   ...tasksApi,
   ...integrationsApi,

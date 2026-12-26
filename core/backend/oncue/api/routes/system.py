@@ -1,10 +1,10 @@
-"""System health, capabilities discovery, and event JSON schema endpoints."""
+"""System health, readiness (Redis-aware), capabilities discovery, and event JSON schema endpoints."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Request, Response
 
 from oncue import __version__
 from oncue.api.deps import AppContainer, extract_raw_token, get_container
@@ -31,12 +31,29 @@ async def healthz() -> dict[str, str]:
 
 
 @router.get("/readyz")
-async def readyz(container: AppContainer = Depends(get_container)) -> dict[str, Any]:
+async def readyz(
+    response: Response,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
     with container.uow_factory() as uow:
         uow.scopes.list_all_scopes()
+    redis_healthy = True
+    if container.coordination.mode == "redis":
+        redis_healthy = await container.coordination.ping()
+    if not redis_healthy:
+        response.status_code = 503
+        return {
+            "status": "not_ready",
+            "storage_backend": container.storage_backend,
+            "coordination_mode": container.coordination.mode,
+            "redis_healthy": False,
+            "initialized": container.auth_service.has_any_users(),
+        }
     return {
         "status": "ready",
         "storage_backend": container.storage_backend,
+        "coordination_mode": container.coordination.mode,
+        "redis_healthy": True,
         "initialized": container.auth_service.has_any_users(),
     }
 
@@ -47,12 +64,15 @@ async def capabilities(
     authorization: str | None = Header(default=None),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    principal = None
     user_id: str | None = None
     try:
         raw = extract_raw_token(request, authorization)
         principal = container.auth_service.authenticate_bearer_or_session(raw)
-        user_id = principal.user_id
+        if principal.principal_type != "bot" or principal.bot_kind == "personal":
+            user_id = principal.user_id
     except (UnauthorizedError, ForbiddenScopeError):
+        principal = None
         user_id = None
 
     if user_id is not None and not getattr(request.state, "has_accept_language", False):
@@ -65,11 +85,18 @@ async def capabilities(
         except Exception:
             pass
 
-    llm = container.llm_provider.for_user(user_id)
+    llm = (
+        container.llm_provider.for_principal(principal, scope_id=None)
+        if principal is not None
+        else container.llm_provider.for_instance()
+    )
     policy, smtp_configured = container.auth_service.get_instance_policy_summary()
+    commercial_dto = commercial_to_dto(
+        container.commercial_extensions, container.billing_provider
+    )
     quota_dto = (
         quota_to_dto(container.auth_service.get_ai_quota_snapshot(user_id))
-        if user_id is not None
+        if user_id is not None and principal is not None and principal.principal_type != "bot"
         else None
     )
     return {
@@ -82,7 +109,8 @@ async def capabilities(
         "smtp_configured": smtp_configured,
         "admin_enabled": container.settings.admin_enabled,
         "allow_user_byok": policy.allow_user_byok,
-        "quota_enforcement_enabled": container.settings.quota_enforcement_enabled,
+        "quota_enforcement_enabled": bool(commercial_dto["quota_enforcement_enabled"]),
+        "coordination_mode": container.coordination.mode,
         "site": site_config_to_dto(policy),
         "i18n": {
             "default_locale": resolve_locale(policy.default_locale),
@@ -103,6 +131,7 @@ async def capabilities(
         "features": {
             "unified_accounts": True,
             "multi_user": True,
+            "organizations": True,
             "federation_bridges": True,
             "webhooks": True,
             "sse": True,
@@ -110,9 +139,7 @@ async def capabilities(
             "mcp_server": True,
         },
         "plugins": container.plugins.snapshot_names(),
-        "commercial": commercial_to_dto(
-            container.commercial_extensions, container.billing_provider
-        ),
+        "commercial": commercial_dto,
         "limits": {
             "max_ingest_chars": container.settings.ingest_max_chars,
             "max_plan_chars": container.settings.plan_max_chars,
@@ -181,9 +208,20 @@ async def event_schemas() -> dict[str, Any]:
                     "run.completed",
                     "run.failed",
                     "run.cancelled",
+                    "scope.updated",
+                    "scope.member_removed",
+                    "member.added",
                     "member.shadow_promoted",
+                    "invite.created",
+                    "invite.updated",
+                    "organization.updated",
+                    "organization.member_removed",
+                    "bot.grant_updated",
                     "notification.queued",
                     "notification.dispatched",
+                    "notification.created",
+                    "instance.settings_updated",
+                    "billing.updated",
                 ],
             },
             "schema_version": {"type": "integer"},

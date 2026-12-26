@@ -1,5 +1,4 @@
 import { formatIntlDate, t } from "../i18n";
-import type { PlanTier } from "./types";
 
 export interface LlmProviderPreset {
   label: string;
@@ -23,10 +22,6 @@ export function getAdminProviderPresets(): readonly LlmProviderPreset[] {
 export function getWeekdayShort(dayIndex: number): string {
   const base = new Date(2024, 0, 7 + (dayIndex % 7));
   return formatIntlDate(base, { weekday: "short" });
-}
-
-export function getPlanTierLabel(tier: PlanTier): string {
-  return t(`common.planTier.${tier}`);
 }
 
 export function getNegotiationFieldLabel(field: string): string {
@@ -53,18 +48,6 @@ export const ADMIN_PROVIDER_PRESETS: readonly LlmProviderPreset[] = [
     model: "qwen2.5:7b",
   },
 ];
-
-export const PLAN_TIER_LABELS: Record<PlanTier, string> = {
-  get free() {
-    return t("common.planTier.free");
-  },
-  get pro() {
-    return t("common.planTier.pro");
-  },
-  get unlimited() {
-    return t("common.planTier.unlimited");
-  },
-};
 
 export const NEGOTIATION_FIELD_LABELS: Record<string, string> = {
   get title() {

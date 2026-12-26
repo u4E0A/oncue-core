@@ -1,7 +1,7 @@
 import { t } from "../../../i18n";
 import type { AdminPlanUpsertPayload } from "../../../lib/billingApi";
 import { parsePrice, toMajorString } from "../../../lib/billingPrice";
-import type { BillingCurrency, BillingPlan, PlanTier } from "../../../lib/types";
+import type { BillingCurrency, BillingPlan, SubjectType } from "../../../lib/types";
 
 export type BillingSubTab = "channels" | "plans" | "currencies" | "orders";
 
@@ -18,7 +18,7 @@ export interface ChannelDraft {
 export interface PlanFormState {
   creating: boolean;
   plan_id: string;
-  tier: PlanTier;
+  subject_type: SubjectType;
   display_name: string;
   description: string;
   currency: string;
@@ -26,6 +26,8 @@ export interface PlanFormState {
   gateway_price_lines: string;
   daily_ai_limit: string;
   max_team_members: string;
+  max_org_seats: string;
+  max_free_orgs: string;
   max_attachment_mb: string;
   max_storage_mb: string;
   features_text: string;
@@ -69,7 +71,7 @@ export function makePlanForm(
     return {
       creating: true,
       plan_id: "",
-      tier: "pro",
+      subject_type: "user",
       display_name: "",
       description: "",
       currency: defaultCurrency,
@@ -77,6 +79,8 @@ export function makePlanForm(
       gateway_price_lines: "",
       daily_ai_limit: "",
       max_team_members: "",
+      max_org_seats: "",
+      max_free_orgs: "",
       max_attachment_mb: "",
       max_storage_mb: "",
       features_text: "",
@@ -96,7 +100,7 @@ export function makePlanForm(
   return {
     creating: false,
     plan_id: plan.plan_id,
-    tier: plan.tier,
+    subject_type: plan.subject_type,
     display_name: plan.display_name,
     description: plan.description,
     currency: plan.currency,
@@ -106,6 +110,8 @@ export function makePlanForm(
       .join("\n"),
     daily_ai_limit: plan.daily_ai_limit !== null ? String(plan.daily_ai_limit) : "",
     max_team_members: plan.max_team_members !== null ? String(plan.max_team_members) : "",
+    max_org_seats: plan.max_org_seats !== null ? String(plan.max_org_seats) : "",
+    max_free_orgs: plan.max_free_orgs !== null ? String(plan.max_free_orgs) : "",
     max_attachment_mb:
       plan.max_attachment_bytes !== null
         ? String(Math.round(plan.max_attachment_bytes / (1024 * 1024)))

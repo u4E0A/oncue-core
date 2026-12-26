@@ -1,4 +1,4 @@
-"""Task attachment lifecycle service built on pluggable BlobStorage ports."""
+"""Task attachment lifecycle service built on pluggable BlobStorage ports and single resource owner."""
 
 from __future__ import annotations
 
@@ -16,18 +16,21 @@ from oncue.domain.errors import (
     ValidationError,
 )
 from oncue.domain.i18n import t
-from oncue.domain.models import DomainEvent, Principal, TaskAttachment, TaskAuditEntry
-from oncue.domain.ports import BlobStorage, Clock, IdGenerator, UnitOfWork, UoWFactory
-from oncue.domain.rules.privacy import (
-    ensure_permission,
-    ensure_scope_access,
-    is_personal_scope,
+from oncue.domain.models import (
+    AttachmentTransferAudit,
+    DomainEvent,
+    Principal,
+    SubjectType,
+    TaskAttachment,
+    TaskAuditEntry,
 )
-from oncue.domain.services.common import (
-    emit_domain_event,
-    load_readable_task,
-    require_scope_access,
-    resolve_scope_quota_owner_id,
+from oncue.domain.ports import BlobStorage, Clock, IdGenerator, UnitOfWork, UoWFactory
+from oncue.domain.rules.privacy import ensure_permission, ensure_scope_access
+from oncue.domain.services.common import emit_domain_event, load_readable_task, require_scope_access
+from oncue.domain.services.resource_owner import (
+    lock_resource_owner,
+    lock_resource_owner_pair,
+    resolve_scope_resource_owner,
 )
 
 _SAFE_INLINE_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
@@ -92,19 +95,18 @@ class AttachmentService:
         self,
         uow: UnitOfWork,
         *,
-        scope_id: str,
-        uploader_id: str,
+        owner_type: SubjectType,
+        owner_id: str,
         incoming_bytes: int,
     ) -> None:
         if self._billing_provider is None:
             return
-        is_personal = is_personal_scope(scope_id)
-        target_uid = resolve_scope_quota_owner_id(uow, scope_id, fallback_user_id=uploader_id or None)
-        target_user = uow.users.get_by_id(target_uid) if target_uid else None
-        if target_user is None or target_user.is_instance_admin:
-            return
+        if owner_type == "user":
+            target_user = uow.users.get_by_id(owner_id)
+            if target_user is None or target_user.is_instance_admin:
+                return
         inst = uow.admin.get_settings()
-        ent = self._billing_provider.resolve_entitlement(target_user, inst)
+        ent = self._billing_provider.resolve_entitlement(owner_type, owner_id, inst)
         if ent.max_attachment_bytes is not None and incoming_bytes > ent.max_attachment_bytes:
             limit_mb = max(1, round(ent.max_attachment_bytes / (1024 * 1024)))
             raise PlanLimitExceededError(
@@ -112,32 +114,28 @@ class AttachmentService:
                 http_status=413,
                 meta={
                     "limit_kind": "max_attachment_bytes",
+                    "owner_type": owner_type,
+                    "owner_id": owner_id,
                     "limit": ent.max_attachment_bytes,
                     "actual_bytes": incoming_bytes,
-                    "plan_tier": ent.plan_tier,
+                    "plan_id": ent.plan_id,
                     "plan_name": ent.plan_name,
                 },
             )
         if ent.max_storage_bytes is not None:
-            if is_personal:
-                used_bytes = uow.attachments.total_bytes_for_uploader(target_user.user_id)
-            else:
-                # Bound by both this workspace and total storage across all scopes owned by this user
-                # so creating extra workspaces cannot multiply free storage allowance.
-                used_bytes = max(
-                    uow.attachments.total_bytes_for_scope(scope_id),
-                    uow.attachments.total_bytes_for_owner_scopes(target_user.user_id),
-                )
+            used_bytes = uow.attachments.total_bytes_for_owner(owner_type, owner_id)
             if used_bytes + incoming_bytes > ent.max_storage_bytes:
                 limit_mb = max(1, round(ent.max_storage_bytes / (1024 * 1024)))
                 raise PlanLimitExceededError(
                     t("attachment.limit_storage", limit_mb=limit_mb),
                     meta={
                         "limit_kind": "max_storage_bytes",
+                        "owner_type": owner_type,
+                        "owner_id": owner_id,
                         "used_bytes": used_bytes,
                         "incoming_bytes": incoming_bytes,
                         "limit": ent.max_storage_bytes,
-                        "plan_tier": ent.plan_tier,
+                        "plan_id": ent.plan_id,
                         "plan_name": ent.plan_name,
                     },
                 )
@@ -145,7 +143,8 @@ class AttachmentService:
     def list_task_attachments(self, principal: Principal, task_id: str) -> list[TaskAttachment]:
         ensure_permission(principal, "tasks:read")
         with self._uow() as uow:
-            load_readable_task(uow, principal, task_id)
+            task = load_readable_task(uow, principal, task_id)
+            ensure_permission(principal, "tasks:read", scope_id=task.scope_id)
             return uow.attachments.list_for_task(task_id)
 
     def upload_task_attachment(
@@ -178,20 +177,25 @@ class AttachmentService:
             task = uow.tasks.get_task(task_id)
             if task is None:
                 raise NotFoundError(t("task.not_found"))
+            ensure_permission(principal, "tasks:write", scope_id=task.scope_id)
             require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
 
             existing_count = uow.attachments.count_for_task(task_id)
             if existing_count >= self._max_per_task:
                 raise ValidationError(t("attachment.max_per_task", max_count=self._max_per_task))
 
-            uploader_key = principal.user_id or ""
-            quota_owner_id = resolve_scope_quota_owner_id(
-                uow, task.scope_id, fallback_user_id=uploader_key or None
+            owner_type, owner_id = resolve_scope_resource_owner(
+                uow, task.scope_id, principal=principal, fallback_user_id=principal.user_id
             )
+            if not owner_id:
+                raise ForbiddenScopeError(
+                    t("privacy.bot_resource_owner_required"),
+                    code="RESOURCE_OWNER_REQUIRED",
+                )
             self._enforce_attachment_limits(
                 uow,
-                scope_id=task.scope_id,
-                uploader_id=uploader_key,
+                owner_type=owner_type,
+                owner_id=owner_id,
                 incoming_bytes=len(data),
             )
 
@@ -211,26 +215,35 @@ class AttachmentService:
             sha256=digest,
             storage_backend=self._blob_storage.backend_id,
             object_key=object_key,
+            resource_owner_type=owner_type,
+            resource_owner_id=owner_id,
             created_at=now,
         )
 
         self._blob_storage.put(object_key, data, content_type=safe_ctype)
         try:
             with self._uow() as uow:
-                if quota_owner_id:
-                    uow.users.lock_user(quota_owner_id)
+                lock_resource_owner(uow, owner_type, owner_id)
                 uow.scopes.lock_scope(task.scope_id)
 
                 locked_task = uow.tasks.get_task(task_id)
                 if locked_task is None:
                     raise NotFoundError(t("task.not_found"))
                 require_scope_access(uow, principal, locked_task.scope_id, write=True, require_exists=False)
+                locked_ot, locked_oid = resolve_scope_resource_owner(
+                    uow, locked_task.scope_id, principal=principal, fallback_user_id=principal.user_id
+                )
+                if (locked_ot, locked_oid) != (owner_type, owner_id):
+                    raise ValidationError(
+                        t("attachment.owner_changed_retry"),
+                        code="RESOURCE_OWNER_CHANGED",
+                    )
                 if uow.attachments.count_for_task(task_id) >= self._max_per_task:
                     raise ValidationError(t("attachment.max_per_task", max_count=self._max_per_task))
                 self._enforce_attachment_limits(
                     uow,
-                    scope_id=locked_task.scope_id,
-                    uploader_id=uploader_key,
+                    owner_type=owner_type,
+                    owner_id=owner_id,
                     incoming_bytes=len(data),
                 )
 
@@ -245,6 +258,8 @@ class AttachmentService:
                             "attachment_id": att.attachment_id,
                             "filename": att.filename,
                             "size_bytes": att.size_bytes,
+                            "resource_owner_type": att.resource_owner_type,
+                            "resource_owner_id": att.resource_owner_id,
                         },
                         created_at=now,
                     )
@@ -267,6 +282,77 @@ class AttachmentService:
 
         return att, [ev]
 
+    def transfer_attachment(
+        self,
+        principal: Principal,
+        attachment_id: str,
+        *,
+        to_owner_type: SubjectType,
+        to_owner_id: str,
+        reason: str = "",
+    ) -> tuple[TaskAttachment, AttachmentTransferAudit]:
+        ensure_permission(principal, "tasks:write")
+        if not principal.user_id or principal.principal_type == "bot":
+            raise ForbiddenScopeError(t("attachment.transfer_denied"))
+        now = self._clock.now()
+        with self._uow() as uow:
+            pre = uow.attachments.get(attachment_id)
+            if pre is None:
+                raise NotFoundError(t("attachment.not_found"))
+            lock_resource_owner_pair(
+                uow,
+                (pre.resource_owner_type, pre.resource_owner_id),
+                (to_owner_type, to_owner_id),
+            )
+            uow.scopes.lock_scope(pre.scope_id)
+            att = uow.attachments.get(attachment_id)
+            if att is None:
+                raise NotFoundError(t("attachment.not_found"))
+            member = uow.scopes.get_member(att.scope_id, principal.user_id)
+            ensure_scope_access(principal, att.scope_id, is_member=member is not None, write=True)
+            is_allowed = (
+                principal.user_id == att.resource_owner_id
+                or (member is not None and member.role in {"OWNER", "ADMIN"})
+            )
+            if not is_allowed:
+                raise ForbiddenScopeError(t("attachment.transfer_denied"))
+
+            if to_owner_type == "user":
+                tm = uow.scopes.get_member(att.scope_id, to_owner_id)
+                if tm is None or tm.status.value != "ACTIVE":
+                    raise ValidationError(t("attachment.transfer_target_invalid"))
+            else:
+                scope = uow.scopes.get_scope(att.scope_id)
+                if scope is None or scope.organization_id != to_owner_id:
+                    raise ValidationError(t("attachment.transfer_target_invalid"))
+
+            if (att.resource_owner_type, att.resource_owner_id) != (to_owner_type, to_owner_id):
+                self._enforce_attachment_limits(
+                    uow,
+                    owner_type=to_owner_type,
+                    owner_id=to_owner_id,
+                    incoming_bytes=att.size_bytes,
+                )
+            old_ot, old_oid = att.resource_owner_type, att.resource_owner_id
+            uow.attachments.update_owner(att.attachment_id, owner_type=to_owner_type, owner_id=to_owner_id)
+            att.resource_owner_type = to_owner_type
+            att.resource_owner_id = to_owner_id
+            audit = AttachmentTransferAudit(
+                transfer_audit_id=self._id_gen.new_id("ata"),
+                attachment_id=att.attachment_id,
+                scope_id=att.scope_id,
+                from_owner_type=old_ot,
+                from_owner_id=old_oid,
+                to_owner_type=to_owner_type,
+                to_owner_id=to_owner_id,
+                actor_user_id=principal.user_id,
+                reason=reason.strip()[:240],
+                created_at=now,
+            )
+            uow.attachments.append_transfer_audit(audit)
+            uow.commit()
+            return att, audit
+
     def get_download_payload(
         self,
         principal: Principal,
@@ -281,6 +367,7 @@ class AttachmentService:
             att = uow.attachments.get(attachment_id)
             if att is None:
                 raise NotFoundError(t("attachment.not_found"))
+            ensure_permission(principal, "tasks:read", scope_id=att.scope_id)
             load_readable_task(uow, principal, att.task_id)
 
         effective_inline = bool(inline and is_safe_inline_content_type(att.content_type))
@@ -309,6 +396,7 @@ class AttachmentService:
             att = uow.attachments.get(attachment_id)
             if att is None:
                 raise NotFoundError(t("attachment.not_found"))
+            ensure_permission(principal, "tasks:write", scope_id=att.scope_id)
             task = uow.tasks.get_task(att.task_id)
             if task is None:
                 raise NotFoundError(t("attachment.task_not_found"))
@@ -322,7 +410,7 @@ class AttachmentService:
             is_privileged = (
                 principal.user_id is not None
                 and (
-                    principal.user_id in {att.uploader_id, task.creator_id, task.assignee_id}
+                    principal.user_id in {att.uploader_id, task.creator_id, task.assignee_id, att.resource_owner_id}
                     or (member is not None and member.role in {"OWNER", "ADMIN"})
                 )
             )

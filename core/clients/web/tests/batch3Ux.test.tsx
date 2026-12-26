@@ -52,7 +52,6 @@ function makeUser(partial: Partial<User> = {}): User {
     email: "linxi@oncue.dev",
     display_name: "林希",
     is_instance_admin: false,
-    plan_tier: "free",
     personal_scope_id: "personal/u_me",
     preferences: {
       work_preset: "STANDARD_9_18",
@@ -63,6 +62,8 @@ function makeUser(partial: Partial<User> = {}): User {
       quiet_end_min: 540,
       cooldown_minutes: 30,
       due_soon_minutes: 120,
+    search_visibility: "exact_username",
+    direct_add_policy: "confirm_always",
     },
     ...partial,
   };
@@ -249,6 +250,8 @@ describe("Batch 3 UX enhancements", () => {
       task_id: "t_1",
       scope_id: "team_alpha",
       uploader_id: "u_me",
+            resource_owner_type: "user",
+            resource_owner_id: "u_1",
       filename: "mockup.png",
       content_type: "image/png",
       size_bytes: 2048,
@@ -411,7 +414,6 @@ describe("Batch 3 UX enhancements", () => {
       email: "alice@oncue.dev",
       is_instance_admin: false,
       is_disabled: false,
-      plan_tier: "free",
       email_verified: true,
       email_verified_at: "2026-12-01T00:00:00Z",
       created_at: "2026-12-01T00:00:00Z",

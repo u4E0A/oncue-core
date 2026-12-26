@@ -126,9 +126,6 @@ const commonEn = {
   "common.role.collaborator": "Collaborator",
   "common.role.prerequisite": "Prerequisite",
 
-  "common.planTier.free": "Free",
-  "common.planTier.pro": "Pro",
-  "common.planTier.unlimited": "Unlimited",
 
   "common.negField.title": "Title",
   "common.negField.due_at": "Due time",
@@ -215,6 +212,11 @@ const commonEn = {
   "common.coach.demo.assigneeChip": "Alex",
   "common.coach.demo.clinicCheck": "Clinic visit",
   "common.coach.demo.locked": "Locked",
+  "common.action.accept": "Accept",
+  "common.action.approve": "Approve",
+  "common.action.decline": "Decline",
+  "common.action.reject": "Reject",
+  "common.action.revoke": "Revoke",
 } as const satisfies Record<string, string>;
 
 export type CommonCatalog = Record<keyof typeof commonEn, string>;

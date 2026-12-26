@@ -10,11 +10,13 @@ from typing import Literal
 from oncue.domain.errors import ForbiddenScopeError, NotFoundError, UnauthorizedError, ValidationError
 from oncue.domain.i18n import SUPPORTED_LOCALES, get_request_locale, normalize_locale, t
 from oncue.domain.models import (
+    BotScopeGrant,
     InstanceSettings,
     MemberStatus,
     Principal,
     Scope,
     ScopeMember,
+    SearchVisibility,
     User,
     UserPreferences,
 )
@@ -232,6 +234,7 @@ class AuthCredentialsMixin:
         locale: str | None = None,
         create_default_workspace: bool = True,
         has_valid_invite: bool = False,
+        invite_code_hash: str | None = None,
         base_url_fallback: str = "",
     ) -> RegisterOutcome:
         email_clean = email.strip().lower() if email and email.strip() else None
@@ -268,6 +271,25 @@ class AuthCredentialsMixin:
             resolved_tz = explicit_tz or settings_snapshot.default_timezone or "Asia/Shanghai"
             validate_timezone(resolved_tz)
             is_first_user = uow.users.count_users() == 0
+            now = self._clock.now()
+
+            locked_invite = None
+            if invite_code_hash:
+                pre_inv = uow.scopes.get_invite(invite_code_hash)
+                if pre_inv is None or pre_inv.invite_kind != "link":
+                    raise NotFoundError(t("scope.invite_invalid"))
+                uow.scopes.lock_scope(pre_inv.scope_id)
+                inv = uow.scopes.get_invite(invite_code_hash)
+                if (
+                    inv is None
+                    or inv.invite_kind != "link"
+                    or inv.status != "pending"
+                    or inv.expires_at <= now
+                    or inv.bound_user_id is not None
+                ):
+                    raise ForbiddenScopeError(t("scope.invite_invalid"), code="INVITE_INVALID")
+                locked_invite = inv
+                has_valid_invite = True
 
             if not is_first_user:
                 if settings_snapshot.registration_mode == "closed":
@@ -287,7 +309,6 @@ class AuthCredentialsMixin:
                 email_clean=email_clean,
             )
 
-            now = self._clock.now()
             resolved_display = (display_name.strip() or username_clean)[:30]
             email_verified_at = now if (is_first_user and email_clean is not None) else None
             user = User(
@@ -302,6 +323,10 @@ class AuthCredentialsMixin:
                 email_verified_at=email_verified_at,
             )
             uow.users.save(user)
+            if locked_invite is not None:
+                # Bind this invite atomically to the newly registered user without auto-joining.
+                locked_invite.bound_user_id = user.user_id
+                uow.scopes.save_invite(locked_invite)
             resolved_locale = explicit_locale or get_request_locale()
             uow.users.save_preferences(
                 UserPreferences(user_id=user.user_id, timezone=resolved_tz, locale=resolved_locale)
@@ -394,20 +419,81 @@ class AuthCredentialsMixin:
                     raise UnauthorizedError(t("auth.token_invalid"))
                 if tok.expires_at is not None and tok.expires_at <= now:
                     raise UnauthorizedError(t("auth.token_expired"))
+                if tok.token_type == "bot" and raw_token.startswith("oc_pat_"):
+                    raise UnauthorizedError(t("auth.token_invalid"))
+                if tok.token_type == "pat" and raw_token.startswith("oc_bot_"):
+                    raise UnauthorizedError(t("auth.token_invalid"))
                 if tok.user_id:
                     owner = uow.users.get_by_id(tok.user_id)
                     if owner is None or owner.is_disabled:
                         raise UnauthorizedError(t("auth.account_disabled"), code="ACCOUNT_DISABLED")
+
+                if tok.token_type == "bot":
+                    if tok.bot_kind not in {"personal", "workspace", "organization"}:
+                        raise UnauthorizedError(t("auth.token_invalid"), code="BOT_REAUTH_REQUIRED")
+                    org_active = True
+                    if tok.bot_kind == "organization":
+                        if not tok.organization_id:
+                            raise UnauthorizedError(t("auth.token_invalid"), code="BOT_REAUTH_REQUIRED")
+                        org = uow.organizations.get(tok.organization_id)
+                        org_active = org is not None and org.status == "active"
+
+                    raw_grants = uow.tokens.list_grants_for_token(tok.token_id)
+                    effective_grants: dict[str, BotScopeGrant] = {}
+                    for g in raw_grants:
+                        if g.status != "active" or g.revoked_at is not None:
+                            continue
+                        if g.expires_at is not None and g.expires_at <= now:
+                            continue
+                        if tok.allowed_scope_ids is not None and g.scope_id not in tok.allowed_scope_ids:
+                            continue
+                        if g.scope_id.startswith("personal/"):
+                            if tok.bot_kind != "personal" or g.scope_id != f"personal/{tok.user_id}":
+                                continue
+                        else:
+                            scope = uow.scopes.get_scope(g.scope_id)
+                            if scope is None:
+                                continue
+                            if tok.bot_kind == "organization":
+                                if not org_active or scope.organization_id != tok.organization_id:
+                                    continue
+                            elif tok.bot_kind == "personal":
+                                if not tok.user_id:
+                                    continue
+                                mem = uow.scopes.get_member(g.scope_id, tok.user_id)
+                                if mem is None or mem.status != MemberStatus.ACTIVE:
+                                    continue
+                        effective_grants[g.scope_id] = g
+
+                    uow.tokens.touch_last_used(tok.token_id, now)
+                    uow.commit()
+                    return Principal(
+                        principal_type="bot",
+                        user_id=tok.user_id if tok.bot_kind == "personal" else (tok.responsible_user_id or tok.user_id),
+                        token_id=tok.token_id,
+                        permissions=tok.permissions,
+                        allowed_scope_ids=frozenset(effective_grants.keys()),
+                        is_instance_admin=False,
+                        bot_kind=tok.bot_kind,
+                        organization_id=tok.organization_id,
+                        allow_direct_write=bool(tok.allow_direct_write and tok.bot_kind == "personal"),
+                        grant_version=tok.grant_version,
+                        bot_scope_grants=effective_grants,
+                    )
+
                 uow.tokens.touch_last_used(tok.token_id, now)
                 uow.commit()
                 return Principal(
-                    principal_type=tok.token_type,
+                    principal_type="pat",
                     user_id=tok.user_id,
                     token_id=tok.token_id,
                     permissions=tok.permissions,
                     allowed_scope_ids=tok.allowed_scope_ids,
                     is_instance_admin=False,
                 )
+
+        if raw_token.startswith("oc_br_"):
+            raise UnauthorizedError(t("auth.token_invalid"))
 
         with self._uow_factory() as uow:
             info = uow.users.get_session_info(token_hash, now)
@@ -433,12 +519,74 @@ class AuthCredentialsMixin:
             prefs = uow.users.get_preferences(user_id) or UserPreferences(user_id=user_id)
             return user, prefs
 
-    def search_directory(self, query: str, *, limit: int = 10) -> list[User]:
-        cleaned = query.strip()
+    def search_directory(
+        self,
+        query: str,
+        *,
+        caller_user_id: str | None = None,
+        scope_id: str | None = None,
+        limit: int = 10,
+    ) -> tuple[list[User], bool]:
+        """Search directory respecting `search_visibility` (org roster bypasses external hiding).
+
+        Returns `(users, is_org_roster_context)`.
+        """
+        cleaned = query.strip().lstrip("@").strip().lower()
         if not cleaned:
-            return []
+            return [], False
         with self._uow_factory() as uow:
-            return uow.users.search_users(cleaned, limit=limit)
+            # Organization roster context: org OWNER/ADMIN or scope OWNER/ADMIN managing an org scope
+            if scope_id and caller_user_id:
+                scope = uow.scopes.get_scope(scope_id)
+                if scope is not None and scope.organization_id:
+                    org_mem = uow.organizations.get_member(scope.organization_id, caller_user_id)
+                    scope_mem = uow.scopes.get_member(scope_id, caller_user_id)
+                    can_roster = (
+                        (org_mem is not None and org_mem.status == "active" and org_mem.role in {"OWNER", "ADMIN"})
+                        or (scope_mem is not None and scope_mem.role in {"OWNER", "ADMIN"})
+                    )
+                    if can_roster:
+                        roster_members = uow.organizations.list_members(scope.organization_id)
+                        active_ids = [m.user_id for m in roster_members if m.status == "active"]
+                        users_map = uow.users.get_by_ids(active_ids)
+                        hits = [
+                            u
+                            for u in users_map.values()
+                            if not u.is_disabled
+                            and (cleaned in u.display_name.lower() or cleaned in u.username.lower())
+                        ]
+                        hits.sort(key=lambda u: (0 if u.username.lower() == cleaned else 1, u.username.lower()))
+                        return hits[:limit], True
+
+            shared_peers: set[str] = (
+                uow.scopes.shared_peer_user_ids(caller_user_id) if caller_user_id else set()
+            )
+            candidates = uow.users.search_users(cleaned, limit=max(limit * 4, 40))
+            visible: list[User] = []
+            for u in candidates:
+                if u.user_id == caller_user_id:
+                    visible.append(u)
+                else:
+                    prefs = uow.users.get_preferences(u.user_id)
+                    vis: SearchVisibility = prefs.search_visibility if prefs is not None else "exact_username"
+                    if vis == "hidden":
+                        continue
+                    if vis == "exact_username":
+                        if u.username.lower() != cleaned:
+                            continue
+                    elif vis == "shared_scope_only":
+                        if u.user_id not in shared_peers:
+                            continue
+                        if u.username.lower() != cleaned and cleaned not in u.display_name.lower():
+                            continue
+                    elif vis == "public" and (
+                        u.username.lower() != cleaned and cleaned not in u.display_name.lower()
+                    ):
+                        continue
+                visible.append(u)
+                if len(visible) >= limit:
+                    break
+            return visible, False
 
     def update_profile(
         self,

@@ -1,12 +1,19 @@
-"""Auth, profile, preferences, BYOK LLM, notification, and API token request schemas."""
+"""Auth, profile, privacy preferences, BYOK LLM, notification, and Bot/PAT token schemas."""
 
 from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from oncue.domain.models import NotificationCategory, WorkPreset
+from oncue.domain.models import (
+    BotGrantStatus,
+    BotKind,
+    DirectAddPolicy,
+    NotificationCategory,
+    SearchVisibility,
+    WorkPreset,
+)
 
 
 class RegisterRequest(BaseModel):
@@ -21,9 +28,12 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
+    """v0.4.0 login schema: `invite_code` has been permanently removed."""
+
+    model_config = ConfigDict(extra="forbid")
+
     username_or_email: str
     password: str
-    invite_code: str | None = None
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -55,6 +65,8 @@ class PreferencesPatchRequest(BaseModel):
     cooldown_minutes: int | None = None
     due_soon_minutes: int | None = Field(default=None, ge=0, le=1440)
     locale: str | None = None
+    search_visibility: SearchVisibility | None = None
+    direct_add_policy: DirectAddPolicy | None = None
 
 
 class LLMConfigPutRequest(BaseModel):
@@ -83,6 +95,20 @@ class CreateTokenRequest(BaseModel):
     permissions: list[str]
     allowed_scope_ids: list[str] | None = None
     expires_days: int | None = Field(default=None, ge=1, le=3650)
+    bot_kind: BotKind | None = None
+    organization_id: str | None = None
+    allow_direct_write: bool = False
+
+
+class UpsertBotGrantRequest(BaseModel):
+    scope_id: str = Field(min_length=1, max_length=191)
+    permissions: list[str]
+    expires_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class PatchBotGrantRequest(BaseModel):
+    status: BotGrantStatus | None = None
+    permissions: list[str] | None = None
 
 
 class VerifyEmailRequest(BaseModel):

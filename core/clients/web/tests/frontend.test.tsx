@@ -120,6 +120,7 @@ beforeEach(() => {
     settingsOpen: false,
     settingsTab: "prefs",
     mobileSidebarOpen: false,
+    composerDraft: "",
     composerPrefill: "",
     toasts: [],
   });
@@ -472,6 +473,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       ],
     });
     const addSpy = vi.spyOn(api, "addRegisteredMember").mockResolvedValue({
+      outcome: "joined",
       member: {
         scope_id: "default",
         user_id: "u_2",
@@ -481,6 +483,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         status: "ACTIVE",
         role: "MEMBER",
       },
+      invite: null,
       reclaimed_tasks: 0,
     });
     vi.spyOn(api, "listSessions").mockResolvedValue({ items: [] });
@@ -507,6 +510,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
             quiet_end_min: 540,
             cooldown_minutes: 240,
             due_soon_minutes: 120,
+    search_visibility: "exact_username" as const,
+    direct_add_policy: "confirm_always" as const,
           },
         }}
         scopes={SCOPES}
@@ -626,6 +631,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
             quiet_end_min: 540,
             cooldown_minutes: 240,
             due_soon_minutes: 120,
+    search_visibility: "exact_username" as const,
+    direct_add_policy: "confirm_always" as const,
           },
         }}
         userLoading={false}
@@ -975,6 +982,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         quiet_end_min: null,
         cooldown_minutes: 30,
         due_soon_minutes: 120,
+    search_visibility: "exact_username" as const,
+    direct_add_policy: "confirm_always" as const,
       },
     };
 
@@ -1126,7 +1135,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       email: "linxi@oncue.dev",
       display_name: "林希",
       is_instance_admin: false,
-      plan_tier: "free" as const,
       personal_scope_id: "personal/u_me",
       preferences: {
         work_preset: "STANDARD_9_18" as const,
@@ -1137,6 +1145,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         quiet_end_min: 540,
         cooldown_minutes: 30,
         due_soon_minutes: 120,
+    search_visibility: "exact_username" as const,
+    direct_add_policy: "confirm_always" as const,
       },
     };
 
@@ -1150,7 +1160,10 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       negotiation_model: "",
       has_api_key: false,
       ai_quota: {
-        plan_tier: "free",
+        owner_type: "user",
+        owner_id: "u_1",
+        plan_id: "free",
+        plan_name: "Free",
         daily_limit: 20,
         used_today: 3,
         remaining_today: 17,
@@ -1186,7 +1199,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
 
     expect(await screen.findByText("已用 3 / 20 次")).toBeInTheDocument();
     expect(screen.getByText("站点托管 AI 服务")).toBeInTheDocument();
-    expect(screen.getByText("免费版")).toBeInTheDocument();
+    expect(screen.getByText("Free")).toBeInTheDocument();
     expect(screen.queryByPlaceholderText("https://api.openai.com/v1")).not.toBeInTheDocument();
     expect(screen.queryByPlaceholderText("sk-...")).not.toBeInTheDocument();
 
@@ -1214,7 +1227,10 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       negotiation_model: "",
       has_api_key: false,
       ai_quota: {
-        plan_tier: "free",
+        owner_type: "user",
+        owner_id: "u_1",
+        plan_id: "free",
+        plan_name: "Free",
         daily_limit: 20,
         used_today: 3,
         remaining_today: 17,
@@ -1256,7 +1272,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       email: "linxi@oncue.dev",
       display_name: "林希",
       is_instance_admin: true,
-      plan_tier: "free" as const,
       personal_scope_id: "personal/u_admin",
       preferences: {
         work_preset: "STANDARD_9_18" as const,
@@ -1267,6 +1282,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         quiet_end_min: null,
         cooldown_minutes: 30,
         due_soon_minutes: 120,
+    search_visibility: "exact_username" as const,
+    direct_add_policy: "confirm_always" as const,
       },
     };
     const settingsPayload = {
@@ -1289,8 +1306,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       llm_source: "admin_db" as const,
       allow_user_byok: false,
       quota_enforcement_enabled: true,
-      free_daily_ai_limit: 20,
-      pro_daily_ai_limit: 200,
       updated_at: null,
     };
 
@@ -1302,7 +1317,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         email: "linxi@oncue.dev",
         is_instance_admin: true,
         is_disabled: false,
-        plan_tier: "free",
         email_verified: true,
         email_verified_at: null,
         created_at: null,
@@ -1331,7 +1345,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
           email: "zhou@oncue.dev",
           is_instance_admin: false,
           is_disabled: false,
-          plan_tier: "free",
           email_verified: true,
           email_verified_at: null,
           created_at: null,
@@ -1341,9 +1354,9 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     });
     vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
     const patchSettingsSpy = vi.spyOn(adminApi, "patchSettings").mockResolvedValue({
-      settings: { ...settingsPayload, free_daily_ai_limit: 35 },
+      settings: { ...settingsPayload },
     });
-    const patchUserSpy = vi.spyOn(adminApi, "patchUser").mockResolvedValue({
+    vi.spyOn(adminApi, "patchUser").mockResolvedValue({
       user: {
         user_id: "u_free",
         username: "zhouyue",
@@ -1351,7 +1364,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         email: "zhou@oncue.dev",
         is_instance_admin: false,
         is_disabled: false,
-        plan_tier: "pro",
         email_verified: true,
         email_verified_at: null,
         created_at: null,
@@ -1372,26 +1384,15 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
     fireEvent.click(aiNavBtn);
 
     expect(await screen.findByText("站点大模型路由")).toBeInTheDocument();
-    const freeLimitInput = screen.getByLabelText(/免费版每日 AI 额度/);
-    fireEvent.change(freeLimitInput, { target: { value: "35" } });
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "保存 AI 配置" }));
-    });
-    expect(patchSettingsSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ free_daily_ai_limit: 35 })
-    );
+    expect(screen.queryByLabelText(/免费版每日 AI 额度/)).not.toBeInTheDocument();
+    expect(screen.getByText(/商业计费扩展统一维护/)).toBeInTheDocument();
+    expect(patchSettingsSpy).not.toHaveBeenCalled();
 
-    // Check Users drawer plan_tier CueSelect
+    // Users drawer no longer exposes legacy plan_tier selector
     fireEvent.click(screen.getByRole("button", { name: /^用户/ }));
     const manageBtn = await screen.findByRole("button", { name: "管理" });
     fireEvent.click(manageBtn);
-    const tierCombo = await screen.findByRole("combobox", { name: "用户 AI 套餐等级" });
-    fireEvent.click(tierCombo);
-    const proOption = await screen.findByRole("option", { name: "专业版" });
-    await act(async () => {
-      fireEvent.click(proOption);
-    });
-    expect(patchUserSpy).toHaveBeenCalledWith("u_free", { plan_tier: "pro" });
+    expect(screen.queryByRole("combobox", { name: "用户 AI 套餐等级" })).not.toBeInTheDocument();
   });
 
   it("dispatches browser Notification only when opted in and permission granted", () => {
@@ -1542,9 +1543,10 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
 
   it("shows plain-language stage copy and elapsed wait reassurance inside Composer after 3s and 6s", () => {
     vi.useFakeTimers();
+    let unmount: (() => void) | undefined;
     try {
       const ref = createRef<HTMLTextAreaElement>();
-      render(
+      ({ unmount } = render(
         <Composer
           scopes={SCOPES}
           membersByScope={MEMBERS}
@@ -1567,7 +1569,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
           onCreatedTask={vi.fn()}
           onRunStarted={vi.fn()}
         />
-      );
+      ));
 
       expect(screen.getByRole("status")).toHaveTextContent("正在逐条整理待办事项…");
       expect(screen.queryByText(/已等待/)).not.toBeInTheDocument();
@@ -1584,6 +1586,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       expect(screen.getByText("已等待 6 秒")).toBeInTheDocument();
       expect(screen.getByText(/内容较长，正在处理请稍候/)).toBeInTheDocument();
     } finally {
+      unmount?.();
       vi.useRealTimers();
     }
   });
@@ -1595,7 +1598,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       email: "linxi@oncue.dev",
       display_name: "林希",
       is_instance_admin: true,
-      plan_tier: "free" as const,
       personal_scope_id: "personal/u_admin_p",
       preferences: {
         work_preset: "STANDARD_9_18" as const,
@@ -1606,6 +1608,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         quiet_end_min: null,
         cooldown_minutes: 30,
         due_soon_minutes: 120,
+    search_visibility: "exact_username" as const,
+    direct_add_policy: "confirm_always" as const,
       },
     };
     const defaultPrompt = {
@@ -1649,7 +1653,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         email: "linxi@oncue.dev",
         is_instance_admin: true,
         is_disabled: false,
-        plan_tier: "free",
         email_verified: true,
         email_verified_at: null,
         created_at: null,
@@ -1762,7 +1765,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       email: "linxi@oncue.dev",
       display_name: "林希",
       is_instance_admin: true,
-      plan_tier: "free" as const,
       personal_scope_id: "personal/u_me",
       preferences: {
         work_preset: "STANDARD_9_18" as const,
@@ -1773,6 +1775,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         quiet_end_min: null,
         cooldown_minutes: 30,
         due_soon_minutes: 120,
+    search_visibility: "exact_username" as const,
+    direct_add_policy: "confirm_always" as const,
       },
     };
     vi.spyOn(api, "getLLMConfig").mockResolvedValue({
@@ -1785,7 +1789,10 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       negotiation_model: "",
       has_api_key: false,
       ai_quota: {
-        plan_tier: "free",
+        owner_type: "user",
+        owner_id: "u_1",
+        plan_id: "free",
+        plan_name: "Free",
         daily_limit: null,
         used_today: 5,
         remaining_today: null,
@@ -1833,7 +1840,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       email: "linxi@oncue.dev",
       display_name: "林希",
       is_instance_admin: true,
-      plan_tier: "free" as const,
       personal_scope_id: "personal/u_admin",
       preferences: {
         work_preset: "STANDARD_9_18" as const,
@@ -1844,6 +1850,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         quiet_end_min: null,
         cooldown_minutes: 30,
         due_soon_minutes: 120,
+    search_visibility: "exact_username" as const,
+    direct_add_policy: "confirm_always" as const,
       },
     };
     const settingsPayload = {
@@ -1876,7 +1884,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         email: "linxi@oncue.dev",
         is_instance_admin: true,
         is_disabled: false,
-        plan_tier: "free",
         email_verified: true,
         email_verified_at: null,
         created_at: null,
@@ -1970,7 +1977,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       email: "linxi@oncue.dev",
       display_name: "林希",
       is_instance_admin: false,
-      plan_tier: "free" as const,
       personal_scope_id: "personal/u_me",
       preferences: {
         work_preset: "STANDARD_9_18" as const,
@@ -1981,6 +1987,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         quiet_end_min: null,
         cooldown_minutes: 30,
         due_soon_minutes: 120,
+    search_visibility: "exact_username" as const,
+    direct_add_policy: "confirm_always" as const,
       },
     };
     const writeTextMock = vi.fn().mockResolvedValue(undefined);
@@ -2136,7 +2144,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
       email: "linxi@oncue.dev",
       display_name: "林希",
       is_instance_admin: true,
-      plan_tier: "free" as const,
       personal_scope_id: "personal/u_admin",
       preferences: {
         work_preset: "STANDARD_9_18" as const,
@@ -2147,6 +2154,8 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         quiet_end_min: null,
         cooldown_minutes: 30,
         due_soon_minutes: 120,
+    search_visibility: "exact_username" as const,
+    direct_add_policy: "confirm_always" as const,
       },
     };
     const settingsPayload = {
@@ -2181,7 +2190,6 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         email: "linxi@oncue.dev",
         is_instance_admin: true,
         is_disabled: false,
-        plan_tier: "free",
         email_verified: true,
         email_verified_at: null,
         created_at: null,
@@ -2200,7 +2208,7 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
         db_size_bytes: 4096,
       },
       settings: settingsPayload,
-      commercial: { edition: "community", billing_enabled: false, extensions: [] },
+      commercial: { edition: "community", billing_enabled: false, subscription_management: false, checkout_enabled: false, quota_enforcement_enabled: false, extensions: [] },
     });
     vi.spyOn(adminApi, "listUsers").mockResolvedValue({ items: [], total: 0 });
     vi.spyOn(adminApi, "auditLogs").mockResolvedValue({ items: [] });
@@ -3083,6 +3091,8 @@ describe("Smart suggestions & formal default subtitle", () => {
       task_id: "t_att",
       scope_id: "default",
       uploader_id: "u_me",
+            resource_owner_type: "user" as const,
+            resource_owner_id: "u_1",
       filename: "测试计划.pdf",
       content_type: "application/pdf",
       size_bytes: 2048,
@@ -3096,6 +3106,8 @@ describe("Smart suggestions & formal default subtitle", () => {
       task_id: "t_att",
       scope_id: "default",
       uploader_id: "u_me",
+            resource_owner_type: "user" as const,
+            resource_owner_id: "u_1",
       filename: "架构图.png",
       content_type: "image/png",
       size_bytes: 4096,
@@ -3106,6 +3118,7 @@ describe("Smart suggestions & formal default subtitle", () => {
     };
 
     const listSpy = vi.spyOn(api, "listTaskAttachments").mockResolvedValue({ items: [initialAtt] });
+    vi.spyOn(api, "fetchAttachmentBlobUrl").mockResolvedValue("blob:preview");
     const uploadSpy = vi
       .spyOn(api, "uploadTaskAttachment")
       .mockResolvedValue({ attachment: uploadedAtt });
@@ -3186,7 +3199,9 @@ describe("Smart suggestions & formal default subtitle", () => {
     expect(await screen.findByText("架构图.png")).toBeInTheDocument();
     expect(screen.getByText("4.0 KB")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "下载附件 测试计划.pdf" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "下载附件 测试计划.pdf" }));
+    });
     expect(downloadSpy).toHaveBeenCalledWith(initialAtt);
 
     fireEvent.click(screen.getByRole("button", { name: "删除附件 架构图.png" }));
@@ -3329,7 +3344,6 @@ describe("Smart suggestions & formal default subtitle", () => {
       email: null,
       display_name: "林希",
       is_instance_admin: false,
-      plan_tier: "free",
       personal_scope_id: "personal/u_me",
       preferences: {
         work_preset: "STANDARD_9_18",
@@ -3340,6 +3354,8 @@ describe("Smart suggestions & formal default subtitle", () => {
         quiet_end_min: null,
         cooldown_minutes: 30,
         due_soon_minutes: 120,
+    search_visibility: "exact_username" as const,
+    direct_add_policy: "confirm_always" as const,
       },
     };
     const capV1: Capabilities = {

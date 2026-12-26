@@ -13,6 +13,7 @@ import type {
   BillingChannelAdmin,
   BillingPlan,
   BillingSettings,
+  SubjectType,
 } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { BillingChannelsPanel } from "./billing/BillingChannelsPanel";
@@ -57,6 +58,8 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
   const [subscriptions, setSubscriptions] = useState<AdminBillingSubscriptionItem[]>([]);
   const [orderStatusFilter, setOrderStatusFilter] = useState("all");
   const [orderChannelFilter, setOrderChannelFilter] = useState("all");
+  const [subjectTypeFilter, setSubjectTypeFilter] = useState("all");
+  const [grantSubjectType, setGrantSubjectType] = useState<SubjectType>("user");
   const [grantIdent, setGrantIdent] = useState("");
   const [grantPlanId, setGrantPlanId] = useState("pro");
   const [grantDays, setGrantDays] = useState("30");
@@ -112,7 +115,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         const [ov, chRes, subRes] = await Promise.all([
           adminBillingApi.overview(),
           adminBillingApi.listChannels(),
-          adminBillingApi.listSubscriptions("all"),
+          adminBillingApi.listSubscriptions("all", subjectTypeFilter),
         ]);
         setOverview(ov);
         setPlans(ov.plans);
@@ -135,12 +138,16 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         setLoading(false);
       }
     },
-    [hydrateChannelDrafts, pushToast, t]
+    [hydrateChannelDrafts, pushToast, subjectTypeFilter, t]
   );
 
   const loadOrders = useCallback(async () => {
     try {
-      const ordRes = await adminBillingApi.listOrders(orderStatusFilter, orderChannelFilter);
+      const ordRes = await adminBillingApi.listOrders(
+        orderStatusFilter,
+        orderChannelFilter,
+        subjectTypeFilter
+      );
       setOrders(ordRes.items);
     } catch (err) {
       pushToast({
@@ -148,7 +155,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         tone: "warn",
       });
     }
-  }, [orderStatusFilter, orderChannelFilter, pushToast, t]);
+  }, [orderStatusFilter, orderChannelFilter, subjectTypeFilter, pushToast, t]);
 
   const reloadAll = useCallback(async () => {
     await Promise.all([loadOverviewAndChannels({ resetChannelDrafts: true }), loadOrders()]);
@@ -237,7 +244,7 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
 
       const payload: AdminPlanUpsertPayload = {
         plan_id: planForm.plan_id.trim().toLowerCase(),
-        tier: planForm.tier,
+        subject_type: planForm.subject_type,
         display_name: planForm.display_name.trim(),
         description: planForm.description.trim(),
         currency: planForm.currency,
@@ -245,6 +252,8 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         gateway_price_map: gwMap,
         daily_ai_limit: planForm.daily_ai_limit.trim() ? Number(planForm.daily_ai_limit) : null,
         max_team_members: planForm.max_team_members.trim() ? Number(planForm.max_team_members) : null,
+        max_org_seats: planForm.max_org_seats.trim() ? Number(planForm.max_org_seats) : null,
+        max_free_orgs: planForm.max_free_orgs.trim() ? Number(planForm.max_free_orgs) : null,
         max_attachment_bytes: planForm.max_attachment_mb.trim()
           ? Math.round(Number(planForm.max_attachment_mb) * 1024 * 1024)
           : null,
@@ -292,6 +301,10 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         order_expire_minutes: settingsDraft.order_expire_minutes,
         grace_period_days: settingsDraft.grace_period_days,
         enforcement_enabled: settingsDraft.enforcement_enabled,
+        subscription_management_enabled: settingsDraft.subscription_management_enabled,
+        checkout_enabled: settingsDraft.subscription_management_enabled
+          ? settingsDraft.checkout_enabled
+          : false,
         contact_email: settingsDraft.contact_email,
         invoice_note: settingsDraft.invoice_note,
       });
@@ -412,6 +425,10 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
           setOrderStatusFilter={setOrderStatusFilter}
           orderChannelFilter={orderChannelFilter}
           setOrderChannelFilter={setOrderChannelFilter}
+          subjectTypeFilter={subjectTypeFilter}
+          setSubjectTypeFilter={setSubjectTypeFilter}
+          grantSubjectType={grantSubjectType}
+          setGrantSubjectType={setGrantSubjectType}
           grantIdent={grantIdent}
           setGrantIdent={setGrantIdent}
           grantPlanId={grantPlanId}

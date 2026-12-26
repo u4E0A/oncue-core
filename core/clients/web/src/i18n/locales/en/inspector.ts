@@ -243,6 +243,10 @@ const inspectorEn = {
   "inspector.dialog.stepsPlaceholder": "One step per line...",
   "inspector.dialog.sending": "Sending...",
   "inspector.dialog.send": "Send proposal",
+  "inspector.attach.ownerOrg": "Org storage",
+  "inspector.attach.ownerUser": "Personal storage",
+  "inspector.attach.transferTitle": "Transfer storage owner",
+  "inspector.attach.transferred": "Attachment ownership transferred.",
 } as const satisfies Record<string, string>;
 
 export type InspectorCatalog = Record<keyof typeof inspectorEn, string>;

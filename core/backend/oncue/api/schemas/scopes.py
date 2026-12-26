@@ -1,10 +1,10 @@
-"""Workspace, membership, invite, and scope link request schemas."""
+"""Workspace, membership, invite, attachment transfer, and scope link request schemas."""
 
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from oncue.domain.models import ScopeGovernanceMode, ScopeRole, ScopeTier, WorkPreset
+from oncue.domain.models import ScopeGovernanceMode, ScopeRole, ScopeTier, SubjectType, WorkPreset
 
 
 class CreateScopeRequest(BaseModel):
@@ -40,6 +40,7 @@ class AddRegisteredMemberRequest(BaseModel):
     target_user_id: str | None = None
     unique_aliases: list[str] = Field(default_factory=list)
     claim_shadow_user_id: str | None = None
+    role: ScopeRole = "MEMBER"
 
 
 class CreateInviteRequest(BaseModel):
@@ -50,3 +51,9 @@ class CreateInviteRequest(BaseModel):
 class CreateScopeLinkRequest(BaseModel):
     target_scope_id: str
     tier: ScopeTier
+
+
+class TransferAttachmentRequest(BaseModel):
+    to_owner_type: SubjectType
+    to_owner_id: str = Field(min_length=1, max_length=128)
+    reason: str = Field(default="", max_length=240)

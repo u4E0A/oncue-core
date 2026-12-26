@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Loader2, Paperclip, Trash2, Upload } from "lucide-react";
+import { ArrowRightLeft, Download, Loader2, Paperclip, Trash2, Upload } from "lucide-react";
 import { useT } from "../../i18n";
 import { api, formatLimitBytes } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
-import type { Capabilities, TaskAttachmentItem, TaskCard } from "../../lib/types";
+import type { Capabilities, ScopeMember, TaskAttachmentItem, TaskCard } from "../../lib/types";
 import { useAsyncRunner } from "../../hooks/useAsyncRunner";
 import { useUIStore } from "../../store/uiStore";
 import { InlineConfirm } from "../ui/InlineConfirm";
@@ -14,10 +14,18 @@ import { useTaskItems } from "./useTaskItems";
 interface TaskAttachmentsProps {
   task: TaskCard;
   capabilities?: Capabilities;
+  scopeMembers?: ScopeMember[];
+  organizationId?: string | null;
   onChanged: () => void;
 }
 
-export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmentsProps) {
+export function TaskAttachments({
+  task,
+  capabilities,
+  scopeMembers = [],
+  organizationId,
+  onChanged,
+}: TaskAttachmentsProps) {
   const { t } = useT();
   const closed = task.state === "DONE" || task.state === "CANCELLED_NOTICE";
   const pushToast = useUIStore((s) => s.pushToast);
@@ -292,12 +300,61 @@ export function TaskAttachments({ task, capabilities, onChanged }: TaskAttachmen
                     >
                       {att.filename}
                     </div>
-                    <div className="font-mono-num mt-0.5 flex items-center gap-1.5 text-[10px] text-[#64748B]">
+                    <div className="font-mono-num mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#64748B]">
                       <span>{formatBytes(att.size_bytes)}</span>
+                      <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-sans text-[10px] text-[#475569]">
+                        {att.resource_owner_type === "organization"
+                          ? t("inspector.attach.ownerOrg")
+                          : t("inspector.attach.ownerUser")}
+                      </span>
                     </div>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
+                  {!closed &&
+                    (Boolean(organizationId) ||
+                      scopeMembers.filter((m) => m.status === "ACTIVE").length > 1) && (
+                      <button
+                        type="button"
+                        title={t("inspector.attach.transferTitle")}
+                        onClick={() => {
+                          const active = scopeMembers.filter(
+                            (m) =>
+                              m.status === "ACTIVE" &&
+                              !(att.resource_owner_type === "user" && m.user_id === att.resource_owner_id)
+                          );
+                          const toOrg = Boolean(
+                            organizationId && att.resource_owner_type !== "organization"
+                          );
+                          const targetType = toOrg ? "organization" : "user";
+                          const targetId = toOrg ? organizationId! : active[0]?.user_id;
+                          if (!targetId) return;
+                          void run(
+                            async () => {
+                              const res = await api.transferTaskAttachment(att.attachment_id, {
+                                to_owner_type: targetType,
+                                to_owner_id: targetId,
+                                reason: "manual_transfer",
+                              });
+                              setAttachments((prev) =>
+                                prev.map((x) =>
+                                  x.attachment_id === att.attachment_id ? res.attachment : x
+                                )
+                              );
+                              onChanged();
+                              pushToast({
+                                message: t("inspector.attach.transferred"),
+                                tone: "success",
+                              });
+                            },
+                            { key: `xfer:${att.attachment_id}` }
+                          );
+                        }}
+                        className="rounded-md p-1 text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0E7490]"
+                      >
+                        <ArrowRightLeft className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   <button
                     type="button"
                     aria-label={t("inspector.attach.downloadAria", { name: att.filename })}

@@ -1,30 +1,59 @@
-import type { WebhookDeliveryItem } from "../types";
+import type {
+  ApiTokenItem,
+  BotAuditLog,
+  BotKind,
+  BotScopeGrant,
+  WebhookDeliveryItem,
+} from "../types";
 import { request } from "./http";
 
 export const integrationsApi = {
-  listTokens: () =>
-    request<{
-      items: Array<{
-        token_id: string;
-        token_type: string;
-        name: string;
-        token_prefix: string;
-        permissions?: string[];
-        allowed_scope_ids?: string[] | null;
-        created_at: string;
-        expires_at?: string | null;
-        revoked_at: string | null;
-        last_used_at?: string | null;
-      }>;
-    }>("/api/v1/tokens"),
+  listTokens: (organizationId?: string) => {
+    const qs = organizationId ? `?${new URLSearchParams({ organization_id: organizationId })}` : "";
+    return request<{ items: ApiTokenItem[] }>(`/api/v1/tokens${qs}`);
+  },
   createToken: (payload: {
     token_type: "pat" | "bot";
     name: string;
     permissions: string[];
     allowed_scope_ids?: string[] | null;
     expires_days?: number | null;
-  }) => request<{ token: string }>("/api/v1/tokens", { method: "POST", body: JSON.stringify(payload) }),
-  revokeToken: (id: string) => request<{ status: string }>(`/api/v1/tokens/${id}`, { method: "DELETE" }),
+    bot_kind?: BotKind | null;
+    organization_id?: string | null;
+    allow_direct_write?: boolean;
+  }) =>
+    request<{ token: string; meta?: ApiTokenItem }>("/api/v1/tokens", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  revokeToken: (id: string) =>
+    request<{ status: string }>(`/api/v1/tokens/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  upsertBotGrant: (
+    tokenId: string,
+    payload: { scope_id: string; permissions: string[]; expires_days?: number | null }
+  ) =>
+    request<{ grant: BotScopeGrant }>(`/api/v1/tokens/${encodeURIComponent(tokenId)}/grants`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  patchBotGrant: (
+    tokenId: string,
+    grantId: string,
+    payload: { status?: "active" | "paused" | "revoked"; permissions?: string[] }
+  ) =>
+    request<{ grant: BotScopeGrant }>(
+      `/api/v1/tokens/${encodeURIComponent(tokenId)}/grants/${encodeURIComponent(grantId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) }
+    ),
+  revokeBotGrant: (tokenId: string, grantId: string) =>
+    request<{ grant: BotScopeGrant }>(
+      `/api/v1/tokens/${encodeURIComponent(tokenId)}/grants/${encodeURIComponent(grantId)}`,
+      { method: "DELETE" }
+    ),
+  listBotAudits: (tokenId: string, limit = 50) =>
+    request<{ items: BotAuditLog[] }>(
+      `/api/v1/tokens/${encodeURIComponent(tokenId)}/audit-logs?limit=${limit}`
+    ),
 
   listWebhooks: () =>
     request<{

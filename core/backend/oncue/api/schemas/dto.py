@@ -10,10 +10,18 @@ from oncue.domain.models import (
     AdminAuditLog,
     AIQuotaSnapshot,
     ApiToken,
+    AttachmentTransferAudit,
+    BotAuditLog,
+    BotScopeGrant,
     CanonicalFact,
     FederationBridge,
     InstanceSettings,
     InstanceStats,
+    Organization,
+    OrganizationAuditLog,
+    OrganizationInvite,
+    OrganizationMember,
+    OrganizationScopeTransfer,
     RebalanceTransaction,
     Scope,
     ScopeLink,
@@ -33,7 +41,10 @@ from oncue.orchestrator.runner import RunRecord
 
 def quota_to_dto(q: AIQuotaSnapshot) -> dict[str, Any]:
     return {
-        "plan_tier": q.plan_tier,
+        "owner_type": q.owner_type,
+        "owner_id": q.owner_id,
+        "plan_id": q.plan_id,
+        "plan_name": q.plan_name,
         "daily_limit": q.daily_limit,
         "used_today": q.used_today,
         "remaining_today": q.remaining_today,
@@ -48,7 +59,6 @@ def user_to_dto(user: User, prefs: UserPreferences) -> dict[str, Any]:
         "email": user.email,
         "display_name": user.display_name,
         "is_instance_admin": user.is_instance_admin,
-        "plan_tier": user.plan_tier,
         "email_verified": user.email_verified_at is not None,
         "email_verified_at": user.email_verified_at.isoformat() if user.email_verified_at else None,
         "personal_scope_id": user.personal_scope_id,
@@ -62,6 +72,8 @@ def user_to_dto(user: User, prefs: UserPreferences) -> dict[str, Any]:
             "cooldown_minutes": prefs.cooldown_minutes,
             "due_soon_minutes": prefs.due_soon_minutes,
             "locale": prefs.locale,
+            "search_visibility": prefs.search_visibility,
+            "direct_add_policy": prefs.direct_add_policy,
         },
     }
 
@@ -82,14 +94,30 @@ def site_config_to_dto(settings: InstanceSettings) -> dict[str, Any]:
 
 
 def commercial_to_dto(extensions: list[Any], billing_provider: Any | None) -> dict[str, Any]:
+    from oncue.domain.commercial import normalize_commercial_capabilities
+
+    if billing_provider is not None and hasattr(billing_provider, "capabilities"):
+        raw = billing_provider.capabilities()
+        caps = normalize_commercial_capabilities(
+            billing_enabled=True,
+            subscription_management=bool(getattr(raw, "subscription_management", False)),
+            checkout_enabled=bool(getattr(raw, "checkout_enabled", False)),
+            quota_enforcement_enabled=bool(getattr(raw, "quota_enforcement_enabled", False)),
+        )
+    else:
+        caps = normalize_commercial_capabilities(billing_enabled=False)
     return {
         "edition": "commercial" if extensions else "community",
-        "billing_enabled": billing_provider is not None,
+        "billing_enabled": caps.billing_enabled,
+        "subscription_management": caps.subscription_management,
+        "checkout_enabled": caps.checkout_enabled,
+        "quota_enforcement_enabled": caps.quota_enforcement_enabled,
         "extensions": [
             {
                 "extension_id": ext.extension_id,
                 "display_name": ext.display_name,
                 "version": ext.version,
+                "spi_version": getattr(ext, "spi_version", 0),
                 "admin_panels": ext.admin_nav_panels(),
             }
             for ext in extensions
@@ -133,8 +161,6 @@ def admin_settings_to_dto(
         "llm_source": llm_source,
         "allow_user_byok": settings.allow_user_byok,
         "quota_enforcement_enabled": quota_enforcement_enabled,
-        "free_daily_ai_limit": settings.free_daily_ai_limit,
-        "pro_daily_ai_limit": settings.pro_daily_ai_limit,
         "updated_at": settings.updated_at.isoformat() if settings.updated_at else None,
     }
 
@@ -147,7 +173,6 @@ def admin_user_to_dto(user: User) -> dict[str, Any]:
         "email": user.email,
         "is_instance_admin": user.is_instance_admin,
         "is_disabled": user.is_disabled,
-        "plan_tier": user.plan_tier,
         "email_verified": user.email_verified_at is not None,
         "email_verified_at": user.email_verified_at.isoformat() if user.email_verified_at else None,
         "created_at": user.created_at.isoformat() if user.created_at else None,
@@ -186,19 +211,64 @@ def admin_audit_to_dto(log: AdminAuditLog) -> dict[str, Any]:
     }
 
 
-def token_to_dto(tok: ApiToken) -> dict[str, Any]:
+def bot_grant_to_dto(g: BotScopeGrant) -> dict[str, Any]:
     return {
+        "grant_id": g.grant_id,
+        "token_id": g.token_id,
+        "scope_id": g.scope_id,
+        "status": g.status,
+        "permissions": sorted(g.permissions),
+        "resource_owner_type": g.resource_owner_type,
+        "resource_owner_id": g.resource_owner_id,
+        "granted_by": g.granted_by,
+        "approved_by": g.approved_by,
+        "expires_at": g.expires_at.isoformat() if g.expires_at else None,
+        "grant_version": g.grant_version,
+        "created_at": g.created_at.isoformat() if g.created_at else None,
+        "updated_at": g.updated_at.isoformat() if g.updated_at else None,
+        "revoked_at": g.revoked_at.isoformat() if g.revoked_at else None,
+    }
+
+
+def bot_audit_to_dto(log: BotAuditLog) -> dict[str, Any]:
+    return {
+        "log_id": log.log_id,
+        "token_id": log.token_id,
+        "bot_kind": log.bot_kind,
+        "org_id": log.org_id,
+        "scope_id": log.scope_id,
+        "actor_user_id": log.actor_user_id,
+        "action": log.action,
+        "target_id": log.target_id,
+        "grant_version": log.grant_version,
+        "decision": log.decision,
+        "summary": log.summary,
+        "meta": log.meta,
+        "created_at": log.created_at.isoformat() if log.created_at else None,
+    }
+
+
+def token_to_dto(tok: ApiToken, grants: list[BotScopeGrant] | None = None) -> dict[str, Any]:
+    data: dict[str, Any] = {
         "token_id": tok.token_id,
         "token_type": tok.token_type,
         "name": tok.name,
         "token_prefix": tok.token_prefix,
         "permissions": sorted(tok.permissions),
         "allowed_scope_ids": sorted(tok.allowed_scope_ids) if tok.allowed_scope_ids is not None else None,
+        "bot_kind": tok.bot_kind,
+        "organization_id": tok.organization_id,
+        "responsible_user_id": tok.responsible_user_id,
+        "allow_direct_write": tok.allow_direct_write,
+        "grant_version": tok.grant_version,
         "created_at": tok.created_at.isoformat(),
         "expires_at": tok.expires_at.isoformat() if tok.expires_at else None,
         "revoked_at": tok.revoked_at.isoformat() if tok.revoked_at else None,
         "last_used_at": tok.last_used_at.isoformat() if tok.last_used_at else None,
     }
+    if grants is not None:
+        data["grants"] = [bot_grant_to_dto(g) for g in grants]
+    return data
 
 
 def scope_to_dto(scope: Scope, effective_tier: str | None = None) -> dict[str, Any]:
@@ -206,6 +276,7 @@ def scope_to_dto(scope: Scope, effective_tier: str | None = None) -> dict[str, A
         "scope_id": scope.scope_id,
         "name": scope.name,
         "parent_scope_id": scope.parent_scope_id,
+        "organization_id": scope.organization_id,
         "liaison_user_id": scope.liaison_user_id,
         "accent_color": scope.accent_color,
         "default_work_preset": scope.default_work_preset.value,
@@ -220,6 +291,91 @@ def scope_to_dto(scope: Scope, effective_tier: str | None = None) -> dict[str, A
         },
         "version": scope.version,
         "extensions": scope.extensions,
+    }
+
+
+def organization_to_dto(org: Organization, member: OrganizationMember | None = None) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "org_id": org.org_id,
+        "name": org.name,
+        "slug": org.slug,
+        "status": org.status,
+        "created_by": org.created_by,
+        "archived_at": org.archived_at.isoformat() if org.archived_at else None,
+        "created_at": org.created_at.isoformat() if org.created_at else None,
+        "updated_at": org.updated_at.isoformat() if org.updated_at else None,
+    }
+    if member is not None:
+        data["my_role"] = member.role
+        data["my_status"] = member.status
+    return data
+
+
+def organization_member_to_dto(m: OrganizationMember) -> dict[str, Any]:
+    return {
+        "org_id": m.org_id,
+        "user_id": m.user_id,
+        "username": m.username,
+        "display_name": m.display_name,
+        "role": m.role,
+        "status": m.status,
+        "joined_at": m.joined_at.isoformat() if m.joined_at else None,
+        "updated_at": m.updated_at.isoformat() if m.updated_at else None,
+    }
+
+
+def organization_invite_to_dto(inv: OrganizationInvite) -> dict[str, Any]:
+    return {
+        "invite_id": inv.invite_id,
+        "org_id": inv.org_id,
+        "org_name": inv.org_name,
+        "target_user_id": inv.target_user_id,
+        "target_username": inv.target_username,
+        "target_display_name": inv.target_display_name,
+        "role": inv.role,
+        "invited_by": inv.invited_by,
+        "inviter_name": inv.inviter_name,
+        "status": inv.status,
+        "expires_at": inv.expires_at.isoformat(),
+        "decided_at": inv.decided_at.isoformat() if inv.decided_at else None,
+        "created_at": inv.created_at.isoformat() if inv.created_at else None,
+    }
+
+
+def organization_transfer_to_dto(tx: OrganizationScopeTransfer) -> dict[str, Any]:
+    return {
+        "transfer_id": tx.transfer_id,
+        "scope_id": tx.scope_id,
+        "org_id": tx.org_id,
+        "kind": tx.kind,
+        "status": tx.status,
+        "from_org_id": tx.from_org_id,
+        "to_org_id": tx.to_org_id,
+        "transfer_existing_attachments": tx.transfer_existing_attachments,
+        "attachment_policy": tx.attachment_policy,
+        "requested_by": tx.requested_by,
+        "approved_by": tx.approved_by,
+        "reason": tx.reason,
+        "snapshot": tx.snapshot,
+        "expires_at": tx.expires_at.isoformat(),
+        "effective_at": tx.effective_at.isoformat() if tx.effective_at else None,
+        "created_at": tx.created_at.isoformat() if tx.created_at else None,
+        "updated_at": tx.updated_at.isoformat() if tx.updated_at else None,
+    }
+
+
+def organization_audit_to_dto(log: OrganizationAuditLog) -> dict[str, Any]:
+    return {
+        "log_id": log.log_id,
+        "org_id": log.org_id,
+        "actor_user_id": log.actor_user_id,
+        "actor_label": log.actor_label,
+        "action": log.action,
+        "target_type": log.target_type,
+        "target_id": log.target_id,
+        "summary": log.summary,
+        "meta": log.meta,
+        "created_at": log.created_at.isoformat() if log.created_at else None,
     }
 
 
@@ -447,6 +603,9 @@ def run_to_dto(rec: RunRecord) -> dict[str, Any]:
         "scope_id": rec.scope_id,
         "status": rec.status,
         "stage": rec.stage,
+        "initiator_principal_type": rec.initiator_principal_type,
+        "initiator_bot_kind": rec.initiator_bot_kind,
+        "draft_hash": rec.draft_hash,
         "interrupt_payload": rec.interrupt_payload,
         "result": rec.result,
         "error_code": rec.error_code,
@@ -513,6 +672,8 @@ def attachment_to_dto(att: TaskAttachment) -> dict[str, Any]:
         "task_id": att.task_id,
         "scope_id": att.scope_id,
         "uploader_id": att.uploader_id,
+        "resource_owner_type": att.resource_owner_type,
+        "resource_owner_id": att.resource_owner_id,
         "filename": att.filename,
         "content_type": att.content_type,
         "size_bytes": att.size_bytes,
@@ -520,4 +681,19 @@ def attachment_to_dto(att: TaskAttachment) -> dict[str, Any]:
         "storage_backend": att.storage_backend,
         "download_url": f"/api/v1/attachments/{att.attachment_id}/download",
         "created_at": att.created_at.isoformat() if att.created_at else None,
+    }
+
+
+def attachment_transfer_audit_to_dto(a: AttachmentTransferAudit) -> dict[str, Any]:
+    return {
+        "transfer_audit_id": a.transfer_audit_id,
+        "attachment_id": a.attachment_id,
+        "scope_id": a.scope_id,
+        "from_owner_type": a.from_owner_type,
+        "from_owner_id": a.from_owner_id,
+        "to_owner_type": a.to_owner_type,
+        "to_owner_id": a.to_owner_id,
+        "actor_user_id": a.actor_user_id,
+        "reason": a.reason,
+        "created_at": a.created_at.isoformat() if a.created_at else None,
     }

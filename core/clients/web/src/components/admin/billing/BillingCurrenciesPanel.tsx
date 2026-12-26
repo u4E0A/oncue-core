@@ -195,6 +195,44 @@ export function BillingCurrenciesPanel({
               tone="ink"
             />
           </div>
+          <div className="flex items-center justify-between gap-4 border-b border-[#F3F4F6] pb-3">
+            <div>
+              <div className="font-medium text-[#111827]">{t("billing.cur.subMgmtTitle")}</div>
+              <div className="text-[11px] text-[#6B7280]">{t("billing.cur.subMgmtDesc")}</div>
+            </div>
+            <CueSwitch
+              checked={settingsDraft.subscription_management_enabled}
+              onCheckedChange={(checked) =>
+                setSettingsDraft({
+                  ...settingsDraft,
+                  subscription_management_enabled: checked,
+                  checkout_enabled: checked ? settingsDraft.checkout_enabled : false,
+                })
+              }
+              ariaLabel={t("billing.cur.subMgmtTitle")}
+              tone="ink"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 border-b border-[#F3F4F6] pb-3">
+            <div>
+              <div className="font-medium text-[#111827]">{t("billing.cur.checkoutTitle")}</div>
+              <div className="text-[11px] text-[#6B7280]">{t("billing.cur.checkoutDesc")}</div>
+            </div>
+            <CueSwitch
+              checked={
+                settingsDraft.subscription_management_enabled && settingsDraft.checkout_enabled
+              }
+              disabled={!settingsDraft.subscription_management_enabled}
+              onCheckedChange={(checked) =>
+                setSettingsDraft({
+                  ...settingsDraft,
+                  checkout_enabled: checked,
+                })
+              }
+              ariaLabel={t("billing.cur.checkoutTitle")}
+              tone="ink"
+            />
+          </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="text-[#374151]">

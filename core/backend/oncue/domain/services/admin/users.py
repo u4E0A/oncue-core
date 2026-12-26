@@ -7,7 +7,7 @@ from typing import Literal
 
 from oncue.domain.errors import NotFoundError, ValidationError
 from oncue.domain.i18n import t, t_plural
-from oncue.domain.models import InstanceSettings, PlanTier, RegistrationMode, User, UserNotification
+from oncue.domain.models import InstanceSettings, RegistrationMode, User, UserNotification
 from oncue.domain.ports import Clock, IdGenerator, PasswordHasher, UnitOfWork, UoWFactory
 from oncue.domain.services.admin.audit import append_audit_log
 from oncue.domain.services.common import MIN_PASSWORD_LENGTH, normalize_handle, resolve_user_locale
@@ -122,7 +122,6 @@ class AdminUsersMixin:
         is_disabled: bool | None = None,
         is_instance_admin: bool | None = None,
         email_verified: bool | None = None,
-        plan_tier: PlanTier | None = None,
     ) -> tuple[User, bool]:
         now = self._clock.now()
         with self._uow_factory() as uow:
@@ -159,20 +158,6 @@ class AdminUsersMixin:
                     target.email_verified_at = None
                     action_codes.append("unverify_email")
                     actions.append(t("admin.user_action.unverify_email", locale=audit_loc))
-
-            if plan_tier is not None:
-                if plan_tier not in {"free", "pro", "unlimited"}:
-                    raise ValidationError(t("admin.invalid_plan_tier"))
-                if plan_tier != target.plan_tier:
-                    target.plan_tier = plan_tier
-                    action_codes.append(f"plan:{plan_tier}")
-                    actions.append(
-                        t(
-                            "admin.user_action.plan_changed",
-                            locale=audit_loc,
-                            tier=t(f"admin.tier.{plan_tier}", locale=audit_loc),
-                        )
-                    )
 
             uow.users.save(target)
             if admin_role_changed:

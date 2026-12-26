@@ -41,6 +41,16 @@ export function ScopesTab({
   const [confirmLeaveSelf, setConfirmLeaveSelf] = useState(false);
   const [generatedInvite, setGeneratedInvite] = useState<string | null>(null);
   const [createdBridgeSecret, setCreatedBridgeSecret] = useState<string | null>(null);
+  const [outgoingInvites, setOutgoingInvites] = useState<
+    Array<{
+      invite_id: string;
+      invite_kind: string;
+      status: string;
+      target_username?: string | null;
+      target_display_name?: string | null;
+      expires_at: string;
+    }>
+  >([]);
 
   const activeScope = scopes.find((s) => s.scope_id === selectedScopeId) || scopes[0];
   const activeMembers = (activeScope && membersByScope[activeScope.scope_id]) || [];
@@ -61,6 +71,27 @@ export function ScopesTab({
     setRenameDraft(activeScope.name);
     setConfirmLeaveSelf(false);
   }, [activeScope?.scope_id, activeScope?.name]);
+
+  useEffect(() => {
+    if (!open || !activeScope || activeScope.effective_tier === "PERSONAL" || !canManageGovernance) {
+      setOutgoingInvites([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .listScopeInvites(activeScope.scope_id)
+      .then((res) => {
+        if (!cancelled) {
+          setOutgoingInvites(res.items.filter((i) => i.status === "pending"));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setOutgoingInvites([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeScope?.scope_id, activeScope?.effective_tier, canManageGovernance]);
 
   if (!activeScope) return null;
 
@@ -149,6 +180,12 @@ export function ScopesTab({
         </div>
       ) : (
         <>
+          {activeScope.organization_id && (
+            <div className="flex items-center justify-between rounded-lg border border-[#A5F3FC] bg-[#ECFEFF]/60 px-3 py-2 text-[11px] text-[#155E75]">
+              <span>{t("settings.scopes.orgManagedBadge", { orgId: activeScope.organization_id })}</span>
+            </div>
+          )}
+
           {generatedInvite && (
             <div className="flex items-center justify-between gap-2 rounded-lg border border-[#A5F3FC] bg-[#ECFEFF]/75 px-3 py-2">
               <span className="truncate font-mono-num text-[11px] text-[#0E7490]">
@@ -162,6 +199,48 @@ export function ScopesTab({
                 <Copy className="h-3 w-3" />
                 {t("common.action.copy")}
               </button>
+            </div>
+          )}
+
+          {outgoingInvites.length > 0 && (
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+              <div className="mb-2 text-[11px] font-semibold text-[#0F172A]">
+                {t("settings.scopes.pendingInvitesHeading")}
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {outgoingInvites.map((inv) => (
+                  <div
+                    key={inv.invite_id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px]"
+                  >
+                    <span className="truncate text-[#334155]">
+                      {inv.target_display_name ||
+                        (inv.target_username ? `@${inv.target_username}` : inv.invite_id)}
+                      <span className="ml-1.5 text-[#94A3B8]">({inv.invite_kind})</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await api.revokeScopeInvite(activeScope.scope_id, inv.invite_id);
+                          setOutgoingInvites((prev) =>
+                            prev.filter((x) => x.invite_id !== inv.invite_id)
+                          );
+                          pushToast({ message: t("settings.scopes.inviteRevoked"), tone: "info" });
+                        } catch (err) {
+                          pushToast({
+                            message: formatFriendlyError(err, t("settings.scopes.inviteRevokeFailed")),
+                            tone: "warn",
+                          });
+                        }
+                      }}
+                      className="shrink-0 text-[#DC2626] hover:underline"
+                    >
+                      {t("common.action.revoke")}
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

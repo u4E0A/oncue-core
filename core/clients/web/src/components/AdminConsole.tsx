@@ -106,6 +106,7 @@ export function AdminConsole({
               settings={s.settings}
               storageBackend={s.storageBackend}
               blobBackend={s.blobBackend}
+              runtime={s.runtime}
               commercial={s.commercial}
               auditLogs={s.overviewAuditLogs}
               onNavigate={s.setNav}

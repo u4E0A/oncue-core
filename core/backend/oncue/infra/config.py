@@ -47,9 +47,13 @@ class Settings(BaseSettings):
     admin_enabled: bool = Field(default=True)
     admin_session_ttl_minutes: int = Field(default=30, ge=5, le=480)
 
-    # Commercial AI daily quota limits (disabled by default in open-source edition)
-    quota_enforcement_enabled: bool = Field(default=False)
+    # Commercial extension & optional multi-instance Redis coordination
     commercial_extensions_enabled: bool = Field(default=True)
+    require_commercial_extension: bool = Field(default=False)
+    redis_url: str = Field(default="")
+    redis_key_prefix: str = Field(default="oncue")
+    node_id: str = Field(default="")
+    ai_run_timeout_seconds: int = Field(default=900, ge=30, le=86400)
 
     # Optional explicit SPA static bundle path (useful in container deployments)
     static_dist_dir: str = Field(default="")

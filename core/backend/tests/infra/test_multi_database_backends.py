@@ -41,102 +41,133 @@ MIGRATIONS_ROOT = Path(__file__).resolve().parents[2] / "oncue" / "infra"
 
 
 def _extract_tables_and_columns(sql_text: str) -> tuple[dict[str, list[str]], dict[str, str]]:
-    """Parse CREATE TABLE definitions into {table: [col, ...]} and {table: body_sql}."""
+    """Parse sequential CREATE/ALTER/DROP/RENAME statements into {table: [col, ...]} and {table: body_sql}."""
     tables: dict[str, list[str]] = {}
     bodies: dict[str, str] = {}
-    pattern = re.compile(
+    create_pattern = re.compile(
         r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s*\(",
         re.IGNORECASE,
     )
-    pos = 0
-    while True:
-        match = pattern.search(sql_text, pos)
-        if not match:
-            break
-        tbl = match.group(1).lower()
-        start = match.end()
-        depth = 1
-        i = start
-        in_single = False
-        while i < len(sql_text) and depth > 0:
-            ch = sql_text[i]
-            nxt = sql_text[i + 1] if i + 1 < len(sql_text) else ""
-            if in_single:
-                if ch == "'" and nxt == "'":
-                    i += 2
-                    continue
-                if ch == "'":
-                    in_single = False
-            else:
-                if ch == "'":
-                    in_single = True
-                elif ch == "(":
-                    depth += 1
-                elif ch == ")":
-                    depth -= 1
-            i += 1
-        body = sql_text[start : i - 1]
-        bodies[tbl] = body
-        cols: list[str] = []
-        # Split top-level comma items inside CREATE TABLE (...)
-        parts: list[str] = []
-        buf: list[str] = []
-        p_depth = 0
-        s_quote = False
-        idx_c = 0
-        while idx_c < len(body):
-            ch = body[idx_c]
-            nxt = body[idx_c + 1] if idx_c + 1 < len(body) else ""
-            if s_quote:
-                buf.append(ch)
-                if ch == "'" and nxt == "'":
-                    buf.append(nxt)
-                    idx_c += 2
-                    continue
-                if ch == "'":
-                    s_quote = False
-            else:
-                if ch == "'":
-                    s_quote = True
-                elif ch == "(":
-                    p_depth += 1
-                elif ch == ")":
-                    p_depth -= 1
-                elif ch == "," and p_depth == 0:
-                    parts.append("".join(buf).strip())
-                    buf = []
-                    idx_c += 1
-                    continue
-                buf.append(ch)
-            idx_c += 1
-        if buf:
-            parts.append("".join(buf).strip())
-
-        for item in parts:
-            line = item.strip()
-            if not line:
-                continue
-            head = re.split(r"\s+", line, maxsplit=1)[0].strip('"`').upper()
-            if head in {"PRIMARY", "CONSTRAINT", "CHECK", "UNIQUE", "FOREIGN", "INDEX", "KEY"}:
-                continue
-            col_name = re.split(r"\s+", line, maxsplit=1)[0].strip('"`').lower()
-            cols.append(col_name)
-        tables[tbl] = cols
-        pos = i
-
-    # Apply ALTER TABLE ... ADD [COLUMN] statements so incremental migrations stay in parity.
-    alter_pattern = re.compile(
-        r"ALTER\s+TABLE\s+([a-zA-Z0-9_]+)\s+ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+([^;]+);",
+    alter_add_pattern = re.compile(
+        r"^ALTER\s+TABLE\s+([a-zA-Z0-9_]+)\s+ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+(.+)$",
+        re.IGNORECASE | re.DOTALL,
+    )
+    drop_pattern = re.compile(
+        r"^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_]+)\b",
         re.IGNORECASE,
     )
-    for m_alt in alter_pattern.finditer(sql_text):
-        tbl = m_alt.group(1).lower()
-        col = m_alt.group(2).strip('"`').lower()
-        col_def = m_alt.group(3).strip()
-        if tbl in tables and col not in tables[tbl]:
-            tables[tbl].append(col)
-        if tbl in bodies:
-            bodies[tbl] = f"{bodies[tbl]}\n{col} {col_def}"
+    alter_rename_pattern = re.compile(
+        r"^ALTER\s+TABLE\s+([a-zA-Z0-9_]+)\s+RENAME\s+TO\s+([a-zA-Z0-9_]+)\b",
+        re.IGNORECASE,
+    )
+    mysql_rename_pattern = re.compile(
+        r"^RENAME\s+TABLE\s+([a-zA-Z0-9_]+)\s+TO\s+([a-zA-Z0-9_]+)\b",
+        re.IGNORECASE,
+    )
+
+    for stmt in split_sql_statements(sql_text):
+        cleaned = stmt.strip()
+        if not cleaned:
+            continue
+        match = create_pattern.match(cleaned)
+        if match:
+            tbl = match.group(1).lower()
+            start = match.end()
+            depth = 1
+            i = start
+            in_single = False
+            while i < len(cleaned) and depth > 0:
+                ch = cleaned[i]
+                nxt = cleaned[i + 1] if i + 1 < len(cleaned) else ""
+                if in_single:
+                    if ch == "'" and nxt == "'":
+                        i += 2
+                        continue
+                    if ch == "'":
+                        in_single = False
+                else:
+                    if ch == "'":
+                        in_single = True
+                    elif ch == "(":
+                        depth += 1
+                    elif ch == ")":
+                        depth -= 1
+                i += 1
+            body = cleaned[start : i - 1]
+            bodies[tbl] = body
+            cols: list[str] = []
+            parts: list[str] = []
+            buf: list[str] = []
+            p_depth = 0
+            s_quote = False
+            idx_c = 0
+            while idx_c < len(body):
+                ch = body[idx_c]
+                nxt = body[idx_c + 1] if idx_c + 1 < len(body) else ""
+                if s_quote:
+                    buf.append(ch)
+                    if ch == "'" and nxt == "'":
+                        buf.append(nxt)
+                        idx_c += 2
+                        continue
+                    if ch == "'":
+                        s_quote = False
+                else:
+                    if ch == "'":
+                        s_quote = True
+                    elif ch == "(":
+                        p_depth += 1
+                    elif ch == ")":
+                        p_depth -= 1
+                    elif ch == "," and p_depth == 0:
+                        parts.append("".join(buf).strip())
+                        buf = []
+                        idx_c += 1
+                        continue
+                    buf.append(ch)
+                idx_c += 1
+            if buf:
+                parts.append("".join(buf).strip())
+
+            for item in parts:
+                line = item.strip()
+                if not line:
+                    continue
+                head = re.split(r"\s+", line, maxsplit=1)[0].strip('"`').upper()
+                if head in {"PRIMARY", "CONSTRAINT", "CHECK", "UNIQUE", "FOREIGN", "INDEX", "KEY"}:
+                    continue
+                col_name = re.split(r"\s+", line, maxsplit=1)[0].strip('"`').lower()
+                cols.append(col_name)
+            tables[tbl] = cols
+            continue
+
+        m_alt = alter_add_pattern.match(cleaned)
+        if m_alt:
+            tbl = m_alt.group(1).lower()
+            col = m_alt.group(2).strip('"`').lower()
+            col_def = m_alt.group(3).strip()
+            if tbl in tables and col not in tables[tbl]:
+                tables[tbl].append(col)
+            if tbl in bodies:
+                bodies[tbl] = f"{bodies[tbl]}\n{col} {col_def}"
+            continue
+
+        m_drop = drop_pattern.match(cleaned)
+        if m_drop:
+            dropped = m_drop.group(1).lower()
+            tables.pop(dropped, None)
+            bodies.pop(dropped, None)
+            continue
+
+        m_ren = alter_rename_pattern.match(cleaned) or mysql_rename_pattern.match(cleaned)
+        if m_ren:
+            src, dst = m_ren.group(1).lower(), m_ren.group(2).lower()
+            if src in tables:
+                tables[dst] = tables.pop(src)
+            if src in bodies:
+                bodies[dst] = bodies.pop(src)
+            continue
+
     return tables, bodies
 
 
@@ -461,7 +492,15 @@ def test_postgres_and_mysql_dialect_sql_generation_and_repo_roundtrip(
             expires_at=now + timedelta(hours=1),
         )
         uow.admin.save_settings(InstanceSettings(updated_at=now))
-        usage = uow.admin.increment_daily_ai_usage("u_1", "2026-12-02", now)
+        _, usage, _ = uow.admin.consume_daily_ai_usage_if_within_limit(
+            owner_type="user",
+            owner_id="u_1",
+            usage_date="2026-12-02",
+            limit=10,
+            request_id="req_dial_1",
+            delta=1,
+            now=now,
+        )
         stats = uow.admin.collect_stats(now)
         uow.tokens.create(
             ApiToken(
@@ -536,6 +575,7 @@ def _run_live_backend_smoke(db_url: str, expected_backend: Literal["postgresql",
         data_dir=tmp_path,
         database_url=db_url,
         admin_enabled=True,
+        commercial_extensions_enabled=False,
     )
     app = create_app(cfg)
     with TestClient(app) as client:
@@ -556,12 +596,18 @@ def _run_live_backend_smoke(db_url: str, expected_backend: Literal["postgresql",
                 "password": "Password123!",
             },
         )
-        assert reg.status_code == 200
-        tok = reg.json()["access_token"]
+        assert reg.status_code == 200, reg.text
+        user_id = reg.json()["user"]["user_id"]
+        tok = reg.json()["session_token"]
         headers = {"Authorization": f"Bearer {tok}"}
 
+        # Independent workspace + task + attachment (user-owned)
+        indep_sc = client.post("/api/v1/scopes", headers=headers, json={"name": "Indep Multi-DB"})
+        assert indep_sc.status_code == 201, indep_sc.text
+        indep_scope_id = indep_sc.json()["scope"]["scope_id"]
+
         created = client.post(
-            "/api/v1/scopes/default/tasks",
+            f"/api/v1/scopes/{indep_scope_id}/tasks",
             headers=headers,
             json={
                 "title": "Verify Multi-DB",
@@ -569,25 +615,209 @@ def _run_live_backend_smoke(db_url: str, expected_backend: Literal["postgresql",
                 "time_mode": "TBD",
             },
         )
-        assert created.status_code == 200
+        assert created.status_code == 201, created.text
+        task_id = created.json()["task"]["task_id"]
         assert created.json()["task"]["title"] == "Verify Multi-DB"
+
+        up = client.post(
+            f"/api/v1/tasks/{task_id}/attachments",
+            headers=headers,
+            files={"file": ("smoke.txt", b"hello-multidb", "text/plain")},
+        )
+        assert up.status_code == 200, up.text
+        att = up.json()["attachment"]
+        assert att["resource_owner_type"] == "user"
+        assert att["resource_owner_id"] == user_id
+
+        # Lightweight organization + org scope + org attachment + usage check
+        org_res = client.post("/api/v1/organizations", headers=headers, json={"name": "Live DB Org"})
+        assert org_res.status_code == 201, org_res.text
+        org_id = org_res.json()["organization"]["org_id"]
+
+        org_sc = client.post(
+            f"/api/v1/organizations/{org_id}/scopes",
+            headers=headers,
+            json={"name": "Org Engineering"},
+        )
+        assert org_sc.status_code == 201, org_sc.text
+        org_scope_id = org_sc.json()["scope"]["scope_id"]
+
+        org_task = client.post(
+            f"/api/v1/scopes/{org_scope_id}/tasks",
+            headers=headers,
+            json={"title": "Org Multi-DB Task", "time_mode": "TBD"},
+        )
+        assert org_task.status_code == 201, org_task.text
+        org_task_id = org_task.json()["task"]["task_id"]
+
+        org_up = client.post(
+            f"/api/v1/tasks/{org_task_id}/attachments",
+            headers=headers,
+            files={"file": ("org_doc.txt", b"org-bytes!", "text/plain")},
+        )
+        assert org_up.status_code == 200, org_up.text
+        org_att = org_up.json()["attachment"]
+        assert org_att["resource_owner_type"] == "organization"
+        assert org_att["resource_owner_id"] == org_id
+
+        org_usage = client.get(f"/api/v1/organizations/{org_id}/usage", headers=headers)
+        assert org_usage.status_code == 200, org_usage.text
+        assert org_usage.json()["occupied_seats"] == 1
+        assert org_usage.json()["used_storage_bytes"] == len(b"org-bytes!")
+
+        # Idempotent AI usage ledger refund
+        container = app.state.container
+        _, req_id = container.auth_service.consume_ai_quota_or_raise(user_id, units=1)
+        assert container.auth_service.refund_ai_quota_by_request(req_id) is True
+        assert container.auth_service.refund_ai_quota_by_request(req_id) is False
 
         step_up = client.post(
             "/api/v1/admin/auth/step-up",
             headers=headers,
             json={"password": "Password123!"},
         )
-        assert step_up.status_code == 200
+        assert step_up.status_code == 200, step_up.text
         adm_hdrs = {**headers, "X-Admin-Token": step_up.json()["admin_token"]}
 
         ov = client.get("/api/v1/admin/overview", headers=adm_hdrs)
-        assert ov.status_code == 200
+        assert ov.status_code == 200, ov.text
         assert ov.json()["storage_backend"] == expected_backend
         assert ov.json()["stats"]["db_size_bytes"] > 0
 
         backup = client.get("/api/v1/admin/backup", headers=adm_hdrs)
         assert backup.status_code == 400
         assert backup.json()["code"] == "SQLITE_BACKUP_ONLY"
+
+
+def _seed_legacy_core_v03x(
+    conn: Any,
+    dialect: PostgreSQLDialect | MySQLDialect,
+    migrations_dir: Path,
+) -> None:
+    """Apply pre-0005 migrations and seed representative 0.3.x data to test live upgrade to v0.4.0."""
+    sql_files = sorted(migrations_dir.glob("*.sql"))
+    is_pg = dialect.backend_id == "postgresql"
+    if is_pg:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations "
+            "(version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+    else:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version VARCHAR(128) NOT NULL PRIMARY KEY,
+                applied_at VARCHAR(64) NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """
+        )
+    for sql_file in sql_files:
+        if sql_file.name.startswith("0005_"):
+            continue
+        for stmt in split_sql_statements(sql_file.read_text(encoding="utf-8")):
+            conn.execute(stmt)
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            (sql_file.stem, "2026-10-01T00:00:00+00:00"),
+        )
+
+    conn.execute(
+        "INSERT INTO users (user_id, username, email, display_name, password_hash, "
+        "platform_uids_json, created_at, is_instance_admin, is_disabled, email_verified_at, plan_tier) "
+        "VALUES ('u_leg', 'legacy_user', 'legacy@example.com', 'Legacy', 'h', '{}', "
+        "'2026-10-01T00:00:00+00:00', 1, 0, NULL, 'pro')"
+    )
+    conn.execute(
+        "INSERT INTO user_preferences (user_id) VALUES ('u_leg')"
+    )
+    conn.execute(
+        "INSERT INTO scopes (scope_id, parent_scope_id, name, liaison_user_id, extensions_json, created_at) "
+        "VALUES ('sc_leg', NULL, 'Legacy Scope', 'u_leg', '{}', '2026-10-01T00:00:00+00:00')"
+    )
+    conn.execute(
+        "INSERT INTO scope_members (scope_id, user_id, display_name, unique_aliases_json, status, role) "
+        "VALUES ('sc_leg', 'u_leg', 'Legacy', '[]', 'ACTIVE', 'OWNER')"
+    )
+    conn.execute(
+        "INSERT INTO scope_invites (invite_code_hash, scope_id, created_by, shadow_user_id, "
+        "expires_at, accepted_by_user_id, accepted_at) "
+        "VALUES ('hash_legacy_0123456789abcdef', 'sc_leg', 'u_leg', NULL, "
+        "'2026-12-31T00:00:00+00:00', NULL, NULL)"
+    )
+    conn.execute(
+        "INSERT INTO api_tokens (token_id, token_type, user_id, name, token_prefix, token_hash, "
+        "permissions_json, created_at, revoked_at) "
+        "VALUES ('tok_leg_bot', 'bot', 'u_leg', 'OldBot', 'oc_bot_old', 'th_old_bot', '[]', "
+        "'2026-10-01T00:00:00+00:00', NULL)"
+    )
+    conn.execute(
+        "INSERT INTO tasks (task_id, scope_id, creator_id, assignee_id, state, title, checklist_json, "
+        "locked_fields_json, pending_diff_json, source_spans_json, missing_slots_json, "
+        "external_refs_json, extensions_json, created_at, updated_at) "
+        "VALUES ('t_leg', 'sc_leg', 'u_leg', 'u_leg', 'READY', 'Legacy Task', '[]', "
+        "'[]', '[]', '[]', '[]', '{}', '{}', '2026-10-01T00:00:00+00:00', '2026-10-01T00:00:00+00:00')"
+    )
+    conn.execute(
+        "INSERT INTO task_attachments (attachment_id, task_id, scope_id, uploader_id, filename, "
+        "content_type, size_bytes, sha256, storage_backend, object_key, created_at) "
+        "VALUES ('att_leg', 't_leg', 'sc_leg', 'u_leg', 'old.txt', 'text/plain', 12, "
+        "'sha_leg', 'local', 'tasks/sc_leg/att_leg', '2026-10-01T00:00:00+00:00')"
+    )
+    conn.execute(
+        "INSERT INTO ai_usage_daily (user_id, usage_date, call_count, updated_at) "
+        "VALUES ('u_leg', '2026-10-01', 7, '2026-10-01T12:00:00+00:00')"
+    )
+    conn.execute(
+        "INSERT INTO webhook_subscriptions (webhook_id, scope_id, url, secret_encrypted, events_json, "
+        "created_by, active, created_at) "
+        "VALUES ('wh_leg', 'sc_leg', 'https://example.com/hook', 'enc', '[\"*\"]', 'u_leg', 1, "
+        "'2026-10-01T00:00:00+00:00')"
+    )
+    conn.execute(
+        "INSERT INTO webhook_deliveries (delivery_id, webhook_id, event_id, event_uid, status, "
+        "payload_json, created_at, updated_at) VALUES "
+        "('dlv_1', 'wh_leg', 1, 'evt_dup', 'pending', '{}', '2026-10-01T00:00:00+00:00', '2026-10-01T00:00:00+00:00'), "
+        "('dlv_2', 'wh_leg', 1, 'evt_dup', 'pending', '{}', '2026-10-01T00:00:01+00:00', '2026-10-01T00:00:01+00:00')"
+    )
+    conn.commit()
+
+
+def _assert_upgraded_core_v040(conn: Any) -> None:
+    vers = {str(r["version"]) for r in conn.execute("SELECT version FROM schema_migrations").fetchall()}
+    assert "0005_v040_orgs_privacy_bots_resources" in vers
+
+    prefs = conn.execute(
+        "SELECT search_visibility, direct_add_policy FROM user_preferences WHERE user_id = 'u_leg'"
+    ).fetchone()
+    assert prefs is not None
+    assert prefs["search_visibility"] == "exact_username"
+    assert prefs["direct_add_policy"] == "confirm_always"
+
+    inv = conn.execute("SELECT invite_id, invite_kind, status FROM scope_invites").fetchone()
+    assert inv is not None
+    assert str(inv["invite_id"]).startswith("inv_")
+    assert inv["invite_kind"] == "link"
+
+    bot = conn.execute("SELECT revoked_at FROM api_tokens WHERE token_id = 'tok_leg_bot'").fetchone()
+    assert bot is not None
+    assert bot["revoked_at"] is not None
+
+    att = conn.execute(
+        "SELECT resource_owner_type, resource_owner_id FROM task_attachments WHERE attachment_id = 'att_leg'"
+    ).fetchone()
+    assert att is not None
+    assert att["resource_owner_type"] == "user"
+    assert att["resource_owner_id"] == "u_leg"
+
+    usage = conn.execute(
+        "SELECT owner_type, owner_id, call_count FROM ai_usage_daily WHERE owner_id = 'u_leg'"
+    ).fetchone()
+    assert usage is not None
+    assert usage["owner_type"] == "user"
+    assert int(usage["call_count"]) == 7
+
+    dlvs = conn.execute("SELECT delivery_id FROM webhook_deliveries WHERE event_uid = 'evt_dup'").fetchall()
+    assert len(dlvs) == 1
 
 
 @pytest.mark.live_db
@@ -604,6 +834,58 @@ def test_live_mysql_end_to_end(tmp_path: Path) -> None:
     if not my_url:
         pytest.skip("ONCUE_TEST_MYSQL_URL is not set")
     _run_live_backend_smoke(my_url, "mysql", tmp_path)
+
+
+@pytest.mark.live_db
+def test_live_postgres_upgrade_v03x_to_v040() -> None:
+    pg_url = os.environ.get("ONCUE_TEST_POSTGRES_UPGRADE_URL", "").strip()
+    if not pg_url:
+        pytest.skip("ONCUE_TEST_POSTGRES_UPGRADE_URL is not set")
+    from oncue.infra.postgres.connection import open_postgres_connection
+    from oncue.infra.postgres.migrator import apply_postgres_migrations
+
+    raw = open_postgres_connection(pg_url)
+    adapter = DBAPIConnectionAdapter(raw, paramstyle="pyformat")
+    try:
+        _seed_legacy_core_v03x(adapter, PostgreSQLDialect(), MIGRATIONS_ROOT / "postgres" / "migrations")
+    finally:
+        adapter.close()
+
+    apply_postgres_migrations(pg_url)
+    apply_postgres_migrations(pg_url)  # idempotency check
+
+    raw2 = open_postgres_connection(pg_url)
+    adapter2 = DBAPIConnectionAdapter(raw2, paramstyle="pyformat")
+    try:
+        _assert_upgraded_core_v040(adapter2)
+    finally:
+        adapter2.close()
+
+
+@pytest.mark.live_db
+def test_live_mysql_upgrade_v03x_to_v040() -> None:
+    my_url = os.environ.get("ONCUE_TEST_MYSQL_UPGRADE_URL", "").strip()
+    if not my_url:
+        pytest.skip("ONCUE_TEST_MYSQL_UPGRADE_URL is not set")
+    from oncue.infra.mysql.connection import open_mysql_connection
+    from oncue.infra.mysql.migrator import apply_mysql_migrations
+
+    raw = open_mysql_connection(my_url)
+    adapter = DBAPIConnectionAdapter(raw, paramstyle="pyformat")
+    try:
+        _seed_legacy_core_v03x(adapter, MySQLDialect(), MIGRATIONS_ROOT / "mysql" / "migrations")
+    finally:
+        adapter.close()
+
+    apply_mysql_migrations(my_url)
+    apply_mysql_migrations(my_url)  # idempotency check
+
+    raw2 = open_mysql_connection(my_url)
+    adapter2 = DBAPIConnectionAdapter(raw2, paramstyle="pyformat")
+    try:
+        _assert_upgraded_core_v040(adapter2)
+    finally:
+        adapter2.close()
 
 
 def test_uow_connection_context_rate_limit_peek_and_batch_repos(tmp_path: Path) -> None:

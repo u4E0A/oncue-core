@@ -33,6 +33,8 @@ const SAMPLE_USER: User = {
     quiet_end_min: null,
     cooldown_minutes: 15,
     due_soon_minutes: 30,
+    search_visibility: "exact_username",
+    direct_add_policy: "confirm_always",
   },
 };
 
@@ -374,6 +376,8 @@ describe("Aligned API error parsing & frontend pre-validation", () => {
           task_id: "t_1",
           scope_id: "default",
           uploader_id: "u_me",
+          resource_owner_type: "user",
+          resource_owner_id: "u_me",
           filename: "existing.txt",
           content_type: "text/plain",
           size_bytes: 100,

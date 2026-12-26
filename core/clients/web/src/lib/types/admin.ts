@@ -1,4 +1,8 @@
-import type { PlanTier } from "./domain";
+export interface AdminRuntimeStatus {
+  coordination_mode: "memory" | "redis";
+  redis_healthy: boolean;
+  node_id: string;
+}
 
 export interface AdminUser {
   user_id: string;
@@ -7,7 +11,6 @@ export interface AdminUser {
   email: string | null;
   is_instance_admin: boolean;
   is_disabled: boolean;
-  plan_tier?: PlanTier;
   email_verified: boolean;
   email_verified_at: string | null;
   created_at: string | null;
@@ -41,8 +44,6 @@ export interface AdminSettings {
   llm_source?: "admin_db" | "env" | "none";
   allow_user_byok?: boolean;
   quota_enforcement_enabled?: boolean;
-  free_daily_ai_limit?: number;
-  pro_daily_ai_limit?: number;
   updated_at: string | null;
 }
 

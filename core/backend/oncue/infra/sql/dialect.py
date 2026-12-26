@@ -93,7 +93,10 @@ class DBAPIConnectionAdapter:
     def execute(self, sql: str, params: Sequence[Any] = ()) -> CursorResult:
         prepared = self._prepare_sql(sql)
         cur = self._raw.cursor()
-        cur.execute(prepared, tuple(params))
+        if params:
+            cur.execute(prepared, tuple(params))
+        else:
+            cur.execute(prepared)
         return _CursorWrapper(cur)
 
     def executemany(self, sql: str, params_seq: Sequence[Sequence[Any]]) -> CursorResult:

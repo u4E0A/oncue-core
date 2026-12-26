@@ -329,7 +329,7 @@ async def test_multi_user_auth_tokens_shadow_claim_bridge_and_sse_replay(
             )
             assert clean_reg.status_code == 200
 
-            # Register Ajie with valid invite_code -> atomic claim!
+            # Register Ajie with valid invite_code -> binds account without auto-joining
             reg_a = await client.post(
                 "/api/v1/auth/register",
                 json={
@@ -340,43 +340,61 @@ async def test_multi_user_auth_tokens_shadow_claim_bridge_and_sse_replay(
                 },
             )
             assert reg_a.status_code == 200
-            assert reg_a.json()["invite_claimed"]["reclaimed_tasks"] == 1
+            assert "invite_claimed" not in reg_a.json()
             tok_ajie = reg_a.json()["session_token"]
             hdr_ajie = {"Authorization": f"Bearer {tok_ajie}"}
+
+            # Explicitly accept invite post-registration -> reclaims shadow tasks
+            acc_a = await client.post(f"/api/v1/invites/{invite_code}/accept", headers=hdr_ajie)
+            assert acc_a.status_code == 200
+            assert acc_a.json()["reclaimed_tasks"] == 1
 
             # Invite cannot be reused after claim
             assert (await client.get(f"/api/v1/invites/{invite_code}")).status_code == 404
 
-            # Second invite can be claimed via login endpoint for existing user `orphan_guard`
+            # Second invite: LoginRequest.invite_code removed (422); user accepts via /invites/{code}/accept
             inv2 = await client.post(
                 "/api/v1/scopes/projx/invites",
                 json={},
                 headers=hdr_chen,
             )
+            inv2_code = inv2.json()["invite_code"]
+            login_bad = await client.post(
+                "/api/v1/auth/login",
+                json={
+                    "username_or_email": "orphan_guard",
+                    "password": "secret123",
+                    "invite_code": inv2_code,
+                },
+            )
+            assert login_bad.status_code == 422
             async with app.state.container.event_bus.subscribe(user_id=None, scope_id="projx") as (_, joined):
                 login_claim = await client.post(
                     "/api/v1/auth/login",
                     json={
                         "username_or_email": "orphan_guard",
                         "password": "secret123",
-                        "invite_code": inv2.json()["invite_code"],
                     },
                 )
                 assert login_claim.status_code == 200
-                assert login_claim.json()["invite_claimed"]["scope_id"] == "projx"
+                og_hdr = {"Authorization": f"Bearer {login_claim.json()['session_token']}"}
+                assert (
+                    await client.post(f"/api/v1/invites/{inv2_code}/accept", headers=og_hdr)
+                ).status_code == 200
                 assert joined.get_nowait().event_type == "member.added"
                 assert joined.empty()
 
-            # Bot token scoped to projx cannot touch Ajie's personal scope
+            # Bot token scoped to projx (issued by scope owner Chen) cannot touch personal scope
             bot = await client.post(
                 "/api/v1/tokens",
                 json={
                     "token_type": "bot",
+                    "bot_kind": "workspace",
                     "name": "ci-bot",
                     "permissions": ["tasks:read", "tasks:write"],
                     "allowed_scope_ids": ["projx"],
                 },
-                headers=hdr_ajie,
+                headers=hdr_chen,
             )
             assert bot.status_code == 201
             bot_hdr = {"Authorization": f"Bearer {bot.json()['token']}"}
@@ -519,14 +537,18 @@ async def test_custom_handle_email_binding_search_and_direct_add_to_team(
                 headers=hdr1,
             )
 
-            # Search directory by @handle prefix & exact match -> hides user_id cleanly
-            s_handle = await client.get("/api/v1/users/search?q=@zhou&scope_id=default", headers=hdr1)
+            # Default privacy is exact_username: prefix returns empty; exact @handle matches without email leak
+            s_prefix = await client.get("/api/v1/users/search?q=@zhou&scope_id=default", headers=hdr1)
+            assert s_prefix.status_code == 200
+            assert s_prefix.json()["items"] == []
+
+            s_handle = await client.get("/api/v1/users/search?q=@zhou_pro&scope_id=default", headers=hdr1)
             assert s_handle.status_code == 200
             items = s_handle.json()["items"]
             assert len(items) == 1
-            assert "user_id" not in items[0]
+            assert items[0]["user_id"] is None
             assert items[0]["username"] == "zhou_pro"
-            assert items[0]["email_masked"] == "zh***@oncue.dev"
+            assert items[0]["email_masked"] is None
             assert items[0]["already_in_scope"] is False
 
             # Search must NOT match raw internal user_id or email domain substring
@@ -538,25 +560,30 @@ async def test_custom_handle_email_binding_search_and_direct_add_to_team(
             assert s_domain.status_code == 200
             assert s_domain.json()["items"] == []
 
-            # Search by exact email returns full email cleanly
+            # Search by exact email never leaks unrelated email address
             s_mail = await client.get(
                 "/api/v1/users/search?q=zhouyue.dev@oncue.dev&scope_id=default", headers=hdr1
             )
             assert s_mail.status_code == 200
-            assert s_mail.json()["items"][0]["email_masked"] == "zhouyue.dev@oncue.dev"
+            assert s_mail.json()["items"] == []
 
-            # User 1 pulls User 2 directly into `default` workspace by @handle and claims the SHADOW seat
+            # User 1 pulls User 2 into `default` workspace by @handle to claim the SHADOW seat (always confirms)
             added = await client.post(
                 "/api/v1/scopes/default/members/add-user",
                 json={"target_username": "zhou_pro", "claim_shadow_user_id": sh_uid},
                 headers=hdr1,
             )
-            assert added.status_code == 201
-            assert added.json()["reclaimed_tasks"] == 1
-            assert added.json()["member"]["user_id"] == uid2
-            assert added.json()["member"]["username"] == "zhou_pro"
-            assert added.json()["member"]["status"] == "ACTIVE"
-            assert "后端接口" in added.json()["member"]["unique_aliases"]
+            assert added.status_code == 200
+            assert added.json()["outcome"] == "pending"
+            inv_id = added.json()["invite"]["invite_id"]
+            claimed = await client.post(f"/api/v1/me/invites/{inv_id}/accept", headers=hdr2)
+            assert claimed.status_code == 200
+            assert claimed.json()["reclaimed_tasks"] == 1
+            mems = (await client.get("/api/v1/scopes/default/members", headers=hdr1)).json()["items"]
+            zhou = next(m for m in mems if m["user_id"] == uid2)
+            assert zhou["username"] == "zhou_pro"
+            assert zhou["status"] == "ACTIVE"
+            assert "后端接口" in zhou["unique_aliases"]
 
             # User 2 now immediately sees `default` scope and the reclaimed task in Inbox/Schedule
             scopes2 = await client.get("/api/v1/scopes", headers=hdr2)

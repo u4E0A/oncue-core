@@ -284,7 +284,7 @@ const adminEn = {
   "admin.ai.byokAria": "Allow user custom API keys",
   "admin.ai.freeDailyLimit": "Free daily AI limit",
   "admin.ai.proDailyLimit": "Pro daily AI limit",
-  "admin.ai.quotaOffNote": "Daily quotas are disabled. Set ONCUE_QUOTA_ENFORCEMENT_ENABLED=true to enable.",
+  "admin.ai.quotaOffNote": "Daily quotas are disabled in community mode.",
   "admin.ai.savedQuota": "AI model and quota settings saved.",
   "admin.ai.saved": "AI model config saved.",
   "admin.ai.saveBtn": "Save AI config",
@@ -362,6 +362,12 @@ const adminEn = {
   "admin.audit.empty": "No audit logs.",
   "admin.audit.pagination_one": "{total} record · Page {page} / {pages}",
   "admin.audit.pagination_other": "{total} records · Page {page} / {pages}",
+  "admin.ai.quotaManagedNote": "Daily AI quotas and plan limits are managed by the installed billing extension.",
+  "admin.overview.runtimeLabel": "Coordination",
+  "admin.overview.coordMemory": "Single-process (memory)",
+  "admin.overview.coordRedis": "Multi-instance (Redis)",
+  "admin.overview.redisHealthy": "healthy",
+  "admin.overview.redisUnhealthy": "unreachable",
 } as const satisfies Record<string, string>;
 
 export type AdminCatalog = Record<keyof typeof adminEn, string>;

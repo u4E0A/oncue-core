@@ -1,11 +1,14 @@
-"""Scopes, memberships, invitations and links between scopes."""
+"""Scopes, memberships, invitations (invite_id lifecycle), and links between scopes."""
 
 from __future__ import annotations
 
 import json
-from typing import Literal
+from datetime import UTC, datetime
+from typing import Any, Literal, cast
 
 from oncue.domain.models import (
+    InviteKind,
+    InviteStatus,
     MemberStatus,
     Scope,
     ScopeGovernanceMode,
@@ -38,6 +41,7 @@ class SQLScopeRepository(SQLRepository):
             {
                 "scope_id": scope.scope_id,
                 "parent_scope_id": scope.parent_scope_id,
+                "organization_id": scope.organization_id,
                 "name": scope.name,
                 "accent_color": scope.accent_color,
                 "liaison_user_id": scope.liaison_user_id,
@@ -67,6 +71,13 @@ class SQLScopeRepository(SQLRepository):
             ORDER BY s.created_at
             """,
             (user_id,),
+        ).fetchall()
+        return [self._to_scope(r) for r in rows]
+
+    def list_scopes_for_organization(self, org_id: str) -> list[Scope]:
+        rows = self._conn.execute(
+            "SELECT * FROM scopes WHERE organization_id = ? ORDER BY created_at ASC",
+            (org_id,),
         ).fetchall()
         return [self._to_scope(r) for r in rows]
 
@@ -108,6 +119,7 @@ class SQLScopeRepository(SQLRepository):
                 FROM scope_members m
                 JOIN scopes s ON s.scope_id = m.scope_id
                 WHERE s.scope_id NOT LIKE 'personal/%'
+                  AND s.organization_id IS NULL
                   AND (
                       s.liaison_user_id = ?
                       OR EXISTS (
@@ -121,6 +133,50 @@ class SQLScopeRepository(SQLRepository):
             (user_id, user_id),
         ).fetchone()
         return int(row["max_cnt"]) if row and row["max_cnt"] is not None else 0
+
+    def max_member_count_for_organization(self, org_id: str) -> int:
+        row = self._conn.execute(
+            """
+            SELECT COALESCE(MAX(cnt), 0) AS max_cnt
+            FROM (
+                SELECT m.scope_id, COUNT(*) AS cnt
+                FROM scope_members m
+                JOIN scopes s ON s.scope_id = m.scope_id
+                WHERE s.organization_id = ?
+                GROUP BY m.scope_id
+            ) org_scope_counts
+            """,
+            (org_id,),
+        ).fetchone()
+        return int(row["max_cnt"]) if row and row["max_cnt"] is not None else 0
+
+    def share_non_personal_scope(self, user_a: str, user_b: str) -> bool:
+        row = self._conn.execute(
+            """
+            SELECT 1 FROM scope_members m1
+            JOIN scope_members m2 ON m1.scope_id = m2.scope_id
+            WHERE m1.user_id = ? AND m2.user_id = ?
+              AND m1.status = 'ACTIVE' AND m2.status = 'ACTIVE'
+              AND m1.scope_id NOT LIKE 'personal/%'
+            LIMIT 1
+            """,
+            (user_a, user_b),
+        ).fetchone()
+        return row is not None
+
+    def shared_peer_user_ids(self, user_id: str) -> set[str]:
+        rows = self._conn.execute(
+            """
+            SELECT DISTINCT m2.user_id
+            FROM scope_members m1
+            JOIN scope_members m2 ON m1.scope_id = m2.scope_id
+            WHERE m1.user_id = ?
+              AND m1.status = 'ACTIVE' AND m2.status = 'ACTIVE'
+              AND m1.scope_id NOT LIKE 'personal/%'
+            """,
+            (user_id,),
+        ).fetchall()
+        return {str(r["user_id"]) for r in rows}
 
     def save_member(self, member: ScopeMember) -> None:
         self._begin_write()
@@ -159,48 +215,118 @@ class SQLScopeRepository(SQLRepository):
 
     def save_invite(self, invite: ScopeInvite) -> None:
         self._begin_write()
-        sql = self._dialect.upsert_sql(
+        now_iso = datetime.now(UTC).isoformat()
+        self._upsert_row(
             "scope_invites",
-            (
-                "invite_code_hash",
-                "scope_id",
-                "created_by",
-                "shadow_user_id",
-                "expires_at",
-                "accepted_by_user_id",
-                "accepted_at",
-            ),
-            ("invite_code_hash",),
-            ("accepted_by_user_id", "accepted_at"),
-        )
-        self._conn.execute(
-            sql,
-            (
-                invite.invite_code_hash,
-                invite.scope_id,
-                invite.created_by,
-                invite.shadow_user_id,
-                invite.expires_at.isoformat(),
-                invite.accepted_by_user_id,
-                encode_datetime(invite.accepted_at),
-            ),
+            {
+                "invite_id": invite.invite_id,
+                "invite_kind": invite.invite_kind,
+                "invite_code_hash": invite.invite_code_hash,
+                "scope_id": invite.scope_id,
+                "created_by": invite.created_by,
+                "target_user_id": invite.target_user_id,
+                "bound_user_id": invite.bound_user_id,
+                "shadow_user_id": invite.shadow_user_id,
+                "unique_aliases_json": json.dumps(invite.unique_aliases, ensure_ascii=False),
+                "status": invite.status,
+                "expires_at": invite.expires_at.isoformat(),
+                "accepted_by_user_id": invite.accepted_by_user_id,
+                "accepted_at": encode_datetime(invite.accepted_at),
+                "decided_by": invite.decided_by,
+                "decided_at": encode_datetime(invite.decided_at),
+                "revoked_by": invite.revoked_by,
+                "revoked_at": encode_datetime(invite.revoked_at),
+                "created_at": encode_datetime(invite.created_at) or now_iso,
+            },
+            ("invite_id",),
+            exclude_update=("created_at", "scope_id", "invite_kind"),
         )
 
     def get_invite(self, invite_code_hash: str) -> ScopeInvite | None:
         row = self._conn.execute(
             "SELECT * FROM scope_invites WHERE invite_code_hash = ?", (invite_code_hash,)
         ).fetchone()
-        if not row:
-            return None
-        return ScopeInvite(
-            invite_code_hash=str(row["invite_code_hash"]),
-            scope_id=str(row["scope_id"]),
-            created_by=str(row["created_by"]),
-            shadow_user_id=str(row["shadow_user_id"]) if row["shadow_user_id"] is not None else None,
-            expires_at=decode_required_datetime(row["expires_at"]),
-            accepted_by_user_id=(str(row["accepted_by_user_id"]) if row["accepted_by_user_id"] is not None else None),
-            accepted_at=decode_datetime(row["accepted_at"]),
-        )
+        return self._to_invite(row) if row else None
+
+    def get_invite_by_id(self, invite_id: str) -> ScopeInvite | None:
+        row = self._conn.execute(
+            "SELECT * FROM scope_invites WHERE invite_id = ?", (invite_id,)
+        ).fetchone()
+        return self._to_invite(row) if row else None
+
+    def find_pending_targeted_invite(self, scope_id: str, target_user_id: str) -> ScopeInvite | None:
+        row = self._conn.execute(
+            """
+            SELECT * FROM scope_invites
+            WHERE scope_id = ? AND invite_kind = 'targeted'
+              AND target_user_id = ? AND status = 'pending'
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (scope_id, target_user_id),
+        ).fetchone()
+        return self._to_invite(row) if row else None
+
+    def list_invites_for_scope(
+        self,
+        scope_id: str,
+        *,
+        status: InviteStatus | None = None,
+    ) -> list[ScopeInvite]:
+        clause = "AND status = ?" if status else ""
+        params: tuple[Any, ...] = (scope_id, status) if status else (scope_id,)
+        rows = self._conn.execute(
+            f"SELECT * FROM scope_invites WHERE scope_id = ? {clause} ORDER BY created_at DESC",
+            params,
+        ).fetchall()
+        return [self._to_invite(r) for r in rows]
+
+    def list_targeted_invites_for_user(
+        self,
+        target_user_id: str,
+        *,
+        status: InviteStatus | None = None,
+    ) -> list[ScopeInvite]:
+        clause = "AND status = ?" if status else ""
+        params: tuple[Any, ...] = (target_user_id, status) if status else (target_user_id,)
+        rows = self._conn.execute(
+            f"""
+            SELECT * FROM scope_invites
+            WHERE invite_kind = 'targeted' AND target_user_id = ? {clause}
+            ORDER BY created_at DESC
+            """,
+            params,
+        ).fetchall()
+        return [self._to_invite(r) for r in rows]
+
+    def revoke_pending_invites_for_scope(
+        self,
+        scope_id: str,
+        *,
+        revoked_by: str,
+        revoked_at: datetime,
+        keep_before: datetime | None = None,
+    ) -> int:
+        self._begin_write()
+        now_iso = revoked_at.isoformat()
+        if keep_before is not None:
+            cur = self._conn.execute(
+                """
+                UPDATE scope_invites
+                SET status = 'revoked', revoked_by = ?, revoked_at = ?, decided_by = ?, decided_at = ?
+                WHERE scope_id = ? AND status = 'pending' AND created_at < ?
+                """,
+                (revoked_by, now_iso, revoked_by, now_iso, scope_id, keep_before.isoformat()),
+            )
+        else:
+            cur = self._conn.execute(
+                """
+                UPDATE scope_invites
+                SET status = 'revoked', revoked_by = ?, revoked_at = ?, decided_by = ?, decided_at = ?
+                WHERE scope_id = ? AND status = 'pending'
+                """,
+                (revoked_by, now_iso, revoked_by, now_iso, scope_id),
+            )
+        return int(cur.rowcount)
 
     def save_link(self, link: ScopeLink) -> None:
         self._begin_write()
@@ -257,6 +383,7 @@ class SQLScopeRepository(SQLRepository):
         keys = set(row.keys())
         gov_mode_raw = str(row_get(row, keys, "governance_mode", "FLAT"))
         gov_mode: ScopeGovernanceMode = "HIERARCHICAL" if gov_mode_raw == "HIERARCHICAL" else "FLAT"
+        org_raw = row_get(row, keys, "organization_id")
         governance = ScopeGovernancePolicy(
             mode=gov_mode,
             allow_subordinate_direct_decline=bool(row_get(row, keys, "allow_subordinate_direct_decline", True)),
@@ -278,6 +405,7 @@ class SQLScopeRepository(SQLRepository):
             extensions=json.loads(row["extensions_json"]),
             created_at=decode_datetime(row["created_at"]),
             governance=governance,
+            organization_id=str(org_raw) if org_raw is not None else None,
         )
 
     @staticmethod
@@ -296,4 +424,50 @@ class SQLScopeRepository(SQLRepository):
             status=MemberStatus(row["status"]),
             role=role_val,
             username=str(raw_username) if raw_username is not None else None,
+        )
+
+    @staticmethod
+    def _to_invite(row: RowMapping) -> ScopeInvite:
+        keys = set(row.keys())
+        raw_kind = str(row_get(row, keys, "invite_kind", "link") or "link")
+        kind: InviteKind = "targeted" if raw_kind == "targeted" else "link"
+        raw_status = str(row_get(row, keys, "status", "pending") or "pending")
+        aliases_raw = row_get(row, keys, "unique_aliases_json", "[]")
+        return ScopeInvite(
+            invite_id=str(row["invite_id"]),
+            scope_id=str(row["scope_id"]),
+            created_by=str(row["created_by"]),
+            expires_at=decode_required_datetime(row["expires_at"]),
+            invite_kind=kind,
+            invite_code_hash=(
+                str(row["invite_code_hash"]) if row["invite_code_hash"] is not None else None
+            ),
+            target_user_id=(
+                str(row_get(row, keys, "target_user_id"))
+                if row_get(row, keys, "target_user_id") is not None
+                else None
+            ),
+            bound_user_id=(
+                str(row_get(row, keys, "bound_user_id"))
+                if row_get(row, keys, "bound_user_id") is not None
+                else None
+            ),
+            shadow_user_id=(
+                str(row["shadow_user_id"]) if row["shadow_user_id"] is not None else None
+            ),
+            unique_aliases=json.loads(str(aliases_raw or "[]")),
+            status=cast(InviteStatus, raw_status),
+            accepted_by_user_id=(
+                str(row["accepted_by_user_id"]) if row["accepted_by_user_id"] is not None else None
+            ),
+            accepted_at=decode_datetime(row["accepted_at"]),
+            decided_by=(
+                str(row_get(row, keys, "decided_by")) if row_get(row, keys, "decided_by") is not None else None
+            ),
+            decided_at=decode_datetime(row_get(row, keys, "decided_at")),
+            revoked_by=(
+                str(row_get(row, keys, "revoked_by")) if row_get(row, keys, "revoked_by") is not None else None
+            ),
+            revoked_at=decode_datetime(row_get(row, keys, "revoked_at")),
+            created_at=decode_datetime(row_get(row, keys, "created_at")),
         )

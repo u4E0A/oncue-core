@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Response
 from oncue.api.deps import AppContainer, get_container, get_principal, parse_if_match
 from oncue.api.schemas import CreateFactRequest, UpdateFactRequest, fact_to_dto, task_to_dto
 from oncue.domain.models import Principal
+from oncue.domain.rules.privacy import ensure_not_non_personal_bot
 
 router = APIRouter(prefix="/api/v1")
 
@@ -18,6 +19,7 @@ async def list_all_my_facts(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    ensure_not_non_personal_bot(principal)
     entries = container.fact_service.list_all_my_facts(principal)
     return {"items": [fact_to_dto(e["fact"], reference_count=e["reference_count"]) for e in entries]}
 

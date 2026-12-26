@@ -15,7 +15,7 @@ OnCue discovers adapters and extensions dynamically at runtime using Python stan
 | `oncue.hooks.domain` | `DomainEventHook` (`oncue.domain.ports`) | Read-only event observers (audit export, telemetry, custom routing) |
 | `oncue.storage.backend` | `StorageBackendFactory` (`oncue.domain.ports`) | Database persistence backends (built-in: `sqlite`, `postgresql`, `mysql`) |
 | `oncue.storage.blob` | `BlobStorageFactory` (`oncue.domain.ports`) | Task attachment blob backends (built-in: `local`, `s3` via `boto3`) |
-| `oncue.extensions.commercial` | `CommercialExtension` & `BillingProvider` (`oncue.domain.commercial`) | Out-of-core paid plans, payment gateways, multi-DB `run_storage_migrations`, and mounted billing routers ([`extensions/README.md`](../../extensions/README.md)) |
+| `oncue.extensions.commercial` | `CommercialExtension` (`spi_version = 2`) & `BillingProvider` (`oncue.domain.commercial`) | Out-of-core paid plans, payment gateways, multi-DB `run_storage_migrations`, and mounted billing routers ([`extensions/README.md`](../../extensions/README.md)) |
 
 All formal `Protocol` definitions and dataclasses live in [`core/backend/oncue/domain/ports.py`](../../core/backend/oncue/domain/ports.py) and [`core/backend/oncue/domain/commercial.py`](../../core/backend/oncue/domain/commercial.py).
 

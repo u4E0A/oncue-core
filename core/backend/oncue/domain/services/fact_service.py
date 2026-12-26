@@ -33,21 +33,32 @@ class FactService:
         return self._uow_factory()
 
     def list_facts(self, principal: Principal, scope_id: str) -> list[CanonicalFact]:
-        ensure_permission(principal, "facts:read")
+        ensure_permission(principal, "facts:read", scope_id=scope_id)
         with self._uow() as uow:
             require_scope_access(uow, principal, scope_id, write=False, require_exists=False)
             parents = get_parent_scope_chain(uow, scope_id)
+            if principal.principal_type == "bot" or principal.allowed_scope_ids is not None:
+                allowed = principal.allowed_scope_ids or frozenset()
+                parents = [p for p in parents if p in allowed]
             return uow.facts.list_facts_in_scope(scope_id, include_parent_scopes=parents)
 
     def list_all_my_facts(self, principal: Principal) -> list[dict[str, Any]]:
         ensure_permission(principal, "facts:read")
+        if principal.principal_type == "bot" and principal.bot_kind != "personal":
+            return []
         if not principal.user_id:
             return []
         with self._uow() as uow:
-            scopes = uow.scopes.list_scopes_for_user(principal.user_id)
-            scope_ids = [s.scope_id for s in scopes if not s.scope_id.startswith("personal/")]
-            for s in scopes:
-                scope_ids.extend(get_parent_scope_chain(uow, s.scope_id))
+            if principal.principal_type == "bot":
+                allowed = principal.allowed_scope_ids or frozenset()
+                scope_ids = [sid for sid in allowed if not sid.startswith("personal/")]
+            else:
+                scopes = uow.scopes.list_scopes_for_user(principal.user_id)
+                scope_ids = [s.scope_id for s in scopes if not s.scope_id.startswith("personal/")]
+                for s in scopes:
+                    scope_ids.extend(get_parent_scope_chain(uow, s.scope_id))
+                if principal.allowed_scope_ids is not None:
+                    scope_ids = [sid for sid in scope_ids if sid in principal.allowed_scope_ids]
             facts = uow.facts.list_all_accessible_facts(list(dict.fromkeys(scope_ids)))
             out: list[dict[str, Any]] = []
             for f in facts:

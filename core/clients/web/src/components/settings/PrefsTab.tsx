@@ -12,7 +12,7 @@ import {
   showDesktopNotification,
 } from "../../lib/desktopNotifications";
 import { type ThemePreference } from "../../lib/theme";
-import type { User } from "../../lib/types";
+import type { DirectAddPolicy, SearchVisibility, User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { CueSegmented } from "../ui/CueSegmented";
 import { CueSelect } from "../ui/CueSelect";
@@ -53,6 +53,12 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
   const [quietEnd, setQuietEnd] = useState(minsToTime(user.preferences.quiet_end_min));
   const [cooldown, setCooldown] = useState(user.preferences.cooldown_minutes);
   const [dueSoonMinutes, setDueSoonMinutes] = useState(user.preferences.due_soon_minutes ?? 120);
+  const [searchVisibility, setSearchVisibility] = useState<SearchVisibility>(
+    user.preferences.search_visibility ?? "exact_username"
+  );
+  const [directAddPolicy, setDirectAddPolicy] = useState<DirectAddPolicy>(
+    user.preferences.direct_add_policy ?? "confirm_always"
+  );
   const [desktopEnabled, setDesktopEnabled] = useState(() => getDesktopNotificationEnabled());
   const [desktopPerm, setDesktopPerm] = useState<DesktopPermissionState>(() =>
     getDesktopNotificationPermission()
@@ -68,6 +74,8 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
     setQuietEnd(minsToTime(user.preferences.quiet_end_min));
     setCooldown(user.preferences.cooldown_minutes);
     setDueSoonMinutes(user.preferences.due_soon_minutes ?? 120);
+    setSearchVisibility(user.preferences.search_visibility ?? "exact_username");
+    setDirectAddPolicy(user.preferences.direct_add_policy ?? "confirm_always");
     setDesktopEnabled(getDesktopNotificationEnabled());
     setDesktopPerm(getDesktopNotificationPermission());
   }, [open, user.preferences]);
@@ -197,6 +205,43 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
             ]}
           />
         </label>
+      </div>
+
+      <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+        <div className="font-semibold text-[#0F172A]">{t("settings.prefs.privacyHeading")}</div>
+        <div className="mt-0.5 text-[11px] text-[#64748B]">{t("settings.prefs.privacyDesc")}</div>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="text-[#475569]">
+            {t("settings.prefs.searchVisibility")}
+            <CueSelect<SearchVisibility>
+              ariaLabel={t("settings.prefs.searchVisibility")}
+              className="mt-1 w-full"
+              value={searchVisibility}
+              onValueChange={setSearchVisibility}
+              options={[
+                { value: "exact_username", label: t("settings.prefs.visExact") },
+                { value: "shared_scope_only", label: t("settings.prefs.visShared") },
+                { value: "public", label: t("settings.prefs.visPublic") },
+                { value: "hidden", label: t("settings.prefs.visHidden") },
+              ]}
+            />
+          </label>
+          <label className="text-[#475569]">
+            {t("settings.prefs.directAddPolicy")}
+            <CueSelect<DirectAddPolicy>
+              ariaLabel={t("settings.prefs.directAddPolicy")}
+              className="mt-1 w-full"
+              value={directAddPolicy}
+              onValueChange={setDirectAddPolicy}
+              options={[
+                { value: "confirm_always", label: t("settings.prefs.addConfirmAlways") },
+                { value: "shared_scope_only", label: t("settings.prefs.addSharedOnly") },
+                { value: "anyone", label: t("settings.prefs.addAnyone") },
+                { value: "self_join_only", label: t("settings.prefs.addSelfJoinOnly") },
+              ]}
+            />
+          </label>
+        </div>
       </div>
 
       <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
@@ -342,6 +387,8 @@ export function PrefsTab({ user, open, onChanged }: PrefsTabProps) {
                 clear_quiet_hours: !quietStart && !quietEnd,
                 cooldown_minutes: cooldown,
                 due_soon_minutes: dueSoonMinutes,
+                search_visibility: searchVisibility,
+                direct_add_policy: directAddPolicy,
               });
               pushToast({ message: t("settings.prefs.saved"), tone: "success" });
               onChanged();

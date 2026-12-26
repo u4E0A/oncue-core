@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from oncue.domain.models import NotificationCategory, PlanTier, RegistrationMode
+from oncue.domain.models import NotificationCategory, RegistrationMode
 
 
 class AdminStepUpRequest(BaseModel):
@@ -12,6 +12,8 @@ class AdminStepUpRequest(BaseModel):
 
 
 class AdminSettingsPatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     registration_mode: RegistrationMode | None = None
     email_verification_required: bool | None = None
     smtp_host: str | None = None
@@ -38,8 +40,6 @@ class AdminSettingsPatchRequest(BaseModel):
     llm_api_key: str | None = None
     clear_llm_api_key: bool = False
     allow_user_byok: bool | None = None
-    free_daily_ai_limit: int | None = None
-    pro_daily_ai_limit: int | None = None
 
 
 class AdminTestSmtpRequest(BaseModel):
@@ -54,10 +54,11 @@ class AdminTestSmtpRequest(BaseModel):
 
 
 class AdminUserPatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     is_disabled: bool | None = None
     is_instance_admin: bool | None = None
     email_verified: bool | None = None
-    plan_tier: PlanTier | None = None
 
 
 class AdminResetPasswordRequest(BaseModel):

@@ -40,7 +40,9 @@ async def _register_user(
     )
     assert resp.status_code == 200, resp.text
     data = resp.json()
-    return data["user"]["user_id"], {"Authorization": f"Bearer {data['session_token']}"}
+    hdr = {"Authorization": f"Bearer {data['session_token']}"}
+    await client.patch("/api/v1/me/preferences", json={"direct_add_policy": "anyone"}, headers=hdr)
+    return data["user"]["user_id"], hdr
 
 
 def test_local_blob_storage_rejects_traversal_and_supports_crud(tmp_path: Path) -> None:
@@ -100,7 +102,7 @@ async def test_task_attachment_lifecycle_permissions_xss_and_admin_stats(tmp_pat
                     json={"target_username": uname},
                     headers=alice_hdr,
                 )
-                assert r_add.status_code == 201, r_add.text
+                assert r_add.status_code == 200, r_add.text
 
             task_resp = await client.post(
                 f"/api/v1/scopes/{scope_id}/tasks",

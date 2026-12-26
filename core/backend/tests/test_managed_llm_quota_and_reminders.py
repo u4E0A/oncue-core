@@ -10,9 +10,19 @@ import httpx
 import pytest
 from oncue.api.app import create_app
 from oncue.api.deps import AppContainer
+from oncue.domain.commercial import (
+    CheckoutSessionRequest,
+    CheckoutSessionResult,
+    CommercialCapabilities,
+    EntitlementSnapshot,
+    PaymentWebhookResult,
+    PlanDefinition,
+)
 from oncue.domain.errors import AIQuotaExceededError
 from oncue.domain.models import (
+    InstanceSettings,
     Rigidity,
+    SubjectType,
     TaskCard,
     TaskState,
     TimeMode,
@@ -27,14 +37,58 @@ from tests.conftest import FixedClock
 
 @pytest.mark.asyncio
 async def test_byok_gate_managed_llm_precedence_and_quota_enforcement(tmp_path: Path) -> None:
-    settings = Settings(
-        data_dir=tmp_path / "managed_ai_data",
-        quota_enforcement_enabled=True,
-    )
+    limits_by_user: dict[str, tuple[str, int | None]] = {}
+
+    class _ManagedBillingProvider:
+        provider_id = "managed_test_billing"
+
+        def capabilities(self) -> CommercialCapabilities:
+            return CommercialCapabilities(
+                billing_enabled=True,
+                subscription_management=False,
+                checkout_enabled=False,
+                quota_enforcement_enabled=True,
+            )
+
+        def list_plans(self, *, subject_type: SubjectType | None = None) -> list[PlanDefinition]:
+            _ = subject_type
+            return []
+
+        def resolve_entitlement(
+            self, subject_type: SubjectType, subject_id: str, settings: InstanceSettings
+        ) -> EntitlementSnapshot:
+            _ = settings
+            plan_id, limit = limits_by_user.get(subject_id, ("free", 2))
+            return EntitlementSnapshot(
+                subject_type=subject_type,
+                subject_id=subject_id,
+                daily_limit=limit,
+                unlimited_reason="unlimited_plan" if limit is None else None,
+                subscription_status="active" if plan_id != "free" else "free",
+                plan_id=plan_id,
+                plan_name=plan_id.upper(),
+            )
+
+        def has_active_paid_obligations(self, subject_type: SubjectType, subject_id: str) -> bool:
+            _ = subject_type, subject_id
+            return False
+
+        def create_checkout(self, req: CheckoutSessionRequest) -> CheckoutSessionResult:
+            raise AssertionError(req)
+
+        def handle_webhook(self, *, headers: dict[str, str], raw_body: bytes) -> PaymentWebhookResult:
+            raise AssertionError(headers)
+
+        def health_summary(self) -> dict[str, object]:
+            return {"ok": True}
+
+    settings = Settings(data_dir=tmp_path / "managed_ai_data")
     app = create_app(settings)
 
     async with app.router.lifespan_context(app):
         container: AppContainer = app.state.container
+        container.billing_provider = _ManagedBillingProvider()
+        container.auth_service.set_billing_provider(container.billing_provider)
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             # 1. Register first user (admin) and second user (free tier regular member)
@@ -64,7 +118,7 @@ async def test_byok_gate_managed_llm_precedence_and_quota_enforcement(tmp_path: 
                 },
             )
             assert r_usr.status_code == 200
-            assert r_usr.json()["user"]["plan_tier"] == "free"
+            assert "plan_tier" not in r_usr.json()["user"]
             usr_tok = r_usr.json()["session_token"]
             usr_uid = r_usr.json()["user"]["user_id"]
             usr_personal_scope = r_usr.json()["user"]["personal_scope_id"]
@@ -103,8 +157,6 @@ async def test_byok_gate_managed_llm_precedence_and_quota_enforcement(tmp_path: 
                     "llm_model": "gpt-4o-mini",
                     "llm_planning_model": "gpt-4o",
                     "llm_api_key": "sk-official-secret",
-                    "free_daily_ai_limit": 2,
-                    "pro_daily_ai_limit": 5,
                     "allow_user_byok": False,
                 },
                 headers=adm_step_hdr,
@@ -115,7 +167,6 @@ async def test_byok_gate_managed_llm_precedence_and_quota_enforcement(tmp_path: 
             assert ai_dto["llm_source"] == "admin_db"
             assert ai_dto["has_llm_api_key"] is True
             assert ai_dto["allow_user_byok"] is False
-            assert ai_dto["free_daily_ai_limit"] == 2
 
             # 4. Capabilities & /me/llm-config expose status/quota WITHOUT leaking server URL or API key
             caps = (await client.get("/api/v1/capabilities", headers=usr_hdr)).json()
@@ -123,7 +174,10 @@ async def test_byok_gate_managed_llm_precedence_and_quota_enforcement(tmp_path: 
             assert caps["allow_user_byok"] is False
             assert caps["llm_source"] == "managed_official"
             assert caps["ai_quota"] == {
-                "plan_tier": "free",
+                "owner_type": "user",
+                "owner_id": usr_uid,
+                "plan_id": "free",
+                "plan_name": "FREE",
                 "daily_limit": 2,
                 "used_today": 0,
                 "remaining_today": 2,
@@ -139,10 +193,10 @@ async def test_byok_gate_managed_llm_precedence_and_quota_enforcement(tmp_path: 
             assert me_llm["has_api_key"] is False
 
             # 5. Quota enforcement via AuthService and HTTP GraphRunner route (/ingest)
-            s1 = container.auth_service.consume_ai_quota_or_raise(usr_uid)
+            s1, _ = container.auth_service.consume_ai_quota_or_raise(usr_uid)
             assert s1.used_today == 1
             assert s1.remaining_today == 1
-            s2 = container.auth_service.consume_ai_quota_or_raise(usr_uid)
+            s2, _ = container.auth_service.consume_ai_quota_or_raise(usr_uid)
             assert s2.used_today == 2
             assert s2.remaining_today == 0
 
@@ -158,30 +212,19 @@ async def test_byok_gate_managed_llm_precedence_and_quota_enforcement(tmp_path: 
             assert ing_limited.json()["code"] == "AI_QUOTA_EXCEEDED"
 
             # Instance admin bypasses daily quota limits
-            adm_quota = container.auth_service.consume_ai_quota_or_raise(adm_uid)
+            adm_quota, _ = container.auth_service.consume_ai_quota_or_raise(adm_uid)
             assert adm_quota.daily_limit is None
             assert adm_quota.unlimited_reason == "admin"
 
-            # Promote regular user to pro -> daily_limit increases from 2 to 5
-            promo_pro = await client.patch(
-                f"/api/v1/admin/users/{usr_uid}",
-                json={"plan_tier": "pro"},
-                headers=adm_step_hdr,
-            )
-            assert promo_pro.status_code == 200
-            assert promo_pro.json()["user"]["plan_tier"] == "pro"
-            s3 = container.auth_service.consume_ai_quota_or_raise(usr_uid)
+            # Upgrade regular user to pro2 -> daily_limit increases from 2 to 5
+            limits_by_user[usr_uid] = ("pro2", 5)
+            s3, _ = container.auth_service.consume_ai_quota_or_raise(usr_uid)
             assert s3.daily_limit == 5
             assert s3.used_today == 3
             assert s3.remaining_today == 2
 
-            # Promote user to unlimited -> no daily cap
-            promo_unl = await client.patch(
-                f"/api/v1/admin/users/{usr_uid}",
-                json={"plan_tier": "unlimited"},
-                headers=adm_step_hdr,
-            )
-            assert promo_unl.status_code == 200
+            # Upgrade user to unlimited plan -> no daily cap
+            limits_by_user[usr_uid] = ("enterprise", None)
             assert container.auth_service.get_ai_quota_snapshot(usr_uid).unlimited_reason == "unlimited_plan"
 
             # 6. Provider endpoint resolution respects allow_user_byok flag
@@ -223,8 +266,7 @@ async def test_byok_gate_managed_llm_precedence_and_quota_enforcement(tmp_path: 
 
 @pytest.mark.asyncio
 async def test_open_source_default_quota_is_unlimited(tmp_path: Path) -> None:
-    settings = Settings(data_dir=tmp_path / "oss_default_data")
-    assert settings.quota_enforcement_enabled is False
+    settings = Settings(data_dir=tmp_path / "oss_default_data", commercial_extensions_enabled=False)
     app = create_app(settings)
 
     async with app.router.lifespan_context(app):
@@ -242,7 +284,6 @@ async def test_open_source_default_quota_is_unlimited(tmp_path: Path) -> None:
                 },
             )
             assert r_adm.status_code == 200
-            adm_hdr = {"Authorization": f"Bearer {r_adm.json()['session_token']}"}
 
             r_usr = await client.post(
                 "/api/v1/auth/register",
@@ -258,35 +299,22 @@ async def test_open_source_default_quota_is_unlimited(tmp_path: Path) -> None:
             usr_uid = r_usr.json()["user"]["user_id"]
             usr_hdr = {"Authorization": f"Bearer {r_usr.json()['session_token']}"}
 
-            su = await client.post(
-                "/api/v1/admin/auth/step-up",
-                json={"password": "password123"},
-                headers=adm_hdr,
-            )
-            assert su.status_code == 200
-            adm_step_hdr = {**adm_hdr, "X-Admin-Token": su.json()["admin_token"]}
-
-            # Even if free_daily_ai_limit is 1 in DB, open-source mode does not enforce daily call caps
-            patched = await client.patch(
-                "/api/v1/admin/settings",
-                json={"free_daily_ai_limit": 1},
-                headers=adm_step_hdr,
-            )
-            assert patched.status_code == 200
-            assert patched.json()["settings"]["quota_enforcement_enabled"] is False
-
+            # Community mode has zero commercial quota enforcement and rejects removed legacy fields
             caps = (await client.get("/api/v1/capabilities", headers=usr_hdr)).json()
-            assert caps["quota_enforcement_enabled"] is False
+            assert caps["commercial"]["quota_enforcement_enabled"] is False
             assert caps["ai_quota"] == {
-                "plan_tier": "free",
+                "owner_type": "user",
+                "owner_id": usr_uid,
+                "plan_id": None,
+                "plan_name": None,
                 "daily_limit": None,
                 "used_today": 0,
                 "remaining_today": None,
                 "unlimited_reason": "community_edition",
             }
 
-            s1 = container.auth_service.consume_ai_quota_or_raise(usr_uid)
-            s2 = container.auth_service.consume_ai_quota_or_raise(usr_uid)
+            s1, _ = container.auth_service.consume_ai_quota_or_raise(usr_uid)
+            s2, _ = container.auth_service.consume_ai_quota_or_raise(usr_uid)
             assert s1.daily_limit is None and s1.unlimited_reason == "community_edition"
             assert s2.daily_limit is None and s2.unlimited_reason == "community_edition"
 

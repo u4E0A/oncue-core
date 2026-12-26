@@ -246,6 +246,8 @@ async def test_scope_member_remove_and_self_leave_rules(tmp_path: Path) -> None:
                 json={"username": "member1", "display_name": "Member1", "password": "password-123"},
             )
             m1_id = r_m1.json()["user"]["user_id"]
+            m1_headers = {"Authorization": f"Bearer {r_m1.json()['session_token']}"}
+            await client.patch("/api/v1/me/preferences", headers=m1_headers, json={"direct_add_policy": "anyone"})
 
             r_m2 = await client.post(
                 "/api/v1/auth/register",
@@ -253,6 +255,7 @@ async def test_scope_member_remove_and_self_leave_rules(tmp_path: Path) -> None:
             )
             m2_id = r_m2.json()["user"]["user_id"]
             m2_headers = {"Authorization": f"Bearer {r_m2.json()['session_token']}"}
+            await client.patch("/api/v1/me/preferences", headers=m2_headers, json={"direct_add_policy": "anyone"})
 
             # Personal scope forbids member removal (403)
             r_personal = await client.delete(
@@ -275,14 +278,14 @@ async def test_scope_member_remove_and_self_leave_rules(tmp_path: Path) -> None:
                     headers=owner_headers,
                     json={"target_username": "member1"},
                 )
-            ).status_code == 201
+            ).status_code == 200
             assert (
                 await client.post(
                     "/api/v1/scopes/default/members/add-user",
                     headers=owner_headers,
                     json={"target_username": "member2"},
                 )
-            ).status_code == 201
+            ).status_code == 200
 
             # Create an active task assigned to member1
             t_resp = await client.post(

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { BookMarked, CalendarDays, Inbox, Plus } from "lucide-react";
+import { BookMarked, Building2, CalendarDays, Inbox, Plus } from "lucide-react";
 import { useT } from "../../i18n";
 import { SPRING_SNAPPY } from "../../lib/motion";
 import type { NavTarget, Scope } from "../../lib/types";
@@ -130,6 +130,12 @@ export function SidebarNav({
           icon={<BookMarked className="h-[15px] w-[15px]" />}
           label={t("workspace.nav.facts")}
           trailing={<span className="font-mono-num text-[11px] text-[#64748B]">{factsCount}</span>}
+        />
+        <NavButton
+          active={activeNav === "orgs"}
+          onClick={() => onSelectNav("orgs")}
+          icon={<Building2 className="h-[15px] w-[15px]" />}
+          label={t("workspace.nav.orgs")}
         />
       </nav>
 

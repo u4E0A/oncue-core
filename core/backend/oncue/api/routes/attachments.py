@@ -9,7 +9,11 @@ from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from fastapi.responses import RedirectResponse
 
 from oncue.api.deps import AppContainer, get_container, get_principal
-from oncue.api.schemas import attachment_to_dto
+from oncue.api.schemas import (
+    TransferAttachmentRequest,
+    attachment_to_dto,
+    attachment_transfer_audit_to_dto,
+)
 from oncue.domain.models import Principal
 
 router = APIRouter(prefix="/api/v1")
@@ -90,6 +94,26 @@ async def download_task_attachment(
             "ETag": f'"{att.sha256}"',
         },
     )
+
+
+@router.post("/attachments/{attachment_id}/transfer")
+async def transfer_task_attachment(
+    attachment_id: str,
+    body: TransferAttachmentRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    att, audit = container.attachment_service.transfer_attachment(
+        principal,
+        attachment_id,
+        to_owner_type=body.to_owner_type,
+        to_owner_id=body.to_owner_id,
+        reason=body.reason,
+    )
+    return {
+        "attachment": attachment_to_dto(att),
+        "audit": attachment_transfer_audit_to_dto(audit),
+    }
 
 
 @router.delete("/attachments/{attachment_id}")

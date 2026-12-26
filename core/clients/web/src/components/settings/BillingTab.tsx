@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle, Check, ShieldCheck } from "lucide-react";
 import { formatIntlDate, useT } from "../../i18n";
-import { formatFriendlyError } from "../../lib/api";
+import { api, formatFriendlyError } from "../../lib/api";
 import { billingApi, formatBillingPrice } from "../../lib/billingApi";
 import { resolvePriceCents } from "../../lib/billingLabels";
 import { formatBytes } from "../../lib/format";
 import type {
+  BillingCheckoutQuote,
   BillingPlan,
   BillingPlansResponse,
   BillingUserSummary,
+  Capabilities,
+  Organization,
+  SubjectType,
 } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
+import { CueSelect } from "../ui/CueSelect";
 import {
   BillingCheckoutModal,
   type ActiveCheckoutState,
@@ -19,14 +25,20 @@ import { BillingPlanCards } from "./billing/BillingPlanCards";
 
 interface BillingSettingsTabProps {
   open: boolean;
+  capabilities?: Capabilities;
   onChanged: () => void;
 }
 
-export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
+export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTabProps) {
   const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
 
+  const subMgmtEnabled = Boolean(capabilities?.commercial?.subscription_management);
+  const checkoutEnabled = subMgmtEnabled && Boolean(capabilities?.commercial?.checkout_enabled);
+
   const [loading, setLoading] = useState(true);
+  const [ownerOrgs, setOwnerOrgs] = useState<Organization[]>([]);
+  const [subjectKey, setSubjectKey] = useState<string>("user");
   const [summary, setSummary] = useState<BillingUserSummary | null>(null);
   const [catalog, setCatalog] = useState<BillingPlansResponse | null>(null);
   const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">("monthly");
@@ -34,15 +46,32 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
   const [selectedChannel, setSelectedChannel] = useState<string>("");
   const [submittingPlanId, setSubmittingPlanId] = useState<string | null>(null);
   const [activeCheckout, setActiveCheckout] = useState<ActiveCheckoutState | null>(null);
+  const [pendingQuote, setPendingQuote] = useState<{
+    plan: BillingPlan;
+    quote: BillingCheckoutQuote;
+    ackDecrease: boolean;
+  } | null>(null);
+
+  const subjectType: SubjectType = subjectKey === "user" ? "user" : "organization";
+  const subjectId = subjectKey === "user" ? undefined : subjectKey;
 
   const loadData = useCallback(
-    async (currencyOverride?: string) => {
+    async (currencyOverride?: string, targetKey = subjectKey) => {
+      const st: SubjectType = targetKey === "user" ? "user" : "organization";
       try {
-        const [meRes, planRes] = await Promise.all([
-          billingApi.getMe(),
-          billingApi.listPlans(currencyOverride),
+        const sumPromise =
+          st === "organization" ? billingApi.getOrgBilling(targetKey) : billingApi.getMe();
+        if (!subMgmtEnabled) {
+          const sumRes = await sumPromise;
+          setSummary(sumRes);
+          setCatalog(null);
+          return;
+        }
+        const [sumRes, planRes] = await Promise.all([
+          sumPromise,
+          billingApi.listPlans(currencyOverride, st),
         ]);
-        setSummary(meRes);
+        setSummary(sumRes);
         setCatalog(planRes);
         const nextCur = currencyOverride || planRes.default_currency || "CNY";
         setSelectedCurrency(nextCur);
@@ -63,14 +92,31 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
         setLoading(false);
       }
     },
-    [pushToast, t]
+    [pushToast, subMgmtEnabled, subjectKey, t]
   );
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
     setLoading(true);
-    void loadData();
-  }, [open, loadData]);
+    setPendingQuote(null);
+    api
+      .listOrganizations()
+      .then((res) => {
+        if (!cancelled) {
+          setOwnerOrgs(res.items.filter((o) => o.my_role === "OWNER"));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setOwnerOrgs([]);
+        }
+      });
+    void loadData(undefined, subjectKey);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, loadData, subjectKey]);
 
   // Poll QR checkout order status every 3s while pending modal is open
   useEffect(() => {
@@ -93,8 +139,9 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
 
   const handleCurrencyChange = async (cur: string) => {
     setSelectedCurrency(cur);
+    if (!subMgmtEnabled) return;
     try {
-      const planRes = await billingApi.listPlans(cur);
+      const planRes = await billingApi.listPlans(cur, subjectType);
       setCatalog(planRes);
       const validChannels = planRes.channels.filter((c) =>
         c.supported_currencies.includes(cur)
@@ -105,38 +152,66 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
     }
   };
 
-  const handleCheckout = async (plan: BillingPlan) => {
+  const handleRequestQuote = async (plan: BillingPlan) => {
+    if (!checkoutEnabled) return;
     const priceInfo = resolvePriceCents(plan, billingCycle, selectedCurrency);
     if (!priceInfo.supported || priceInfo.cents === null || priceInfo.cents <= 0) return;
     if (!selectedChannel) {
-      pushToast({
-        message: t("billing.user.noChannel"),
-        tone: "warn",
-      });
+      pushToast({ message: t("billing.user.noChannel"), tone: "warn" });
       return;
     }
 
     setSubmittingPlanId(plan.plan_id);
     try {
-      const idemKey = `chk_${plan.plan_id}_${billingCycle}_${selectedCurrency}_${Date.now()}`;
+      const res = await billingApi.quoteCheckout({
+        subject_type: subjectType,
+        subject_id: subjectId,
+        plan_id: plan.plan_id,
+        billing_cycle: billingCycle,
+        currency: selectedCurrency,
+      });
+      setPendingQuote({ plan, quote: res.quote, ackDecrease: false });
+    } catch (err) {
+      pushToast({
+        message: formatFriendlyError(err, t("billing.user.checkoutFailed")),
+        tone: "warn",
+      });
+    } finally {
+      setSubmittingPlanId(null);
+    }
+  };
+
+  const handleConfirmCheckout = async () => {
+    if (!pendingQuote || !pendingQuote.quote.eligible) return;
+    const { plan, quote, ackDecrease } = pendingQuote;
+    if (quote.requires_quota_decrease_ack && !ackDecrease) return;
+    setSubmittingPlanId(plan.plan_id);
+    try {
+      const idemKey = `chk_${subjectType}_${plan.plan_id}_${billingCycle}_${selectedCurrency}_${Date.now()}`;
       const res = await billingApi.checkout(
         {
+          subject_type: subjectType,
+          subject_id: subjectId,
           plan_id: plan.plan_id,
           billing_cycle: billingCycle,
           payment_channel: selectedChannel,
           currency: selectedCurrency,
+          quote_snapshot_hash: quote.quote_snapshot_hash,
+          ack_quota_decrease: ackDecrease,
         },
         idemKey
+      );
+      setPendingQuote(null);
+      const amountLabel = formatBillingPrice(
+        quote.amount_cents,
+        quote.currency,
+        catalog?.enabled_currencies
       );
       if (res.checkout_mode === "qrcode" && res.qr_code_url) {
         setActiveCheckout({
           orderId: res.order_id,
           planName: plan.display_name,
-          amountLabel: formatBillingPrice(
-            priceInfo.cents,
-            selectedCurrency,
-            catalog?.enabled_currencies
-          ),
+          amountLabel,
           channelId: res.channel,
           res,
           paid: false,
@@ -148,11 +223,7 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
         setActiveCheckout({
           orderId: res.order_id,
           planName: plan.display_name,
-          amountLabel: formatBillingPrice(
-            priceInfo.cents,
-            selectedCurrency,
-            catalog?.enabled_currencies
-          ),
+          amountLabel,
           channelId: res.channel,
           res,
           paid: false,
@@ -184,6 +255,28 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
 
   return (
     <div className="flex flex-col gap-5">
+      {ownerOrgs.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2">
+          <span className="text-[11px] font-medium text-[#475569]">
+            {t("billing.subject.switcherLabel")}
+          </span>
+          <CueSelect
+            ariaLabel={t("billing.subject.switcherLabel")}
+            size="sm"
+            value={subjectKey}
+            onValueChange={(nextKey) => {
+              setSubjectKey(nextKey);
+              setPendingQuote(null);
+              setLoading(true);
+            }}
+            options={[
+              { value: "user", label: t("billing.subject.user") },
+              ...ownerOrgs.map((o) => ({ value: o.org_id, label: `${o.name} (${t("billing.subject.organization")})` })),
+            ]}
+          />
+        </div>
+      )}
+
       {ent && sub && (
         <div className="rounded-xl border border-[#CBD5E1] bg-gradient-to-br from-[#F8FAFC] via-white to-[#ECFEFF]/50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -231,11 +324,19 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
               </div>
             </div>
             <div className="rounded-lg border border-[#E2E8F0] bg-white p-2.5">
-              <div className="text-[10px] text-[#64748B]">{t("billing.user.quotaMembers")}</div>
+              <div className="text-[10px] text-[#64748B]">
+                {subjectType === "organization"
+                  ? t("billing.user.quotaOrgSeats")
+                  : t("billing.user.quotaMembers")}
+              </div>
               <div className="font-mono-num mt-0.5 text-xs font-semibold text-[#0F172A]">
-                {ent.max_team_members !== null
-                  ? t("billing.user.quotaMembersVal", { count: ent.max_team_members })
-                  : t("billing.user.unlimited")}
+                {subjectType === "organization"
+                  ? ent.max_org_seats !== null
+                    ? `${ent.seat_count ?? 0} / ${ent.max_org_seats}`
+                    : t("billing.user.unlimited")
+                  : ent.max_team_members !== null
+                    ? t("billing.user.quotaMembersVal", { count: ent.max_team_members })
+                    : t("billing.user.unlimited")}
               </div>
             </div>
             <div className="rounded-lg border border-[#E2E8F0] bg-white p-2.5">
@@ -258,6 +359,130 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
         </div>
       )}
 
+      {!subMgmtEnabled && (
+        <div className="flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-[11px] text-[#475569]">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-[#0E7490]" />
+          <span>{t("billing.user.freeHostedReadonly")}</span>
+        </div>
+      )}
+
+      {subMgmtEnabled && !checkoutEnabled && (
+        <div className="flex items-center gap-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-[11px] text-[#92400E]">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>{t("billing.user.checkoutPausedNotice")}</span>
+        </div>
+      )}
+
+      {pendingQuote && (
+        <div className="rounded-xl border border-[#0E7490] bg-[#ECFEFF]/50 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-sm font-semibold text-[#0F172A]">
+              {t("billing.quote.title", {
+                plan: pendingQuote.quote.plan_name,
+                kind: pendingQuote.quote.order_kind,
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => setPendingQuote(null)}
+              className="text-[11px] text-[#64748B] hover:text-[#0F172A]"
+            >
+              {t("common.action.cancel")}
+            </button>
+          </div>
+          {!pendingQuote.quote.eligible ? (
+            <p className="mt-2 text-xs text-[#B91C1C]">
+              {pendingQuote.quote.reason_message || t("billing.quote.ineligible")}
+            </p>
+          ) : (
+            <div className="mt-3 flex flex-col gap-2 text-xs text-[#334155]">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <div>
+                  <span className="text-[#64748B]">{t("billing.quote.standardPrice")}: </span>
+                  <strong className="font-mono-num">
+                    {formatBillingPrice(
+                      pendingQuote.quote.standard_price_cents,
+                      pendingQuote.quote.currency,
+                      currencies
+                    )}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-[#64748B]">{t("billing.quote.creditApplied")}: </span>
+                  <strong className="font-mono-num">
+                    {formatBillingPrice(
+                      pendingQuote.quote.credit_applied_cents,
+                      pendingQuote.quote.currency,
+                      currencies
+                    )}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-[#64748B]">{t("billing.quote.netDue")}: </span>
+                  <strong className="font-mono-num text-[#0E7490]">
+                    {formatBillingPrice(
+                      pendingQuote.quote.amount_cents,
+                      pendingQuote.quote.currency,
+                      currencies
+                    )}
+                  </strong>
+                </div>
+              </div>
+              {pendingQuote.quote.projected_period_end && (
+                <div className="text-[11px] text-[#475569]">
+                  {t("billing.quote.projectedEnd", {
+                    date: formatIntlDate(new Date(pendingQuote.quote.projected_period_end), {
+                      year: "numeric",
+                      month: "2-digit",
+                      day: "2-digit",
+                    }),
+                  })}
+                </div>
+              )}
+              {pendingQuote.quote.quota_decreases.length > 0 && (
+                <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-2.5 text-[11px] text-[#92400E]">
+                  <div className="font-semibold">{t("billing.quote.decreaseHeading")}</div>
+                  <ul className="mt-1 list-disc pl-4">
+                    {pendingQuote.quote.quota_decreases.map((d) => (
+                      <li key={d.field}>
+                        {d.field}: {String(d.current_limit ?? t("billing.user.unlimited"))} →{" "}
+                        {String(d.new_limit ?? t("billing.user.unlimited"))}
+                      </li>
+                    ))}
+                  </ul>
+                  {pendingQuote.quote.requires_quota_decrease_ack && (
+                    <label className="mt-2 flex items-center gap-2 font-medium">
+                      <input
+                        type="checkbox"
+                        checked={pendingQuote.ackDecrease}
+                        onChange={(e) =>
+                          setPendingQuote({ ...pendingQuote, ackDecrease: e.target.checked })
+                        }
+                      />
+                      <span>{t("billing.quote.decreaseAckLabel")}</span>
+                    </label>
+                  )}
+                </div>
+              )}
+              <div className="mt-1 flex justify-end">
+                <button
+                  type="button"
+                  disabled={
+                    submittingPlanId === pendingQuote.plan.plan_id ||
+                    (pendingQuote.quote.requires_quota_decrease_ack && !pendingQuote.ackDecrease)
+                  }
+                  onClick={() => void handleConfirmCheckout()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#0E7490] px-3.5 py-1.5 font-medium text-white disabled:opacity-40"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {t("billing.quote.confirmPay")}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {activeCheckout && (
         <BillingCheckoutModal
           activeCheckout={activeCheckout}
@@ -270,22 +495,27 @@ export function BillingTab({ open, onChanged }: BillingSettingsTabProps) {
         />
       )}
 
-      <BillingPlanCards
-        plans={catalog?.plans || []}
-        sub={sub}
-        billingCycle={billingCycle}
-        setBillingCycle={setBillingCycle}
-        selectedCurrency={selectedCurrency}
-        onCurrencyChange={(cur) => void handleCurrencyChange(cur)}
-        currencies={currencies}
-        availableChannels={availableChannels}
-        selectedChannel={selectedChannel}
-        setSelectedChannel={setSelectedChannel}
-        submittingPlanId={submittingPlanId}
-        onCheckout={(plan) => void handleCheckout(plan)}
-      />
+      {subMgmtEnabled && (
+        <BillingPlanCards
+          plans={catalog?.plans || []}
+          sub={sub}
+          billingCycle={billingCycle}
+          setBillingCycle={setBillingCycle}
+          selectedCurrency={selectedCurrency}
+          onCurrencyChange={(cur) => void handleCurrencyChange(cur)}
+          currencies={currencies}
+          availableChannels={availableChannels}
+          selectedChannel={selectedChannel}
+          setSelectedChannel={setSelectedChannel}
+          submittingPlanId={submittingPlanId}
+          checkoutEnabled={checkoutEnabled}
+          onCheckout={(plan) => void handleRequestQuote(plan)}
+        />
+      )}
 
-      {summary && <BillingOrdersList orders={summary.orders} currencies={currencies} />}
+      {subMgmtEnabled && summary?.orders && (
+        <BillingOrdersList orders={summary.orders} currencies={currencies} />
+      )}
     </div>
   );
 }

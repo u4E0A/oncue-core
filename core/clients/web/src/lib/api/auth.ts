@@ -5,7 +5,10 @@ import type {
   DirectoryUser,
   InvitePreview,
   LLMModelsResponse,
+  MyInvitesResponse,
   NotificationCategory,
+  OrganizationMember,
+  ScopeMember,
   User,
   UserNotificationItem,
 } from "../types";
@@ -13,18 +16,38 @@ import { request } from "./http";
 
 export const authApi = {
   capabilities: () => request<Capabilities>("/api/v1/capabilities"),
-  me: () => request<{ principal_type: string; user: User }>("/api/v1/auth/me"),
-  login: (username_or_email: string, password: string, invite_code?: string) =>
+  me: () => request<{ principal_type: string; bot_kind?: string | null; user: User }>("/api/v1/auth/me"),
+  getMyUsage: () => request<{ ai_quota: AIQuotaInfo; [k: string]: unknown }>("/api/v1/me/usage"),
+  getMyInvites: () => request<MyInvitesResponse>("/api/v1/me/invites"),
+  acceptTargetedInvite: (inviteId: string) =>
+    request<{ scope_id: string; member?: ScopeMember; reclaimed_tasks: number }>(
+      `/api/v1/me/invites/${encodeURIComponent(inviteId)}/accept`,
+      { method: "POST" }
+    ),
+  declineTargetedInvite: (inviteId: string) =>
+    request<{ invite_id: string; status: string }>(
+      `/api/v1/me/invites/${encodeURIComponent(inviteId)}/decline`,
+      { method: "POST" }
+    ),
+  acceptOrgInvite: (inviteId: string) =>
+    request<{ member: OrganizationMember }>(
+      `/api/v1/me/org-invites/${encodeURIComponent(inviteId)}/accept`,
+      { method: "POST" }
+    ),
+  declineOrgInvite: (inviteId: string) =>
+    request<{ invite: Record<string, unknown> }>(
+      `/api/v1/me/org-invites/${encodeURIComponent(inviteId)}/decline`,
+      { method: "POST" }
+    ),
+  login: (username_or_email: string, password: string) =>
     request<{
       user: User;
       session_token: string;
-      invite_claimed?: { scope_id: string; reclaimed_tasks: number } | null;
     }>("/api/v1/auth/login", {
       method: "POST",
       body: JSON.stringify({
         username_or_email,
         password,
-        invite_code: invite_code || undefined,
       }),
     }),
   register: (payload: {
@@ -88,7 +111,7 @@ export const authApi = {
   searchUsers: (q: string, scopeId?: string) => {
     const qs = new URLSearchParams({ q });
     if (scopeId) qs.set("scope_id", scopeId);
-    return request<{ items: DirectoryUser[] }>(`/api/v1/users/search?${qs}`);
+    return request<{ is_org_roster?: boolean; items: DirectoryUser[] }>(`/api/v1/users/search?${qs}`);
   },
   changePassword: (payload: {
     current_password: string;

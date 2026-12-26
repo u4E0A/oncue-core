@@ -35,6 +35,7 @@ async def parse_task_negotiation(
     async with user_ai_call(
         container,
         principal,
+        scope_id=ctx["task"].scope_id,
         role="negotiation",
         prompt_key="task_negotiation_parse",
         unconfigured_detail=t("neg.unconfigured_parse"),
@@ -158,6 +159,7 @@ async def generate_task_negotiation_ai_suggestions(
     async with user_ai_call(
         container,
         principal,
+        scope_id=ctx["task"].scope_id,
         role="negotiation",
         prompt_key="task_negotiation_suggest",
         unconfigured_detail=t("neg.unconfigured_suggest"),

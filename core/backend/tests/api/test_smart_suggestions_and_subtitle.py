@@ -31,7 +31,9 @@ async def _register(client: httpx.AsyncClient, username: str, display_name: str)
     )
     assert resp.status_code == 200, resp.text
     data = resp.json()
-    return data["user"]["user_id"], {"Authorization": f"Bearer {data['session_token']}"}
+    hdr = {"Authorization": f"Bearer {data['session_token']}"}
+    await client.patch("/api/v1/me/preferences", json={"direct_add_policy": "anyone"}, headers=hdr)
+    return data["user"]["user_id"], hdr
 
 
 def test_default_site_subtitle_and_migration_0008_upgrade(tmp_path: Path) -> None:
@@ -74,7 +76,8 @@ class _FakeSuggestClient:
     neg_out: AINegotiationSuggestionsOutput
     assign_out: AITaskSuggestionsOutput
 
-    def is_configured(self) -> bool:
+    def is_configured(self, role: str = "extraction") -> bool:
+        del role
         return True
 
     async def generate_structured(self, *, output_schema: type[Any], **kwargs: Any) -> Any:
@@ -94,6 +97,10 @@ class _FakeSuggestProvider:
         self._client = _FakeSuggestClient(neg_out=neg_out, assign_out=assign_out)
 
     def for_user(self, user_id: str | None) -> _FakeSuggestClient:
+        return self._client
+
+    def for_principal(self, principal: Any, *, scope_id: str | None = None) -> _FakeSuggestClient:
+        del principal, scope_id
         return self._client
 
 
