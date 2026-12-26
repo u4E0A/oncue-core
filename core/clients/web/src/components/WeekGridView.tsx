@@ -137,6 +137,19 @@ export function WeekGridView({
 
   const totalH = hours.length * PX_PER_HOUR;
   const weekRangeLabel = `${days[0].dateLabel} – ${days[6].dateLabel}`;
+  const weekOffsetPrefix =
+    weekOffset === 0
+      ? null
+      : weekOffset === 1
+        ? t("workspace.week.nextWeek")
+        : weekOffset === -1
+          ? t("workspace.week.lastWeek")
+          : weekOffset > 1
+            ? t("workspace.week.weeksAhead", { count: weekOffset })
+            : t("workspace.week.weeksAgo", { count: Math.abs(weekOffset) });
+  const weekRangeDisplay = weekOffsetPrefix
+    ? `${weekOffsetPrefix} · ${weekRangeLabel}`
+    : weekRangeLabel;
   const currentLineTop = ((nowMinutes - startHour * 60) / 60) * PX_PER_HOUR;
   const nowStamp = `${String(Math.floor(nowMinutes / 60)).padStart(2, "0")}:${String(
     nowMinutes % 60
@@ -144,8 +157,20 @@ export function WeekGridView({
 
   return (
     <div className="relative flex flex-col gap-2.5">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={weekOffset === 0}
+            onClick={resetWeek}
+            className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+              weekOffset === 0
+                ? "cursor-default border-[#E2E8F0] bg-[#F8FAFC] text-[#94A3B8]"
+                : "border-[#A5F3FC] bg-[#ECFEFF] text-[#0E7490] hover:bg-[#CFFAFE]"
+            }`}
+          >
+            {weekOffset === 0 ? t("workspace.week.today") : t("workspace.week.backToThisWeek")}
+          </button>
           <button
             type="button"
             aria-label={t("workspace.week.prev")}
@@ -156,20 +181,13 @@ export function WeekGridView({
           </button>
           <button
             type="button"
-            onClick={resetWeek}
-            className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#0F172A] hover:bg-[#F1F5F9]"
-          >
-            {t("workspace.week.today")}
-          </button>
-          <button
-            type="button"
             aria-label={t("workspace.week.next")}
             onClick={() => shiftWeek(1)}
             className="rounded-lg border border-[#E2E8F0] bg-white p-1.5 text-[#475569] hover:bg-[#F1F5F9]"
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
-          <span className="font-mono-num ml-2 text-xs text-[#64748B]">{weekRangeLabel}</span>
+          <span className="font-mono-num ml-2 text-xs text-[#64748B]">{weekRangeDisplay}</span>
         </div>
 
         <div className="flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white p-0.5 md:hidden">

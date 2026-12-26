@@ -4,6 +4,7 @@ import { AppShell } from "../src/components/AppShell";
 import { GestureDemoScene } from "../src/components/GestureCoach";
 import { ShortcutsModal } from "../src/components/ShortcutsModal";
 import { TaskCardRow } from "../src/components/TaskCardRow";
+import { WeekGridView } from "../src/components/WeekGridView";
 import { AuditLogsTab } from "../src/components/admin/AuditLogsTab";
 import { UsersTab } from "../src/components/admin/UsersTab";
 import { TaskAttachments } from "../src/components/inspector/TaskAttachments";
@@ -566,5 +567,40 @@ describe("Batch 3 UX enhancements", () => {
     ).toBe(true);
     expect(notifCalls).toHaveLength(1);
     expect(notifCalls[0].title).toBe("测试通知");
+  });
+
+  it("9. WeekGridView places reset button before arrows, disables it on current week, and labels offset weeks", () => {
+    useUIStore.setState({ weekOffset: 0 });
+    render(
+      <WeekGridView
+        tasks={[makeTask()]}
+        scopesById={{ team_alpha: makeScope() }}
+        membersMap={{}}
+        currentUserId="u_me"
+        showAssignee={false}
+        onReschedule={vi.fn(async () => {})}
+      />
+    );
+
+    const resetBtn = screen.getByRole("button", { name: "本周" });
+    const prevBtn = screen.getByRole("button", { name: "上一周" });
+    const nextBtn = screen.getByRole("button", { name: "下一周" });
+
+    expect(resetBtn).toBeDisabled();
+    expect(resetBtn.compareDocumentPosition(prevBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(prevBtn.compareDocumentPosition(nextBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/下周 ·/)).not.toBeInTheDocument();
+
+    fireEvent.click(nextBtn);
+    const backBtn = screen.getByRole("button", { name: "回到本周" });
+    expect(backBtn).toBeEnabled();
+    expect(screen.getByText(/下周 ·/)).toBeInTheDocument();
+
+    fireEvent.click(nextBtn);
+    expect(screen.getByText(/2 周后 ·/)).toBeInTheDocument();
+
+    fireEvent.click(backBtn);
+    expect(screen.getByRole("button", { name: "本周" })).toBeDisabled();
+    expect(screen.queryByText(/周后 ·/)).not.toBeInTheDocument();
   });
 });

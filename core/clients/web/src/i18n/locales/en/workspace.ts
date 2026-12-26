@@ -156,6 +156,11 @@ const workspaceEn = {
   // --- Week Grid ---
   "workspace.week.prev": "Previous week",
   "workspace.week.today": "This week",
+  "workspace.week.backToThisWeek": "Back to this week",
+  "workspace.week.lastWeek": "Last week",
+  "workspace.week.nextWeek": "Next week",
+  "workspace.week.weeksAgo": "{count} weeks ago",
+  "workspace.week.weeksAhead": "In {count} weeks",
   "workspace.week.next": "Next week",
   "workspace.week.spanDays": "{count}d",
   "workspace.week.timeCol": "Time",

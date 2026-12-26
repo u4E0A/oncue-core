@@ -159,6 +159,11 @@ const workspaceZh = {
   // --- Week Grid ---
   "workspace.week.prev": "上一周",
   "workspace.week.today": "本周",
+  "workspace.week.backToThisWeek": "回到本周",
+  "workspace.week.lastWeek": "上周",
+  "workspace.week.nextWeek": "下周",
+  "workspace.week.weeksAgo": "{count} 周前",
+  "workspace.week.weeksAhead": "{count} 周后",
   "workspace.week.next": "下一周",
   "workspace.week.spanDays": "{count}天",
   "workspace.week.timeCol": "时间",
