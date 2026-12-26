@@ -18,20 +18,24 @@
 [快速开始](#快速开始) · [完整文档](docs/README.md) · [原生客户端](https://github.com/u4E0A/oncue-client) · [English](README.md)
 
 <br />
-<img alt="OnCue 工作台时间轴" src="docs/assets/workspace-timeline.png" width="880" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/zh-CN/workspace-timeline-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/zh-CN/workspace-timeline-light.png" />
+  <img alt="OnCue 工作台时间轴" src="docs/assets/zh-CN/workspace-timeline-light.png" width="880" />
+</picture>
 <br />
 <table>
   <tr>
     <td align="center" width="33%">
-      <img alt="7 日周视图" src="docs/assets/workspace-week.png" width="280" /><br />
+      <img alt="7 日周视图" src="docs/assets/zh-CN/workspace-week.png" width="280" /><br />
       <sub><b>7 日周视图</b></sub>
     </td>
     <td align="center" width="33%">
-      <img alt="状态看板" src="docs/assets/workspace-board.png" width="280" /><br />
+      <img alt="状态看板" src="docs/assets/zh-CN/workspace-board.png" width="280" /><br />
       <sub><b>状态看板</b></sub>
     </td>
     <td align="center" width="33%">
-      <img alt="待处理与协商" src="docs/assets/workspace-inbox.png" width="280" /><br />
+      <img alt="待处理与协商" src="docs/assets/zh-CN/workspace-inbox.png" width="280" /><br />
       <sub><b>待处理与协商</b></sub>
     </td>
   </tr>

@@ -18,20 +18,24 @@
 [Quick Start](#quick-start) · [Documentation](docs/README.md) · [Native Client](https://github.com/u4E0A/oncue-client) · [简体中文](README.zh-CN.md)
 
 <br />
-<img alt="OnCue workspace timeline" src="docs/assets/workspace-timeline.png" width="880" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/en/workspace-timeline-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/en/workspace-timeline-light.png" />
+  <img alt="OnCue workspace timeline" src="docs/assets/en/workspace-timeline-light.png" width="880" />
+</picture>
 <br />
 <table>
   <tr>
     <td align="center" width="33%">
-      <img alt="7-Day Week Grid" src="docs/assets/workspace-week.png" width="280" /><br />
+      <img alt="7-Day Week Grid" src="docs/assets/en/workspace-week.png" width="280" /><br />
       <sub><b>7-Day Week Grid</b></sub>
     </td>
     <td align="center" width="33%">
-      <img alt="Status Board" src="docs/assets/workspace-board.png" width="280" /><br />
+      <img alt="Status Board" src="docs/assets/en/workspace-board.png" width="280" /><br />
       <sub><b>Status Board</b></sub>
     </td>
     <td align="center" width="33%">
-      <img alt="Inbox &amp; Negotiations" src="docs/assets/workspace-inbox.png" width="280" /><br />
+      <img alt="Inbox &amp; Negotiations" src="docs/assets/en/workspace-inbox.png" width="280" /><br />
       <sub><b>Inbox &amp; Negotiations</b></sub>
     </td>
   </tr>

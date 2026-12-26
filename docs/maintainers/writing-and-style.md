@@ -82,14 +82,14 @@ Do **not** expose internal engineering terms in ordinary user views, general err
 
 ## 6. Screenshot & Visual Asset Guidelines
 
-- Store Web UI screenshots in `oncue-core/docs/assets/` and native client screenshots under `oncue-client/docs/screenshots/` (`desktop/`, `android/`, `ios/`).
+- Store bilingual Web UI screenshots under `oncue-core/docs/assets/{en,zh-CN}/` and native client screenshots under `oncue-client/docs/screenshots/{desktop,android}/{en,zh-CN}/` (and `ios/{en,zh-CN}/` when added).
 - Use realistic, neutral synthetic team schedules (no personal real emails, domains, keys, or placeholder "Lorem ipsum").
-- Capture both light and dark themes when possible (for example, current Web assets under `oncue-core/docs/assets/` are `workspace-{timeline,week,board,inbox}.png`) and embed light/dark pairs with GitHub `<picture>` markup:
+- Capture both light and dark themes when possible (for example, Web assets under `oncue-core/docs/assets/{en,zh-CN}/` are `workspace-timeline-{light,dark}.png` and `workspace-{week,board,inbox}.png`) and embed matching-language screenshots in `README.md` (`en/`) and `README.zh-CN.md` (`zh-CN/`), using GitHub `<picture>` markup for light/dark hero pairs:
 
 ```html
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workspace-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/workspace-light.png" />
-  <img alt="OnCue workspace timeline" src="docs/assets/workspace-light.png" width="880" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/en/workspace-timeline-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/en/workspace-timeline-light.png" />
+  <img alt="OnCue workspace timeline" src="docs/assets/en/workspace-timeline-light.png" width="880" />
 </picture>
 ```
