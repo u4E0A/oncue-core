@@ -201,6 +201,7 @@ async def test_live_llm_multilingual_eval_suite(
                             m["display_name"],
                             list(m["aliases"]),
                             MemberStatus.ACTIVE,
+                            role="OWNER" if m["key"] == speaker_key else "MEMBER",
                             username=m["username"],
                         )
                     )
@@ -236,8 +237,8 @@ async def test_live_llm_multilingual_eval_suite(
                 uow_factory=uow_factory,
                 clock=fixed_clock,
                 id_gen=id_gen,
-                llm_factory=lambda _uid, p=provider: p,
-                llm_configured_fn=lambda _uid: True,
+                llm_factory=lambda _p, _s, p=provider: p,
+                llm_configured_fn=lambda _p, _s: True,
                 task_service=task_svc,
                 fact_service=fact_svc,
                 rebalance_service=reb_svc,
