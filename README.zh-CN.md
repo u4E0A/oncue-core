@@ -46,7 +46,7 @@
 - **确定性内核，AI 按需开启**：不配置大模型、也没有演示兜底数据时，建卡、排期、拖拽改期、转派和状态流转均可完整使用。需要拆解长聊天记录或生成改期方案时，再接入 DeepSeek、OpenAI 或本地 Ollama。
 - **跨团队保密协调**：多个工作区出现时段重叠时，系统仅交换脱敏后的忙闲时段。外部团队看不到你的任务标题、负责人和内部说明。
 - **依赖与冲突校验**：自动拦截环形前置依赖，只有前序全部完成后才解锁后续任务；保存改期前可预览下游影响，误点完成支持 5 秒内撤销。
-- **单机开箱即用，也可按需扩展**：默认单容器 + SQLite + 本地附件目录，团队扩大后可切换 PostgreSQL、MySQL、Amazon S3 或 MinIO。
+- **单机即可运行，按需扩展存储**：默认单容器 + SQLite + 本地附件目录，团队扩大后可切换 PostgreSQL、MySQL、Amazon S3 或 MinIO。
 
 ---
 
@@ -56,7 +56,7 @@
 - **中英双语界面**：服务端与 Web 端均内置 English 与简体中文，支持随浏览器语言自动切换，并提供新增语言适配指南。
 - **多语种录入与对照核对**：支持中/英/日混合文本拆解，内置成员歧义保护，保存前可对照原文逐条确认负责人、时间与依赖。
 - **清晰的协作流转与附件预览**：支持工作区角色、成员移除与待认领席位邀请，区分直接拒绝与改期/转派协商，支持共享项目资料以及带安全图片预览和剪贴板粘贴截图的任务附件。
-- **组织治理、隐私与 Bot 隔离**：通过轻量组织集中管理成员席位、工作区纳管/移出与审计日志（管理员须显式加入工作区并记审计）；默认启用组织外隐私保护与确认邀请；区分个人 Bot、工作区 Bot 与组织 Bot 并严格隔离授权边界。
+- **轻量组织、隐私控制与 Bot 授权**：可用组织统一管理成员席位、工作区归属和审计记录，组织管理员需显式加入工作区才可查看内容；对外默认仅按完整用户名搜索，被拉入外部工作区前需本人确认；个人、工作区和组织三类 Bot 均按明确授权隔离范围。
 - **安全与开放集成**：内置邮件自助找回密码、滑动窗口限流、出站 SSRF 防护、二次验证 `/admin` 管理后台，以及 OpenAPI `/api/v1`、实时同步（支持可选 Redis 多实例协调）、HMAC-SHA256 Webhook、`.ics` 日历订阅、MCP（`oncue mcp`）与 Python 插件扩展点。
 
 ---
@@ -65,7 +65,7 @@
 
 ### Docker 一键运行（推荐）
 
-官方多架构镜像（`linux/amd64`、`linux/arm64`）同步发布至 Docker Hub（`u4e0a/oncue:latest`）与 GHCR（`ghcr.io/u4e0a/oncue:latest`），标签与 Release 版本对齐（如 `:v0.3.2`）：
+官方多架构镜像（`linux/amd64`、`linux/arm64`）同步发布至 Docker Hub（`u4e0a/oncue:latest`）与 GHCR（`ghcr.io/u4e0a/oncue:latest`），标签与 Release 版本对齐（如 `:v0.4.0`）：
 
 ```bash
 docker run -d \
@@ -88,9 +88,9 @@ docker compose up -d
 curl -s http://127.0.0.1:8000/readyz
 ```
 
-可通过 `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.3.2` 锁定版本或切换镜像源；本地源码构建时追加 `--build`（`docker compose up -d --build`）。
+可通过 `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.4.0` 锁定版本或切换镜像源；本地源码构建时追加 `--build`（`docker compose up -d --build`）。
 
-访问 `http://127.0.0.1:8000` 创建首个管理员账号即可开始使用。PostgreSQL / MySQL / MinIO 编排文件（`docker-compose.*.yml`）和 Nginx/Caddy HTTPS 反向代理示例见 [容器部署与反向代理指南](docs/guides/deployment.md)。
+访问 `http://127.0.0.1:8000` 创建首个管理员账号即可开始使用。PostgreSQL / MySQL / MinIO 与 Redis 多实例编排文件（`docker-compose.*.yml`）和 Nginx/Caddy HTTPS 反向代理示例见 [容器部署与反向代理指南](docs/guides/deployment.md)。
 
 ### 源码安装与运行
 
@@ -162,7 +162,7 @@ npm --prefix core/clients/web run build
 # 后端 lint、严格类型检查与离线测试套件
 .\.venv\Scripts\python.exe -m ruff check core\backend
 .\.venv\Scripts\python.exe -m mypy --config-file core\backend\pyproject.toml core\backend\oncue
-.\.venv\Scripts\python.exe -m pytest core\backend\tests -m "not live_llm and not live_db and not live_s3" -v
+.\.venv\Scripts\python.exe -m pytest core\backend\tests -m "not live_llm and not live_db and not live_s3 and not live_redis" -v
 
 # 前端类型检查、单测、生产构建与分包检查
 npm --prefix core/clients/web run typecheck

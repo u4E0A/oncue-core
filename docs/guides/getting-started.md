@@ -13,7 +13,7 @@ This guide walks through local setup inside an isolated environment, onboarding 
 
 ### Environment Setup (Project-Isolated)
 
-OnCue keeps its Python environment in `.venv/` and local SQLite/blob data in `.data/`. Optional PostgreSQL, MySQL, and S3/MinIO drivers install inside `.venv/` via package extras (`[databases]`, `[s3]`, `[all]`).
+OnCue keeps its Python environment in `.venv/` and local SQLite/blob data in `.data/`. Optional PostgreSQL, MySQL, S3/MinIO, and Redis drivers install inside `.venv/` via package extras (`[databases]`, `[s3]`, `[redis]`, `[all]`).
 
 <details open>
 <summary><b>macOS / Linux (bash / zsh)</b></summary>
@@ -65,7 +65,9 @@ OnCue uses one unified account model for both solo use and teams:
    - Assign tasks to pending seats right away (marked **Not joined**).
 3. **Invite collaborators and manage membership**:
    - Generate an invite link for the workspace or a specific pending seat (`/?invite=oc_inv_...`).
-   - Opening the link previews the inviter, workspace name, and waiting task count. After registering or signing in, the pending seat converts into the active account with all assigned tasks intact.
+   - Opening the link previews the inviter, workspace name, and waiting task count. Registration and sign-in do not auto-join workspaces or auto-claim pending seats; after signing in, confirm joining from the invite link or Inbox so the pending seat converts into your active account with all assigned tasks intact.
+   - Outside-organization discovery and adds default to exact username matching (`exact_username`) and confirmation before joining (`confirm_always`), configurable under **Settings -> Account**.
+   - Use **Organizations** to group multiple workspaces with shared member rosters, seat tracking, auditable admin access, and workspace adopt/detach transfers.
    - Workspace owners and admins can rename workspaces inline, inspect cross-workspace visibility rules, remove members, or leave non-personal workspaces from the same panel (the sole owner cannot leave until ownership is transferred).
 4. **Password recovery**: If SMTP is configured in the admin console, users can reset forgotten passwords via email from the sign-in screen.
 
@@ -88,7 +90,7 @@ To enable natural-language parsing, goal breakdown, and optional AI suggestions:
 
 1. Open **Admin console (`/admin`) -> AI models** (or **Settings -> AI service** when per-user keys are enabled).
 2. Enter the OpenAI-compatible **Base URL**, click **Fetch models** to populate the selector (or type a model ID manually), and enter your **API Key**:
-   - **DeepSeek**: Base URL `https://api.deepseek.com`, Model `deepseek-chat` (or `deepseek-reasoner`).
+   - **DeepSeek**: Base URL `https://api.deepseek.com/v1`, Model `deepseek-flash` (or `deepseek-v4-pro`).
    - **OpenAI**: Base URL `https://api.openai.com/v1`, Model `gpt-4o-mini` (or `gpt-4.1-mini`).
    - **Local Ollama**: Base URL `http://127.0.0.1:11434/v1`, Model `qwen2.5:14b`. Loopback hosts (`127.0.0.1`, `localhost`, `::1`) require no API key and are allowed by default for **admin or `.env` configuration**. User-level BYOK blocks loopback and private IPs unless `ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=true`.
 3. Optionally choose separate models for **Planning** and **Negotiation**.

@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | ------- | --------- |
-| `0.3.x` (`main`) | Yes |
+| `0.4.x` (`main`) | Yes |
 
 ## Reporting a Vulnerability
 
@@ -32,8 +32,9 @@ OnCue treats cross-team privacy isolation and credential hygiene as core invaria
 - **Encryption at Rest**: User BYOK LLM API keys, outbound webhook HMAC secrets, and admin SMTP credentials stored in SQLite, PostgreSQL, or MySQL are encrypted with symmetric **Fernet** (`ONCUE_SECRET_KEY`, or auto-generated `.data/.secret_key` with `0600` permissions on first startup).
 - **Scoped Token Model (`Principal`)**:
   - `oc_pat_*`: User-scoped personal access token stored as a SHA-256 hash (plaintext shown once on creation).
-  - `oc_bot_*`: Scope-restricted integration token; blocked from `personal/{user_id}` scopes (`ForbiddenScopeError`).
+  - `oc_bot_*`: Scoped integration token split into `personal`, `workspace`, and `organization` kinds with explicit per-workspace grant records (`bot_scope_grants`). Explicitly authorized Personal Bots may access `personal/{user_id}` and default to draft-only runs requiring human `resume` (`BOT_SELF_APPROVAL_DENIED` on Bot self-approval); Workspace and Organization Bots remain blocked from `/me/*` and `personal/*` and never load a creator's personal BYOK keys.
   - `oc_brg_*`: Single-card contract token isolated to `FederationBridge`.
+- **Organization Controls & Real-Time Revocation**: High-risk organization mutations (ownership transfer, workspace adopt/detach, archive) require single-shot `current_password` verification on the request without creating a parallel session system. Revoking a user session, workspace membership, or Bot grant immediately disconnects matching active SSE streams (including across replicas when Redis coordination is enabled).
 - **Availability Radar Redaction**: `ScheduleService.get_member_radar` strips source `scope_id`, team names, and task titles, returning only `(start_at, end_at, rigidity)` and free slot windows. Cross-team `RebalanceTransaction` requests conceal Team B details from Team A.
 - **Webhook & Bridge Signature Verification**:
   - Outbound webhooks send `X-OnCue-Timestamp` and `X-OnCue-Signature-256` (`sha256=<hmac_hex>` over `f"{ts}." + raw_body`).

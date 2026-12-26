@@ -137,9 +137,9 @@ Declare your adapters in your plugin package's `pyproject.toml`:
 ```toml
 [project]
 name = "oncue-plugin-custom"
-version = "0.1.0"
+version = "0.4.0"
 requires-python = ">=3.11"
-dependencies = ["oncue>=0.1.0"]
+dependencies = ["oncue>=0.4.0"]
 
 [project.entry-points."oncue.parsers.ingest"]
 vtt = "oncue_plugin_custom.parsers:VttTranscriptParser"

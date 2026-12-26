@@ -144,7 +144,7 @@ The Web SPA (`core/clients/web/src/i18n/`) splits translations by locale **and**
 ./.venv/bin/python -m ruff check core/backend
 ./.venv/bin/python -m mypy --config-file core/backend/pyproject.toml core/backend/oncue
 ./.venv/bin/python -m pytest core/backend/tests/test_architecture_boundaries.py core/backend/tests/api/test_i18n.py -v
-./.venv/bin/python -m pytest core/backend/tests -m "not live_llm and not live_db and not live_s3" -v
+./.venv/bin/python -m pytest core/backend/tests -m "not live_llm and not live_db and not live_s3 and not live_redis" -v
 
 # Web checks & bundle verification
 npm --prefix core/clients/web run typecheck
@@ -163,7 +163,7 @@ npm --prefix core/clients/web run verify:bundle
 .\.venv\Scripts\python.exe -m ruff check core\backend
 .\.venv\Scripts\python.exe -m mypy --config-file core\backend\pyproject.toml core\backend\oncue
 .\.venv\Scripts\python.exe -m pytest core\backend\tests\test_architecture_boundaries.py core\backend\tests\api\test_i18n.py -v
-.\.venv\Scripts\python.exe -m pytest core\backend\tests -m "not live_llm and not live_db and not live_s3" -v
+.\.venv\Scripts\python.exe -m pytest core\backend\tests -m "not live_llm and not live_db and not live_s3 and not live_redis" -v
 
 # Web checks & bundle verification
 npm --prefix core/clients/web run typecheck

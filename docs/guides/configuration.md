@@ -78,7 +78,7 @@ OnCue runs all core scheduling, dependency checks, inbox triage, attachments, an
 
 | Provider | Base URL Example | Model Example | Notes |
 | -------- | ---------------- | ------------- | ----- |
-| **DeepSeek** | `https://api.deepseek.com` | `deepseek-chat`, `deepseek-reasoner` | Handles `reasoning_content` connection checks and automatic JSON schema fallback |
+| **DeepSeek** | `https://api.deepseek.com/v1` | `deepseek-flash`, `deepseek-v4-pro` | Handles `reasoning_content` connection checks and automatic JSON schema fallback |
 | **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini`, `gpt-4.1-mini` | Supports separate capture / planning / negotiation model overrides |
 | **Ollama (Local)** | `http://127.0.0.1:11434/v1` | `qwen2.5:14b`, `llama3.1` | No API key needed on loopback hosts (`127.0.0.1`, `localhost`, `::1`); allowed by default for admin/`.env` config only (user BYOK blocks loopback unless `ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=true`) |
 | **OpenRouter / vLLM** | OpenAI-compatible URL | Provider model ID | Standard Chat Completions with structured JSON output |

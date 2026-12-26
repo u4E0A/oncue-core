@@ -28,6 +28,6 @@ Paste the commands you ran and observed output summaries:
 ```text
 - ruff check core/backend:
 - mypy --config-file core/backend/pyproject.toml core/backend/oncue:
-- pytest core/backend/tests -m "not live_llm and not live_db and not live_s3":
+- pytest core/backend/tests -m "not live_llm and not live_db and not live_s3 and not live_redis":
 - npm --prefix core/clients/web run typecheck && test && build:
 ```

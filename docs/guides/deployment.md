@@ -6,12 +6,12 @@ OnCue packages the FastAPI HTTP/SSE/MCP server, LangGraph checkpoint runtime, mu
 
 ## 1. Docker Compose Quick Start (Recommended)
 
-The repository root provides [`Dockerfile`](../../Dockerfile), [`.dockerignore`](../../.dockerignore), [`docker-compose.yml`](../../docker-compose.yml), and optional Compose files for PostgreSQL, MySQL, and MinIO.
+The repository root provides [`Dockerfile`](../../Dockerfile), [`.dockerignore`](../../.dockerignore), [`docker-compose.yml`](../../docker-compose.yml), and optional Compose files for PostgreSQL, MySQL, MinIO, and Redis multi-instance deployments.
 
 ### Multi-Stage Image Layout
 
 1. **`web-builder` (`node:22-slim` with `--platform=$BUILDPLATFORM`)**: Installs dependencies via `npm ci` and builds [`core/clients/web`](../../core/clients/web) into static assets (`vite build`) natively on the build host.
-2. **`runtime` (`python:3.12-slim`)**: Installs [`core/backend`](../../core/backend) (`ONCUE_EXTRAS=all` by default, including PostgreSQL, MySQL, and `boto3`), copies built frontend assets to `/app/web-dist` (`ONCUE_STATIC_DIST_DIR=/app/web-dist`), runs as non-root `oncue` (`UID 1000`), and persists state under `/data` (`ONCUE_DATA_DIR=/data`).
+2. **`runtime` (`python:3.12-slim`)**: Installs [`core/backend`](../../core/backend) (`ONCUE_EXTRAS=all` by default, including PostgreSQL, MySQL, `boto3`, and `redis`), copies built frontend assets to `/app/web-dist` (`ONCUE_STATIC_DIST_DIR=/app/web-dist`), runs as non-root `oncue` (`UID 1000`), and persists state under `/data` (`ONCUE_DATA_DIR=/data`).
 
 ### Prebuilt Container Images (Docker Hub & GHCR)
 
@@ -20,7 +20,7 @@ On every tagged release (`v*`), GitHub Actions builds and publishes multi-archit
 - **Docker Hub**: `u4e0a/oncue`
 - **GitHub Container Registry**: `ghcr.io/u4e0a/oncue`
 
-Published tags stay aligned with the GitHub Release tag (for example, releasing `v0.3.2` publishes `:v0.3.2`, `:0.3.2`, `:0.3`, and `:latest`, while pre-release tags such as `v0.2.0-rc.1` omit floating aliases).
+Published tags stay aligned with the GitHub Release tag (for example, releasing `v0.4.0` publishes `:v0.4.0`, `:0.4.0`, `:0.4`, and `:latest`, while pre-release tags such as `v0.4.0-rc.1` omit floating aliases).
 
 ```bash
 # Quick start with the prebuilt image (no local build required)
@@ -33,8 +33,8 @@ docker run -d \
   u4e0a/oncue:latest
 
 # Or pin a specific release tag
-docker pull u4e0a/oncue:v0.3.2
-# Or pull from GHCR: docker pull ghcr.io/u4e0a/oncue:v0.3.2
+docker pull u4e0a/oncue:v0.4.0
+# Or pull from GHCR: docker pull ghcr.io/u4e0a/oncue:v0.4.0
 ```
 
 ### Compose Pull or Build (Default SQLite Stack)
@@ -58,7 +58,7 @@ curl -s http://127.0.0.1:8000/readyz
 Expected `/readyz` response on a fresh volume:
 
 ```json
-{"status":"ready","storage_backend":"sqlite","initialized":false}
+{"status":"ready","storage_backend":"sqlite","coordination_mode":"memory","redis_healthy":true,"initialized":false}
 ```
 
 ### Container Port Binding
@@ -101,8 +101,8 @@ docker compose up -d --build
 Pin a specific published tag with Compose:
 
 ```bash
-ONCUE_IMAGE=u4e0a/oncue:v0.3.2 docker compose pull
-ONCUE_IMAGE=u4e0a/oncue:v0.3.2 docker compose up -d
+ONCUE_IMAGE=u4e0a/oncue:v0.4.0 docker compose pull
+ONCUE_IMAGE=u4e0a/oncue:v0.4.0 docker compose up -d
 ```
 
 ### Direct `docker build` / `docker run` (Without Compose)
@@ -129,7 +129,7 @@ OnCue defaults to zero-config local **SQLite WAL** (`ONCUE_DATABASE_URL=""`), an
 
 ### Docker Compose Stacks for PostgreSQL & MySQL
 
-The default Docker image installs `"core/backend[all]"` (`psycopg[binary]`, `psycopg_pool`, `pymysql`, and `boto3`), so PostgreSQL, MySQL, and S3/MinIO work out of the box.
+The default Docker image installs `"core/backend[all]"` (`psycopg[binary]`, `psycopg_pool`, `pymysql`, `boto3`, and `redis`), so PostgreSQL, MySQL, S3/MinIO, and Redis work out of the box.
 
 > [!WARNING]
 > Before running in production, override the default development passwords (`oncue_change_me` / `root_change_me`) via `ONCUE_PG_PASSWORD`, `ONCUE_MYSQL_PASSWORD`, and `ONCUE_MYSQL_ROOT_PASSWORD`.

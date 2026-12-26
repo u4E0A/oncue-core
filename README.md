@@ -56,7 +56,7 @@
 - **Bilingual UI**: Ships with English and Simplified Chinese interfaces across both the server and Web app, with automatic browser-language detection and a contributor guide for adding locales.
 - **Multilingual intake with review**: Parse Chinese, English, or Japanese chat logs and notes into structured drafts with member disambiguation and side-by-side source review before saving.
 - **Clear team workflows**: Manage workspace roles, member removal, and claimable invite seats. Separate simple declines from reschedule or handoff proposals, link tasks to shared project facts, and upload attachments with safe image previews and clipboard screenshot paste.
-- **Organizations, privacy & Bot isolation**: Group workspaces under lightweight organizations with seat tracking, explicit audit-logged admin joins, outside-organization search/invite privacy defaults, and scoped personal, workspace, and organization Bots.
+- **Organizations, privacy & scoped Bots**: Group workspaces under organizations with seat tracking and auditable admin access. Default privacy rules require exact usernames for search and confirmation before joining external workspaces, while Personal, Workspace, and Organization Bots stay scoped to explicit workspace grants.
 - **Security and open integrations**: Includes self-service email password recovery, built-in rate limiting, outbound SSRF guards, a step-up authenticated `/admin` console, OpenAPI `/api/v1`, live event sync (with optional Redis multi-instance coordination), HMAC-SHA256 webhooks, `.ics` calendar feeds, MCP (`oncue mcp`), and Python plugin entry points.
 
 ---
@@ -65,7 +65,7 @@
 
 ### Docker (Recommended)
 
-Multi-architecture images (`linux/amd64`, `linux/arm64`) are published to Docker Hub (`u4e0a/oncue:latest`) and GHCR (`ghcr.io/u4e0a/oncue:latest`) with tags aligned to each release (such as `:v0.3.2`):
+Multi-architecture images (`linux/amd64`, `linux/arm64`) are published to Docker Hub (`u4e0a/oncue:latest`) and GHCR (`ghcr.io/u4e0a/oncue:latest`) with tags aligned to each release (such as `:v0.4.0`):
 
 ```bash
 docker run -d \
@@ -88,9 +88,9 @@ docker compose up -d
 curl -s http://127.0.0.1:8000/readyz
 ```
 
-Pin a specific tag or GHCR mirror with `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.3.2`, or add `--build` (`docker compose up -d --build`) to build from source.
+Pin a specific tag or GHCR mirror with `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.4.0`, or add `--build` (`docker compose up -d --build`) to build from source.
 
-Open `http://127.0.0.1:8000` to create your first admin account and start your personal and default team workspaces. PostgreSQL, MySQL, and MinIO stacks (`docker-compose.*.yml`) plus Nginx/Caddy HTTPS proxy examples live in [Container Deployment & Reverse Proxy](docs/guides/deployment.md).
+Open `http://127.0.0.1:8000` to create your first admin account and start your personal and default team workspaces. PostgreSQL, MySQL, MinIO, and Redis multi-instance stacks (`docker-compose.*.yml`) plus Nginx/Caddy HTTPS proxy examples live in [Container Deployment & Reverse Proxy](docs/guides/deployment.md).
 
 ### Local Source Install
 
@@ -162,7 +162,7 @@ Full index: [docs/README.md](docs/README.md)
 # Backend lint, strict typing & offline test suite
 ./.venv/bin/python -m ruff check core/backend
 ./.venv/bin/python -m mypy --config-file core/backend/pyproject.toml core/backend/oncue
-./.venv/bin/python -m pytest core/backend/tests -m "not live_llm and not live_db and not live_s3" -v
+./.venv/bin/python -m pytest core/backend/tests -m "not live_llm and not live_db and not live_s3 and not live_redis" -v
 
 # Frontend checks, production build & bundle audit
 npm --prefix core/clients/web run typecheck

@@ -41,7 +41,7 @@ Pass credentials via HttpOnly `oncue_session` cookie or `Authorization: Bearer <
 }
 ```
 
-Common error codes: `VALIDATION_ERROR` (`422`), `UNAUTHORIZED` (`401`), `FORBIDDEN_SCOPE` (`403`), `USER_BYOK_DISABLED` (`403`), `NOT_FOUND` (`404`), `VERSION_CONFLICT` (`409`), `INVALID_STATE_TRANSITION` (`409`), `HARD_LOCK_CONFLICT` (`409`), `IDEMPOTENCY_CONFLICT` (`409`), `PLAN_LIMIT_EXCEEDED` (`403`/`413`), `ATTACHMENT_TOO_LARGE` (`413`), `INPUT_TOO_LARGE` (`413`), `PARSER_FILE_TOO_LARGE` (`413`), `REQUEST_TOO_LARGE` (`413`), `BRIDGE_SIGNATURE_INVALID` (`401`), `CYCLE_DETECTED` (`422`), `RATE_LIMITED` (`429`, includes `Retry-After` header), `AI_QUOTA_EXCEEDED` (`429`), `LLM_NOT_CONFIGURED` (`503`), `LLM_UPSTREAM_ERROR` (`502`).
+Common error codes: `VALIDATION_ERROR` (`422`), `UNAUTHORIZED` (`401`), `FORBIDDEN_SCOPE` (`403`), `USER_BYOK_DISABLED` (`403`), `BOT_SELF_APPROVAL_DENIED` (`403`), `NOT_FOUND` (`404`), `VERSION_CONFLICT` (`409`), `INVALID_STATE_TRANSITION` (`409`), `HARD_LOCK_CONFLICT` (`409`), `IDEMPOTENCY_CONFLICT` (`409`), `PLAN_LIMIT_EXCEEDED` (`403`/`413`), `ATTACHMENT_TOO_LARGE` (`413`), `INPUT_TOO_LARGE` (`413`), `PARSER_FILE_TOO_LARGE` (`413`), `REQUEST_TOO_LARGE` (`413`), `BRIDGE_SIGNATURE_INVALID` (`401`), `CYCLE_DETECTED` (`422`), `RATE_LIMITED` (`429`, includes `Retry-After` header), `AI_QUOTA_EXCEEDED` (`429`), `LLM_NOT_CONFIGURED` (`503`), `COORDINATION_UNAVAILABLE` (`503`), `LLM_UPSTREAM_ERROR` (`502`).
 
 Inspect active server limits (including `max_ingest_chars`, `max_plan_chars`, `max_ingest_chunks`, `max_parser_upload_bytes`, `max_json_body_bytes`, `max_attachment_bytes`, and `max_attachments_per_task`) at any time via `GET /api/v1/capabilities`.
 
@@ -110,7 +110,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/tasks/t_123/actions \
 ### Workspace Governance, Member Management & Task Negotiation
 
 - `PATCH /api/v1/scopes/{scope_id}`: Update workspace settings including `governance_mode` (`FLAT` | `HIERARCHICAL`), `allow_subordinate_direct_decline`, `allow_member_assign_others`, and `allow_subordinate_cancel_superior_task` (`OWNER` / `ADMIN` only).
-- `POST /api/v1/scopes/{scope_id}/members/add-user`: Add an existing registered account directly to a workspace.
+- `POST /api/v1/scopes/{scope_id}/members/add-user`: Add a registered account to a workspace. Outside-organization workspaces follow the target user's `direct_add_policy` (returning `outcome: "pending"` targeted invites by default under `confirm_always`), whereas organization-managed workspaces let org admins or workspace managers assign organization members directly.
 - `PATCH /api/v1/scopes/{scope_id}/members/{member_user_id}/role`: Change member role (`OWNER`, `ADMIN`, `MEMBER`).
 - `DELETE /api/v1/scopes/{scope_id}/members/{member_user_id}`: Remove a member or leave a non-personal workspace (blocks `personal/*` and sole `OWNER` removal while unassigning active tasks).
 - `POST /api/v1/tasks/{task_id}/negotiations/parse`: Parse natural-language assignee negotiation text via LLM (`task_negotiation_parse` prompt) + deterministic ripple impact check without persisting (`503 LLM_NOT_CONFIGURED` if unconfigured).
@@ -124,9 +124,10 @@ curl -X POST http://127.0.0.1:8000/api/v1/tasks/t_123/actions \
 
 ### Task Card Binary Attachments (`local` / `boto3` S3 / MinIO)
 
-- `GET /api/v1/tasks/{task_id}/attachments`: List attachments (`attachment_id`, `filename`, `content_type`, `size_bytes`, `sha256`, `storage_backend`, `download_url`, `created_at`).
+- `GET /api/v1/tasks/{task_id}/attachments`: List attachments (`attachment_id`, `filename`, `content_type`, `size_bytes`, `sha256`, `storage_backend`, `uploader_id`, `resource_owner_type`, `resource_owner_id`, `download_url`, `created_at`).
 - `POST /api/v1/tasks/{task_id}/attachments`: Multipart `file` upload (`tasks:write`). Rejects empty payloads (`422`), payloads exceeding `ONCUE_ATTACHMENT_MAX_BYTES` (`413 ATTACHMENT_TOO_LARGE`), and tasks exceeding `ONCUE_ATTACHMENT_MAX_PER_TASK` (`422`).
 - `GET /api/v1/attachments/{attachment_id}/download?inline=false`: Streams or presign-redirects (`302` when `ONCUE_S3_PRESIGN_DOWNLOAD=true`) the attachment. Sets `X-Content-Type-Options: nosniff`, `ETag`, and RFC 5987 `Content-Disposition`; `?inline=true` permits inline rendering only for safe raster images (`png`, `jpeg`, `webp`, `gif`).
+- `POST /api/v1/attachments/{attachment_id}/transfer`: Transfer an attachment's paying resource owner (`to_owner_type`, `to_owner_id`, `reason`) while preserving `uploader_id` and recording transfer audit history.
 - `DELETE /api/v1/attachments/{attachment_id}`: Deletes metadata and blob (uploader, task creator/assignee, or workspace `OWNER`/`ADMIN`).
 
 ### Sanitized Radar & Ripple Preview
@@ -200,7 +201,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/admin/prompts/ingest_extract/rollback 
 
 ### Capabilities, Admin Operations & Persistent Notifications
 
-- `GET /api/v1/capabilities`: Exposes `site` branding (`site_name`, `site_subtitle`, `public_base_url`, `announcement_banner`, `footer_text`, `icp_number`, `icp_url`, `default_timezone`, `default_locale`), `i18n` (`default_locale`, `supported_locales`), `storage_backend`, `blob_backend`, `max_attachment_bytes`, `max_attachments_per_task`, `limits`, `llm_configured` / `llm_source` / `llm_roles`, `features`, `plugins`, `quota_enforcement_enabled`, and `commercial` extension state (`edition`, `billing_enabled`, `extensions`).
+- `GET /api/v1/capabilities`: Exposes `site` branding (`site_name`, `site_subtitle`, `public_base_url`, `announcement_banner`, `footer_text`, `icp_number`, `icp_url`, `default_timezone`, `default_locale`), `i18n` (`default_locale`, `supported_locales`), `coordination_mode`, `storage_backend`, `blob_backend`, `max_attachment_bytes`, `max_attachments_per_task`, `limits`, `llm_configured` / `llm_source` / `llm_roles`, `features` (including `organizations`), `plugins`, `quota_enforcement_enabled`, and `commercial` extension state (`edition`, `billing_enabled`, `subscription_management`, `checkout_enabled`, `quota_enforcement_enabled`, `extensions`).
 - `GET /api/v1/admin/users?q=&status=&limit=&offset=` & `GET /api/v1/admin/audit-logs?action=&q=&limit=&offset=`: Paginated and searchable admin tables returning `{items, total, limit, offset}`.
 - `PATCH /api/v1/admin/settings`: Update site settings (pass `"notify_users_on_banner": true` to broadcast banner updates).
 - `POST /api/v1/admin/notifications/broadcast`: Push platform/security announcements to users.
@@ -238,7 +239,7 @@ Each SSE frame provides `id: <event_id>`, `event: <event_type>`, and JSON payloa
 
 - **Cursor & replay safety**: Persist `Last-Event-ID` only after decoding a complete event frame. On reconnect, the server pages past the supplied cursor, applies the same recipient filtering as live delivery, and skips events already buffered in memory (gaps between visible IDs are normal).
 - **Connection limits**: Concurrent streams per user are capped by `ONCUE_SSE_MAX_CONNECTIONS_PER_USER` (exceeding returns `429 RATE_LIMITED` with `Retry-After: 5`).
-- **Membership & negotiation events**: Refresh workspace lists and rosters on `member.added`, `member.shadow_promoted` (when a pending seat is claimed), `scope.updated`, and `scope.member_removed`. Task negotiation state changes emit `task.negotiation_submitted` and `task.negotiation_resolved`.
+- **Membership, organization, invite & negotiation events**: Refresh workspace lists, organizations, and rosters on `member.added`, `member.shadow_promoted`, `scope.updated`, `scope.member_removed`, `invite.created`, `invite.updated`, `organization.updated`, `organization.member_removed`, and `bot.grant_updated`. Revoking a session, membership, or Bot grant immediately disconnects matching active SSE streams (including across replicas with Redis). Task negotiation state changes emit `task.negotiation_submitted` and `task.negotiation_resolved`.
 
 ---
 

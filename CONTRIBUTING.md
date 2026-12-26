@@ -116,7 +116,7 @@ Run all offline checks locally before opening a pull request:
 # Backend lint, strict typing, AST boundary checks & offline test suite
 ./.venv/bin/python -m ruff check core/backend
 ./.venv/bin/python -m mypy --config-file core/backend/pyproject.toml core/backend/oncue
-./.venv/bin/python -m pytest core/backend/tests -m "not live_llm and not live_db and not live_s3" -v
+./.venv/bin/python -m pytest core/backend/tests -m "not live_llm and not live_db and not live_s3 and not live_redis" -v
 
 # Frontend TypeScript check, Vitest suite & Vite production build
 npm --prefix core/clients/web run typecheck
@@ -134,6 +134,7 @@ Tests with these pytest markers run only when explicit runtime environment varia
 - `live_llm`: requires `ONCUE_TEST_LLM_BASE_URL`, `ONCUE_TEST_LLM_MODEL`, and `ONCUE_TEST_LLM_API_KEY`.
 - `live_db`: requires `ONCUE_TEST_POSTGRES_URL` and/or `ONCUE_TEST_MYSQL_URL`.
 - `live_s3`: requires `ONCUE_TEST_S3_ENDPOINT` and `ONCUE_TEST_S3_BUCKET` (plus credentials).
+- `live_redis`: requires `ONCUE_TEST_REDIS_URL` (optionally paired with `ONCUE_TEST_POSTGRES_REDIS_URL` and S3 variables).
 
 Never commit real API keys, `.env`, `.data/`, or test credentials.
 
@@ -143,9 +144,9 @@ Never commit real API keys, `.env`, `.data/`, or test credentials.
 
 OnCue uses shared multi-dialect SQL repositories (`core/backend/oncue/infra/sql/`) paired with engine-specific DDL migrations:
 
-- SQLite (`0001`–`0011`): `core/backend/oncue/infra/sqlite/migrations/`
-- PostgreSQL (`0001`–`0004`): `core/backend/oncue/infra/postgres/migrations/`
-- MySQL / MariaDB (`0001`–`0004`): `core/backend/oncue/infra/mysql/migrations/`
+- SQLite (`0001`–`0012`): `core/backend/oncue/infra/sqlite/migrations/`
+- PostgreSQL (`0001`–`0005`): `core/backend/oncue/infra/postgres/migrations/`
+- MySQL / MariaDB (`0001`–`0005`): `core/backend/oncue/infra/mysql/migrations/`
 
 Any schema change must update all three backends identically and preserve idempotent migration startup.
 
