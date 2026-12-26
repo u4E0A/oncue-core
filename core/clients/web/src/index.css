@@ -243,11 +243,13 @@
 
 .dark .bg-white,
 .dark .bg-white\/95,
-.dark .bg-white\/90 {
+.dark .bg-white\/90,
+.dark .bg-white\/80 {
   background-color: #111827 !important;
 }
 
 .dark .bg-\[\#F8FAFC\],
+.dark .bg-\[\#F8FAFC\]\/95,
 .dark .bg-\[\#F8FAFC\]\/92,
 .dark .bg-\[\#F8FAFC\]\/80,
 .dark .bg-\[\#F4F7FA\],
@@ -260,8 +262,26 @@
 .dark .bg-\[\#F1F5F9\],
 .dark .bg-\[\#F1F5F9\]\/85,
 .dark .bg-\[\#F1F5F9\]\/70,
-.dark .bg-\[\#F3F4F6\] {
+.dark .bg-\[\#F3F4F6\],
+.dark .bg-\[\#E2E8F0\],
+.dark .bg-\[\#E2E8F0\]\/60 {
   background-color: #1E293B !important;
+}
+
+.dark .from-\[\#F8FAFC\] {
+  --tw-gradient-from: #0F172A !important;
+}
+
+.dark .via-white {
+  --tw-gradient-via: #111827 !important;
+}
+
+.dark .to-\[\#ECFEFF\]\/55 {
+  --tw-gradient-to: rgba(8, 51, 68, 0.55) !important;
+}
+
+.dark .bg-gradient-to-r.from-\[\#F8FAFC\] {
+  background-image: linear-gradient(to right, #0F172A, #111827, rgba(8, 51, 68, 0.55)) !important;
 }
 
 .dark .bg-\[\#ECFEFF\],
@@ -311,6 +331,15 @@
 .dark .text-\[\#9F1239\],
 .dark .text-\[\#991B1B\] {
   color: #FDA4AF !important;
+}
+
+.dark .text-\[\#92400E\],
+.dark .text-\[\#B45309\] {
+  color: #FCD34D !important;
+}
+
+.dark .border-\[\#FDE68A\] {
+  border-color: rgba(251, 191, 36, 0.35) !important;
 }
 
 .dark .border-\[\#A5F3FC\] {
