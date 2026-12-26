@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
 Introduces lightweight organizations, stricter outside-organization privacy defaults, scoped Bot authorization, single-owner attachment and AI usage accounting, optional Redis multi-instance coordination, and commercial SPI v2. This is a breaking upgrade that requires `oncue-client >= 0.4.0` and SPI v2 commercial extensions; startup migrations run automatically for SQLite (`0012`), PostgreSQL (`0005`), and MySQL (`0005`).
 
 ### Added
@@ -19,8 +21,11 @@ Introduces lightweight organizations, stricter outside-organization privacy defa
 ### Changed
 - **Breaking — Removed Legacy Login Invite Codes & Fixed Plan Tiers**: Removed `LoginRequest.invite_code` (registration `invite_code` remains for invite-only sign-up), removed runtime `PlanTier` / `plan_tier` / `ONCUE_QUOTA_ENFORCEMENT_ENABLED` / `free_daily_ai_limit` / `pro_daily_ai_limit`, and removed the legacy SQLite-only `run_migrations(db_path)` extension hook.
 - **Breaking — Client Compatibility & One-Time Migrations**: Clients older than `0.4.0` are prompted to upgrade, and the Web UI shows an upgrade notice when connected to servers older than `0.4.0`. Existing `0.3.x` Bot tokens without grant records are revoked during migration, `scope_invites` rebuilds with `invite_id` as primary key, and existing attachment ownership is backfilled automatically.
+- **Bilingual Documentation Screenshots**: Refreshed Web README screenshots for v0.4.0 with aligned English (`docs/assets/en/`) and Simplified Chinese (`docs/assets/zh-CN/`) sets and a light/dark `<picture>` hero timeline.
 
 ### Fixed
+- **Web Dark Mode Contrast**: Added missing dark-mode overrides for the Flexible This Week gradient panel, sticky timeline day headers, sidebar tier badges, and amber warning chips.
+- **Week Grid Navigation Clarity**: Moved the week-reset button ahead of the previous/next week arrows, disabled it on the current week (`This week`), switched it to `Back to this week` when viewing offset weeks, and prefixed non-current week ranges with relative labels (`Last week`, `Next week`, etc.).
 - **MySQL Migration & Driver Deprecations**: Avoided passing empty argument tuples to raw SQL migration statements (fixing `DATE_FORMAT` formatting errors on MySQL), stopped passing the deprecated `reconnect=True` flag to PyMySQL `ping()`, and switched Redis Pub/Sub teardown to `aclose()` when available.
 - **Nginx SSE Proxy Header Inheritance**: Repeated `Host`, `X-Real-IP`, `X-Forwarded-For`, and `X-Forwarded-Proto` in both SSE and root `location` blocks in `docs/guides/deployment.md`.
 - **LangGraph Handoff, Key Isolation & Concurrency**: Preserved updated workflow names during `auto -> planner` handoffs, isolated per-run user model keys so workspace/organization Bots never inherit creator credentials, enforced per-user AI concurrency limits in single-process mode, and refreshed run status before cancellation.

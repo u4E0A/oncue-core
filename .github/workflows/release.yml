@@ -92,7 +92,7 @@ jobs:
 
       - name: Run backend L0-L3 offline suite
         shell: bash
-        run: ./.venv/bin/python -m pytest core/backend/tests -m "not live_llm and not live_db and not live_s3" -v
+        run: ./.venv/bin/python -m pytest core/backend/tests -m "not live_llm and not live_db and not live_s3 and not live_redis" -v
 
       - uses: actions/setup-node@v6
         with:
