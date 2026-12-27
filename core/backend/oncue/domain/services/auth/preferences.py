@@ -3,22 +3,27 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime, timedelta
 
 from oncue.domain.commercial import BillingProvider
 from oncue.domain.errors import AIQuotaExceededError, ForbiddenScopeError, NotFoundError, ValidationError
 from oncue.domain.i18n import SUPPORTED_LOCALES, normalize_locale, t
 from oncue.domain.models import (
+    UNDO_GRACE_SECONDS,
     AIQuotaSnapshot,
     DirectAddPolicy,
     InstanceSettings,
     LLMConfigRecord,
     SearchVisibility,
     SubjectType,
+    TaskState,
+    TimeMode,
     User,
     UserPreferences,
     WorkPreset,
 )
 from oncue.domain.ports import Clock, IdGenerator, SecretCipher, UnitOfWork, UoWFactory
+from oncue.domain.rules.notifications import compute_delivery_time
 from oncue.domain.rules.time_resolver import preset_bounds
 from oncue.domain.services.common import count_free_owned_organizations, validate_timezone
 
@@ -96,6 +101,61 @@ def compute_quota_snapshot(
         plan_name=ent.plan_name,
         unlimited_reason=ent.unlimited_reason,
     )
+
+
+def _reschedule_user_pending_notifications(
+    uow: UnitOfWork,
+    user_id: str,
+    prefs: UserPreferences,
+    now: datetime,
+) -> None:
+    pending = uow.notifications.list_pending_for_user(user_id)
+    for notif in pending:
+        task = uow.tasks.get_task(notif.task_id)
+        scope = uow.scopes.get_scope(task.scope_id) if task is not None else None
+        if notif.trigger_kind == "DUE_SOON":
+            if (
+                task is None
+                or task.due_at is None
+                or task.assignee_id != user_id
+                or task.state not in {TaskState.READY, TaskState.PENDING_CONFIRM}
+                or task.time_mode != TimeMode.EXACT
+                or prefs.due_soon_minutes <= 0
+            ):
+                uow.notifications.cancel_pending_by_id(notif.notif_id, now)
+                continue
+            due_dt = (
+                task.due_at if task.due_at.tzinfo is not None else task.due_at.replace(tzinfo=now.tzinfo)
+            )
+            if due_dt <= now:
+                uow.notifications.cancel_pending_by_id(notif.notif_id, now)
+                continue
+            candidate_base = max(now, due_dt - timedelta(minutes=prefs.due_soon_minutes))
+            desired = compute_delivery_time(
+                now=candidate_base,
+                prefs=prefs,
+                scope=scope,
+                use_undo_grace=False,
+            )
+            if desired >= due_dt:
+                uow.notifications.cancel_pending_by_id(notif.notif_id, now)
+            else:
+                uow.notifications.reschedule_pending(notif.notif_id, desired)
+        else:
+            created_cmp = (
+                notif.created_at
+                if notif.created_at.tzinfo is not None
+                else notif.created_at.replace(tzinfo=now.tzinfo)
+            )
+            grace_until = created_cmp + timedelta(seconds=UNDO_GRACE_SECONDS)
+            base = max(now, grace_until)
+            desired = compute_delivery_time(
+                now=base,
+                prefs=prefs,
+                scope=scope,
+                use_undo_grace=False,
+            )
+            uow.notifications.reschedule_pending(notif.notif_id, desired)
 
 
 class AuthPreferencesMixin:
@@ -187,6 +247,22 @@ class AuthPreferencesMixin:
             if direct_add_policy is not None:
                 prefs.direct_add_policy = direct_add_policy
             uow.users.save_preferences(prefs)
+            if (
+                any(
+                    v is not None
+                    for v in (
+                        work_preset,
+                        work_start_min,
+                        work_end_min,
+                        timezone,
+                        quiet_start_min,
+                        quiet_end_min,
+                        due_soon_minutes,
+                    )
+                )
+                or clear_quiet_hours
+            ):
+                _reschedule_user_pending_notifications(uow, user_id, prefs, self._clock.now())
             uow.commit()
             return user, prefs
 

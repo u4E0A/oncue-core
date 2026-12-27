@@ -192,7 +192,7 @@
 
 1. 上游任务变为 `DONE`，导致下游任务从 `WAITING` 切换为 `READY`（**入队时带 5 秒撤销防抖窗 `Undo Grace Window`，5 秒内发起人执行 `undo_complete` 则自动取消发送**）；
 2. 任务进入 `CONFLICT`（含跨团紧急协调）或 `CANCELLED_NOTICE`；
-3. `time_mode == "EXACT"` 且 `due_at` 非空、状态为 `READY` 或 `PENDING_CONFIRM`（执行人为有效非 `SHADOW` 成员），距 `due_at` 不足预警阈值（默认 2 小时；`WAITING`、`CONFLICT`、`DONE`、`CANCELLED_NOTICE`、`TBD` 与 `FLEXIBLE` 不触发普通临期提醒）。派发前服务端会再次核对任务状态、执行人、时间模式与剩余窗口，并取消失效提醒。（注：历史草案曾仅列 `READY` 并设想弹性窗口提醒，现行实现统一以本条规则为准。）
+3. `time_mode == "EXACT"` 且 `due_at` 非空、状态为 `READY` 或 `PENDING_CONFIRM`（执行人为有效非 `SHADOW` 成员），距 `due_at` 不足预警阈值（默认 2 小时；`WAITING`、`CONFLICT`、`DONE`、`CANCELLED_NOTICE`、`TBD` 与 `FLEXIBLE` 不触发普通临期提醒）。用户修改提醒、免打扰、作息或时区偏好后会重排待发提醒；派发前服务端会再次核对当前提醒偏好、免打扰时段、任务状态、执行人、时间模式与剩余窗口，顺延或取消失效（含顺延至截止时间及之后）的提醒。（注：历史草案曾仅列 `READY` 并设想弹性窗口提醒，现行实现统一以本条规则为准。）
 
 ---
 

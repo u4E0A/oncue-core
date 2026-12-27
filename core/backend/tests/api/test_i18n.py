@@ -300,7 +300,7 @@ async def test_api_i18n_headers_preferences_defaults_prompts_and_notifications(t
             # 8. Worker DUE_SOON uses recipient locale & enriches detail with task_title + remaining_minutes
             await client.patch(
                 "/api/v1/me/preferences",
-                json={"locale": "en", "due_soon_minutes": 30},
+                json={"locale": "en", "due_soon_minutes": 30, "clear_quiet_hours": True},
                 headers=alice_hdr,
             )
             due_task = await client.post(

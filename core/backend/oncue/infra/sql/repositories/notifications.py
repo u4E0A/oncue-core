@@ -62,6 +62,44 @@ class SQLNotificationRepository(SQLRepository):
         )
         return cur.rowcount == 1
 
+    def reschedule_pending(self, notif_id: str, scheduled_after: datetime) -> bool:
+        self._begin_write()
+        cur = self._conn.execute(
+            """
+            UPDATE pending_notifications
+            SET scheduled_after = ?, claimed_by = NULL, claim_expires_at = NULL
+            WHERE notif_id = ? AND cancelled_at IS NULL AND dispatched_at IS NULL
+            """,
+            (scheduled_after.isoformat(), notif_id),
+        )
+        return cur.rowcount == 1
+
+    def list_pending_for_user(self, user_id: str) -> list[PendingNotification]:
+        rows = self._conn.execute(
+            """
+            SELECT * FROM pending_notifications
+            WHERE user_id = ? AND cancelled_at IS NULL AND dispatched_at IS NULL
+            ORDER BY scheduled_after ASC
+            """,
+            (user_id,),
+        ).fetchall()
+        return [
+            PendingNotification(
+                notif_id=str(r["notif_id"]),
+                user_id=str(r["user_id"]),
+                task_id=str(r["task_id"]),
+                trigger_kind=cast(
+                    Literal["UNLOCKED", "CONFLICT", "CANCELLED", "DUE_SOON", "REBALANCE", "SLOT_REQUEST"],
+                    str(r["trigger_kind"]),
+                ),
+                title=str(r["title"]),
+                body=str(r["body"]),
+                scheduled_after=decode_required_datetime(r["scheduled_after"]),
+                created_at=decode_required_datetime(r["created_at"]),
+            )
+            for r in rows
+        ]
+
     def claim_due(
         self,
         now: datetime,

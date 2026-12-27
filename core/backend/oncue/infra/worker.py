@@ -26,7 +26,7 @@ from oncue.domain.models import (
     UserPreferences,
 )
 from oncue.domain.ports import Clock, IdGenerator, SecretCipher, UnitOfWork
-from oncue.domain.rules.notifications import build_notification_if_eligible
+from oncue.domain.rules.notifications import build_notification_if_eligible, compute_delivery_time
 from oncue.domain.rules.privacy import is_personal_scope
 from oncue.infra.event_bus import HybridEventBus
 
@@ -212,7 +212,13 @@ class BackgroundDispatcher:
                     bypass_cooldown=False,
                 )
                 if notif is not None:
-                    uow.notifications.enqueue(notif)
+                    sched_cmp = (
+                        notif.scheduled_after
+                        if notif.scheduled_after.tzinfo is not None
+                        else notif.scheduled_after.replace(tzinfo=now.tzinfo)
+                    )
+                    if sched_cmp < due:
+                        uow.notifications.enqueue(notif)
             uow.commit()
 
     @staticmethod
@@ -267,6 +273,27 @@ class BackgroundDispatcher:
                     continue
                 if task is None:
                     uow.notifications.cancel_pending_by_id(n.notif_id, now)
+                    continue
+                prefs = uow.users.get_preferences(n.user_id) or UserPreferences(user_id=n.user_id)
+                scope = uow.scopes.get_scope(task.scope_id)
+                desired = compute_delivery_time(
+                    now=now,
+                    prefs=prefs,
+                    scope=scope,
+                    use_undo_grace=False,
+                )
+                desired_cmp = desired if desired.tzinfo is not None else desired.replace(tzinfo=now.tzinfo)
+                if desired_cmp > now:
+                    if n.trigger_kind == "DUE_SOON" and task.due_at is not None:
+                        due_dt = (
+                            task.due_at
+                            if task.due_at.tzinfo is not None
+                            else task.due_at.replace(tzinfo=now.tzinfo)
+                        )
+                        if desired_cmp >= due_dt:
+                            uow.notifications.cancel_pending_by_id(n.notif_id, now)
+                            continue
+                    uow.notifications.reschedule_pending(n.notif_id, desired)
                     continue
                 uow.notifications.mark_dispatched(n.notif_id, now)
                 uow.tasks.touch_last_notified(n.task_id, now)

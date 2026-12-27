@@ -457,10 +457,10 @@ async def test_preferences_due_soon_and_background_dispatcher_due_soon_scan(tmp_
                 ]
                 assert len(events_final) == 1
 
-            # Quiet hours test: re-enable due_soon_minutes=120, move clock to 22:30 -> deferred to 09:00 next morning
+            # Quiet hours test: re-enable due_soon_minutes=720, move clock to 22:30 -> deferred to 09:00 next morning
             await client.patch(
                 "/api/v1/me/preferences",
-                json={"due_soon_minutes": 120},
+                json={"due_soon_minutes": 720},
                 headers=hdr,
             )
             fixed_clock._current = datetime(2026, 12, 3, 22, 30, 0, tzinfo=tz)
@@ -473,7 +473,7 @@ async def test_preferences_due_soon_and_background_dispatcher_due_soon_scan(tmp_
                         assignee_id=uid,
                         state=TaskState.READY,
                         title="深夜截止提醒",
-                        due_at=datetime(2026, 12, 3, 23, 30, 0, tzinfo=tz),
+                        due_at=datetime(2026, 12, 4, 10, 0, 0, tzinfo=tz),
                         duration_minutes=30,
                         time_mode=TimeMode.EXACT,
                         rigidity=Rigidity.NEGOTIABLE,
