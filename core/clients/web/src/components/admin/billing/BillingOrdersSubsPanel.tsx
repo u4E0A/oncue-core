@@ -79,7 +79,7 @@ export function BillingOrdersSubsPanel({
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
         <div className="rounded-lg border border-[#E5E7EB] bg-white p-3.5">
           <div className="text-[11px] text-[#6B7280]">{t("billing.admOrders.revenue")}</div>
           <div className="font-mono-num mt-1 text-base font-semibold text-[#111827]">
@@ -94,6 +94,14 @@ export function BillingOrdersSubsPanel({
           <div className="text-[11px] text-[#6B7280]">{t("billing.admOrders.paidRatio")}</div>
           <div className="font-mono-num mt-1 text-base font-semibold text-[#111827]">
             {overview.stats.paid_orders} / {overview.stats.total_orders}
+          </div>
+        </div>
+        <div className="rounded-lg border border-[#E5E7EB] bg-white p-3.5">
+          <div className="text-[11px] text-[#6B7280]">
+            {t("billing.admOrders.deferredConflictOrders")}
+          </div>
+          <div className="font-mono-num mt-1 text-base font-semibold text-[#92400E]">
+            {overview.stats.deferred_conflict_orders ?? 0}
           </div>
         </div>
         <div className="rounded-lg border border-[#E5E7EB] bg-white p-3.5">
@@ -261,8 +269,11 @@ export function BillingOrdersSubsPanel({
               options={[
                 { value: "all", label: t("billing.admOrders.allStatuses") },
                 { value: "paid", label: ORDER_STATUS_LABELS.paid },
+                { value: "deferred_conflict", label: t("billing.admOrders.filterDeferredConflict") },
                 { value: "pending", label: ORDER_STATUS_LABELS.pending },
+                { value: "failed", label: ORDER_STATUS_LABELS.failed },
                 { value: "expired", label: ORDER_STATUS_LABELS.expired },
+                { value: "canceled", label: ORDER_STATUS_LABELS.canceled },
                 { value: "refunded", label: ORDER_STATUS_LABELS.refunded },
               ]}
             />
@@ -327,7 +338,23 @@ export function BillingOrdersSubsPanel({
                     <td className="font-mono-num px-3 py-2">
                       {o.channel_id} · {formatBillingPrice(o.amount_cents, o.currency, currencies)}
                     </td>
-                    <td className="px-3 py-2">{ORDER_STATUS_LABELS[o.status] ?? o.status}</td>
+                    <td className="px-3 py-2">
+                      {o.deferred_conflict ? (
+                        <div className="flex flex-col gap-0.5">
+                          <span className="inline-flex w-fit rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-medium text-[#92400E]">
+                            {ORDER_STATUS_LABELS[o.status] ?? o.status} ·{" "}
+                            {t("billing.orderStatus.deferredConflict")}
+                          </span>
+                          {o.conflict_message && (
+                            <span className="text-[10px] text-[#92400E]">
+                              {o.conflict_message}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        (ORDER_STATUS_LABELS[o.status] ?? o.status)
+                      )}
+                    </td>
                     <td className="font-mono-num px-3 py-2 text-[11px] text-[#6B7280]">
                       {formatDateTime(o.created_at)}
                     </td>

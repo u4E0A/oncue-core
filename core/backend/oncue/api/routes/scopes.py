@@ -23,6 +23,7 @@ from oncue.api.schemas import (
     bridge_to_dto,
     link_to_dto,
     member_to_dto,
+    scope_bot_grant_to_dto,
     scope_to_dto,
     task_to_dto,
 )
@@ -228,6 +229,16 @@ async def add_shadow_member(
     return {"member": member_to_dto(member)}
 
 
+@router.get("/scopes/{scope_id:path}/bot-grants")
+async def list_scope_bot_grants(
+    scope_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    entries = container.auth_service.list_scope_bot_grants(principal, scope_id)
+    return {"items": [scope_bot_grant_to_dto(g, tok) for g, tok in entries]}
+
+
 @router.get("/scopes/{scope_id:path}/invites")
 async def list_scope_invites(
     scope_id: str,
@@ -245,12 +256,13 @@ async def create_invite(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    inv, raw_code = container.scope_service.create_invite(
+    inv, raw_code, events = container.scope_service.create_invite_with_events(
         principal,
         scope_id,
         shadow_user_id=body.shadow_user_id,
         expires_days=body.expires_days,
     )
+    await container.event_bus.publish(events)
     return {
         "invite_id": inv.invite_id,
         "invite_code": raw_code,

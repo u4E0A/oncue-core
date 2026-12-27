@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AdminConsole } from "../src/components/AdminConsole";
 import { BillingTab as AdminBillingTab } from "../src/components/admin/BillingTab";
+import { BillingTab } from "../src/components/settings/BillingTab";
 import { AppShell } from "../src/components/AppShell";
 import { SettingsDialog } from "../src/components/SettingsDialog";
 import { adminApi } from "../src/lib/adminApi";
@@ -800,5 +801,100 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "支付渠道" }));
     const appIdAfter = (await screen.findByLabelText("应用 AppID")) as HTMLInputElement;
     expect(appIdAfter.value).toBe("202199999");
+  });
+
+  it("displays deferred_conflict status and free_orgs_count quota accurately (#3/#5)", async () => {
+    vi.spyOn(api, "listOrganizations").mockResolvedValue({ items: [] });
+    vi.spyOn(billingApi, "getMe").mockResolvedValue({
+      settings: {
+        default_currency: "CNY",
+        enabled_currencies: [{ code: "CNY", symbol: "¥", name: "人民币", minor_unit: 2, enabled: true }],
+        enforcement_enabled: true,
+        subscription_management_enabled: true,
+        checkout_enabled: true,
+        grace_period_days: 3,
+        contact_email: "",
+        invoice_note: "",
+      },
+      subscription: {
+        subscription_id: "sub_def",
+        subject_type: "user",
+        subject_id: "u_1",
+        plan_id: "pro",
+        plan_name: "Pro",
+        billing_cycle: "monthly",
+        status: "active",
+        channel_id: "stripe",
+        external_subscription_active: false,
+        current_period_start: "2026-12-01T00:00:00Z",
+        current_period_end: "2026-12-31T00:00:00Z",
+        cancel_at_period_end: false,
+      },
+      entitlement: {
+        subject_type: "user",
+        subject_id: "u_1",
+        plan_id: "pro",
+        plan_name: "Pro",
+        subscription_status: "active",
+        daily_ai_limit: 300,
+        used_ai_today: 0,
+        remaining_ai_today: 300,
+        max_team_members: 20,
+        max_org_seats: null,
+        max_free_orgs: 2,
+        owned_orgs_count: 2,
+        free_orgs_count: 1,
+        max_attachment_bytes: 52428800,
+        max_storage_bytes: 5368709120,
+        used_storage_bytes: 0,
+      },
+      orders: [
+        {
+          order_id: "ord_dc_1",
+          subject_type: "user",
+          subject_id: "u_1",
+          buyer_user_id: "u_1",
+          plan_id: "pro",
+          plan_name_snapshot: "Pro",
+          billing_cycle: "monthly",
+          order_kind: "renewal",
+          channel_id: "stripe",
+          amount_cents: 3900,
+          standard_price_cents: 3900,
+          credit_applied_cents: 0,
+          currency: "CNY",
+          refunded_amount_cents: 0,
+          status: "paid",
+          fulfillment_status: "deferred_conflict",
+          deferred_conflict: true,
+          conflict_reason: "renewal_limit_reached",
+          conflict_message: "预付续期已达上限，已转入对账。",
+          checkout_mode: "redirect",
+          checkout_url: "",
+          qr_code_url: null,
+          external_session_id: null,
+          external_trade_no: null,
+          paid_at: "2026-12-27T00:00:00Z",
+          expires_at: "2026-12-27T01:00:00Z",
+          refunded_at: null,
+          created_at: "2026-12-27T00:00:00Z",
+          updated_at: "2026-12-27T00:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(billingApi, "listPlans").mockResolvedValue({
+      default_currency: "CNY",
+      enabled_currencies: [{ code: "CNY", symbol: "¥", name: "人民币", minor_unit: 2, enabled: true }],
+      enforcement_enabled: true,
+      subscription_management_enabled: true,
+      checkout_enabled: true,
+      plans: [],
+      channels: [],
+    });
+
+    render(<BillingTab open capabilities={makeCapabilities(true)} onChanged={() => {}} />);
+    expect(await screen.findByText(/1 \/ 2/)).toBeInTheDocument();
+    expect(screen.getByText(/待对账/)).toBeInTheDocument();
+    expect(screen.getByText(/预付续期已达上限，已转入对账。/)).toBeInTheDocument();
   });
 });

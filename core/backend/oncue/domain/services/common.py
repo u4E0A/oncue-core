@@ -13,6 +13,7 @@ from oncue.domain.errors import NotFoundError, ValidationError
 from oncue.domain.i18n import get_request_locale, resolve_locale, t
 from oncue.domain.models import (
     DomainEvent,
+    InstanceSettings,
     Principal,
     Scope,
     ScopeLink,
@@ -398,3 +399,29 @@ def normalize_utc_or_aware(dt: datetime | None, default_tz_dt: datetime) -> date
     if dt.tzinfo is None:
         return dt.replace(tzinfo=default_tz_dt.tzinfo)
     return dt
+
+
+def count_free_owned_organizations(
+    uow: UnitOfWork,
+    billing_provider: Any | None,
+    user_id: str,
+    inst: InstanceSettings,
+) -> tuple[int, int]:
+    """Return `(free_owned_count, total_owned_count)` without counting active paid organizations."""
+    owned_ids = uow.organizations.list_active_owned_org_ids_by_user(user_id)
+    total = len(owned_ids)
+    if total == 0:
+        return 0, 0
+    if billing_provider is None:
+        return total, total
+    batch_fn = getattr(billing_provider, "count_free_organizations", None)
+    if callable(batch_fn):
+        return int(batch_fn(owned_ids, inst)), total
+    free_count = 0
+    for oid in owned_ids:
+        ent = billing_provider.resolve_entitlement("organization", oid, inst)
+        if getattr(ent, "is_default_free", False) or (
+            ent.subscription_status == "free" and ent.plan_id in {None, "org_free", "free"}
+        ):
+            free_count += 1
+    return free_count, total

@@ -20,7 +20,7 @@ from oncue.domain.models import (
 )
 from oncue.domain.ports import Clock, IdGenerator, SecretCipher, UnitOfWork, UoWFactory
 from oncue.domain.rules.time_resolver import preset_bounds
-from oncue.domain.services.common import validate_timezone
+from oncue.domain.services.common import count_free_owned_organizations, validate_timezone
 
 _VALID_SEARCH_VISIBILITY = {"public", "exact_username", "shared_scope_only", "hidden"}
 _VALID_DIRECT_ADD_POLICY = {"anyone", "shared_scope_only", "confirm_always", "self_join_only"}
@@ -364,7 +364,9 @@ class AuthPreferencesMixin:
             )
             used_storage = uow.attachments.total_bytes_for_owner("user", user_id)
             max_owned_members = uow.scopes.max_member_count_for_owned_scopes(user_id)
-            owned_orgs = uow.organizations.count_active_owned_by_user(user_id)
+            free_orgs, owned_orgs = count_free_owned_organizations(
+                uow, self._billing_provider, user_id, inst
+            )
             ent = (
                 self._billing_provider.resolve_entitlement("user", user_id, inst)
                 if self._billing_provider is not None
@@ -381,6 +383,7 @@ class AuthPreferencesMixin:
                 "max_team_members": ent.max_team_members if ent else None,
                 "max_owned_scope_members": max_owned_members,
                 "owned_organizations": owned_orgs,
+                "free_organizations": free_orgs,
                 "max_free_orgs": ent.max_free_orgs if ent else None,
                 "ai_quota": ai_quota,
             }

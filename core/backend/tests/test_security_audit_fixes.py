@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 from datetime import timedelta
 from pathlib import Path
@@ -710,14 +711,14 @@ async def test_sse_round2_slow_tx_overflow_and_fail_closed_delivery(
     resp5c = await stream_scope_events(
         scope_id=sc1.scope_id,
         request=req,
-        after_event_id="502",
+        after_event_id="509",
         last_event_id=None,
         principal=bot_p,
         container=container,
     )
     s5c = resp5c.body_iterator
+    next_5c = asyncio.create_task(anext(s5c))
     try:
-        next_5c = asyncio.create_task(anext(s5c))
         await asyncio.sleep(0.05)
         with sqlite_uow_factory() as uow:
             uow._conn.execute(  # type: ignore[attr-defined]
@@ -725,10 +726,14 @@ async def test_sse_round2_slow_tx_overflow_and_fail_closed_delivery(
                 ((fixed_clock.now() - timedelta(seconds=1)).isoformat(), bot_grant.grant_id),
             )
             uow.commit()
-        await bus.publish([_insert_event_with_id(503, sc1.scope_id, u.user_id)])
+        await bus.publish([_insert_event_with_id(510, sc1.scope_id, u.user_id)])
         with pytest.raises(StopAsyncIteration):
             await asyncio.wait_for(next_5c, timeout=3)
     finally:
+        if not next_5c.done():
+            next_5c.cancel()
+            with contextlib.suppress(BaseException):
+                await next_5c
         await s5c.aclose()
     assert bot_tok.token_id and bot_raw
 
@@ -767,7 +772,7 @@ async def test_sse_round2_slow_tx_overflow_and_fail_closed_delivery(
     assert p_ox.user_id
     resp5d = await stream_my_events(
         request=req,
-        after_event_id="503",
+        after_event_id="510",
         last_event_id=None,
         principal=p_user,
         container=container,
@@ -779,13 +784,13 @@ async def test_sse_round2_slow_tx_overflow_and_fail_closed_delivery(
             uow.commit()
         await bus.publish(
             [
-                _insert_event_with_id(504, "sc_drop", u.user_id),
-                _insert_event_with_id(505, sc2.scope_id, u.user_id),
+                _insert_event_with_id(511, "sc_drop", u.user_id),
+                _insert_event_with_id(512, sc2.scope_id, u.user_id),
             ]
         )
         frame5d = await asyncio.wait_for(anext(s5d), timeout=3)
         _, got_eid = _parse_frame(frame5d)
-        assert got_eid == 505
+        assert got_eid == 512
     finally:
         await s5d.aclose()
 
@@ -1066,3 +1071,331 @@ async def test_sse_mixed_user_events_preserve_gap_and_acks(
         sub_sc.record_non_matching(902)
         assert sub_sc.high_water_id == 900
         assert sub_sc.safe_id == 900
+
+
+@pytest.mark.asyncio
+async def test_round5_wake_delayed_commits_member_transfer_bot_grants_and_events(
+    tmp_path: Path, sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    """Regression coverage for Round 5 Core issues #6, #9, #10, #12, and #13."""
+    import json as _json
+
+    from oncue.api.routes.integrations import stream_scope_events
+    from oncue.domain.models import AIRunRecord
+    from oncue.orchestrator.runner import GraphRunner
+
+    # --- Issue #6: remote wake recovers delayed commits > 200 events behind _last_polled_id ---
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
+    u_w, _ = auth.register_user(username="wakeu", display_name="WakeU", password="password123")
+    _, tok_w = auth.login(username_or_email="wakeu", password="password123")
+    p_w = auth.authenticate_bearer_or_session(tok_w)
+    sc_w = scope_svc.create_scope(p_w, name="WakeScope", scope_id="sc_wake_r5")
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+
+    def _ins(eid: int, scope_id: str | None, target_uid: str) -> DomainEvent:
+        now = fixed_clock.now()
+        uid = f"evt_w5_{eid}"
+        with sqlite_uow_factory() as uow:
+            uow._conn.execute(  # type: ignore[attr-defined]
+                """
+                INSERT INTO domain_events (
+                  event_id, event_uid, event_type, schema_version, occurred_at,
+                  scope_id, actor_id, target_user_ids_json, payload_json
+                ) VALUES (?, ?, 'task.updated', 1, ?, ?, NULL, ?, '{}')
+                """,
+                (eid, uid, now.isoformat(), scope_id, f'["{target_uid}"]'),
+            )
+            uow.commit()
+        return DomainEvent(
+            event_id=eid,
+            event_uid=uid,
+            event_type="task.updated",
+            schema_version=1,
+            occurred_at=now,
+            scope_id=scope_id,
+            actor_id=None,
+            target_user_ids=(target_uid,),
+            payload={},
+        )
+
+    _ins(100, sc_w.scope_id, u_w.user_id)
+    req = SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
+    c_bus = SimpleNamespace(event_bus=bus, auth_service=auth, uow_factory=sqlite_uow_factory, clock=fixed_clock)
+    resp = await stream_scope_events(
+        scope_id=sc_w.scope_id,
+        request=req,
+        after_event_id="100",
+        last_event_id=None,
+        principal=p_w,
+        container=c_bus,
+    )
+    stream = resp.body_iterator
+    try:
+        # Commit 102..301 (gap at 101, 200 events ahead) and deliver via wake
+        _ins(102, sc_w.scope_id, u_w.user_id)
+        for eid in range(103, 302):
+            _ins(eid, sc_w.scope_id, u_w.user_id)
+        await bus._on_remote_wake(None, min_event_id=102)
+        seen_eids: list[int] = []
+        for _ in range(200):
+            frame = await asyncio.wait_for(anext(stream), timeout=3)
+            for line in frame.splitlines():
+                if line.startswith("data: "):
+                    seen_eids.append(int(_json.loads(line[6:])["event_id"]))
+        assert seen_eids[0] == 102 and seen_eids[-1] == 301
+
+        # Now commit delayed 101 (more than 200 behind 301!) and trigger wake with min_event_id=101
+        _ins(101, sc_w.scope_id, u_w.user_id)
+        await bus._on_remote_wake(None, min_event_id=101)
+        frame101 = await asyncio.wait_for(anext(stream), timeout=3)
+        assert '"event_id": 101' in frame101 or '"event_id":101' in frame101
+    finally:
+        await stream.aclose()
+
+    # --- Issue #9, #10, #12, #13 via full FastAPI app ---
+    app = create_app(Settings(data_dir=tmp_path / "round5_core"))
+    async with app.router.lifespan_context(app):
+        container = app.state.container
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            r_owner = await client.post(
+                "/api/v1/auth/register",
+                json={"username": "r5owner", "display_name": "R5 Owner", "password": "password123"},
+            )
+            r_mem = await client.post(
+                "/api/v1/auth/register",
+                json={"username": "r5mem", "display_name": "R5 Mem", "password": "password123"},
+            )
+            h_owner = {"Authorization": f"Bearer {r_owner.json()['session_token']}"}
+            h_mem = {"Authorization": f"Bearer {r_mem.json()['session_token']}"}
+            owner_uid = r_owner.json()["user"]["user_id"]
+            mem_uid = r_mem.json()["user"]["user_id"]
+
+            # Create org & invite r5mem as regular MEMBER
+            org_res = await client.post("/api/v1/organizations", json={"name": "R5 Org"}, headers=h_owner)
+            assert org_res.status_code == 201
+            org_id = org_res.json()["organization"]["org_id"]
+
+            org_inv_res = await client.post(
+                f"/api/v1/organizations/{org_id}/invites",
+                json={"target_username": "r5mem", "role": "MEMBER"},
+                headers=h_owner,
+            )
+            assert org_inv_res.status_code == 201
+            org_inv_id = org_inv_res.json()["invite"]["invite_id"]
+
+            # Issue #13: accept org invite emits invite.updated
+            accept_res = await client.post(f"/api/v1/me/org-invites/{org_inv_id}/accept", headers=h_mem)
+            assert accept_res.status_code == 200
+            with container.uow_factory() as uow:
+                evs = uow.events.list_events_after(0, limit=200)
+                assert any(
+                    e.event_type == "invite.updated"
+                    and e.payload.get("invite_id") == org_inv_id
+                    and e.payload.get("status") == "accepted"
+                    for e in evs
+                )
+
+            # Issue #9: regular MEMBER owns independent workspace, submits adopt request, lists own & cancels
+            ind_sc = await client.post("/api/v1/scopes", json={"name": "Mem Ind"}, headers=h_mem)
+            assert ind_sc.status_code == 201
+            ind_scope_id = ind_sc.json()["scope"]["scope_id"]
+
+            adopt_res = await client.post(
+                f"/api/v1/organizations/{org_id}/scope-transfers/adopt",
+                json={"scope_id": ind_scope_id},
+                headers=h_mem,
+            )
+            assert adopt_res.status_code == 201
+            tr_id = adopt_res.json()["transfer"]["transfer_id"]
+
+            mem_list = await client.get(f"/api/v1/organizations/{org_id}/scope-transfers", headers=h_mem)
+            assert mem_list.status_code == 200
+            assert [tx["transfer_id"] for tx in mem_list.json()["items"]] == [tr_id]
+
+            cancel_res = await client.post(
+                f"/api/v1/organizations/{org_id}/scope-transfers/{tr_id}/cancel",
+                headers=h_mem,
+            )
+            assert cancel_res.status_code == 200
+            assert cancel_res.json()["transfer"]["status"] == "cancelled"
+
+            # Archived org blocks cancelling a pending transfer
+            adopt2 = await client.post(
+                f"/api/v1/organizations/{org_id}/scope-transfers/adopt",
+                json={"scope_id": ind_scope_id},
+                headers=h_mem,
+            )
+            assert adopt2.status_code == 201
+            tr2_id = adopt2.json()["transfer"]["transfer_id"]
+            # Approve org scope creation before archiving to test Bot grant (#10) first
+            sc_org_res = await client.post(
+                f"/api/v1/organizations/{org_id}/scopes",
+                json={"name": "Managed Sc"},
+                headers=h_owner,
+            )
+            assert sc_org_res.status_code == 201
+            sc_org_id = sc_org_res.json()["scope"]["scope_id"]
+
+            # Assign r5mem as ADMIN of Managed Sc, then owner creates org Bot & requests grant
+            assign_res = await client.post(
+                f"/api/v1/organizations/{org_id}/scopes/{sc_org_id}/members",
+                json={"target_user_id": mem_uid, "role": "ADMIN"},
+                headers=h_owner,
+            )
+            assert assign_res.status_code == 200
+
+            # Invite r5mem to ind_sc (test scope invite revoke emits invite.updated)
+            sc_inv_res = await client.post(
+                f"/api/v1/scopes/{ind_scope_id}/invites",
+                json={"target_username": "r5owner"},
+                headers=h_mem,
+            )
+            assert sc_inv_res.status_code in {200, 201}
+            sc_inv_id = sc_inv_res.json()["invite_id"]
+            rev_inv = await client.delete(
+                f"/api/v1/scopes/{ind_scope_id}/invites/{sc_inv_id}",
+                headers=h_mem,
+            )
+            assert rev_inv.status_code == 200
+
+            # Issue #10: create org Bot, upsert grant (updates allowed_scope_ids), GET /scopes/{id}/bot-grants
+            bot_res = await client.post(
+                "/api/v1/tokens",
+                json={
+                    "token_type": "bot",
+                    "name": "R5OrgBot",
+                    "bot_kind": "organization",
+                    "organization_id": org_id,
+                    "allowed_scope_ids": [sc_org_id],
+                    "permissions": ["tasks:read", "schedule:read"],
+                },
+                headers=h_owner,
+            )
+            assert bot_res.status_code == 201
+            bot_tid = bot_res.json()["meta"]["token_id"]
+
+            grant_res = await client.post(
+                f"/api/v1/tokens/{bot_tid}/grants",
+                json={"scope_id": sc_org_id, "permissions": ["tasks:read", "schedule:read"]},
+                headers=h_owner,
+            )
+            assert grant_res.status_code == 201
+            grant_id = grant_res.json()["grant"]["grant_id"]
+            with container.uow_factory() as uow:
+                reloaded_tok = uow.tokens.get_by_id(bot_tid)
+                assert reloaded_tok is not None
+                assert reloaded_tok.allowed_scope_ids is not None
+                assert sc_org_id in reloaded_tok.allowed_scope_ids
+
+            # Non-scope-admin cannot call GET /scopes/{sc_org_id}/bot-grants (explicitly test after r5owner leaves or non-admin)
+            r_stranger = await client.post(
+                "/api/v1/auth/register",
+                json={"username": "r5stranger", "display_name": "Str", "password": "password123"},
+            )
+            h_stranger = {"Authorization": f"Bearer {r_stranger.json()['session_token']}"}
+            assert (
+                await client.get(f"/api/v1/scopes/{sc_org_id}/bot-grants", headers=h_stranger)
+            ).status_code == 403
+
+            sc_grants = await client.get(f"/api/v1/scopes/{sc_org_id}/bot-grants", headers=h_owner)
+            assert sc_grants.status_code == 200
+            assert any(g["grant_id"] == grant_id and g["token_name"] == "R5OrgBot" for g in sc_grants.json()["items"])
+
+            # Pause then resume grant -> emits bot.grant_updated
+            assert (
+                await client.patch(
+                    f"/api/v1/tokens/{bot_tid}/grants/{grant_id}",
+                    json={"status": "paused"},
+                    headers=h_owner,
+                )
+            ).status_code == 200
+            assert (
+                await client.patch(
+                    f"/api/v1/tokens/{bot_tid}/grants/{grant_id}",
+                    json={"status": "active"},
+                    headers=h_owner,
+                )
+            ).status_code == 200
+
+            # Org admin who is NOT a member of sc_org_2 cannot escalate permissions on active grant
+            sc_org2_res = await client.post(
+                f"/api/v1/organizations/{org_id}/scopes",
+                json={"name": "Managed Sc 2"},
+                headers=h_owner,
+            )
+            sc_org2_id = sc_org2_res.json()["scope"]["scope_id"]
+            # Make r5mem org ADMIN (not member of sc_org2)
+            assert (
+                await client.patch(
+                    f"/api/v1/organizations/{org_id}/members/{mem_uid}",
+                    json={"role": "ADMIN"},
+                    headers=h_owner,
+                )
+            ).status_code == 200
+            g2_res = await client.post(
+                f"/api/v1/tokens/{bot_tid}/grants",
+                json={"scope_id": sc_org2_id, "permissions": ["tasks:read"]},
+                headers=h_owner,
+            )
+            assert g2_res.status_code == 201
+            g2_id = g2_res.json()["grant"]["grant_id"]
+            with container.uow_factory() as uow:
+                reloaded_tok2 = uow.tokens.get_by_id(bot_tid)
+                assert reloaded_tok2 is not None
+                assert reloaded_tok2.allowed_scope_ids == frozenset({sc_org_id, sc_org2_id})
+            esc_res = await client.patch(
+                f"/api/v1/tokens/{bot_tid}/grants/{g2_id}",
+                json={"permissions": ["tasks:read", "schedule:read"]},
+                headers=h_mem,
+            )
+            assert esc_res.status_code == 403
+
+            with container.uow_factory() as uow:
+                all_evs = uow.events.list_events_after(0, limit=500)
+                assert any(e.event_type == "bot.grant_updated" and e.payload.get("grant_id") == grant_id for e in all_evs)
+                assert any(
+                    e.event_type == "invite.updated"
+                    and e.payload.get("invite_id") == sc_inv_id
+                    and e.payload.get("status") == "revoked"
+                    for e in all_evs
+                )
+
+            # Archive org -> blocks cancelling pending transfer tr2_id
+            arch = await client.post(
+                f"/api/v1/organizations/{org_id}/archive",
+                json={"current_password": "password123"},
+                headers=h_owner,
+            )
+            assert arch.status_code == 200
+            cancel_arch = await client.post(
+                f"/api/v1/organizations/{org_id}/scope-transfers/{tr2_id}/cancel",
+                headers=h_mem,
+            )
+            assert cancel_arch.status_code == 422
+
+            # --- Issue #12: run.* emitted with scope_id=None and delivered only to owner on /me/events ---
+            runner: GraphRunner = container.graph_runner
+            rec = AIRunRecord(
+                run_id="run_r5_evt",
+                owner_user_id=owner_uid,
+                graph_name="ingest",
+                scope_id=ind_scope_id,
+                status="WAITING_HUMAN",
+                stage="awaiting_confirmation",
+                created_at=fixed_clock.now(),
+                updated_at=fixed_clock.now(),
+            )
+            await runner._emit_run_event(rec, event_type="run.interrupted", payload={"draft_count": 1})
+            with container.uow_factory() as uow:
+                run_evs = [
+                    e for e in uow.events.list_events_after(0, limit=500) if e.event_type == "run.interrupted"
+                ]
+                assert run_evs
+                latest = run_evs[-1]
+                assert latest.scope_id is None
+                assert latest.target_user_ids == (owner_uid,)
+                assert latest.payload.get("scope_id") == ind_scope_id
+                assert latest.matches_stream(user_id=owner_uid, scope_id=None) is True
+                assert latest.matches_stream(user_id=owner_uid, scope_id=ind_scope_id) is False

@@ -518,6 +518,23 @@ const workspaceEn = {
   "orgs.auditEmpty": "No organization audit events yet.",
   "orgs.confirmPasswordPlaceholder": "Current password",
   "orgs.confirmFailed": "Password confirmation failed.",
+  "orgs.assignMemberLabel": "Assign member",
+  "orgs.assignSelectPlaceholder": "Select org member",
+  "orgs.assignBtn": "Assign",
+  "orgs.assignJoinedToast": "Member assigned to workspace.",
+  "orgs.assignPendingToast": "Invitation sent to member.",
+  "orgs.assignFailed": "Failed to assign member.",
+  "orgs.botAddGrantHeading": "Grant workspace access",
+  "orgs.botSelectScopePlaceholder": "Select workspace",
+  "orgs.botGrantBtn": "Add / Request",
+  "orgs.botGrantSaved": "Bot workspace grant updated.",
+  "orgs.botGrantFailed": "Failed to update Bot grant.",
+  "orgs.botRevokeFailed": "Failed to revoke Bot.",
+  "orgs.botGrantsEmpty": "No workspace grants yet.",
+  "orgs.botGrantStatus.pending": "Pending",
+  "orgs.botGrantStatus.active": "Active",
+  "orgs.botGrantStatus.paused": "Paused",
+  "orgs.botGrantStatus.revoked": "Revoked",
 } as const satisfies Record<string, string>;
 
 export type WorkspaceCatalog = Record<keyof typeof workspaceEn, string>;

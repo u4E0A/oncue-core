@@ -13,6 +13,7 @@ from oncue.domain.models import (
     BotGrantStatus,
     BotKind,
     BotScopeGrant,
+    DomainEvent,
     MemberStatus,
     Principal,
     SubjectType,
@@ -20,7 +21,7 @@ from oncue.domain.models import (
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork, UoWFactory
 from oncue.domain.rules.privacy import is_personal_scope
 from oncue.domain.services.auth.credentials import ALL_USER_PERMISSIONS, revoke_user_sessions_in_uow
-from oncue.domain.services.common import generate_raw_token, hash_token_sha256
+from oncue.domain.services.common import emit_domain_event, generate_raw_token, hash_token_sha256
 from oncue.domain.services.types import SessionSummaryDict
 
 
@@ -78,7 +79,55 @@ class AuthTokensMixin:
         mem = uow.scopes.get_member(scope_id, user_id)
         return mem is not None and mem.status == MemberStatus.ACTIVE and mem.role in {"OWNER", "ADMIN"}
 
-    def create_api_token(
+    @staticmethod
+    def _collect_bot_grant_event_targets(
+        uow: UnitOfWork,
+        tok: ApiToken,
+        scope_id: str,
+        actor_user_id: str,
+    ) -> tuple[str, ...]:
+        targets: set[str] = {uid for uid in (tok.user_id, actor_user_id) if uid}
+        if not is_personal_scope(scope_id):
+            for mem in uow.scopes.list_members(scope_id):
+                if mem.status == MemberStatus.ACTIVE and mem.role in {"OWNER", "ADMIN"}:
+                    targets.add(mem.user_id)
+        if tok.organization_id:
+            for om in uow.organizations.list_members(tok.organization_id):
+                if om.status == "active" and om.role in {"OWNER", "ADMIN"}:
+                    targets.add(om.user_id)
+        return tuple(sorted(targets))
+
+    def _emit_bot_grant_event(
+        self,
+        uow: UnitOfWork,
+        *,
+        tok: ApiToken,
+        grant: BotScopeGrant,
+        actor_user_id: str,
+        action: str,
+    ) -> DomainEvent:
+        return emit_domain_event(
+            uow,
+            self._id_gen,
+            self._clock,
+            event_type="bot.grant_updated",
+            scope_id=None,
+            actor_id=actor_user_id,
+            target_user_ids=self._collect_bot_grant_event_targets(
+                uow, tok, grant.scope_id, actor_user_id
+            ),
+            payload={
+                "token_id": tok.token_id,
+                "grant_id": grant.grant_id,
+                "scope_id": grant.scope_id,
+                "status": grant.status,
+                "bot_kind": tok.bot_kind,
+                "org_id": tok.organization_id,
+                "action": action,
+            },
+        )
+
+    def create_api_token_with_events(
         self,
         principal: Principal,
         *,
@@ -90,7 +139,7 @@ class AuthTokensMixin:
         bot_kind: BotKind | None = None,
         organization_id: str | None = None,
         allow_direct_write: bool = False,
-    ) -> tuple[ApiToken, str, list[BotScopeGrant]]:
+    ) -> tuple[ApiToken, str, list[BotScopeGrant], list[DomainEvent]]:
         if principal.principal_type != "user" or principal.user_id is None:
             raise UnauthorizedError(t("auth.token_create_real_user"))
 
@@ -242,9 +291,76 @@ class AuthTokensMixin:
                         created_at=now,
                     )
                 )
+                events: list[DomainEvent] = [
+                    self._emit_bot_grant_event(
+                        uow,
+                        tok=tok,
+                        grant=g,
+                        actor_user_id=principal.user_id,
+                        action="created",
+                    )
+                    for g in created_grants
+                ]
+            else:
+                events = []
 
             uow.commit()
-        return tok, raw_token, created_grants
+        return tok, raw_token, created_grants, events
+
+    def create_api_token(
+        self,
+        principal: Principal,
+        *,
+        token_type: Literal["pat", "bot"],
+        name: str,
+        permissions: set[str],
+        allowed_scope_ids: set[str] | None = None,
+        expires_days: int | None = None,
+        bot_kind: BotKind | None = None,
+        organization_id: str | None = None,
+        allow_direct_write: bool = False,
+    ) -> tuple[ApiToken, str, list[BotScopeGrant]]:
+        tok, raw_token, grants, _ = self.create_api_token_with_events(
+            principal,
+            token_type=token_type,
+            name=name,
+            permissions=permissions,
+            allowed_scope_ids=allowed_scope_ids,
+            expires_days=expires_days,
+            bot_kind=bot_kind,
+            organization_id=organization_id,
+            allow_direct_write=allow_direct_write,
+        )
+        return tok, raw_token, grants
+
+    def list_scope_bot_grants(
+        self,
+        principal: Principal,
+        scope_id: str,
+    ) -> list[tuple[BotScopeGrant, ApiToken]]:
+        if principal.principal_type != "user" or not principal.user_id:
+            raise ForbiddenScopeError(t("auth.tokens_create_user_only"))
+        with self._uow_factory() as uow:
+            if uow.scopes.get_scope(scope_id) is None:
+                raise NotFoundError(t("scope.not_found", scope_id=scope_id))
+            if not self._can_manage_scope_bots(uow, scope_id, principal.user_id):
+                raise ForbiddenScopeError(t("auth.bot_scope_admin_required"))
+            grants = uow.tokens.list_grants_for_scope(scope_id)
+            out: list[tuple[BotScopeGrant, ApiToken]] = []
+            for g in grants:
+                tok = uow.tokens.get_by_id(g.token_id)
+                if tok is not None and tok.token_type == "bot":
+                    out.append((g, tok))
+            return out
+
+    def can_view_token_audits(self, user_id: str, token_id: str) -> bool:
+        with self._uow_factory() as uow:
+            tok = uow.tokens.get_by_id(token_id)
+            if tok is None:
+                return False
+            if tok.user_id == user_id:
+                return True
+            return bool(tok.organization_id and self._can_manage_org_bots(uow, tok.organization_id, user_id))
 
     def list_tokens_with_grants(
         self,
@@ -265,8 +381,9 @@ class AuthTokensMixin:
         with self._uow_factory() as uow:
             return uow.tokens.list_for_user(user_id)
 
-    def revoke_token(self, token_id: str, actor_user_id: str) -> ApiToken:
+    def revoke_token_with_events(self, token_id: str, actor_user_id: str) -> tuple[ApiToken, list[DomainEvent]]:
         now = self._clock.now()
+        events: list[DomainEvent] = []
         with self._uow_factory() as uow:
             tok = uow.tokens.get_by_id(token_id)
             if tok is None or tok.revoked_at is not None:
@@ -278,6 +395,7 @@ class AuthTokensMixin:
                 raise ForbiddenScopeError(t("auth.token_not_found"))
             uow.tokens.revoke_by_id(token_id, now)
             if tok.token_type == "bot" and tok.bot_kind:
+                grants = uow.tokens.list_grants_for_token(tok.token_id)
                 uow.tokens.append_bot_audit(
                     BotAuditLog(
                         log_id=self._id_gen.new_id("baud"),
@@ -294,11 +412,25 @@ class AuthTokensMixin:
                         created_at=now,
                     )
                 )
+                for g in grants:
+                    events.append(
+                        self._emit_bot_grant_event(
+                            uow,
+                            tok=tok,
+                            grant=g,
+                            actor_user_id=actor_user_id,
+                            action="token_revoked",
+                        )
+                    )
             uow.commit()
             tok.revoked_at = now
-            return tok
+            return tok, events
 
-    def upsert_bot_grant(
+    def revoke_token(self, token_id: str, actor_user_id: str) -> ApiToken:
+        tok, _ = self.revoke_token_with_events(token_id, actor_user_id)
+        return tok
+
+    def upsert_bot_grant_with_events(
         self,
         principal: Principal,
         token_id: str,
@@ -306,7 +438,7 @@ class AuthTokensMixin:
         scope_id: str,
         permissions: set[str],
         expires_days: int | None = None,
-    ) -> BotScopeGrant:
+    ) -> tuple[BotScopeGrant, list[DomainEvent]]:
         if principal.principal_type != "user" or not principal.user_id:
             raise ForbiddenScopeError(t("auth.tokens_create_user_only"))
         invalid_perms = permissions - ALL_USER_PERMISSIONS
@@ -335,6 +467,9 @@ class AuthTokensMixin:
             elif tok.bot_kind == "organization":
                 if not tok.organization_id or scope.organization_id != tok.organization_id:
                     raise ForbiddenScopeError(t("auth.bot_scope_org_mismatch"))
+                org = uow.organizations.get(tok.organization_id)
+                if org is None or org.status != "active":
+                    raise ForbiddenScopeError(t("org.archived_readonly"))
                 is_org_admin = self._can_manage_org_bots(uow, tok.organization_id, principal.user_id)
                 is_scope_admin = self._can_manage_scope_bots(uow, scope_id, principal.user_id)
                 if not is_org_admin and not is_scope_admin:
@@ -343,13 +478,24 @@ class AuthTokensMixin:
                 owner_type = "organization"
                 owner_id = tok.organization_id
                 approved_by = principal.user_id if is_scope_admin else None
+            elif tok.bot_kind == "personal":
+                if principal.user_id != tok.user_id:
+                    raise ForbiddenScopeError(t("auth.bot_scope_admin_required"))
+                mem = uow.scopes.get_member(scope_id, tok.user_id)
+                if mem is None or mem.status != MemberStatus.ACTIVE:
+                    raise ForbiddenScopeError(t("privacy.scope_denied"))
+                is_scope_admin = mem.role in {"OWNER", "ADMIN"}
+                status = "active" if is_scope_admin else "pending"
+                if scope.organization_id:
+                    owner_type = "organization"
+                    owner_id = scope.organization_id
+                else:
+                    owner_type = "user"
+                    owner_id = tok.user_id
+                approved_by = principal.user_id if is_scope_admin else None
             else:
                 if not self._can_manage_scope_bots(uow, scope_id, principal.user_id):
                     raise ForbiddenScopeError(t("auth.bot_scope_admin_required"))
-                if tok.bot_kind == "personal" and tok.user_id:
-                    mem = uow.scopes.get_member(scope_id, tok.user_id)
-                    if mem is None or mem.status != MemberStatus.ACTIVE:
-                        raise ForbiddenScopeError(t("privacy.scope_denied"))
                 status = "active"
                 if scope.organization_id:
                     owner_type = "organization"
@@ -378,6 +524,8 @@ class AuthTokensMixin:
                 revoked_at=None,
             )
             uow.tokens.save_grant(grant)
+            if tok.allowed_scope_ids is not None and scope_id not in tok.allowed_scope_ids:
+                uow.tokens.update_allowed_scopes(token_id, tok.allowed_scope_ids | {scope_id})
             uow.tokens.bump_grant_version(token_id)
             uow.tokens.append_bot_audit(
                 BotAuditLog(
@@ -395,10 +543,31 @@ class AuthTokensMixin:
                     created_at=now,
                 )
             )
+            ev = self._emit_bot_grant_event(
+                uow, tok=tok, grant=grant, actor_user_id=principal.user_id, action="upserted"
+            )
             uow.commit()
-            return grant
+            return grant, [ev]
 
-    def update_bot_grant(
+    def upsert_bot_grant(
+        self,
+        principal: Principal,
+        token_id: str,
+        *,
+        scope_id: str,
+        permissions: set[str],
+        expires_days: int | None = None,
+    ) -> BotScopeGrant:
+        grant, _ = self.upsert_bot_grant_with_events(
+            principal,
+            token_id,
+            scope_id=scope_id,
+            permissions=permissions,
+            expires_days=expires_days,
+        )
+        return grant
+
+    def update_bot_grant_with_events(
         self,
         principal: Principal,
         token_id: str,
@@ -406,14 +575,21 @@ class AuthTokensMixin:
         *,
         status: BotGrantStatus | None = None,
         permissions: set[str] | None = None,
-    ) -> BotScopeGrant:
+    ) -> tuple[BotScopeGrant, list[DomainEvent]]:
         if principal.principal_type != "user" or not principal.user_id:
             raise ForbiddenScopeError(t("auth.tokens_create_user_only"))
         now = self._clock.now()
         with self._uow_factory() as uow:
             tok = uow.tokens.get_by_id(token_id)
             grant = uow.tokens.get_grant(grant_id)
-            if tok is None or grant is None or grant.token_id != token_id or not tok.bot_kind:
+            if (
+                tok is None
+                or tok.token_type != "bot"
+                or tok.revoked_at is not None
+                or grant is None
+                or grant.token_id != token_id
+                or not tok.bot_kind
+            ):
                 raise NotFoundError(t("auth.bot_grant_not_found"))
             scope = uow.scopes.get_scope(grant.scope_id)
             is_owner = tok.user_id == principal.user_id
@@ -423,15 +599,35 @@ class AuthTokensMixin:
             )
             if not (is_owner or is_scope_admin or is_org_admin):
                 raise ForbiddenScopeError(t("auth.bot_scope_admin_required"))
-            if status == "active" and not is_scope_admin:
-                raise ForbiddenScopeError(t("auth.bot_scope_admin_required"))
+
             next_status: BotGrantStatus = status or grant.status
+            if grant.status == "revoked" and next_status != "revoked":
+                raise ValidationError(t("auth.bot_grant_not_found"))
+
             next_perms = grant.permissions
             if permissions is not None:
                 invalid_perms = permissions - ALL_USER_PERMISSIONS
                 if invalid_perms:
                     raise ValidationError(t("auth.token_invalid_perms", perms=sorted(invalid_perms)))
                 next_perms = frozenset(permissions) & tok.permissions
+
+            expanding_perms = permissions is not None and not (next_perms <= grant.permissions)
+            if (status == "active" or (next_status == "active" and expanding_perms)) and not is_scope_admin:
+                raise ForbiddenScopeError(t("auth.bot_scope_admin_required"))
+
+            if next_status == "active":
+                if scope is None:
+                    raise NotFoundError(t("scope.not_found", scope_id=grant.scope_id))
+                if tok.bot_kind == "organization":
+                    if not tok.organization_id or scope.organization_id != tok.organization_id:
+                        raise ForbiddenScopeError(t("auth.bot_scope_org_mismatch"))
+                    org = uow.organizations.get(tok.organization_id)
+                    if org is None or org.status != "active":
+                        raise ForbiddenScopeError(t("org.archived_readonly"))
+                elif tok.bot_kind == "personal" and not is_personal_scope(grant.scope_id) and tok.user_id:
+                    mem = uow.scopes.get_member(grant.scope_id, tok.user_id)
+                    if mem is None or mem.status != MemberStatus.ACTIVE:
+                        raise ForbiddenScopeError(t("privacy.scope_denied"))
 
             updated = BotScopeGrant(
                 grant_id=grant.grant_id,
@@ -467,8 +663,25 @@ class AuthTokensMixin:
                     created_at=now,
                 )
             )
+            ev = self._emit_bot_grant_event(
+                uow, tok=tok, grant=updated, actor_user_id=principal.user_id, action=next_status
+            )
             uow.commit()
-            return updated
+            return updated, [ev]
+
+    def update_bot_grant(
+        self,
+        principal: Principal,
+        token_id: str,
+        grant_id: str,
+        *,
+        status: BotGrantStatus | None = None,
+        permissions: set[str] | None = None,
+    ) -> BotScopeGrant:
+        grant, _ = self.update_bot_grant_with_events(
+            principal, token_id, grant_id, status=status, permissions=permissions
+        )
+        return grant
 
     def list_bot_audits(
         self,

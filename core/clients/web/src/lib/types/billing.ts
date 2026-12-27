@@ -108,6 +108,8 @@ export interface BillingEntitlementSummary {
   max_owned_scope_members?: number;
   max_org_seats: number | null;
   max_free_orgs: number | null;
+  owned_orgs_count?: number;
+  free_orgs_count?: number;
   seat_count?: number;
   max_attachment_bytes: number | null;
   max_storage_bytes: number | null;
@@ -145,6 +147,10 @@ export interface BillingOrderItem {
   currency: string;
   refunded_amount_cents: number;
   status: "pending" | "paid" | "failed" | "expired" | "refunded" | "canceled";
+  fulfillment_status?: "pending" | "fulfilled" | "deferred_conflict" | "refunded" | "not_applicable" | string;
+  deferred_conflict?: boolean;
+  conflict_reason?: string | null;
+  conflict_message?: string | null;
   checkout_mode: "redirect" | "qrcode";
   checkout_url: string;
   qr_code_url: string | null;
@@ -271,6 +277,7 @@ export interface AdminBillingOverview {
     total_orders: number;
     paid_orders: number;
     pending_orders: number;
+    deferred_conflict_orders?: number;
     revenue_by_currency: Record<string, number>;
     active_subscriptions: number;
     active_subscriptions_by_subject?: Record<string, number>;

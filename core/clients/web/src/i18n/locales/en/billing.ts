@@ -259,6 +259,15 @@ const billingEn = {
   "billing.quote.decreaseHeading": "Quota changes in target plan",
   "billing.quote.decreaseAckLabel": "I understand the lower limits above (existing data stays accessible).",
   "billing.quote.confirmPay": "Confirm and pay",
+  "billing.orderStatus.deferredConflict": "Needs reconciliation",
+  "billing.return.deferredConflict": "Payment received, but this order needs reconciliation before plan changes apply.",
+  "billing.user.deferredConflictToast": "Payment received, but entitlement is pending reconciliation.",
+  "billing.user.quotaFreeOrgs": "Free organizations",
+  "billing.checkout.deferredTitle": "Paid (needs reconciliation) · {plan}",
+  "billing.checkout.deferredDescFallback": "Payment was received, but this order conflicts with your current subscription state and added no new entitlement. Contact support for reconciliation or refund.",
+  "billing.checkout.terminalDesc": "Order status: {status}",
+  "billing.admOrders.deferredConflictOrders": "Needs reconciliation",
+  "billing.admOrders.filterDeferredConflict": "Paid (needs reconciliation)",
 } as const satisfies Record<string, string>;
 
 export type BillingCatalog = Record<keyof typeof billingEn, string>;

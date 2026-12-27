@@ -521,6 +521,23 @@ const workspaceZh = {
   "orgs.auditEmpty": "暂无组织审计记录。",
   "orgs.confirmPasswordPlaceholder": "当前登录密码",
   "orgs.confirmFailed": "密码确认失败。",
+  "orgs.assignMemberLabel": "分配组织成员",
+  "orgs.assignSelectPlaceholder": "选择组织成员",
+  "orgs.assignBtn": "分配",
+  "orgs.assignJoinedToast": "已将成员分配至工作区。",
+  "orgs.assignPendingToast": "已向成员发送工作区邀请。",
+  "orgs.assignFailed": "分配成员失败。",
+  "orgs.botAddGrantHeading": "申请或配置工作区授权",
+  "orgs.botSelectScopePlaceholder": "选择工作区",
+  "orgs.botGrantBtn": "添加 / 申请",
+  "orgs.botGrantSaved": "Bot 工作区授权已更新。",
+  "orgs.botGrantFailed": "更新 Bot 授权失败。",
+  "orgs.botRevokeFailed": "吊销 Bot 失败。",
+  "orgs.botGrantsEmpty": "暂无工作区授权。",
+  "orgs.botGrantStatus.pending": "待审批",
+  "orgs.botGrantStatus.active": "已生效",
+  "orgs.botGrantStatus.paused": "已暂停",
+  "orgs.botGrantStatus.revoked": "已撤销",
 } as const satisfies Record<keyof typeof workspaceEn, string>;
 
 const _check: AssertCatalogMatch<typeof workspaceEn, typeof workspaceZh> = workspaceZh;

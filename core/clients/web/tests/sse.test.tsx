@@ -110,6 +110,7 @@ it("refreshes full snapshot on stream.resync_required and keeps opaque range cur
     "my-invites",
     "my-schedule",
     "organizations",
+    "pending-runs",
     "scope-schedule",
     "scopes",
     "tokens",
@@ -119,4 +120,29 @@ it("refreshes full snapshot on stream.resync_required and keeps opaque range cur
     vi.advanceTimersByTime(1000);
   });
   expect(connections[1].url).toContain("after_event_id=100%3A102-180");
+});
+
+it("refreshes pending-runs and sync ticks for run.*, bot.grant_updated, invite.updated, and billing.updated", () => {
+  const { stream, invalidate } = subscribe();
+  const s0 = useUIStore.getState();
+  const org0 = s0.orgSyncTick;
+  const tok0 = s0.tokensSyncTick;
+  const inv0 = s0.scopeInvitesSyncTick;
+  const bill0 = s0.billingSyncTick;
+  act(() => {
+    stream.send("run.interrupted", 301);
+    stream.send("bot.grant_updated", 302);
+    stream.send("invite.updated", 303);
+    stream.send("billing.updated", 304);
+    vi.advanceTimersByTime(100);
+  });
+  const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey?.[0]);
+  expect(keys).toContain("pending-runs");
+  expect(keys).toContain("scopes");
+  expect(keys).toContain("my-invites");
+  const s1 = useUIStore.getState();
+  expect(s1.orgSyncTick).toBeGreaterThan(org0);
+  expect(s1.tokensSyncTick).toBeGreaterThan(tok0);
+  expect(s1.scopeInvitesSyncTick).toBeGreaterThan(inv0);
+  expect(s1.billingSyncTick).toBeGreaterThan(bill0);
 });

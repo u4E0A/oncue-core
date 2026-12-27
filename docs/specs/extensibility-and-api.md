@@ -177,7 +177,7 @@ class Principal:
 | ----- | ----- | ----- | ----- |
 | **用户会话（Session）** | HttpOnly Cookie / Bearer `oc_ses_*` | Web SPA、官方 C/S 客户端（单人/多人统一凭证） | 按用户在各 Scope 成员身份判定 |
 | **个人访问令牌（PAT）** | `oc_pat_<random32>` | CLI、MCP Server、个人自动化脚本 | 可指定最小权限集与允许的 `scope_ids`，可设过期时间 |
-| **空间集成机器人（Bot Token）** | `oc_bot_<random32>` | GitHub/CI/飞书/Discord 双向集成 | **强制绑定特定 `scope_ids`，绝对禁止访问 `personal/{uid}`** |
+| **Bot 凭证（Bot Token）** | `oc_bot_<random32>` | 个人、工作区或组织自动化集成 | 按 `bot_kind`（`personal` / `workspace` / `organization`）配合 `bot_scope_grants` 逐工作区授权；工作区与组织 Bot 禁止访问 `personal/{uid}`，个人 Bot 默认仅生成草稿待本人确认 |
 | **联邦桥密钥（Bridge Secret）** | `oc_brg_<random32>` | `FEDERATED` 外部组织单卡同步 | **仅限读写所绑定的那一条 `contract_bridge_id` 状态与交付物链接** |
 
 * **安全存储**：所有 `oc_pat_*`、`oc_bot_*`、`oc_brg_*` 仅在创建瞬间返回一次明文，服务端仅持久化 `token_prefix`（前 10 位用于 UI 识别）与 **SHA-256 哈希**，支持即时吊销与审计最后使用时间 `last_used_at`。
@@ -223,7 +223,7 @@ class Principal:
 | `GET /readyz` | 公开 / `api/` | 检查 SQLite 连通性、Schema 版本与插件注册表 |
 | `GET /api/v1/capabilities` | 公开或已认证 / `api/` | 能力发现与限额元数据 |
 | `POST /api/v1/auth/register` | 公开 / `domain/` | 统一账号注册（首位用户初始化 `default` 工作区；支持校验 `invite_code` 并自动完成 `SHADOW → ACTIVE` 认领） |
-| `POST /api/v1/auth/login` | 公开 / `domain/` | 账密或邮箱登录（可选附带 `invite_code` 同时认领团队），签发 30 天 Session |
+| `POST /api/v1/auth/login` | 公开 / `domain/` | 账密或邮箱登录（v0.4.0 起不再接受 `invite_code`，请改用注册接口或登录后接受邀请），签发 30 天 Session |
 | `POST /api/v1/auth/logout` | 已认证 / `domain/` | 销毁当前会话 |
 | `POST /api/v1/auth/logout-all` | 已认证 / `domain/` | 注销其他或全部活跃会话 |
 | `GET /api/v1/auth/me` | 已认证 / `domain/` | 获取当前账号主信息与作息偏好 |
@@ -255,6 +255,7 @@ class Principal:
 | `POST /api/v1/scopes/{scope_id}/invites` | `scopes:admin` / `domain/` | 生成邀请链接（可指定绑定的 `shadow_user_id` 以便认领） |
 | `POST /api/v1/invites/{code}/accept` | 已认证用户 / `domain/` | 接受邀请；若绑定了 `SHADOW` 成员，**原子将名下全部任务/忙碌块原地认领并转为 `ACTIVE`** |
 | `GET/POST/DELETE /api/v1/scopes/{scope_id}/links` | `scopes:admin` / `domain/` | 管理空间与目标空间的 `SHARED` / `SCOPED` / `FEDERATED` 确定性隔离边界 |
+| `GET /api/v1/scopes/{scope_id}/bot-grants` | `scopes:admin` / `domain/` | 列出当前工作区的所有 Bot 授权记录（含待审批 `pending`、已生效 `active`、已暂停 `paused` 与已撤销 `revoked`） |
 
 ### 4.4 任务直建、编辑、确定性动作与涟漪试算
 
@@ -302,7 +303,7 @@ class Principal:
 | ----- | ----- | ----- |
 | `POST /api/v1/scopes/{scope_id}/ingest` | `ingest:run` / `orchestrator/` | 提交文本、规范化纪要文档或模糊目标；参数 `mode`: `"auto" \| "parse" \| "plan" \| "batch"`、必填 `perspective_meta`（`speaker_id`, `addressee_id`, `input_mode`）以及可选 `idempotency_key`。未配置 LLM 时立即返回 `503 LLM_NOT_CONFIGURED` |
 | `GET /api/v1/runs/{run_id}` | `ingest:run` / `orchestrator/` | 查询运行状态（`RUNNING` / `WAITING_HUMAN` / `COMPLETED` / `FAILED` / `CANCELLED`）、当前阶段、消费 Token 统计及 `interrupt_payload`（如草稿微卡片 + `source_spans`、暂存盒分组、或 Planner DAG 草案） |
-| `POST /api/v1/runs/{run_id}/resume` | `ingest:run` / `orchestrator/` | 携带人类核对/修正结果（如选中的暂存盒条目、补录的说话人/时间、核对后确认的草稿卡）调用 `Command(resume=...)` 恢复挂起图，原子入库返回正式 `task_ids` / `fact_ids` |
+| `POST /api/v1/runs/{run_id}/resume` | `ingest:run` / `orchestrator/` | 携带 `{resume, draft_hash}`（必传匹配当前待确认草稿的 `draft_hash`，不匹配返回 `409 DRAFT_HASH_MISMATCH`）调用 `Command(resume=...)` 恢复挂起图，复核调用方写权限及原 Bot 授权状态，原子入库返回正式 `task_ids` / `fact_ids` |
 | `DELETE /api/v1/runs/{run_id}` | `ingest:run` / `orchestrator/` | 取消正在运行或挂起等待确认的图，不写入任何正式业务数据 |
 
 ### 4.8 跨团两阶段腾挪（Two-Phase Rebalance）
@@ -361,14 +362,14 @@ class Principal:
 | **任务状态** | `task.created`, `task.updated`, `task.state_changed`, `task.unlocked`, `task.completed`, `task.completion_undone`, `task.cancelled`, `task.cancel_acked`, `task.handed_off`, `task.relayed`, `task.rigidity_changed`, `task.slot_requested`, `task.slot_filled` | `task_id`, `scope_id`, `version`, 变更前后状态/字段列表、`pending_diff` 标记（严格按订阅者权限脱敏） |
 | **公共事实** | `fact.created`, `fact.value_updated`, `fact.definition_changed`, `fact.semantic_ack` | `fact_id`, `scope_id`, `version`, `affected_task_ids`（仅含接收者可见的任务 ID） |
 | **跨团腾挪** | `rebalance.requested`, `rebalance.deferred_to_team_a`, `rebalance.approved`, `rebalance.rejected_rollback`, `rebalance.declined`, `rebalance.withdrawn`, `rebalance.handed_off` | `rebalance_id`, `status`, 严格脱敏后的时段信息（永不向团队 A 泄漏团队 B 信息） |
-| **AI 编排** | `run.stage_changed`, `run.interrupted`, `run.completed`, `run.failed`, `run.cancelled` | `run_id`, `graph_name`, `stage`, `progress_percent`, `error_code` |
-| **成员与通知** | `member.shadow_promoted`, `notification.queued`, `notification.dispatched`, `notification.created`, `instance.settings_updated` | `scope_id`, `user_id`, `channel`, `task_id`, `title`, `body`, `source`（后两者支持 `target_user_ids=("*",)` 广播并跳过 Webhook 投递） |
+| **AI 编排** | `run.stage_changed`, `run.interrupted`, `run.completed`, `run.failed`, `run.cancelled` | `scope_id` 置空（仅通过 `/api/v1/me/events` 定向推送给发起人，不在工作区流广播）；`payload` 含 `run_id`, `scope_id`, `graph_name`, `stage`, `status`, `error_code` |
+| **成员、组织、邀请与 Bot** | `member.added`, `member.shadow_promoted`, `scope.member_removed`, `scope.updated`, `invite.created`, `invite.updated`, `organization.updated`, `organization.member_removed`, `bot.grant_updated`, `billing.updated`, `notification.queued`, `notification.dispatched`, `notification.created`, `instance.settings_updated` | `scope_id`, `org_id`, `invite_id`, `token_id`, `grant_id`, `user_id`, `channel`, `task_id`, `title`, `body`, `source`（`instance.settings_updated` 与广播通知使用 `target_user_ids=("*",)` 且跳过 Webhook 投递） |
 
 ### 5.3 SSE 断点续传与心跳规范
 
 * **端点**：`GET /api/v1/me/events`（聚合本人可见的全部跨团事件与私事事件）及 `GET /api/v1/scopes/{scope_id}/events`（团队级实时刷新流，Bot 可订阅）。
-* **重放机制**：连接时若携带 HTTP 头 `Last-Event-ID: 10480`（或查询参数 `?after_event_id=10480`），服务端先按权限过滤重放 `(10480, latest]` 的历史事件，再无缝切换至实时流；若断线太久导致缓冲区过期，下发 `event: resync_required` 通知客户端执行轻量全量刷新。
-* **格式与心跳**：每条消息带 `id: <event_id>\nevent: <event_type>\ndata: <json>\n\n`；无业务事件时每 **15 秒**发送注释心跳 `: ping\n\n` 保活。
+* **重放与区间游标机制**：连接时若携带 HTTP 头 `Last-Event-ID`（或查询参数 `?after_event_id=`），服务端先按权限过滤重放缺失事件，再无缝切换至实时流。游标为不透明字符串：无缺口时为整数 ID；若慢事务导致 ID 空洞或匹配事件尚未交付，则编码为紧凑闭区间 `<safe_id>:<lo>-<hi>,...`（如 `100:102-180`），在 `/api/v1/me/events` 过滤其他用户事件时同步合并已确认跳过的 ID 并保留未提交缺口，避免重连漏推或重复推送。多节点 Redis 唤醒携带 `min_event_id` 并按主键探测超窗未闭合缺口，实时连接亦可补发延迟超过 200 条的事件；若缺口超过跟踪跨度、60 秒超时或连续队列溢出，服务端在推进游标或断开前下发 `event: stream.resync_required`（`payload: {reason, latest_event_id}`，不带 `id:` 头）触发客户端全量快照刷新。
+* **格式与心跳**：每条消息带 `id: <cursor>\nevent: <event_type>\ndata: <json>\n\n`；无业务事件时每 **15 秒**发送注释心跳 `: ping\n\n` 保活。
 
 ### 5.4 Outbound Webhook 安全签名与重试机制
 

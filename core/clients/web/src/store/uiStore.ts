@@ -53,6 +53,10 @@ interface UIState {
   toasts: ToastItem[];
   adminSyncTick: number;
   notifSyncTick: number;
+  orgSyncTick: number;
+  tokensSyncTick: number;
+  scopeInvitesSyncTick: number;
+  billingSyncTick: number;
   themePref: ThemePreference;
 
   setActiveNav: (nav: NavTarget) => void;
@@ -82,6 +86,10 @@ interface UIState {
   dismissToast: (id: string) => void;
   bumpAdminSync: () => void;
   bumpNotifSync: () => void;
+  bumpOrgSync: () => void;
+  bumpTokensSync: () => void;
+  bumpScopeInvitesSync: () => void;
+  bumpBillingSync: () => void;
   setThemePref: (pref: ThemePreference) => void;
 }
 
@@ -109,6 +117,10 @@ export const useUIStore = create<UIState>((set) => ({
   toasts: [],
   adminSyncTick: 0,
   notifSyncTick: 0,
+  orgSyncTick: 0,
+  tokensSyncTick: 0,
+  scopeInvitesSyncTick: 0,
+  billingSyncTick: 0,
   themePref: getThemePreference(),
 
   setActiveNav: (nav) =>
@@ -179,6 +191,10 @@ export const useUIStore = create<UIState>((set) => ({
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   bumpAdminSync: () => set((s) => ({ adminSyncTick: s.adminSyncTick + 1 })),
   bumpNotifSync: () => set((s) => ({ notifSyncTick: s.notifSyncTick + 1 })),
+  bumpOrgSync: () => set((s) => ({ orgSyncTick: s.orgSyncTick + 1 })),
+  bumpTokensSync: () => set((s) => ({ tokensSyncTick: s.tokensSyncTick + 1 })),
+  bumpScopeInvitesSync: () => set((s) => ({ scopeInvitesSyncTick: s.scopeInvitesSyncTick + 1 })),
+  bumpBillingSync: () => set((s) => ({ billingSyncTick: s.billingSyncTick + 1 })),
   setThemePref: (themePref) => {
     setThemePreference(themePref);
     set({ themePref });

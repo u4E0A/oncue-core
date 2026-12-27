@@ -212,6 +212,16 @@ def _sse_response(
                 )
             return nxt, False
         if (
+            scope_id is None
+            and ev.scope_id is not None
+            and sub.readable_scope_ids is not None
+            and ev.scope_id not in sub.readable_scope_ids
+        ):
+            sub.update_access(
+                allowed_scope_ids=nxt.allowed_scope_ids,
+                readable_scope_ids=sub.readable_scope_ids | {ev.scope_id},
+            )
+        if (
             nxt.grant_version != cur_principal.grant_version
             or (
                 cur_principal.principal_type == "pat"
@@ -338,8 +348,9 @@ def _sse_response(
                 get_task = asyncio.create_task(sub.queue.get())
                 close_task = asyncio.create_task(sub.closed.wait())
                 resync_task = asyncio.create_task(sub.resync_event.wait())
+                snapshot_task = asyncio.create_task(sub.snapshot_resync_event.wait())
                 done, pending = await asyncio.wait(
-                    {get_task, close_task, resync_task},
+                    {get_task, close_task, resync_task, snapshot_task},
                     timeout=_SSE_REVERIFY_INTERVAL_SECONDS,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
@@ -349,6 +360,21 @@ def _sse_response(
                         await p
                 if sub.closed.is_set() or close_task in done:
                     return
+                if snapshot_task in done or sub.snapshot_resync_event.is_set():
+                    snap_reason = sub.consume_snapshot_resync_reason()
+                    if snap_reason:
+                        yield _format_resync_sse(
+                            None,
+                            reason=snap_reason,
+                            latest_event_id=max(sub.high_water_id, container.event_bus.last_polled_id),
+                            scope_id=scope_id,
+                            occurred_at=(
+                                container.clock.now().isoformat()
+                                if hasattr(container, "clock")
+                                else datetime.now(UTC).isoformat()
+                            ),
+                        )
+                    continue
                 if sub.resync_event.is_set() or resync_task in done:
                     continue
                 if get_task in done:
@@ -382,6 +408,20 @@ def _sse_response(
                         return
                     current_principal = nxt
                     last_verified = time.monotonic()
+                    sub.expire_stale_gaps(container.event_bus.last_polled_id)
+                    snap_reason = sub.consume_snapshot_resync_reason()
+                    if snap_reason:
+                        yield _format_resync_sse(
+                            None,
+                            reason=snap_reason,
+                            latest_event_id=max(sub.high_water_id, container.event_bus.last_polled_id),
+                            scope_id=scope_id,
+                            occurred_at=(
+                                container.clock.now().isoformat()
+                                if hasattr(container, "clock")
+                                else datetime.now(UTC).isoformat()
+                            ),
+                        )
                     yield ": ping\n\n"
 
     return StreamingResponse(

@@ -230,6 +230,18 @@ def bot_grant_to_dto(g: BotScopeGrant) -> dict[str, Any]:
     }
 
 
+def scope_bot_grant_to_dto(g: BotScopeGrant, tok: ApiToken) -> dict[str, Any]:
+    return {
+        **bot_grant_to_dto(g),
+        "token_name": tok.name,
+        "token_prefix": tok.token_prefix,
+        "bot_kind": tok.bot_kind,
+        "organization_id": tok.organization_id,
+        "token_revoked_at": tok.revoked_at.isoformat() if tok.revoked_at else None,
+        "token_permissions": sorted(tok.permissions),
+    }
+
+
 def bot_audit_to_dto(log: BotAuditLog) -> dict[str, Any]:
     return {
         "log_id": log.log_id,

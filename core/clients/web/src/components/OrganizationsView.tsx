@@ -6,6 +6,7 @@ import { formatShortDateTime } from "../lib/dateUtils";
 import { formatBytes } from "../lib/format";
 import type {
   ApiTokenItem,
+  BotAuditLog,
   Organization,
   OrganizationAuditLog,
   OrganizationInvite,
@@ -40,6 +41,8 @@ export function OrganizationsView({
 }: OrganizationsViewProps) {
   const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
+  const orgSyncTick = useUIStore((s) => s.orgSyncTick);
+  const tokensSyncTick = useUIStore((s) => s.tokensSyncTick);
 
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [selectedOrgId, setSelectedOrgId] = useState<string>("");
@@ -60,6 +63,11 @@ export function OrganizationsView({
   const [newScopeName, setNewScopeName] = useState("");
   const [adoptScopeId, setAdoptScopeId] = useState("");
   const [adoptTransferAttachments, setAdoptTransferAttachments] = useState(false);
+  const [assignMemberByScope, setAssignMemberByScope] = useState<Record<string, string>>({});
+  const [assignRoleByScope, setAssignRoleByScope] = useState<Record<string, "ADMIN" | "MEMBER">>({});
+  const [botGrantScopeByToken, setBotGrantScopeByToken] = useState<Record<string, string>>({});
+  const [botAuditOpenId, setBotAuditOpenId] = useState<string | null>(null);
+  const [botAudits, setBotAudits] = useState<Record<string, BotAuditLog[]>>({});
   const [passwordModal, setPasswordModal] = useState<{
     title: string;
     desc: string;
@@ -89,29 +97,28 @@ export function OrganizationsView({
   const loadOrgDetail = useCallback(async () => {
     if (!selectedOrgId) return;
     try {
-      const [mRes, sRes] = await Promise.all([
+      const [mRes, sRes, tRes] = await Promise.all([
         api.listOrgMembers(selectedOrgId),
         api.listOrgScopes(selectedOrgId),
+        api.listOrgTransfers(selectedOrgId).catch(() => ({ items: [] as OrganizationScopeTransfer[] })),
       ]);
       setMembers(mRes.items);
       setOrgScopes(sRes.items);
+      setTransfers(tRes.items);
       if (isAdmin) {
         const isArchived = selectedOrg?.status === "archived";
-        const [iRes, tRes, uRes, aRes, bRes] = await Promise.all([
+        const [iRes, uRes, aRes, bRes] = await Promise.all([
           api.listOrgInvites(selectedOrgId),
-          api.listOrgTransfers(selectedOrgId),
           api.getOrgUsage(selectedOrgId),
           api.listOrgAuditLogs(selectedOrgId, { limit: 50 }),
           isArchived ? Promise.resolve({ items: [] as ApiTokenItem[] }) : api.listTokens(selectedOrgId),
         ]);
         setInvites(iRes.items);
-        setTransfers(tRes.items);
         setUsage(uRes);
         setAudits(aRes.items);
         setOrgBots(bRes.items);
       } else {
         setInvites([]);
-        setTransfers([]);
         setUsage(null);
         setAudits([]);
         setOrgBots([]);
@@ -123,11 +130,11 @@ export function OrganizationsView({
 
   useEffect(() => {
     void loadOrgs();
-  }, [loadOrgs]);
+  }, [loadOrgs, orgSyncTick]);
 
   useEffect(() => {
     void loadOrgDetail();
-  }, [loadOrgDetail]);
+  }, [loadOrgDetail, orgSyncTick, tokensSyncTick]);
 
   useEffect(() => {
     if (!isAdmin && (subTab === "bots" || subTab === "audit")) {
@@ -501,59 +508,142 @@ export function OrganizationsView({
                   )}
 
                   <div className="flex flex-col gap-2">
-                    {orgScopes.map((sc) => (
-                      <div
-                        key={sc.scope_id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] px-3 py-2"
-                      >
-                        <div>
-                          <div className="font-medium text-[#0F172A]">{sc.name}</div>
-                          <div className="font-mono-num text-[10px] text-[#64748B]">
-                            {sc.member_count} members · {formatBytes(sc.storage_bytes)}
+                    {orgScopes.map((sc) => {
+                      const activeOrgMembers = members.filter((m) => m.status === "active");
+                      const selectedUid = assignMemberByScope[sc.scope_id] || "";
+                      const selectedRole = assignRoleByScope[sc.scope_id] || "MEMBER";
+                      return (
+                        <div
+                          key={sc.scope_id}
+                          className="flex flex-col gap-2 rounded-lg border border-[#E2E8F0] px-3 py-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="font-medium text-[#0F172A]">{sc.name}</div>
+                              <div className="font-mono-num text-[10px] text-[#64748B]">
+                                {sc.member_count} members · {formatBytes(sc.storage_bytes)}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {sc.joined ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenScope(sc.scope_id)}
+                                  className="rounded-md border border-[#CBD5E1] px-2.5 py-1 text-[11px] font-medium text-[#0F172A]"
+                                >
+                                  {t("orgs.openScope")}
+                                </button>
+                              ) : isAdmin ? (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.explicitJoinOrgScope(selectedOrg.org_id, sc.scope_id);
+                                    await loadOrgDetail();
+                                    onRefreshWorkspace();
+                                    pushToast({ message: t("orgs.explicitJoinedToast"), tone: "info" });
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white"
+                                >
+                                  <LogIn className="h-3 w-3" />
+                                  {t("orgs.explicitJoinBtn")}
+                                </button>
+                              ) : null}
+                              {isOwner && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.requestDetachScope(selectedOrg.org_id, {
+                                      scope_id: sc.scope_id,
+                                    });
+                                    await loadOrgDetail();
+                                    pushToast({ message: t("orgs.detachRequested"), tone: "info" });
+                                  }}
+                                  className="text-[11px] text-[#B45309] hover:underline"
+                                >
+                                  {t("orgs.detachBtn")}
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {sc.joined ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenScope(sc.scope_id)}
-                              className="rounded-md border border-[#CBD5E1] px-2.5 py-1 text-[11px] font-medium text-[#0F172A]"
-                            >
-                              {t("orgs.openScope")}
-                            </button>
-                          ) : isAdmin ? (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await api.explicitJoinOrgScope(selectedOrg.org_id, sc.scope_id);
-                                await loadOrgDetail();
-                                onRefreshWorkspace();
-                                pushToast({ message: t("orgs.explicitJoinedToast"), tone: "info" });
-                              }}
-                              className="inline-flex items-center gap-1 rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white"
-                            >
-                              <LogIn className="h-3 w-3" />
-                              {t("orgs.explicitJoinBtn")}
-                            </button>
-                          ) : null}
-                          {isOwner && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await api.requestDetachScope(selectedOrg.org_id, {
-                                  scope_id: sc.scope_id,
-                                });
-                                await loadOrgDetail();
-                                pushToast({ message: t("orgs.detachRequested"), tone: "info" });
-                              }}
-                              className="text-[11px] text-[#B45309] hover:underline"
-                            >
-                              {t("orgs.detachBtn")}
-                            </button>
+                          {isAdmin && selectedOrg.status === "active" && activeOrgMembers.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-2 border-t border-[#F1F5F9] pt-2">
+                              <span className="text-[10px] font-medium text-[#64748B]">
+                                {t("orgs.assignMemberLabel")}
+                              </span>
+                              <CueSelect
+                                ariaLabel={t("orgs.assignMemberLabel")}
+                                size="sm"
+                                value={selectedUid}
+                                onValueChange={(uid) =>
+                                  setAssignMemberByScope((prev) => ({
+                                    ...prev,
+                                    [sc.scope_id]: uid,
+                                  }))
+                                }
+                                options={[
+                                  { value: "", label: t("orgs.assignSelectPlaceholder") },
+                                  ...activeOrgMembers.map((m) => ({
+                                    value: m.user_id,
+                                    label: m.username
+                                      ? `${m.display_name || m.username} (@${m.username})`
+                                      : m.display_name || m.user_id,
+                                  })),
+                                ]}
+                              />
+                              <CueSelect<"ADMIN" | "MEMBER">
+                                ariaLabel={t("orgs.roleAria")}
+                                size="sm"
+                                value={selectedRole}
+                                onValueChange={(role) =>
+                                  setAssignRoleByScope((prev) => ({
+                                    ...prev,
+                                    [sc.scope_id]: role,
+                                  }))
+                                }
+                                options={[
+                                  { value: "MEMBER", label: "MEMBER" },
+                                  { value: "ADMIN", label: "ADMIN" },
+                                ]}
+                              />
+                              <button
+                                type="button"
+                                disabled={!selectedUid}
+                                onClick={async () => {
+                                  try {
+                                    const res = await api.assignOrgScopeMember(
+                                      selectedOrg.org_id,
+                                      sc.scope_id,
+                                      { target_user_id: selectedUid, role: selectedRole }
+                                    );
+                                    setAssignMemberByScope((prev) => ({
+                                      ...prev,
+                                      [sc.scope_id]: "",
+                                    }));
+                                    await loadOrgDetail();
+                                    onRefreshWorkspace();
+                                    pushToast({
+                                      message:
+                                        res.outcome === "pending"
+                                          ? t("orgs.assignPendingToast")
+                                          : t("orgs.assignJoinedToast"),
+                                      tone: res.outcome === "pending" ? "info" : "success",
+                                    });
+                                  } catch (err) {
+                                    pushToast({
+                                      message: formatFriendlyError(err, t("orgs.assignFailed")),
+                                      tone: "warn",
+                                    });
+                                  }
+                                }}
+                                className="rounded-md bg-[#0F172A] px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-40"
+                              >
+                                {t("orgs.assignBtn")}
+                              </button>
+                            </div>
                           )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   {selectedOrg.status === "active" && adoptableScopes.length > 0 && (
@@ -708,26 +798,302 @@ export function OrganizationsView({
               )}
 
               {subTab === "bots" && (
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-3">
                   {orgBots.length === 0 ? (
                     <div className="text-[#64748B]">{t("orgs.botsEmpty")}</div>
                   ) : (
-                    orgBots.map((b) => (
-                      <div
-                        key={b.token_id}
-                        className="flex items-center justify-between rounded-lg border border-[#E2E8F0] px-3 py-2"
-                      >
-                        <div>
-                          <div className="font-medium text-[#0F172A]">{b.name}</div>
-                          <div className="font-mono-num text-[10px] text-[#64748B]">
-                            {b.token_prefix}... · {b.bot_kind || "organization"}
+                    orgBots.map((b) => {
+                      const grantScopeId = botGrantScopeByToken[b.token_id] || "";
+                      const existingScopeIds = new Set(
+                        (b.grants ?? []).filter((g) => g.status !== "revoked").map((g) => g.scope_id)
+                      );
+                      const availableOrgScopes = orgScopes.filter(
+                        (sc) => !existingScopeIds.has(sc.scope_id)
+                      );
+                      const auditItems = botAudits[b.token_id] ?? [];
+                      return (
+                        <div
+                          key={b.token_id}
+                          className="flex flex-col gap-2 rounded-lg border border-[#E2E8F0] px-3 py-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="font-medium text-[#0F172A]">{b.name}</div>
+                              <div className="font-mono-num text-[10px] text-[#64748B]">
+                                {b.token_prefix}... · {b.bot_kind || "organization"}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (botAuditOpenId === b.token_id) {
+                                    setBotAuditOpenId(null);
+                                    return;
+                                  }
+                                  setBotAuditOpenId(b.token_id);
+                                  try {
+                                    const res = await api.listBotAudits(b.token_id, 30);
+                                    setBotAudits((prev) => ({ ...prev, [b.token_id]: res.items }));
+                                  } catch {
+                                    setBotAudits((prev) => ({ ...prev, [b.token_id]: [] }));
+                                  }
+                                }}
+                                className="text-[11px] text-[#0E7490] hover:underline"
+                              >
+                                {t("settings.dev.auditBtn")}
+                              </button>
+                              {b.revoked_at ? (
+                                <span className="text-[10px] text-[#94A3B8]">
+                                  {t("settings.dev.revoked")}
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await api.revokeToken(b.token_id);
+                                      await loadOrgDetail();
+                                      pushToast({
+                                        message: t("settings.dev.revokedToast"),
+                                        tone: "info",
+                                      });
+                                    } catch (err) {
+                                      pushToast({
+                                        message: formatFriendlyError(
+                                          err,
+                                          t("orgs.botRevokeFailed")
+                                        ),
+                                        tone: "warn",
+                                      });
+                                    }
+                                  }}
+                                  className="text-[11px] text-[#DC2626] hover:underline"
+                                >
+                                  {t("settings.dev.revokeBtn")}
+                                </button>
+                              )}
+                            </div>
                           </div>
+
+                          <div className="flex flex-col gap-1 border-t border-[#F1F5F9] pt-2 text-[11px]">
+                            {(b.grants ?? []).length === 0 ? (
+                              <div className="text-[#94A3B8]">{t("orgs.botGrantsEmpty")}</div>
+                            ) : (
+                              (b.grants ?? []).map((g) => {
+                                const scName =
+                                  orgScopes.find((s) => s.scope_id === g.scope_id)?.name ||
+                                  scopes.find((s) => s.scope_id === g.scope_id)?.name ||
+                                  g.scope_id;
+                                const isScopeAdmin = (membersByScope[g.scope_id] ?? []).some(
+                                  (m) =>
+                                    m.user_id === currentUserId &&
+                                    (m.role === "OWNER" || m.role === "ADMIN")
+                                );
+                                return (
+                                  <div
+                                    key={g.grant_id}
+                                    className="flex flex-wrap items-center justify-between gap-2"
+                                  >
+                                    <span className="text-[#475569]">
+                                      {scName} ·{" "}
+                                      <span
+                                        className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                          g.status === "active"
+                                            ? "bg-[#ECFDF5] text-[#047857]"
+                                            : g.status === "pending"
+                                              ? "bg-[#FEF3C7] text-[#92400E]"
+                                              : g.status === "paused"
+                                                ? "bg-[#F1F5F9] text-[#475569]"
+                                                : "bg-[#FEF2F2] text-[#B91C1C]"
+                                        }`}
+                                      >
+                                        {t(`orgs.botGrantStatus.${g.status}`)}
+                                      </span>{" "}
+                                      · v{g.grant_version}
+                                    </span>
+                                    {!b.revoked_at && g.status !== "revoked" && (
+                                      <div className="flex items-center gap-2">
+                                        {isScopeAdmin && g.status !== "active" && (
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              try {
+                                                await api.patchBotGrant(b.token_id, g.grant_id, {
+                                                  status: "active",
+                                                });
+                                                await loadOrgDetail();
+                                                pushToast({
+                                                  message: t("orgs.botGrantSaved"),
+                                                  tone: "success",
+                                                });
+                                              } catch (err) {
+                                                pushToast({
+                                                  message: formatFriendlyError(
+                                                    err,
+                                                    t("orgs.botGrantFailed")
+                                                  ),
+                                                  tone: "warn",
+                                                });
+                                              }
+                                            }}
+                                            className="text-[#047857] hover:underline"
+                                          >
+                                            {g.status === "paused"
+                                              ? t("settings.dev.grantResume")
+                                              : t("settings.dev.grantApprove")}
+                                          </button>
+                                        )}
+                                        {g.status === "active" && (
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              try {
+                                                await api.patchBotGrant(b.token_id, g.grant_id, {
+                                                  status: "paused",
+                                                });
+                                                await loadOrgDetail();
+                                                pushToast({
+                                                  message: t("orgs.botGrantSaved"),
+                                                  tone: "info",
+                                                });
+                                              } catch (err) {
+                                                pushToast({
+                                                  message: formatFriendlyError(
+                                                    err,
+                                                    t("orgs.botGrantFailed")
+                                                  ),
+                                                  tone: "warn",
+                                                });
+                                              }
+                                            }}
+                                            className="text-[#B45309] hover:underline"
+                                          >
+                                            {t("settings.dev.grantPause")}
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            try {
+                                              await api.revokeBotGrant(b.token_id, g.grant_id);
+                                              await loadOrgDetail();
+                                              pushToast({
+                                                message: t("orgs.botGrantSaved"),
+                                                tone: "info",
+                                              });
+                                            } catch (err) {
+                                              pushToast({
+                                                message: formatFriendlyError(
+                                                  err,
+                                                  t("orgs.botGrantFailed")
+                                                ),
+                                                tone: "warn",
+                                              });
+                                            }
+                                          }}
+                                          className="text-[#DC2626] hover:underline"
+                                        >
+                                          {t("common.action.revoke")}
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+
+                          {!b.revoked_at &&
+                            selectedOrg.status === "active" &&
+                            availableOrgScopes.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-2 border-t border-[#F1F5F9] pt-2">
+                                <span className="text-[10px] font-medium text-[#64748B]">
+                                  {t("orgs.botAddGrantHeading")}
+                                </span>
+                                <CueSelect
+                                  ariaLabel={t("orgs.botAddGrantHeading")}
+                                  size="sm"
+                                  value={grantScopeId}
+                                  onValueChange={(sid) =>
+                                    setBotGrantScopeByToken((prev) => ({
+                                      ...prev,
+                                      [b.token_id]: sid,
+                                    }))
+                                  }
+                                  options={[
+                                    { value: "", label: t("orgs.botSelectScopePlaceholder") },
+                                    ...availableOrgScopes.map((sc) => ({
+                                      value: sc.scope_id,
+                                      label: sc.name,
+                                    })),
+                                  ]}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={!grantScopeId}
+                                  onClick={async () => {
+                                    try {
+                                      const perms =
+                                        b.permissions && b.permissions.length > 0
+                                          ? b.permissions
+                                          : ["tasks:read", "schedule:read"];
+                                      await api.upsertBotGrant(b.token_id, {
+                                        scope_id: grantScopeId,
+                                        permissions: perms,
+                                      });
+                                      setBotGrantScopeByToken((prev) => ({
+                                        ...prev,
+                                        [b.token_id]: "",
+                                      }));
+                                      await loadOrgDetail();
+                                      pushToast({
+                                        message: t("orgs.botGrantSaved"),
+                                        tone: "success",
+                                      });
+                                    } catch (err) {
+                                      pushToast({
+                                        message: formatFriendlyError(
+                                          err,
+                                          t("orgs.botGrantFailed")
+                                        ),
+                                        tone: "warn",
+                                      });
+                                    }
+                                  }}
+                                  className="rounded-md bg-[#0F172A] px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-40"
+                                >
+                                  {t("orgs.botGrantBtn")}
+                                </button>
+                              </div>
+                            )}
+
+                          {botAuditOpenId === b.token_id && (
+                            <div className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-[10px]">
+                              {auditItems.length === 0 ? (
+                                <div className="text-[#94A3B8]">{t("settings.dev.auditEmpty")}</div>
+                              ) : (
+                                <div className="flex flex-col gap-1">
+                                  {auditItems.map((a) => (
+                                    <div
+                                      key={a.log_id}
+                                      className="flex justify-between gap-2 text-[#475569]"
+                                    >
+                                      <span className="truncate">
+                                        [{a.decision}] {a.action} · {a.summary}
+                                      </span>
+                                      <span className="shrink-0 font-mono-num text-[#94A3B8]">
+                                        {a.created_at ? formatShortDateTime(a.created_at) : ""}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <span className="text-[10px] text-[#64748B]">
-                          {b.revoked_at ? t("settings.dev.revoked") : `${b.grants?.length ?? 0} grants`}
-                        </span>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               )}

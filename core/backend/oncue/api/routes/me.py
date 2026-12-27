@@ -124,7 +124,8 @@ async def decline_org_invite(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     require_user_id(principal, t("auth.session_required"))
-    inv = container.organization_service.decline_invite(principal, invite_id)
+    inv, events = container.organization_service.decline_invite_with_events(principal, invite_id)
+    await container.event_bus.publish(events)
     return {"invite": organization_invite_to_dto(inv)}
 
 
@@ -369,7 +370,7 @@ async def create_token(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     require_user_id(principal, t("auth.tokens_create_user_only"))
-    tok, raw, grants = container.auth_service.create_api_token(
+    tok, raw, grants, events = container.auth_service.create_api_token_with_events(
         principal,
         token_type=body.token_type,
         name=body.name,
@@ -380,6 +381,7 @@ async def create_token(
         organization_id=body.organization_id,
         allow_direct_write=body.allow_direct_write,
     )
+    await container.event_bus.publish(events)
     return {"token": raw, "meta": token_to_dto(tok, grants)}
 
 
@@ -390,8 +392,9 @@ async def revoke_token(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, str]:
     uid = require_user_id(principal, t("auth.tokens_revoke_owner_only"))
-    container.auth_service.revoke_token(token_id, uid)
+    _, events = container.auth_service.revoke_token_with_events(token_id, uid)
     await container.event_bus.revoke_connections(token_id=token_id)
+    await container.event_bus.publish(events)
     return {"status": "revoked"}
 
 
@@ -403,7 +406,7 @@ async def upsert_bot_grant(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     require_user_id(principal, t("auth.tokens_create_user_only"))
-    grant = container.auth_service.upsert_bot_grant(
+    grant, events = container.auth_service.upsert_bot_grant_with_events(
         principal,
         token_id,
         scope_id=body.scope_id,
@@ -414,6 +417,7 @@ async def upsert_bot_grant(
         "*" not in grant.permissions and "schedule:read" not in grant.permissions
     ):
         await container.event_bus.revoke_connections(token_id=token_id, scope_ids=[grant.scope_id])
+    await container.event_bus.publish(events)
     return {"grant": bot_grant_to_dto(grant)}
 
 
@@ -426,7 +430,7 @@ async def patch_bot_grant(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     require_user_id(principal, t("auth.tokens_create_user_only"))
-    grant = container.auth_service.update_bot_grant(
+    grant, events = container.auth_service.update_bot_grant_with_events(
         principal,
         token_id,
         grant_id,
@@ -437,6 +441,7 @@ async def patch_bot_grant(
         "*" not in grant.permissions and "schedule:read" not in grant.permissions
     ):
         await container.event_bus.revoke_connections(token_id=token_id, scope_ids=[grant.scope_id])
+    await container.event_bus.publish(events)
     return {"grant": bot_grant_to_dto(grant)}
 
 
@@ -448,13 +453,14 @@ async def revoke_bot_grant(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     require_user_id(principal, t("auth.tokens_create_user_only"))
-    grant = container.auth_service.update_bot_grant(
+    grant, events = container.auth_service.update_bot_grant_with_events(
         principal,
         token_id,
         grant_id,
         status="revoked",
     )
     await container.event_bus.revoke_connections(token_id=token_id, scope_ids=[grant.scope_id])
+    await container.event_bus.publish(events)
     return {"grant": bot_grant_to_dto(grant)}
 
 
@@ -466,8 +472,7 @@ async def list_bot_audit_logs(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     uid = require_user_id(principal, t("auth.tokens_list_session_only"))
-    owned = {tok.token_id for tok in container.auth_service.list_tokens(uid)}
-    if token_id not in owned:
+    if not container.auth_service.can_view_token_audits(uid, token_id):
         raise ForbiddenScopeError(t("auth.token_not_found"))
     logs = container.auth_service.list_bot_audits(token_id=token_id, limit=limit)
     return {"items": [bot_audit_to_dto(item) for item in logs]}

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { OrganizationsView } from "../src/components/OrganizationsView";
 import { BillingTab } from "../src/components/settings/BillingTab";
+import { ScopesTab } from "../src/components/settings/ScopesTab";
 import { api } from "../src/lib/api";
 import { billingApi } from "../src/lib/billingApi";
 import type { Scope, ScopeMember } from "../src/lib/types";
@@ -271,5 +272,306 @@ describe("Audit fixes #17-#19 (Organizations & Billing Quote UI)", () => {
     expect(screen.getByText(/Next renewal price|下次续费价格/)).toBeTruthy();
     expect(screen.getByText(/Current period end|当前到期日/)).toBeTruthy();
     expect(screen.getAllByText(/50\.0 MB|50 MB|50\.00 MB/).length).toBeGreaterThan(0);
+  });
+
+  it("lets regular org MEMBER cancel own pending adopt request (#9) and lets admin assign members & manage org Bot grants (#10/#11)", async () => {
+    const scopes: Scope[] = [
+      {
+        scope_id: "sc_org_1",
+        name: "Platform",
+        parent_scope_id: null,
+        organization_id: "org_1",
+        liaison_user_id: "u_owner",
+        accent_color: "#0E7490",
+        default_work_preset: "STANDARD_9_18",
+        default_work_start_min: 540,
+        default_work_end_min: 1080,
+        effective_tier: "SHARED",
+        version: 1,
+      },
+    ];
+    const membersByScope: Record<string, ScopeMember[]> = {
+      sc_org_1: [
+        {
+          scope_id: "sc_org_1",
+          user_id: "u_owner",
+          username: "owner",
+          display_name: "Owner",
+          unique_aliases: [],
+          status: "ACTIVE",
+          role: "OWNER",
+        },
+      ],
+    };
+
+    // Regular member sees own pending adopt transfer and can cancel it
+    vi.spyOn(api, "listOrganizations").mockResolvedValue({
+      items: [
+        {
+          org_id: "org_1",
+          name: "BetaOrg",
+          slug: "beta",
+          status: "active",
+          created_by: "u_owner",
+          my_role: "MEMBER",
+          my_status: "active",
+          archived_at: null,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api, "listOrgMembers").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "listOrgScopes").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "listOrgTransfers").mockResolvedValue({
+      items: [
+        {
+          transfer_id: "tr_mine",
+          scope_id: "sc_mine",
+          org_id: "org_1",
+          kind: "adopt",
+          status: "pending",
+          from_org_id: null,
+          to_org_id: "org_1",
+          transfer_existing_attachments: false,
+          attachment_policy: "retain",
+          requested_by: "u_mem",
+          approved_by: null,
+          reason: "",
+          snapshot: {},
+          expires_at: "2027-01-01T00:00:00Z",
+          effective_at: null,
+          created_at: "2026-12-27T00:00:00Z",
+          updated_at: "2026-12-27T00:00:00Z",
+        },
+      ],
+    });
+    const cancelSpy = vi.spyOn(api, "cancelOrgTransfer").mockResolvedValue({
+      transfer: {
+        transfer_id: "tr_mine",
+        scope_id: "sc_mine",
+        org_id: "org_1",
+        kind: "adopt",
+        status: "cancelled",
+        from_org_id: null,
+        to_org_id: "org_1",
+        transfer_existing_attachments: false,
+        attachment_policy: "retain",
+        requested_by: "u_mem",
+        approved_by: null,
+        reason: "",
+        snapshot: {},
+        expires_at: "2027-01-01T00:00:00Z",
+        effective_at: null,
+        created_at: "2026-12-27T00:00:00Z",
+        updated_at: "2026-12-27T00:00:00Z",
+      },
+    });
+
+    const { unmount } = render(
+      <OrganizationsView
+        currentUserId="u_mem"
+        scopes={scopes}
+        membersByScope={membersByScope}
+        onRefreshWorkspace={() => {}}
+        onOpenScope={() => {}}
+      />
+    );
+    await waitFor(() => expect(screen.getByText("BetaOrg")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /Workspaces|工作区/ }));
+    const cancelBtn = await screen.findByRole("button", { name: /Cancel|取消/ });
+    fireEvent.click(cancelBtn);
+    await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith("org_1", "tr_mine"));
+    unmount();
+
+    // Admin assigns org member to managed workspace & manages org Bot grant
+    vi.restoreAllMocks();
+    vi.spyOn(api, "listOrganizations").mockResolvedValue({
+      items: [
+        {
+          org_id: "org_1",
+          name: "BetaOrg",
+          slug: "beta",
+          status: "active",
+          created_by: "u_owner",
+          my_role: "OWNER",
+          my_status: "active",
+          archived_at: null,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api, "listOrgMembers").mockResolvedValue({
+      items: [
+        {
+          org_id: "org_1",
+          user_id: "u_bob",
+          username: "bob",
+          display_name: "Bob",
+          role: "MEMBER",
+          status: "active",
+          joined_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api, "listOrgScopes").mockResolvedValue({
+      items: [{ ...scopes[0], joined: true, member_count: 1, storage_bytes: 0 }],
+    });
+    vi.spyOn(api, "listOrgTransfers").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "listOrgInvites").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "getOrgUsage").mockResolvedValue({
+      owner_type: "organization",
+      owner_id: "org_1",
+      plan_id: "org_free",
+      plan_name: "Free",
+      occupied_seats: 1,
+      max_org_seats: 10,
+      workspace_count: 1,
+      max_workspace_members: 1,
+      max_team_members: null,
+      used_storage_bytes: 0,
+      max_storage_bytes: null,
+      max_attachment_bytes: null,
+      used_ai_today: 0,
+      daily_ai_limit: null,
+      remaining_ai_today: null,
+    });
+    vi.spyOn(api, "listOrgAuditLogs").mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(api, "listTokens").mockResolvedValue({
+      items: [
+        {
+          token_id: "tok_org",
+          token_type: "bot",
+          name: "OrgBot",
+          token_prefix: "oc_bot_1234",
+          permissions: ["tasks:read", "schedule:read"],
+          allowed_scope_ids: ["sc_org_1"],
+          bot_kind: "organization",
+          organization_id: "org_1",
+          grants: [
+            {
+              grant_id: "bgt_1",
+              token_id: "tok_org",
+              scope_id: "sc_org_1",
+              status: "pending",
+              permissions: ["tasks:read", "schedule:read"],
+              resource_owner_type: "organization",
+              resource_owner_id: "org_1",
+              granted_by: "u_owner",
+              approved_by: null,
+              expires_at: null,
+              grant_version: 1,
+              created_at: "2026-12-27T00:00:00Z",
+              updated_at: "2026-12-27T00:00:00Z",
+              revoked_at: null,
+            },
+          ],
+          created_at: "2026-12-27T00:00:00Z",
+          revoked_at: null,
+        },
+      ],
+    });
+    const assignSpy = vi.spyOn(api, "assignOrgScopeMember").mockResolvedValue({
+      outcome: "joined",
+      member: null,
+      invite_id: null,
+      reclaimed_tasks: 0,
+    });
+    const patchGrantSpy = vi.spyOn(api, "patchBotGrant").mockResolvedValue({
+      grant: {
+        grant_id: "bgt_1",
+        token_id: "tok_org",
+        scope_id: "sc_org_1",
+        status: "active",
+        permissions: ["tasks:read", "schedule:read"],
+        resource_owner_type: "organization",
+        resource_owner_id: "org_1",
+        granted_by: "u_owner",
+        approved_by: "u_owner",
+        expires_at: null,
+        grant_version: 2,
+        created_at: "2026-12-27T00:00:00Z",
+        updated_at: "2026-12-27T00:00:00Z",
+        revoked_at: null,
+      },
+    });
+
+    const { unmount: unmountAdmin } = render(
+      <OrganizationsView
+        currentUserId="u_owner"
+        scopes={scopes}
+        membersByScope={membersByScope}
+        onRefreshWorkspace={() => {}}
+        onOpenScope={() => {}}
+      />
+    );
+    await waitFor(() => expect(screen.getByText("BetaOrg")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /Workspaces|工作区/ }));
+    await waitFor(() => expect(screen.getByText("Platform")).toBeTruthy());
+    fireEvent.click(screen.getByRole("combobox", { name: /Assign member|分配组织成员/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /Bob/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Assign$|^分配$/ }));
+    await waitFor(() =>
+      expect(assignSpy).toHaveBeenCalledWith("org_1", "sc_org_1", {
+        target_user_id: "u_bob",
+        role: "MEMBER",
+      })
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Bots|组织 Bot/ }));
+    const approveBtn = await screen.findByRole("button", { name: /Approve|批准/ });
+    fireEvent.click(approveBtn);
+    await waitFor(() =>
+      expect(patchGrantSpy).toHaveBeenCalledWith("tok_org", "bgt_1", { status: "active" })
+    );
+    unmountAdmin();
+
+    // ScopesTab lists and approves pending workspace Bot grants
+    vi.spyOn(api, "listScopeInvites").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "listScopeLinks").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "listScopeBotGrants").mockResolvedValue({
+      items: [
+        {
+          grant_id: "bgt_sc",
+          token_id: "tok_org",
+          token_name: "OrgBot",
+          token_prefix: "oc_bot_1234",
+          bot_kind: "organization",
+          organization_id: "org_1",
+          token_revoked_at: null,
+          token_permissions: ["tasks:read"],
+          scope_id: "sc_org_1",
+          status: "pending",
+          permissions: ["tasks:read"],
+          resource_owner_type: "organization",
+          resource_owner_id: "org_1",
+          granted_by: "u_owner",
+          approved_by: null,
+          expires_at: null,
+          grant_version: 1,
+          created_at: "2026-12-27T00:00:00Z",
+          updated_at: "2026-12-27T00:00:00Z",
+          revoked_at: null,
+        },
+      ],
+    });
+    render(
+      <ScopesTab
+        open
+        scopes={scopes}
+        membersByScope={membersByScope}
+        currentUserId="u_owner"
+        publicBaseUrl="http://localhost"
+        onCopyText={async () => {}}
+        onChanged={() => {}}
+      />
+    );
+    const scApprove = await screen.findByRole("button", { name: /Approve|批准/ });
+    fireEvent.click(scApprove);
+    await waitFor(() =>
+      expect(patchGrantSpy).toHaveBeenCalledWith("tok_org", "bgt_sc", { status: "active" })
+    );
   });
 });

@@ -122,6 +122,19 @@ class SQLOrganizationRepository(SQLRepository):
         ).fetchone()
         return int(row["cnt"]) if row else 0
 
+    def list_active_owned_org_ids_by_user(self, user_id: str) -> list[str]:
+        rows = self._conn.execute(
+            """
+            SELECT o.org_id
+            FROM organization_members m
+            JOIN organizations o ON o.org_id = m.org_id
+            WHERE m.user_id = ? AND m.role = 'OWNER' AND m.status = 'active' AND o.status = 'active'
+            ORDER BY o.org_id ASC
+            """,
+            (user_id,),
+        ).fetchall()
+        return [str(r["org_id"]) for r in rows]
+
     def save_member(self, member: OrganizationMember) -> None:
         self._begin_write()
         now_iso = datetime.now(UTC).isoformat()

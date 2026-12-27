@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy, Link2 } from "lucide-react";
 import { useT } from "../../i18n";
 import { api, formatFriendlyError } from "../../lib/api";
-import type { Scope, ScopeMember } from "../../lib/types";
+import type { BotKind, BotScopeGrant, Scope, ScopeMember } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { CueSelect } from "../ui/CueSelect";
 import { InlineConfirm } from "../ui/InlineConfirm";
@@ -31,6 +31,9 @@ export function ScopesTab({
 }: ScopesTabProps) {
   const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
+  const scopeInvitesSyncTick = useUIStore((s) => s.scopeInvitesSyncTick);
+  const tokensSyncTick = useUIStore((s) => s.tokensSyncTick);
+  const orgSyncTick = useUIStore((s) => s.orgSyncTick);
 
   const [selectedScopeId, setSelectedScopeId] = useState(
     scopes.find((s) => s.effective_tier !== "PERSONAL")?.scope_id || scopes[0]?.scope_id || ""
@@ -50,6 +53,18 @@ export function ScopesTab({
       target_display_name?: string | null;
       expires_at: string;
     }>
+  >([]);
+  const [scopeBotGrants, setScopeBotGrants] = useState<
+    Array<
+      BotScopeGrant & {
+        token_name: string;
+        token_prefix: string;
+        bot_kind: BotKind | null;
+        organization_id: string | null;
+        token_revoked_at: string | null;
+        token_permissions: string[];
+      }
+    >
   >([]);
 
   const activeScope = scopes.find((s) => s.scope_id === selectedScopeId) || scopes[0];
@@ -91,7 +106,40 @@ export function ScopesTab({
     return () => {
       cancelled = true;
     };
-  }, [open, activeScope?.scope_id, activeScope?.effective_tier, canManageGovernance]);
+  }, [
+    open,
+    activeScope?.scope_id,
+    activeScope?.effective_tier,
+    canManageGovernance,
+    scopeInvitesSyncTick,
+    orgSyncTick,
+  ]);
+
+  useEffect(() => {
+    if (!open || !activeScope || activeScope.effective_tier === "PERSONAL" || !canManageGovernance) {
+      setScopeBotGrants([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .listScopeBotGrants(activeScope.scope_id)
+      .then((res) => {
+        if (!cancelled) setScopeBotGrants(res.items);
+      })
+      .catch(() => {
+        if (!cancelled) setScopeBotGrants([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    open,
+    activeScope?.scope_id,
+    activeScope?.effective_tier,
+    canManageGovernance,
+    tokensSyncTick,
+    orgSyncTick,
+  ]);
 
   if (!activeScope) return null;
 
@@ -319,6 +367,134 @@ export function ScopesTab({
             setCreatedBridgeSecret={setCreatedBridgeSecret}
             onChanged={onChanged}
           />
+
+          {canManageGovernance && (
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+              <div className="mb-2 text-[11px] font-semibold text-[#0F172A]">
+                {t("settings.scopes.botGrantsHeading")}
+              </div>
+              {scopeBotGrants.length === 0 ? (
+                <div className="text-[11px] text-[#94A3B8]">
+                  {t("settings.scopes.botGrantsEmpty")}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  {scopeBotGrants.map((g) => (
+                    <div
+                      key={g.grant_id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-medium text-[#0F172A]">{g.token_name}</span>
+                        <span className="font-mono-num ml-1.5 text-[10px] text-[#64748B]">
+                          {g.token_prefix}... · {g.bot_kind || "workspace"} ·{" "}
+                          {t(`settings.dev.grantStatus.${g.status}`)} · v{g.grant_version}
+                        </span>
+                      </div>
+                      {!g.token_revoked_at && g.status !== "revoked" && (
+                        <div className="flex items-center gap-2">
+                          {g.status !== "active" && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const res = await api.patchBotGrant(g.token_id, g.grant_id, {
+                                    status: "active",
+                                  });
+                                  setScopeBotGrants((prev) =>
+                                    prev.map((x) =>
+                                      x.grant_id === g.grant_id ? { ...x, ...res.grant } : x
+                                    )
+                                  );
+                                  pushToast({
+                                    message: t("settings.scopes.botGrantUpdated"),
+                                    tone: "success",
+                                  });
+                                } catch (err) {
+                                  pushToast({
+                                    message: formatFriendlyError(
+                                      err,
+                                      t("settings.scopes.botGrantFailed")
+                                    ),
+                                    tone: "warn",
+                                  });
+                                }
+                              }}
+                              className="text-[#047857] hover:underline"
+                            >
+                              {g.status === "paused"
+                                ? t("settings.dev.grantResume")
+                                : t("settings.dev.grantApprove")}
+                            </button>
+                          )}
+                          {g.status === "active" && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const res = await api.patchBotGrant(g.token_id, g.grant_id, {
+                                    status: "paused",
+                                  });
+                                  setScopeBotGrants((prev) =>
+                                    prev.map((x) =>
+                                      x.grant_id === g.grant_id ? { ...x, ...res.grant } : x
+                                    )
+                                  );
+                                  pushToast({
+                                    message: t("settings.scopes.botGrantUpdated"),
+                                    tone: "info",
+                                  });
+                                } catch (err) {
+                                  pushToast({
+                                    message: formatFriendlyError(
+                                      err,
+                                      t("settings.scopes.botGrantFailed")
+                                    ),
+                                    tone: "warn",
+                                  });
+                                }
+                              }}
+                              className="text-[#B45309] hover:underline"
+                            >
+                              {t("settings.dev.grantPause")}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await api.revokeBotGrant(g.token_id, g.grant_id);
+                                setScopeBotGrants((prev) =>
+                                  prev.map((x) =>
+                                    x.grant_id === g.grant_id ? { ...x, ...res.grant } : x
+                                  )
+                                );
+                                pushToast({
+                                  message: t("settings.scopes.botGrantUpdated"),
+                                  tone: "info",
+                                });
+                              } catch (err) {
+                                pushToast({
+                                  message: formatFriendlyError(
+                                    err,
+                                    t("settings.scopes.botGrantFailed")
+                                  ),
+                                  tone: "warn",
+                                });
+                              }
+                            }}
+                            className="text-[#DC2626] hover:underline"
+                          >
+                            {t("common.action.revoke")}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>

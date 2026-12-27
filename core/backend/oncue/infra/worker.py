@@ -86,6 +86,7 @@ class BackgroundDispatcher:
         """Fail abandoned RUNNING ai_runs past timeout and idempotently refund their quota ledger."""
         now = self._clock.now()
         cutoff = now - timedelta(seconds=self._ai_run_timeout_seconds)
+        events: list[DomainEvent] = []
         with self._uow_factory() as uow:
             if self._use_leases and not uow.admin.acquire_worker_lease(
                 "stale_ai_runs_sweep", self._node_id, now, ttl_seconds=60
@@ -101,7 +102,27 @@ class BackgroundDispatcher:
                 uow.ai_runs.save(run)
                 if run.quota_request_id:
                     uow.admin.refund_ai_usage_by_request(run.quota_request_id, now)
+                events.append(
+                    uow.events.append_event(
+                        event_uid=self._id_gen.new_id("evt"),
+                        event_type="run.failed",
+                        occurred_at=now,
+                        scope_id=None,
+                        actor_id=run.owner_user_id,
+                        target_user_ids=(run.owner_user_id,),
+                        payload={
+                            "run_id": run.run_id,
+                            "graph_name": run.graph_name,
+                            "scope_id": run.scope_id,
+                            "status": "FAILED",
+                            "error_code": "RUN_TIMEOUT",
+                            "detail": run.error_detail,
+                        },
+                    )
+                )
             uow.commit()
+        if events and self._event_bus is not None:
+            await self._event_bus.publish(events)
 
     async def _scan_due_soon_tasks(self) -> None:
         now = self._clock.now()

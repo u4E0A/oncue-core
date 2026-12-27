@@ -40,6 +40,8 @@ export function useWorkspaceActions({
     void qc.invalidateQueries({ queryKey: ["my-facts"] });
     void qc.invalidateQueries({ queryKey: ["scopes"] });
     void qc.invalidateQueries({ queryKey: ["members-all"] });
+    void qc.invalidateQueries({ queryKey: ["pending-runs"] });
+    void qc.invalidateQueries({ queryKey: ["my-invites"] });
     void qc.invalidateQueries({ queryKey: ["task"] });
   }, [qc]);
 

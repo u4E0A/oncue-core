@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib
+import inspect
 import json
 import logging
 import threading
@@ -18,7 +19,7 @@ from oncue.infra.net_guard import SlidingWindowRateLimiter
 
 logger = logging.getLogger(__name__)
 
-WakeHandler = Callable[[str | None], Awaitable[None]]
+WakeHandler = Callable[..., Awaitable[None]]
 RevocationHandler = Callable[[dict[str, Any]], Awaitable[None]]
 RunCancelHandler = Callable[[str], Awaitable[None]]
 
@@ -93,7 +94,9 @@ class CoordinationBackend(Protocol):
 
     def release_slot(self, namespace: str, key: str, *, holder_id: str) -> None: ...
 
-    async def publish_wake(self, scope_id: str | None = None) -> None: ...
+    async def publish_wake(
+        self, scope_id: str | None = None, *, min_event_id: int | None = None
+    ) -> None: ...
     async def publish_revocation(
         self,
         *,
@@ -222,8 +225,10 @@ class InMemoryCoordinationBackend:
             if not holders:
                 self._slots.pop((namespace, key), None)
 
-    async def publish_wake(self, scope_id: str | None = None) -> None:
-        del scope_id
+    async def publish_wake(
+        self, scope_id: str | None = None, *, min_event_id: int | None = None
+    ) -> None:
+        del scope_id, min_event_id
 
     async def publish_revocation(
         self,
@@ -364,6 +369,12 @@ class RedisCoordinationBackend:
     ) -> None:
         if on_wake is not None:
             self._on_wake = on_wake
+            sig = inspect.signature(on_wake)
+            params = list(sig.parameters.values())
+            self._on_wake_accepts_min_id = (
+                len(params) >= 2
+                or any(p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD) for p in params)
+            )
         if on_revocation is not None:
             self._on_revocation = on_revocation
         if on_run_cancel is not None:
@@ -419,7 +430,10 @@ class RedisCoordinationBackend:
                     if payload.get("origin") == self.node_id:
                         continue
                     if channel == self.events_channel and self._on_wake is not None:
-                        await self._on_wake(payload.get("scope_id"))
+                        if getattr(self, "_on_wake_accepts_min_id", False):
+                            await self._on_wake(payload.get("scope_id"), payload.get("min_event_id"))
+                        else:
+                            await self._on_wake(payload.get("scope_id"))
                     elif channel == self.revocations_channel and self._on_revocation is not None:
                         await self._on_revocation(payload)
                     elif channel == self.run_cancel_channel and self._on_run_cancel is not None:
@@ -536,11 +550,15 @@ class RedisCoordinationBackend:
         except Exception:
             logger.warning("Failed to release Redis slot %s", skey, exc_info=True)
 
-    async def publish_wake(self, scope_id: str | None = None) -> None:
+    async def publish_wake(
+        self, scope_id: str | None = None, *, min_event_id: int | None = None
+    ) -> None:
         try:
             client = self._ensure_async_client()
-            payload = json.dumps({"origin": self.node_id, "scope_id": scope_id})
-            await client.publish(self.events_channel, payload)
+            body: dict[str, Any] = {"origin": self.node_id, "scope_id": scope_id}
+            if min_event_id is not None:
+                body["min_event_id"] = int(min_event_id)
+            await client.publish(self.events_channel, json.dumps(body))
         except Exception:
             logger.warning("Failed to publish Redis wake signal", exc_info=True)
 

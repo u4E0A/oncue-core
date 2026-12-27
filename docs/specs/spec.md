@@ -58,7 +58,7 @@
 ### 3.1 全局用户、偏好与忙闲总线（`User`, `UserPreference`, `UserAvailability`）
 
 * `user_id: str`：全局唯一主键。
-* `auth_identity`: 统一的账密/邮箱身份凭证（`scrypt` 密码哈希与多端会话 `AuthSession`管理），首名注册用户自动初始化 `default` 工作空间与 `personal/{user_id}`；后续新成员支持独立注册或携带 `invite_code` 直接绑定团队并认领历史任务。
+* `auth_identity`: 统一的账密/邮箱身份凭证（`scrypt` 密码哈希与多端会话 `AuthSession`管理），首名注册用户自动初始化 `default` 工作空间与 `personal/{user_id}`；后续新成员支持独立注册（注册接口可选携带 `invite_code` 满足 `invite_only` 准入；登录接口不再接受 `invite_code`）或登录后接受工作区邀请认领历史任务。
 * `personal_scope_id: str`：每人天生自带的私有空间 `personal/{user_id}`，用于记录私事备忘，**100% 仅本人会话或本人的 PAT 可见（Bot 不可读）**。
 * `work_preset: WorkPreset`、`work_start_min` / `work_end_min`：个人显式作息档位（如 `STANDARD_9_18`、`DEV_10_20` 或自定义起止），全局生效。
 * `timezone: str`：IANA 时区（如 `Asia/Shanghai`），时间确定性换算必读。

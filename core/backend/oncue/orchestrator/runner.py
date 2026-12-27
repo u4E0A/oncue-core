@@ -9,6 +9,7 @@ import json
 import logging
 import threading
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
@@ -226,15 +227,16 @@ class GraphRunner:
         event_type: str,
         payload: dict[str, Any],
     ) -> None:
+        enriched = {"scope_id": rec.scope_id, "status": rec.status, **payload}
         with self._uow_factory() as uow:
             ev = uow.events.append_event(
                 event_uid=self._id_gen.new_id("evt"),
                 event_type=event_type,
                 occurred_at=self._clock.now(),
-                scope_id=rec.scope_id,
+                scope_id=None,
                 actor_id=rec.owner_user_id,
                 target_user_ids=(rec.owner_user_id,),
-                payload=payload,
+                payload=enriched,
             )
             uow.commit()
         await self._event_bus.publish([ev])
@@ -746,6 +748,12 @@ class GraphRunner:
                 rec.status = "CANCELLED"
                 rec.stage = "cancelled"
                 self._persist_run(rec)
+                with suppress(Exception):
+                    await self._emit_run_event(
+                        rec,
+                        event_type="run.cancelled",
+                        payload={"run_id": rec.run_id, "graph_name": rec.graph_name},
+                    )
             raise
         except Exception as exc:
             if claimed:

@@ -345,6 +345,19 @@ const settingsEn = {
   "settings.dev.auditEmpty": "No Bot audit events yet.",
   "settings.dev.grantApprove": "Approve",
   "settings.dev.grantPause": "Pause",
+  "settings.dev.grantResume": "Resume",
+  "settings.dev.grantAddBtn": "Add grant",
+  "settings.dev.grantScopePlaceholder": "Select workspace",
+  "settings.dev.grantUpdated": "Bot grant updated.",
+  "settings.dev.grantFailed": "Failed to update Bot grant.",
+  "settings.dev.grantStatus.pending": "Pending",
+  "settings.dev.grantStatus.active": "Active",
+  "settings.dev.grantStatus.paused": "Paused",
+  "settings.dev.grantStatus.revoked": "Revoked",
+  "settings.scopes.botGrantsHeading": "Bot workspace grants",
+  "settings.scopes.botGrantsEmpty": "No Bot grants for this workspace.",
+  "settings.scopes.botGrantUpdated": "Bot grant updated.",
+  "settings.scopes.botGrantFailed": "Failed to update Bot grant.",
 } as const satisfies Record<string, string>;
 
 export type SettingsCatalog = Record<keyof typeof settingsEn, string>;

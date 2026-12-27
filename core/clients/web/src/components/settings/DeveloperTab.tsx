@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import type { ApiTokenItem, Organization, Scope } from "../../lib/types";
+import { useUIStore } from "../../store/uiStore";
 import { DeveloperIntegrationsSection } from "./developer/DeveloperIntegrationsSection";
 import { DeveloperTokensSection } from "./developer/DeveloperTokensSection";
 import { DeveloperWebhooksSection } from "./developer/DeveloperWebhooksSection";
@@ -31,6 +32,8 @@ export function DeveloperTab({
   initialTokens,
   initialWebhooks,
 }: DeveloperTabProps) {
+  const tokensSyncTick = useUIStore((s) => s.tokensSyncTick);
+  const orgSyncTick = useUIStore((s) => s.orgSyncTick);
   const [tokens, setTokens] = useState<DeveloperTokenItem[]>(initialTokens ?? []);
   const [webhooks, setWebhooks] = useState<DeveloperWebhookItem[]>(initialWebhooks ?? []);
   const [orgs, setOrgs] = useState<Organization[]>([]);
@@ -63,7 +66,7 @@ export function DeveloperTab({
     return () => {
       cancelled = true;
     };
-  }, [open, initialTokens, initialWebhooks]);
+  }, [open, initialTokens, initialWebhooks, tokensSyncTick, orgSyncTick]);
 
   return (
     <div className="flex flex-col gap-5">

@@ -83,6 +83,7 @@ class EntitlementSnapshot:
     max_free_orgs: int | None = None
     max_attachment_bytes: int | None = None
     max_storage_bytes: int | None = None
+    is_default_free: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -66,6 +66,7 @@ export function DeveloperTokensSection({
   const [confirmRevokeTokenId, setConfirmRevokeTokenId] = useState<string | null>(null);
   const [auditOpenTokenId, setAuditOpenTokenId] = useState<string | null>(null);
   const [auditLogsByToken, setAuditLogsByToken] = useState<Record<string, BotAuditLog[]>>({});
+  const [addGrantScopeByToken, setAddGrantScopeByToken] = useState<Record<string, string>>({});
 
   const selectableScopes =
     newTokenType === "bot" && botKind === "personal"
@@ -435,7 +436,10 @@ export function DeveloperTokensSection({
                       <div key={g.grant_id} className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[#475569]">
                           {scopeNameMap[g.scope_id] || g.scope_id} ·{" "}
-                          <span className="font-medium">{g.status}</span> · v{g.grant_version}
+                          <span className="font-medium">
+                            {t(`settings.dev.grantStatus.${g.status}`)}
+                          </span>{" "}
+                          · v{g.grant_version}
                         </span>
                         {!tok.revoked_at && g.status !== "revoked" && (
                           <div className="flex items-center gap-2">
@@ -443,24 +447,54 @@ export function DeveloperTokensSection({
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await api.patchBotGrant(tok.token_id, g.grant_id, {
-                                    status: "active",
-                                  });
-                                  await refreshTokens();
+                                  try {
+                                    await api.patchBotGrant(tok.token_id, g.grant_id, {
+                                      status: "active",
+                                    });
+                                    await refreshTokens();
+                                    pushToast({
+                                      message: t("settings.dev.grantUpdated"),
+                                      tone: "success",
+                                    });
+                                  } catch (err) {
+                                    pushToast({
+                                      message: formatFriendlyError(
+                                        err,
+                                        t("settings.dev.grantFailed")
+                                      ),
+                                      tone: "warn",
+                                    });
+                                  }
                                 }}
                                 className="text-[#047857] hover:underline"
                               >
-                                {t("settings.dev.grantApprove")}
+                                {g.status === "paused"
+                                  ? t("settings.dev.grantResume")
+                                  : t("settings.dev.grantApprove")}
                               </button>
                             )}
                             {g.status === "active" && (
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await api.patchBotGrant(tok.token_id, g.grant_id, {
-                                    status: "paused",
-                                  });
-                                  await refreshTokens();
+                                  try {
+                                    await api.patchBotGrant(tok.token_id, g.grant_id, {
+                                      status: "paused",
+                                    });
+                                    await refreshTokens();
+                                    pushToast({
+                                      message: t("settings.dev.grantUpdated"),
+                                      tone: "info",
+                                    });
+                                  } catch (err) {
+                                    pushToast({
+                                      message: formatFriendlyError(
+                                        err,
+                                        t("settings.dev.grantFailed")
+                                      ),
+                                      tone: "warn",
+                                    });
+                                  }
                                 }}
                                 className="text-[#B45309] hover:underline"
                               >
@@ -470,8 +504,22 @@ export function DeveloperTokensSection({
                             <button
                               type="button"
                               onClick={async () => {
-                                await api.revokeBotGrant(tok.token_id, g.grant_id);
-                                await refreshTokens();
+                                try {
+                                  await api.revokeBotGrant(tok.token_id, g.grant_id);
+                                  await refreshTokens();
+                                  pushToast({
+                                    message: t("settings.dev.grantUpdated"),
+                                    tone: "info",
+                                  });
+                                } catch (err) {
+                                  pushToast({
+                                    message: formatFriendlyError(
+                                      err,
+                                      t("settings.dev.grantFailed")
+                                    ),
+                                    tone: "warn",
+                                  });
+                                }
                               }}
                               className="text-[#DC2626] hover:underline"
                             >
@@ -483,6 +531,82 @@ export function DeveloperTokensSection({
                     ))}
                   </div>
                 )}
+
+                {isBot &&
+                  !tok.revoked_at &&
+                  (() => {
+                    const existing = new Set(
+                      (tok.grants ?? [])
+                        .filter((g) => g.status !== "revoked")
+                        .map((g) => g.scope_id)
+                    );
+                    const candidateScopes =
+                      tok.bot_kind === "personal"
+                        ? (personalScope ? [personalScope] : []).concat(teamScopes)
+                        : tok.bot_kind === "organization" && tok.organization_id
+                          ? teamScopes.filter((s) => s.organization_id === tok.organization_id)
+                          : teamScopes;
+                    const addable = candidateScopes.filter((s) => !existing.has(s.scope_id));
+                    if (addable.length === 0) return null;
+                    const chosen = addGrantScopeByToken[tok.token_id] || "";
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 border-t border-[#F1F5F9] pt-1.5 text-[10px]">
+                        <CueSelect
+                          ariaLabel={t("settings.dev.grantAddBtn")}
+                          size="sm"
+                          value={chosen}
+                          onValueChange={(sid) =>
+                            setAddGrantScopeByToken((prev) => ({
+                              ...prev,
+                              [tok.token_id]: sid,
+                            }))
+                          }
+                          options={[
+                            { value: "", label: t("settings.dev.grantScopePlaceholder") },
+                            ...addable.map((s) => ({
+                              value: s.scope_id,
+                              label:
+                                s.effective_tier === "PERSONAL"
+                                  ? t("common.personalSpace")
+                                  : s.name,
+                            })),
+                          ]}
+                        />
+                        <button
+                          type="button"
+                          disabled={!chosen}
+                          onClick={async () => {
+                            try {
+                              await api.upsertBotGrant(tok.token_id, {
+                                scope_id: chosen,
+                                permissions:
+                                  tok.permissions && tok.permissions.length > 0
+                                    ? tok.permissions
+                                    : DEFAULT_TOKEN_PERMISSIONS,
+                              });
+                              setAddGrantScopeByToken((prev) => ({
+                                ...prev,
+                                [tok.token_id]: "",
+                              }));
+                              await refreshTokens();
+                              pushToast({
+                                message: t("settings.dev.grantUpdated"),
+                                tone: "success",
+                              });
+                            } catch (err) {
+                              pushToast({
+                                message: formatFriendlyError(err, t("settings.dev.grantFailed")),
+                                tone: "warn",
+                              });
+                            }
+                          }}
+                          className="rounded border border-[#CBD5E1] bg-white px-2 py-0.5 font-medium text-[#0F172A] disabled:opacity-40"
+                        >
+                          {t("settings.dev.grantAddBtn")}
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                 {auditOpenTokenId === tok.token_id && (
                   <div className="rounded border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-[10px]">

@@ -39,7 +39,20 @@ export function BillingOrdersList({ orders, currencies }: BillingOrdersListProps
                 <td className="font-mono-num py-2 pr-3">
                   {formatBillingPrice(o.amount_cents, o.currency, currencies)}
                 </td>
-                <td className="py-2 pr-3">{ORDER_STATUS_LABELS[o.status]}</td>
+                <td className="py-2 pr-3">
+                  {o.deferred_conflict ? (
+                    <div className="flex flex-col gap-0.5">
+                      <span className="inline-flex w-fit rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-medium text-[#92400E]">
+                        {ORDER_STATUS_LABELS[o.status]} · {t("billing.orderStatus.deferredConflict")}
+                      </span>
+                      {o.conflict_message && (
+                        <span className="text-[10px] text-[#92400E]">{o.conflict_message}</span>
+                      )}
+                    </div>
+                  ) : (
+                    ORDER_STATUS_LABELS[o.status]
+                  )}
+                </td>
                 <td className="font-mono-num py-2 text-[#64748B]">
                   {o.created_at
                     ? formatIntlDate(new Date(o.created_at), {

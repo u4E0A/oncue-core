@@ -130,7 +130,14 @@ export function useInitialUrlEffects({
           .getOrder(orderId)
           .then((res) => {
             if (res.order.status === "paid") {
-              pushToast({ message: t("billing.return.paid"), tone: "success" });
+              if (res.order.deferred_conflict) {
+                pushToast({
+                  message: res.order.conflict_message || t("billing.return.deferredConflict"),
+                  tone: "warn",
+                });
+              } else {
+                pushToast({ message: t("billing.return.paid"), tone: "success" });
+              }
             } else if (resultFlag === "cancel") {
               pushToast({ message: t("billing.return.cancelled"), tone: "info" });
             } else {

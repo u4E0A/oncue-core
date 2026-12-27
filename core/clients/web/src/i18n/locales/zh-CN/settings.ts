@@ -348,6 +348,19 @@ const settingsZh = {
   "settings.dev.auditEmpty": "暂无 Bot 审计记录。",
   "settings.dev.grantApprove": "批准",
   "settings.dev.grantPause": "暂停",
+  "settings.dev.grantResume": "恢复",
+  "settings.dev.grantAddBtn": "添加授权",
+  "settings.dev.grantScopePlaceholder": "选择工作区",
+  "settings.dev.grantUpdated": "Bot 授权已更新。",
+  "settings.dev.grantFailed": "更新 Bot 授权失败。",
+  "settings.dev.grantStatus.pending": "待审批",
+  "settings.dev.grantStatus.active": "已生效",
+  "settings.dev.grantStatus.paused": "已暂停",
+  "settings.dev.grantStatus.revoked": "已撤销",
+  "settings.scopes.botGrantsHeading": "Bot 工作区授权",
+  "settings.scopes.botGrantsEmpty": "当前工作区暂无 Bot 授权。",
+  "settings.scopes.botGrantUpdated": "Bot 授权状态已更新。",
+  "settings.scopes.botGrantFailed": "更新 Bot 授权失败。",
 } as const satisfies Record<keyof typeof settingsEn, string>;
 
 const _check: AssertCatalogMatch<typeof settingsEn, typeof settingsZh> = settingsZh;

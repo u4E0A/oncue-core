@@ -1,8 +1,8 @@
-import { Check, CreditCard, ExternalLink, QrCode, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, CreditCard, ExternalLink, QrCode, RefreshCw } from "lucide-react";
 import { formatIntlDate, useT } from "../../../i18n";
 import { billingApi } from "../../../lib/billingApi";
 import { ORDER_STATUS_LABELS } from "../../../lib/billingLabels";
-import type { BillingCheckoutResponse } from "../../../lib/types";
+import type { BillingCheckoutResponse, BillingOrderItem } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
 
 export interface ActiveCheckoutState {
@@ -12,18 +12,25 @@ export interface ActiveCheckoutState {
   channelId: string;
   res: BillingCheckoutResponse;
   paid: boolean;
+  deferredConflict?: boolean;
+  conflictMessage?: string | null;
+  terminalStatus?: BillingOrderItem["status"] | null;
 }
 
 interface BillingCheckoutModalProps {
   activeCheckout: ActiveCheckoutState;
   onClose: () => void;
   onPaid: () => void;
+  onDeferredConflict?: (message?: string | null) => void;
+  onTerminalStatus?: (status: BillingOrderItem["status"]) => void;
 }
 
 export function BillingCheckoutModal({
   activeCheckout,
   onClose,
   onPaid,
+  onDeferredConflict,
+  onTerminalStatus,
 }: BillingCheckoutModalProps) {
   const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
@@ -31,7 +38,24 @@ export function BillingCheckoutModal({
   const handleRefreshStatus = async () => {
     const res = await billingApi.getOrder(activeCheckout.orderId);
     if (res.order.status === "paid") {
-      onPaid();
+      if (res.order.deferred_conflict) {
+        onDeferredConflict?.(res.order.conflict_message);
+      } else {
+        onPaid();
+      }
+    } else if (
+      res.order.status === "failed" ||
+      res.order.status === "expired" ||
+      res.order.status === "refunded" ||
+      res.order.status === "canceled"
+    ) {
+      onTerminalStatus?.(res.order.status);
+      pushToast({
+        message: t("billing.checkout.statusToast", {
+          status: ORDER_STATUS_LABELS[res.order.status],
+        }),
+        tone: "info",
+      });
     } else {
       pushToast({
         message: t("billing.checkout.statusToast", {
@@ -43,7 +67,13 @@ export function BillingCheckoutModal({
   };
 
   return (
-    <div className="rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/55 p-4">
+    <div
+      className={`rounded-xl border p-4 ${
+        activeCheckout.deferredConflict
+          ? "border-[#FDE68A] bg-[#FFFBEB]/80"
+          : "border-[#A5F3FC] bg-[#ECFEFF]/55"
+      }`}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2">
           {activeCheckout.res.checkout_mode === "qrcode" ? (
@@ -53,12 +83,14 @@ export function BillingCheckoutModal({
           )}
           <div>
             <div className="font-semibold text-[#0F172A]">
-              {activeCheckout.paid
-                ? t("billing.checkout.paidTitle", { plan: activeCheckout.planName })
-                : t("billing.checkout.pendingTitle", {
-                    plan: activeCheckout.planName,
-                    amount: activeCheckout.amountLabel,
-                  })}
+              {activeCheckout.deferredConflict
+                ? t("billing.checkout.deferredTitle", { plan: activeCheckout.planName })
+                : activeCheckout.paid
+                  ? t("billing.checkout.paidTitle", { plan: activeCheckout.planName })
+                  : t("billing.checkout.pendingTitle", {
+                      plan: activeCheckout.planName,
+                      amount: activeCheckout.amountLabel,
+                    })}
             </div>
             <div className="font-mono-num text-[11px] text-[#64748B]">
               {t("billing.checkout.orderId", { id: activeCheckout.orderId })}
@@ -74,7 +106,20 @@ export function BillingCheckoutModal({
         </button>
       </div>
 
-      {activeCheckout.paid ? (
+      {activeCheckout.deferredConflict ? (
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-[#FDE68A] bg-[#FEF3C7]/70 px-3 py-2 text-[#92400E]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            {activeCheckout.conflictMessage || t("billing.checkout.deferredDescFallback")}
+          </span>
+        </div>
+      ) : activeCheckout.terminalStatus ? (
+        <div className="mt-3 rounded-lg bg-[#F1F5F9] px-3 py-2 text-[#475569]">
+          {t("billing.checkout.terminalDesc", {
+            status: ORDER_STATUS_LABELS[activeCheckout.terminalStatus],
+          })}
+        </div>
+      ) : activeCheckout.paid ? (
         <div className="mt-3 flex items-center gap-2 rounded-lg bg-[#ECFDF5] px-3 py-2 text-[#047857]">
           <Check className="h-4 w-4" />
           <span>{t("billing.checkout.paidDesc")}</span>

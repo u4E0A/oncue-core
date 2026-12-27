@@ -158,6 +158,16 @@ class SQLTokenRepository(SQLRepository):
         ).fetchall()
         return [self._to_grant(r) for r in rows]
 
+    def update_allowed_scopes(self, token_id: str, allowed_scope_ids: frozenset[str] | None) -> None:
+        self._begin_write()
+        raw_scopes = (
+            json.dumps(sorted(allowed_scope_ids)) if allowed_scope_ids is not None else None
+        )
+        self._conn.execute(
+            "UPDATE api_tokens SET allowed_scope_ids_json = ? WHERE token_id = ?",
+            (raw_scopes, token_id),
+        )
+
     def revoke_grants_for_scope(self, scope_id: str, revoked_at: datetime) -> list[str]:
         self._begin_write()
         rows = self._conn.execute(

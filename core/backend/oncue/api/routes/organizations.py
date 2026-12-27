@@ -213,7 +213,8 @@ async def revoke_org_invite(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    inv = container.organization_service.revoke_invite(principal, org_id, invite_id)
+    inv, events = container.organization_service.revoke_invite_with_events(principal, org_id, invite_id)
+    await container.event_bus.publish(events)
     return {"invite": organization_invite_to_dto(inv)}
 
 
@@ -314,13 +315,14 @@ async def request_adopt_scope(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    tx = container.organization_service.request_adopt_scope(
+    tx, events = container.organization_service.request_adopt_scope_with_events(
         principal,
         org_id,
         body.scope_id,
         transfer_existing_attachments=body.transfer_existing_attachments,
         reason=body.reason,
     )
+    await container.event_bus.publish(events)
     return {"transfer": organization_transfer_to_dto(tx)}
 
 
@@ -331,9 +333,10 @@ async def request_detach_scope(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    tx = container.organization_service.request_detach_scope(
+    tx, events = container.organization_service.request_detach_scope_with_events(
         principal, org_id, body.scope_id, reason=body.reason
     )
+    await container.event_bus.publish(events)
     return {"transfer": organization_transfer_to_dto(tx)}
 
 
@@ -361,9 +364,10 @@ async def reject_org_transfer(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    tx = container.organization_service.reject_or_cancel_transfer(
+    tx, events = container.organization_service.reject_or_cancel_transfer_with_events(
         principal, org_id, transfer_id, mode="reject"
     )
+    await container.event_bus.publish(events)
     return {"transfer": organization_transfer_to_dto(tx)}
 
 
@@ -374,9 +378,10 @@ async def cancel_org_transfer(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    tx = container.organization_service.reject_or_cancel_transfer(
+    tx, events = container.organization_service.reject_or_cancel_transfer_with_events(
         principal, org_id, transfer_id, mode="cancel"
     )
+    await container.event_bus.publish(events)
     return {"transfer": organization_transfer_to_dto(tx)}
 
 

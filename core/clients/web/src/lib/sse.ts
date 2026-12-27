@@ -46,6 +46,10 @@ export function useRealtimeEvents(userId: string | undefined) {
         for (const key of pending) {
           if (key === "admin") useUIStore.getState().bumpAdminSync();
           else if (key === "notifications") useUIStore.getState().bumpNotifSync();
+          else if (key === "orgSync") useUIStore.getState().bumpOrgSync();
+          else if (key === "tokensSync") useUIStore.getState().bumpTokensSync();
+          else if (key === "scopeInvitesSync") useUIStore.getState().bumpScopeInvitesSync();
+          else if (key === "billingSync") useUIStore.getState().bumpBillingSync();
           else void qc.invalidateQueries({ queryKey: [key] });
         }
         pending.clear();
@@ -60,12 +64,17 @@ export function useRealtimeEvents(userId: string | undefined) {
         "members-all",
         "organizations",
         "my-invites",
+        "pending-runs",
         "tokens",
         "my-schedule",
         "my-inbox",
         "scope-schedule",
         "my-facts",
-        "notifications"
+        "notifications",
+        "orgSync",
+        "tokensSync",
+        "scopeInvitesSync",
+        "billingSync"
       );
     };
 
@@ -130,6 +139,7 @@ export function useRealtimeEvents(userId: string | undefined) {
             parsed.event_type === "run.interrupted"
           ) {
             setLiveStage(null);
+            refresh("pending-runs");
           } else if (parsed.event_type === "stream.resync_required") {
             refreshFullSnapshot();
             return;
@@ -137,12 +147,12 @@ export function useRealtimeEvents(userId: string | undefined) {
             refresh("capabilities", "admin");
             return;
           } else if (parsed.event_type === "billing.updated") {
-            refresh("capabilities", "me", "admin", "notifications");
+            refresh("capabilities", "me", "admin", "notifications", "billingSync", "orgSync");
             return;
           } else if (parsed.event_type === "scope.updated" || parsed.event_type.startsWith("member.")) {
-            refresh("scopes", "members-all");
+            refresh("scopes", "members-all", "orgSync");
           } else if (parsed.event_type === "scope.member_removed") {
-            refresh("scopes", "members-all", "my-schedule", "my-inbox", "scope-schedule");
+            refresh("scopes", "members-all", "my-schedule", "my-inbox", "scope-schedule", "orgSync");
             const targetUid = String(parsed.payload?.user_id || "");
             const removedScopeId = String(parsed.payload?.scope_id || "");
             const store = useUIStore.getState();
@@ -150,14 +160,14 @@ export function useRealtimeEvents(userId: string | undefined) {
               store.setActiveNav("me");
             }
           } else if (parsed.event_type === "invite.created" || parsed.event_type === "invite.updated") {
-            refresh("my-invites", "scopes", "organizations");
+            refresh("my-invites", "scopes", "organizations", "orgSync", "scopeInvitesSync");
           } else if (
             parsed.event_type === "organization.updated" ||
             parsed.event_type === "organization.member_removed"
           ) {
-            refresh("organizations", "scopes", "my-invites", "tokens");
+            refresh("organizations", "scopes", "my-invites", "tokens", "orgSync", "tokensSync", "scopeInvitesSync");
           } else if (parsed.event_type === "bot.grant_updated") {
-            refresh("tokens", "organizations");
+            refresh("tokens", "organizations", "scopes", "tokensSync", "orgSync");
           } else if (parsed.event_type === "notification.created") {
             refresh("notifications", "admin");
             const evKey = ev.lastEventId || String(parsed.payload?.title || "");

@@ -101,7 +101,7 @@ OnCue/
 │   │   │   └── infra/                  # 【基础设施实现层】配置、加密、LLM、SQLite 仓储
 │   │       ├── config.py               # Settings（auth_mode, sqlite_path, encryption_key 等）
 │   │       ├── llm/                    # OpenAI-compatible / Ollama Provider（支持 /models 拉取与结构化输出）
-│   │       └── sqlite/                 # 迁移脚本（0001–0006）、UnitOfWork、全部 Repository、FTS5、Checkpointer
+│   │       └── sqlite/                 # 迁移脚本（0001–0012）、UnitOfWork、全部 Repository、FTS5、Checkpointer（另有 postgresql/ 与 mysql/ 对称迁移 0001–0005）
 │   │   └── tests/
 │   │       ├── test_architecture_boundaries.py  # AST 架构依赖与无 Mock 静态门禁测试
 │   │       ├── domain/                 # L1 领域层纯单元测试
@@ -141,7 +141,7 @@ CI 与本地测试必须自动扫描 Python AST 强制校验以下硬约束，�
 | `api_tokens` | `token_id` PK、`token_type`（`pat`/`bot`）、`user_id`、`token_prefix`、`token_hash` 唯一索引、`permissions_json`、`allowed_scope_ids_json`、`revoked_at`、`last_used_at` |
 | `scopes` | `scope_id` PK、`parent_scope_id`、`name`、`accent_color`、`liaison_user_id`、`default_work_preset`、`version`、`extensions_json` |
 | `scope_members` | `(scope_id, user_id)` PK、`display_name`、`unique_aliases_json`、`status`（`ACTIVE`/`SHADOW`）、`role` |
-| `scope_invites` | `invite_code_hash` PK、`scope_id`、`shadow_user_id`（可空，认领锚点）、`expires_at`、`accepted_by_user_id`、`accepted_at` |
+| `scope_invites` | `invite_id` PK、`invite_kind`（`link`/`targeted`）、`invite_code_hash`（链接邀请哈希，可空）、`scope_id`、`target_user_id`（定向邀请可空）、`shadow_user_id`（可空，认领锚点）、`status`、`expires_at`、`accepted_by_user_id`、`accepted_at` |
 | `scope_links` | `(source_scope_id, target_scope_id)` PK、`tier`（`SHARED`/`SCOPED`/`FEDERATED`） |
 | `canonical_facts` | `fact_id` PK、`scope_id`、`label`、`definition`、`value`、`version`、`semantic_version`、`extensions_json` |
 | `tasks` | `task_id` PK、`scope_id`、`creator_id`、`assignee_id`、`pending_handoff_to`、`state`、`title`、`checklist_json`、`deliverable`、`due_at`、`duration_minutes`、`time_mode`、`flex_window_end`、`rigidity`、`locked_fields_json`、`pending_diff_json`、`source_spans_json`、`missing_slots_json`、`contract_bridge_id`、`upstream_cancelled`、`last_notified_at`、`version`、`extensions_json`、`updated_at` |
@@ -162,7 +162,7 @@ CI 与本地测试必须自动扫描 Python AST 强制校验以下硬约束，�
 
 ### 3.2 并发与原子事务规范
 
-* **写入锁策略**：所有涉及跨表状态切换（如 `complete` 触发下游解锁 + 释放忙碌块 + 写 `domain_events` + 入队 `pending_notifications`；`rebalance` 两阶段切换）必须在单个 `BEGIN IMMEDIATE` SQLite 事务内原子提交。
+* **写入锁策略**：所有涉及跨表状态切换（如 `complete` 触发下游解锁 + 释放忙碌块 + 写 `domain_events` + 入队 `pending_notifications`；`rebalance` 两阶段切换；组织邀请与工作区归属变更）必须在单个原子事务内提交：SQLite 使用 `BEGIN IMMEDIATE`，PostgreSQL 使用 `pg_advisory_xact_lock` / `SELECT ... FOR UPDATE`，MySQL 使用 `GET_LOCK`（在 `COMMIT`/`ROLLBACK` 后释放）及 `SELECT ... FOR UPDATE` + CAS 状态校验。
 * **防双花与乐观锁**：更新任务或腾挪事务时核验 `WHERE task_id = ? AND version = ?`，影响行数为 `0` 时立即抛出并发异常映射为 `409 VERSION_CONFLICT`。
 * **5 秒撤销防抖窗（Undo Grace Window）**：任务 `complete` 在同事务写入 `pending_notifications` 时将 `scheduled_after` 设为 `now + 5s`；若用户在 5 秒内调用 `undo_complete`，事务同步将未发送的 `pending_notifications` 置为 `cancelled_at = now`，从根源上保证“手滑点错然后秒撤回”不会对外发出通知。
 

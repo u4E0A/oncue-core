@@ -32,6 +32,7 @@ interface BillingSettingsTabProps {
 export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTabProps) {
   const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
+  const billingSyncTick = useUIStore((s) => s.billingSyncTick);
 
   const subMgmtEnabled = Boolean(capabilities?.commercial?.subscription_management);
   const checkoutEnabled = subMgmtEnabled && Boolean(capabilities?.commercial?.checkout_enabled);
@@ -116,20 +117,59 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
     return () => {
       cancelled = true;
     };
-  }, [open, loadData, subjectKey]);
+  }, [open, loadData, subjectKey, billingSyncTick]);
 
   // Poll QR checkout order status every 3s while pending modal is open
   useEffect(() => {
-    if (!activeCheckout || activeCheckout.paid) return;
+    if (
+      !activeCheckout ||
+      activeCheckout.paid ||
+      activeCheckout.deferredConflict ||
+      activeCheckout.terminalStatus
+    ) {
+      return;
+    }
+    const pollingOrderId = activeCheckout.orderId;
     const timer = window.setInterval(() => {
       billingApi
-        .getOrder(activeCheckout.orderId)
+        .getOrder(pollingOrderId)
         .then((res) => {
-          if (res.order.status === "paid") {
-            setActiveCheckout((prev) => (prev ? { ...prev, paid: true } : null));
-            pushToast({ message: t("billing.user.paidToast"), tone: "success" });
+          const ord = res.order;
+          if (ord.status === "paid") {
+            if (ord.deferred_conflict) {
+              setActiveCheckout((prev) =>
+                prev && prev.orderId === pollingOrderId
+                  ? {
+                      ...prev,
+                      deferredConflict: true,
+                      conflictMessage: ord.conflict_message || null,
+                    }
+                  : prev
+              );
+              pushToast({
+                message: ord.conflict_message || t("billing.user.deferredConflictToast"),
+                tone: "warn",
+              });
+            } else {
+              setActiveCheckout((prev) =>
+                prev && prev.orderId === pollingOrderId ? { ...prev, paid: true } : prev
+              );
+              pushToast({ message: t("billing.user.paidToast"), tone: "success" });
+            }
             void loadData(selectedCurrency);
             onChanged();
+          } else if (
+            ord.status === "failed" ||
+            ord.status === "expired" ||
+            ord.status === "refunded" ||
+            ord.status === "canceled"
+          ) {
+            setActiveCheckout((prev) =>
+              prev && prev.orderId === pollingOrderId
+                ? { ...prev, terminalStatus: ord.status }
+                : prev
+            );
+            void loadData(selectedCurrency);
           }
         })
         .catch(() => {});
@@ -267,6 +307,7 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
             onValueChange={(nextKey) => {
               setSubjectKey(nextKey);
               setPendingQuote(null);
+              setActiveCheckout(null);
               setLoading(true);
             }}
             options={[
@@ -314,7 +355,13 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
             )}
           </div>
 
-          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <div
+            className={`mt-3 grid grid-cols-2 gap-2.5 ${
+              subjectType === "user" && ent.max_free_orgs !== null
+                ? "sm:grid-cols-5"
+                : "sm:grid-cols-4"
+            }`}
+          >
             <div className="rounded-lg border border-[#E2E8F0] bg-white p-2.5">
               <div className="text-[10px] text-[#64748B]">{t("billing.user.quotaAi")}</div>
               <div className="font-mono-num mt-0.5 text-xs font-semibold text-[#0F172A]">
@@ -355,6 +402,14 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
                   : `${formatBytes(ent.used_storage_bytes)} / ${t("billing.user.unlimited")}`}
               </div>
             </div>
+            {subjectType === "user" && ent.max_free_orgs !== null && (
+              <div className="rounded-lg border border-[#E2E8F0] bg-white p-2.5">
+                <div className="text-[10px] text-[#64748B]">{t("billing.user.quotaFreeOrgs")}</div>
+                <div className="font-mono-num mt-0.5 text-xs font-semibold text-[#0F172A]">
+                  {`${ent.free_orgs_count ?? ent.owned_orgs_count ?? 0} / ${ent.max_free_orgs}`}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -570,6 +625,21 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
             setActiveCheckout((prev) => (prev ? { ...prev, paid: true } : null));
             void loadData(selectedCurrency);
             onChanged();
+          }}
+          onDeferredConflict={(conflictMessage) => {
+            setActiveCheckout((prev) =>
+              prev ? { ...prev, deferredConflict: true, conflictMessage: conflictMessage || null } : null
+            );
+            pushToast({
+              message: conflictMessage || t("billing.user.deferredConflictToast"),
+              tone: "warn",
+            });
+            void loadData(selectedCurrency);
+            onChanged();
+          }}
+          onTerminalStatus={(status) => {
+            setActiveCheckout((prev) => (prev ? { ...prev, terminalStatus: status } : null));
+            void loadData(selectedCurrency);
           }}
         />
       )}

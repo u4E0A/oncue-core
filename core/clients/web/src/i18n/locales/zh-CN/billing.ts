@@ -262,6 +262,15 @@ const billingZh = {
   "billing.quote.decreaseHeading": "目标套餐额度下调提醒",
   "billing.quote.decreaseAckLabel": "我已了解上述额度变化（存量数据保留可读可删）。",
   "billing.quote.confirmPay": "确认并支付",
+  "billing.orderStatus.deferredConflict": "待对账",
+  "billing.return.deferredConflict": "已收到付款，但因订单冲突暂未发放权益，请等待管理员对账处理",
+  "billing.user.deferredConflictToast": "已收到付款，但因订单状态冲突暂未生效权益，请联系管理员对账",
+  "billing.user.quotaFreeOrgs": "免费组织数",
+  "billing.checkout.deferredTitle": "已支付（待对账）· {plan}",
+  "billing.checkout.deferredDescFallback": "已收到付款，但该订单与当前订阅状态冲突，本次未叠加新权益。请联系管理员核对或退款。",
+  "billing.checkout.terminalDesc": "当前订单状态：{status}",
+  "billing.admOrders.deferredConflictOrders": "待对账订单",
+  "billing.admOrders.filterDeferredConflict": "已支付（待对账）",
 } as const satisfies Record<keyof typeof billingEn, string>;
 
 const _check: AssertCatalogMatch<typeof billingEn, typeof billingZh> = billingZh;

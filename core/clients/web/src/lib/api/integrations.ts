@@ -54,6 +54,19 @@ export const integrationsApi = {
     request<{ items: BotAuditLog[] }>(
       `/api/v1/tokens/${encodeURIComponent(tokenId)}/audit-logs?limit=${limit}`
     ),
+  listScopeBotGrants: (scopeId: string) =>
+    request<{
+      items: Array<
+        BotScopeGrant & {
+          token_name: string;
+          token_prefix: string;
+          bot_kind: BotKind | null;
+          organization_id: string | null;
+          token_revoked_at: string | null;
+          token_permissions: string[];
+        }
+      >;
+    }>(`/api/v1/scopes/${encodeURI(scopeId)}/bot-grants`),
 
   listWebhooks: () =>
     request<{

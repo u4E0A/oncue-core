@@ -407,7 +407,7 @@ class ScopeService:
                     event_type="invite.created",
                     scope_id=None,
                     actor_id=principal.user_id,
-                    target_user_ids=(target.user_id,),
+                    target_user_ids=self._scope_admin_user_ids(uow, scope_id, target.user_id),
                     payload={"invite_id": inv.invite_id, "invite_type": "scope", "scope_id": scope_id},
                 )
                 uow.commit()
@@ -494,14 +494,31 @@ class ScopeService:
         uow.scopes.delete_member(scope_id, shadow_user_id)
         return reclaimed_count
 
-    def create_invite(
+    @staticmethod
+    def _scope_admin_user_ids(uow: UnitOfWork, scope_id: str, *extra: str | None) -> tuple[str, ...]:
+        ids = {
+            m.user_id
+            for m in uow.scopes.list_members(scope_id)
+            if m.status == MemberStatus.ACTIVE and m.role in {"OWNER", "ADMIN"}
+        }
+        scope = uow.scopes.get_scope(scope_id)
+        if scope is not None and scope.organization_id:
+            for om in uow.organizations.list_members(scope.organization_id):
+                if om.status == "active" and om.role in {"OWNER", "ADMIN"}:
+                    ids.add(om.user_id)
+        for uid in extra:
+            if uid:
+                ids.add(uid)
+        return tuple(sorted(ids))
+
+    def create_invite_with_events(
         self,
         principal: Principal,
         scope_id: str,
         *,
         shadow_user_id: str | None = None,
         expires_days: int = 7,
-    ) -> tuple[ScopeInvite, str]:
+    ) -> tuple[ScopeInvite, str, list[DomainEvent]]:
         ensure_permission(principal, "scopes:admin", scope_id=scope_id)
         if is_personal_scope(scope_id):
             raise ValidationError(t("scope.personal_no_external_member"))
@@ -538,8 +555,31 @@ class ScopeService:
                 created_at=now,
             )
             uow.scopes.save_invite(inv)
+            ev = emit_domain_event(
+                uow,
+                self._id_gen,
+                self._clock,
+                event_type="invite.created",
+                scope_id=None,
+                actor_id=principal.user_id,
+                target_user_ids=self._scope_admin_user_ids(uow, scope_id, principal.user_id),
+                payload={"invite_id": inv.invite_id, "invite_type": "scope", "scope_id": scope_id},
+            )
             uow.commit()
-            return inv, raw_code
+            return inv, raw_code, [ev]
+
+    def create_invite(
+        self,
+        principal: Principal,
+        scope_id: str,
+        *,
+        shadow_user_id: str | None = None,
+        expires_days: int = 7,
+    ) -> tuple[ScopeInvite, str]:
+        inv, raw_code, _ = self.create_invite_with_events(
+            principal, scope_id, shadow_user_id=shadow_user_id, expires_days=expires_days
+        )
+        return inv, raw_code
 
     def list_scope_invites(self, principal: Principal, scope_id: str) -> list[dict[str, object]]:
         ensure_permission(principal, "scopes:admin", scope_id=scope_id)
@@ -610,22 +650,23 @@ class ScopeService:
             inv.decided_by = principal.user_id
             inv.decided_at = now
             uow.scopes.save_invite(inv)
-            events: list[DomainEvent] = []
-            if inv.target_user_id:
-                events.append(
-                    emit_domain_event(
-                        uow,
-                        self._id_gen,
-                        self._clock,
-                        event_type="invite.updated",
-                        scope_id=None,
-                        actor_id=principal.user_id,
-                        target_user_ids=(inv.target_user_id,),
-                        payload={"invite_id": inv.invite_id, "invite_type": "scope", "status": "revoked"},
-                    )
-                )
+            ev = emit_domain_event(
+                uow,
+                self._id_gen,
+                self._clock,
+                event_type="invite.updated",
+                scope_id=None,
+                actor_id=principal.user_id,
+                target_user_ids=self._scope_admin_user_ids(uow, scope_id, inv.target_user_id, inv.created_by),
+                payload={
+                    "invite_id": inv.invite_id,
+                    "invite_type": "scope",
+                    "scope_id": scope_id,
+                    "status": "revoked",
+                },
+            )
             uow.commit()
-            return inv, events
+            return inv, [ev]
 
     def list_my_invites(self, principal: Principal) -> dict[str, list[dict[str, object]]]:
         if not principal.user_id or principal.principal_type == "bot":
@@ -815,12 +856,27 @@ class ScopeService:
                 "reclaimed_tasks": reclaimed_count,
             },
         )
+        inv_ev = emit_domain_event(
+            uow,
+            self._id_gen,
+            self._clock,
+            event_type="invite.updated",
+            scope_id=None,
+            actor_id=user.user_id,
+            target_user_ids=self._scope_admin_user_ids(uow, inv.scope_id, user.user_id, inv.created_by),
+            payload={
+                "invite_id": inv.invite_id,
+                "invite_type": "scope",
+                "scope_id": inv.scope_id,
+                "status": "accepted",
+            },
+        )
         uow.commit()
         return {
             "scope_id": inv.scope_id,
             "user_id": user.user_id,
             "reclaimed_tasks": reclaimed_count,
-        }, [event]
+        }, [event, inv_ev]
 
     def accept_invite(self, principal: Principal, raw_code: str) -> tuple[dict[str, object], list[DomainEvent]]:
         if not principal.user_id or principal.principal_type == "bot":
@@ -891,8 +947,13 @@ class ScopeService:
                 event_type="invite.updated",
                 scope_id=None,
                 actor_id=principal.user_id,
-                target_user_ids=(inv.created_by,),
-                payload={"invite_id": inv.invite_id, "invite_type": "scope", "status": "declined"},
+                target_user_ids=self._scope_admin_user_ids(uow, inv.scope_id, principal.user_id, inv.created_by),
+                payload={
+                    "invite_id": inv.invite_id,
+                    "invite_type": "scope",
+                    "scope_id": inv.scope_id,
+                    "status": "declined",
+                },
             )
             uow.commit()
             return inv, [ev]

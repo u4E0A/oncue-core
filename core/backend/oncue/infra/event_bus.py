@@ -170,6 +170,7 @@ class _Subscriber:
     readable_scope_ids: frozenset[str] | None = None
     closed: asyncio.Event = field(default_factory=asyncio.Event)
     resync_event: asyncio.Event = field(default_factory=asyncio.Event)
+    snapshot_resync_event: asyncio.Event = field(default_factory=asyncio.Event)
     resync_from_id: int | None = None
     consecutive_overflows: int = 0
     seen_uids: deque[str] = field(default_factory=lambda: deque(maxlen=_MAX_SEEN_UIDS))
@@ -184,11 +185,18 @@ class _Subscriber:
     def _record_resync_reason(self, reason: str) -> None:
         if self.snapshot_resync_reason is None:
             self.snapshot_resync_reason = reason
+        self.snapshot_resync_event.set()
 
     def consume_snapshot_resync_reason(self) -> str | None:
         reason = self.snapshot_resync_reason
         self.snapshot_resync_reason = None
+        self.snapshot_resync_event.clear()
         return reason
+
+    def expire_stale_gaps(self, latest_known_id: int) -> None:
+        if not self.gap_first_seen or self.safe_id is None:
+            return
+        self._collapse_and_bound_gaps(max(latest_known_id, self.high_water_id), time.monotonic())
 
     def mark_seen(self, uid: str) -> bool:
         if uid in self.seen_uid_set:
@@ -450,10 +458,11 @@ class _Subscriber:
         ):
             return False
         if self.scope_id is None and self.readable_scope_ids is not None and ev.scope_id is not None:
-            is_self_removal = (
-                ev.event_type == "scope.member_removed" and ev.payload.get("user_id") == self.user_id
+            is_self_membership_notice = (
+                ev.event_type in {"scope.member_removed", "member.added", "member.shadow_promoted"}
+                and ev.payload.get("user_id") == self.user_id
             )
-            if not is_self_removal and ev.scope_id not in self.readable_scope_ids:
+            if not is_self_membership_notice and ev.scope_id not in self.readable_scope_ids:
                 return False
         return ev.matches_stream(user_id=self.user_id, scope_id=self.scope_id)
 
@@ -577,6 +586,10 @@ class HybridEventBus:
                     closed.set()
                     return
 
+    @property
+    def last_polled_id(self) -> int:
+        return self._last_polled_id
+
     def _deliver_local(self, events: list[DomainEvent], *, wake_dedupe: bool = False) -> None:
         for ev in events:
             self._record_committed_event(ev)
@@ -586,6 +599,15 @@ class HybridEventBus:
             if wake_dedupe and seen_before:
                 continue
             for sub in list(self._subs):
+                if wake_dedupe:
+                    if ev.event_id in sub.delivered_above:
+                        continue
+                    if (
+                        sub.safe_id is not None
+                        and ev.event_id <= sub.safe_id
+                        and ev.event_id not in sub.gap_first_seen
+                    ):
+                        continue
                 if sub.matches_event(ev):
                     try:
                         sub.queue.put_nowait(ev)
@@ -603,13 +625,43 @@ class HybridEventBus:
                 self._mark_wake_seen(ev.event_uid)
         self._polled_initialized = True
 
-    async def _on_remote_wake(self, scope_id: str | None) -> None:
-        """Drain all newly committed SQL events globally on wake signal (never re-enqueue webhooks)."""
+    def _read_events_by_ids(self, event_ids: list[int]) -> list[DomainEvent]:
+        if not event_ids:
+            return []
+        with self._uow_factory() as uow:
+            return uow.events.list_events_by_ids(event_ids)
+
+    async def _on_remote_wake(
+        self,
+        scope_id: str | None,
+        min_event_id: int | None = None,
+    ) -> None:
+        """Drain newly committed SQL events and probe delayed commits on wake (never re-enqueue webhooks)."""
         del scope_id
         async with self._wake_lock:
             if not self._polled_initialized:
                 await asyncio.to_thread(self._seed_cold_start_if_needed)
-            scan_cursor = max(0, self._last_polled_id - _WAKE_LOOKBACK_WINDOW)
+            base_cursor = max(0, self._last_polled_id - _WAKE_LOOKBACK_WINDOW - 1)
+            covered_ids: set[int] = set()
+            if min_event_id is not None and 0 < min_event_id <= base_cursor:
+                late_page = await asyncio.to_thread(self._read_page, min_event_id - 1, None)
+                if late_page:
+                    covered_ids.update(ev.event_id for ev in late_page)
+                    self._deliver_local(late_page, wake_dedupe=True)
+
+            # Probe any open subscriber gaps older than the rolling wake window via PK lookup.
+            gap_candidates: set[int] = set()
+            floor_cap = max(0, self._last_polled_id - _MAX_TRACKED_GAP_SPAN)
+            for sub in list(self._subs):
+                for gid in sub.gap_first_seen:
+                    if floor_cap < gid <= base_cursor and gid not in covered_ids:
+                        gap_candidates.add(gid)
+            if gap_candidates:
+                gap_events = await asyncio.to_thread(self._read_events_by_ids, sorted(gap_candidates))
+                if gap_events:
+                    self._deliver_local(gap_events, wake_dedupe=True)
+
+            scan_cursor = base_cursor
             while True:
                 page = await asyncio.to_thread(self._read_page, scan_cursor, None)
                 if not page:
@@ -618,6 +670,9 @@ class HybridEventBus:
                 if len(page) < _REPLAY_PAGE_SIZE:
                     break
                 scan_cursor = page[-1].event_id
+
+            for sub in list(self._subs):
+                sub.expire_stale_gaps(self._last_polled_id)
 
     def _close_matching_local(
         self,
@@ -700,7 +755,8 @@ class HybridEventBus:
                 with suppress(Exception):
                     await hook.on_event(ev)
         if self._coordination is not None:
-            await self._coordination.publish_wake(None)
+            min_ev_id = min(ev.event_id for ev in events)
+            await self._coordination.publish_wake(None, min_event_id=min_ev_id)
 
     @asynccontextmanager
     async def subscribe(

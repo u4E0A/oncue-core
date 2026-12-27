@@ -36,7 +36,7 @@ from oncue.domain.models import (
 from oncue.domain.ports import Clock, IdGenerator, PasswordHasher, UnitOfWork, UoWFactory
 from oncue.domain.rules.privacy import ensure_human_or_pat, is_personal_scope
 from oncue.domain.rules.time_resolver import preset_bounds
-from oncue.domain.services.common import emit_domain_event, normalize_handle
+from oncue.domain.services.common import count_free_owned_organizations, emit_domain_event, normalize_handle
 from oncue.domain.services.resource_owner import lock_resource_owner_pair
 from oncue.domain.services.task_support import sync_time_block
 
@@ -176,13 +176,15 @@ class OrganizationService:
                 inst = uow.admin.get_settings()
                 ent = self._billing_provider.resolve_entitlement("user", user.user_id, inst)
                 if ent.max_free_orgs is not None:
-                    owned = uow.organizations.count_active_owned_by_user(user.user_id)
-                    if owned >= ent.max_free_orgs:
+                    free_owned, _ = count_free_owned_organizations(
+                        uow, self._billing_provider, user.user_id, inst
+                    )
+                    if free_owned >= ent.max_free_orgs:
                         raise PlanLimitExceededError(
-                            t("org.create_limit", current=owned, limit=ent.max_free_orgs),
+                            t("org.create_limit", current=free_owned, limit=ent.max_free_orgs),
                             meta={
                                 "limit_kind": "max_free_orgs",
-                                "current": owned,
+                                "current": free_owned,
                                 "limit": ent.max_free_orgs,
                                 "plan_id": ent.plan_id,
                                 "plan_name": ent.plan_name,
@@ -462,7 +464,7 @@ class OrganizationService:
                 event_type="invite.created",
                 scope_id=None,
                 actor_id=principal.user_id,
-                target_user_ids=(target.user_id,),
+                target_user_ids=self._org_admin_user_ids(uow, org_id, target.user_id),
                 payload={"invite_id": inv.invite_id, "invite_type": "organization", "org_id": org_id},
             )
             uow.commit()
@@ -475,7 +477,41 @@ class OrganizationService:
             self._require_org_member(uow, org_id, principal.user_id, roles={"OWNER", "ADMIN"}, allow_archived=True)
             return uow.organizations.list_invites_for_org(org_id)
 
-    def revoke_invite(self, principal: Principal, org_id: str, invite_id: str) -> OrganizationInvite:
+    @staticmethod
+    def _org_admin_user_ids(uow: UnitOfWork, org_id: str, *extra: str | None) -> tuple[str, ...]:
+        ids = {
+            m.user_id
+            for m in uow.organizations.list_members(org_id)
+            if m.status == "active" and m.role in {"OWNER", "ADMIN"}
+        }
+        for uid in extra:
+            if uid:
+                ids.add(uid)
+        return tuple(sorted(ids))
+
+    def _emit_org_updated(
+        self,
+        uow: UnitOfWork,
+        *,
+        org_id: str,
+        actor_id: str,
+        extra_targets: tuple[str, ...] = (),
+        payload: dict[str, Any] | None = None,
+    ) -> DomainEvent:
+        return emit_domain_event(
+            uow,
+            self._id_gen,
+            self._clock,
+            event_type="organization.updated",
+            scope_id=None,
+            actor_id=actor_id,
+            target_user_ids=self._org_admin_user_ids(uow, org_id, actor_id, *extra_targets),
+            payload={"org_id": org_id, **(payload or {})},
+        )
+
+    def revoke_invite_with_events(
+        self, principal: Principal, org_id: str, invite_id: str
+    ) -> tuple[OrganizationInvite, list[DomainEvent]]:
         ensure_human_or_pat(principal, allow_pat=False)
         assert principal.user_id is not None
         now = self._clock.now()
@@ -505,8 +541,27 @@ class OrganizationService:
                 target_id=invite_id,
                 summary="Revoked organization invite",
             )
+            ev = emit_domain_event(
+                uow,
+                self._id_gen,
+                self._clock,
+                event_type="invite.updated",
+                scope_id=None,
+                actor_id=principal.user_id,
+                target_user_ids=self._org_admin_user_ids(uow, org_id, inv.target_user_id, inv.invited_by),
+                payload={
+                    "invite_id": inv.invite_id,
+                    "invite_type": "organization",
+                    "org_id": org_id,
+                    "status": "revoked",
+                },
+            )
             uow.commit()
-            return inv
+            return inv, [ev]
+
+    def revoke_invite(self, principal: Principal, org_id: str, invite_id: str) -> OrganizationInvite:
+        inv, _ = self.revoke_invite_with_events(principal, org_id, invite_id)
+        return inv
 
     def accept_invite(
         self,
@@ -580,6 +635,7 @@ class OrganizationService:
                 summary=f"Accepted invite and joined as {inv.role}",
                 meta={"invite_id": invite_id},
             )
+            targets = self._org_admin_user_ids(uow, inv.org_id, principal.user_id, inv.invited_by)
             ev = emit_domain_event(
                 uow,
                 self._id_gen,
@@ -587,13 +643,30 @@ class OrganizationService:
                 event_type="organization.updated",
                 scope_id=None,
                 actor_id=principal.user_id,
-                target_user_ids=(principal.user_id, inv.invited_by),
+                target_user_ids=targets,
                 payload={"org_id": inv.org_id, "joined_user_id": principal.user_id},
             )
+            inv_ev = emit_domain_event(
+                uow,
+                self._id_gen,
+                self._clock,
+                event_type="invite.updated",
+                scope_id=None,
+                actor_id=principal.user_id,
+                target_user_ids=targets,
+                payload={
+                    "invite_id": invite_id,
+                    "invite_type": "organization",
+                    "org_id": inv.org_id,
+                    "status": "accepted",
+                },
+            )
             uow.commit()
-            return mem, [ev]
+            return mem, [ev, inv_ev]
 
-    def decline_invite(self, principal: Principal, invite_id: str) -> OrganizationInvite:
+    def decline_invite_with_events(
+        self, principal: Principal, invite_id: str
+    ) -> tuple[OrganizationInvite, list[DomainEvent]]:
         ensure_human_or_pat(principal, allow_pat=False)
         assert principal.user_id is not None
         now = self._clock.now()
@@ -624,8 +697,27 @@ class OrganizationService:
             inv.status = "declined"
             inv.decided_by = principal.user_id
             inv.decided_at = now
+            ev = emit_domain_event(
+                uow,
+                self._id_gen,
+                self._clock,
+                event_type="invite.updated",
+                scope_id=None,
+                actor_id=principal.user_id,
+                target_user_ids=self._org_admin_user_ids(uow, target_org_id, principal.user_id, inv.invited_by),
+                payload={
+                    "invite_id": invite_id,
+                    "invite_type": "organization",
+                    "org_id": target_org_id,
+                    "status": "declined",
+                },
+            )
             uow.commit()
-            return inv
+            return inv, [ev]
+
+    def decline_invite(self, principal: Principal, invite_id: str) -> OrganizationInvite:
+        inv, _ = self.decline_invite_with_events(principal, invite_id)
+        return inv
 
     def update_member_role(
         self,
@@ -982,7 +1074,7 @@ class OrganizationService:
             uow.commit()
             return member, [ev]
 
-    def request_adopt_scope(
+    def request_adopt_scope_with_events(
         self,
         principal: Principal,
         org_id: str,
@@ -990,7 +1082,7 @@ class OrganizationService:
         *,
         transfer_existing_attachments: bool = False,
         reason: str = "",
-    ) -> OrganizationScopeTransfer:
+    ) -> tuple[OrganizationScopeTransfer, list[DomainEvent]]:
         ensure_human_or_pat(principal, allow_pat=False)
         assert principal.user_id is not None
         if is_personal_scope(scope_id):
@@ -1025,7 +1117,7 @@ class OrganizationService:
             }
             existing = uow.organizations.find_pending_transfer(scope_id, org_id)
             if existing is not None and existing.kind == "adopt" and existing.expires_at > now:
-                return existing
+                return existing, []
             tx = OrganizationScopeTransfer(
                 transfer_id=self._id_gen.new_id("otx"),
                 scope_id=scope_id,
@@ -1054,17 +1146,41 @@ class OrganizationService:
                 summary=f"Requested adoption of workspace {scope.name}",
                 meta={"transfer_id": tx.transfer_id, "non_org_members": len(non_org_members)},
             )
+            ev = self._emit_org_updated(
+                uow,
+                org_id=org_id,
+                actor_id=principal.user_id,
+                payload={"transfer_id": tx.transfer_id, "transfer_status": "pending"},
+            )
             uow.commit()
-            return tx
+            return tx, [ev]
 
-    def request_detach_scope(
+    def request_adopt_scope(
+        self,
+        principal: Principal,
+        org_id: str,
+        scope_id: str,
+        *,
+        transfer_existing_attachments: bool = False,
+        reason: str = "",
+    ) -> OrganizationScopeTransfer:
+        tx, _ = self.request_adopt_scope_with_events(
+            principal,
+            org_id,
+            scope_id,
+            transfer_existing_attachments=transfer_existing_attachments,
+            reason=reason,
+        )
+        return tx
+
+    def request_detach_scope_with_events(
         self,
         principal: Principal,
         org_id: str,
         scope_id: str,
         *,
         reason: str = "",
-    ) -> OrganizationScopeTransfer:
+    ) -> tuple[OrganizationScopeTransfer, list[DomainEvent]]:
         ensure_human_or_pat(principal, allow_pat=False)
         assert principal.user_id is not None
         now = self._clock.now()
@@ -1107,15 +1223,35 @@ class OrganizationService:
                 summary=f"Requested detach of workspace {scope.name}",
                 meta={"transfer_id": tx.transfer_id},
             )
+            ev = self._emit_org_updated(
+                uow,
+                org_id=org_id,
+                actor_id=principal.user_id,
+                payload={"transfer_id": tx.transfer_id, "transfer_status": "pending"},
+            )
             uow.commit()
-            return tx
+            return tx, [ev]
+
+    def request_detach_scope(
+        self,
+        principal: Principal,
+        org_id: str,
+        scope_id: str,
+        *,
+        reason: str = "",
+    ) -> OrganizationScopeTransfer:
+        tx, _ = self.request_detach_scope_with_events(principal, org_id, scope_id, reason=reason)
+        return tx
 
     def list_transfers(self, principal: Principal, org_id: str) -> list[OrganizationScopeTransfer]:
         ensure_human_or_pat(principal, allow_pat=True)
         assert principal.user_id is not None
         with self._uow() as uow:
-            self._require_org_member(uow, org_id, principal.user_id, roles={"OWNER", "ADMIN"}, allow_archived=True)
-            return uow.organizations.list_transfers_for_org(org_id)
+            _, mem = self._require_org_member(uow, org_id, principal.user_id, allow_archived=True)
+            rows = uow.organizations.list_transfers_for_org(org_id)
+            if mem.role in {"OWNER", "ADMIN"}:
+                return rows
+            return [tx for tx in rows if tx.requested_by == principal.user_id]
 
     def approve_transfer(
         self,
@@ -1300,28 +1436,30 @@ class OrganizationService:
             uow.commit()
             return tx, [ev], revoked_tokens
 
-    def reject_or_cancel_transfer(
+    def reject_or_cancel_transfer_with_events(
         self,
         principal: Principal,
         org_id: str,
         transfer_id: str,
         *,
         mode: Literal["reject", "cancel"],
-    ) -> OrganizationScopeTransfer:
+    ) -> tuple[OrganizationScopeTransfer, list[DomainEvent]]:
         ensure_human_or_pat(principal, allow_pat=False)
         assert principal.user_id is not None
         now = self._clock.now()
         with self._uow() as uow:
             uow.organizations.lock_organization(org_id)
+            _, mem = self._require_org_member(uow, org_id, principal.user_id)
             tx = uow.organizations.get_transfer(transfer_id)
             if tx is None or tx.org_id != org_id or tx.status != "pending":
                 raise NotFoundError(t("org.transfer_not_found"))
             if mode == "cancel":
-                if tx.requested_by != principal.user_id:
-                    self._require_org_member(uow, org_id, principal.user_id, roles={"OWNER"})
+                if tx.requested_by != principal.user_id and mem.role != "OWNER":
+                    raise ForbiddenScopeError(t("org.owner_required"))
                 next_status: Literal["cancelled", "rejected"] = "cancelled"
             else:
-                self._require_org_member(uow, org_id, principal.user_id, roles={"OWNER"})
+                if mem.role != "OWNER":
+                    raise ForbiddenScopeError(t("org.owner_required"))
                 next_status = "rejected"
             if not uow.organizations.transition_transfer_status(
                 transfer_id,
@@ -1341,8 +1479,28 @@ class OrganizationService:
                 target_id=tx.scope_id,
                 summary=f"{tx.status} transfer {tx.transfer_id}",
             )
+            ev = self._emit_org_updated(
+                uow,
+                org_id=org_id,
+                actor_id=principal.user_id,
+                extra_targets=(tx.requested_by,),
+                payload={"transfer_id": tx.transfer_id, "transfer_status": tx.status},
+            )
             uow.commit()
-            return tx
+            return tx, [ev]
+
+    def reject_or_cancel_transfer(
+        self,
+        principal: Principal,
+        org_id: str,
+        transfer_id: str,
+        *,
+        mode: Literal["reject", "cancel"],
+    ) -> OrganizationScopeTransfer:
+        tx, _ = self.reject_or_cancel_transfer_with_events(
+            principal, org_id, transfer_id, mode=mode
+        )
+        return tx
 
     def get_org_usage(self, principal: Principal, org_id: str) -> dict[str, Any]:
         ensure_human_or_pat(principal, allow_pat=True)

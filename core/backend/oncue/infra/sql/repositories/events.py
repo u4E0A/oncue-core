@@ -138,3 +138,27 @@ class SQLEventRepository(SQLRepository):
             )
             for r in rows
         ]
+
+    def list_events_by_ids(self, event_ids: list[int]) -> list[DomainEvent]:
+        unique_ids = sorted({int(i) for i in event_ids if i > 0})
+        if not unique_ids:
+            return []
+        placeholders = ", ".join("?" for _ in unique_ids)
+        rows = self._conn.execute(
+            f"SELECT * FROM domain_events WHERE event_id IN ({placeholders}) ORDER BY event_id ASC",
+            tuple(unique_ids),
+        ).fetchall()
+        return [
+            DomainEvent(
+                event_id=int(r["event_id"]),
+                event_uid=str(r["event_uid"]),
+                event_type=str(r["event_type"]),
+                schema_version=int(r["schema_version"]),
+                occurred_at=decode_required_datetime(r["occurred_at"]),
+                scope_id=str(r["scope_id"]) if r["scope_id"] is not None else None,
+                actor_id=str(r["actor_id"]) if r["actor_id"] is not None else None,
+                target_user_ids=tuple(json.loads(r["target_user_ids_json"])),
+                payload=json.loads(r["payload_json"]),
+            )
+            for r in rows
+        ]
