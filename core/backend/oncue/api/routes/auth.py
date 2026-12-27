@@ -131,7 +131,10 @@ async def logout(
 ) -> dict[str, str]:
     raw = extract_raw_token(request, authorization)
     if raw:
+        current_sid = container.auth_service.get_current_session_id(raw)
         container.auth_service.logout(raw)
+        if current_sid:
+            await container.event_bus.revoke_connections(session_id=current_sid)
     response.delete_cookie("oncue_session")
     return {"status": "logged_out"}
 
@@ -151,7 +154,10 @@ async def logout_all(
     revoked = container.auth_service.logout_all(uid, keep_session_id=current_sid)
     if not body.keep_current:
         response.delete_cookie("oncue_session")
-    await container.event_bus.revoke_connections(user_id=uid)
+    await container.event_bus.revoke_connections(
+        user_id=uid,
+        exclude_session_id=current_sid if body.keep_current else None,
+    )
     return {"revoked_sessions": revoked, "kept_current": body.keep_current}
 
 
@@ -273,6 +279,11 @@ async def change_password(
         keep_session_id=current_sid,
         revoke_other_sessions=body.revoke_other_sessions,
     )
+    if body.revoke_other_sessions and revoked > 0:
+        await container.event_bus.revoke_connections(
+            user_id=uid,
+            exclude_session_id=current_sid,
+        )
     return {"status": "password_updated", "revoked_other_sessions": revoked}
 
 
@@ -298,4 +309,5 @@ async def revoke_session(
 ) -> dict[str, str]:
     uid = require_user_id(principal, t("auth.session_revoke_sessions"))
     container.auth_service.revoke_session(uid, session_id)
+    await container.event_bus.revoke_connections(user_id=uid, session_id=session_id)
     return {"status": "revoked"}

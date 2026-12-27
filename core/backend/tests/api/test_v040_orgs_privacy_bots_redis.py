@@ -637,6 +637,38 @@ class _FakeRedisClient:
     def zrem(self, key: str, member: str) -> None:
         self._broker.zsets.get(key, {}).pop(member, None)
 
+    def eval(self, script: str, numkeys: int, *keys_and_args: Any) -> Any:
+        import time
+
+        if self._broker.down:
+            raise RuntimeError("redis down")
+        del numkeys
+        key = str(keys_and_args[0])
+        args = keys_and_args[1:]
+        now = time.time()
+        if "INCR" in script:
+            window = int(args[0])
+            now_s = int(now)
+            wkey = f"{key}:{now_s // window}"
+            cnt = self._broker.counters.get(wkey, 0) + 1
+            self._broker.counters[wkey] = cnt
+            return [cnt, now_s]
+        holder = str(args[0])
+        ttl = float(args[1])
+        zs = self._broker.zsets.setdefault(key, {})
+        for member in [m for m, s in zs.items() if s <= now]:
+            zs.pop(member, None)
+        if "ZCARD" in script:
+            limit = int(args[2])
+            if holder not in zs and len(zs) >= limit:
+                return 0
+            zs[holder] = now + ttl
+            return 1
+        if holder not in zs:
+            return 0
+        zs[holder] = now + ttl
+        return 1
+
 
 @pytest.mark.asyncio
 async def test_redis_multi_instance_guardrails_and_cross_node_wake(tmp_path: Path) -> None:

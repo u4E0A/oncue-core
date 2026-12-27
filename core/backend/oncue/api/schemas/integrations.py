@@ -26,6 +26,7 @@ class IngestRequest(BaseModel):
 
 class ResumeRunRequest(BaseModel):
     resume: dict[str, object] = Field(default_factory=dict)
+    draft_hash: str | None = Field(default=None, max_length=128)
 
 
 class InitiateRebalanceRequest(BaseModel):

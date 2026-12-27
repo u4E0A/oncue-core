@@ -276,7 +276,7 @@ class RebalanceService:
                         self._id_gen,
                         self._clock,
                         event_type="rebalance.handed_off",
-                        scope_id=team_a_task.scope_id,
+                        scope_id=None,
                         actor_id=tx.user_id,
                         target_user_ids=(team_a_task.creator_id, handoff_to_user_id, tx.team_b_creator_id),
                         payload={"rebalance_id": tx.rebalance_id, "status": tx.status.value},

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import hashlib
+import hmac
 import json
 import logging
 import threading
@@ -22,30 +22,31 @@ from oncue.domain.errors import (
     LLMUpstreamError,
     NotFoundError,
     RateLimitedError,
+    UnauthorizedError,
     ValidationError,
+    VersionConflictError,
 )
 from oncue.domain.i18n import t
 from oncue.domain.models import (
     BATCH_THRESHOLD_CHARS,
     AIRunRecord,
+    BotAuditLog,
     BotKind,
     PerspectiveMeta,
     Principal,
 )
 from oncue.domain.ports import Clock, EventBus, IdGenerator, LLMProvider, UoWFactory
-from oncue.domain.rules.privacy import ensure_permission
+from oncue.domain.rules.privacy import ensure_permission, is_personal_scope
 from oncue.domain.services import FactService, RebalanceService, TaskService
+from oncue.domain.services.auth.credentials import resolve_active_bot_principal_in_uow
 from oncue.domain.services.common import require_scope_access
 from oncue.domain.services.resource_owner import resolve_scope_resource_owner
+from oncue.orchestrator.common import serialize_principal_for_state
 from oncue.orchestrator.ingest_graph import build_ingest_graph, split_ingest_chunks
 from oncue.orchestrator.negotiation_graph import build_negotiation_graph
 from oncue.orchestrator.planner_graph import build_planner_graph
 
 logger = logging.getLogger(__name__)
-_CURRENT_RUN_CTX: contextvars.ContextVar[tuple[Principal, str | None] | None] = contextvars.ContextVar(
-    "oncue_current_run_ctx",
-    default=None,
-)
 
 
 def _compute_draft_hash(payload: dict[str, Any] | None) -> str | None:
@@ -145,24 +146,12 @@ class GraphRunner:
         self._local_slot_lock = threading.Lock()
         self._local_slots: dict[str, set[str]] = {}
 
-        def _graph_llm_for_user(uid: str | None) -> LLMProvider:
-            active = _CURRENT_RUN_CTX.get()
-            if active is not None:
-                return llm_factory(active[0], active[1])
-            dummy = Principal(
-                principal_type="user",
-                user_id=uid,
-                token_id=None,
-                permissions=frozenset(),
-            )
-            return llm_factory(dummy, None)
-
         self._llm_factory_principal = llm_factory
         self._ingest_graph = build_ingest_graph(
             uow_factory=uow_factory,
             clock=clock,
             id_gen=id_gen,
-            llm_factory=_graph_llm_for_user,
+            llm_factory=llm_factory,
             task_service=task_service,
             fact_service=fact_service,
             checkpointer=checkpointer,
@@ -174,7 +163,7 @@ class GraphRunner:
         self._planner_graph = build_planner_graph(
             uow_factory=uow_factory,
             clock=clock,
-            llm_factory=_graph_llm_for_user,
+            llm_factory=llm_factory,
             task_service=task_service,
             checkpointer=checkpointer,
             event_bus=event_bus,
@@ -183,7 +172,7 @@ class GraphRunner:
         self._negotiation_graph = build_negotiation_graph(
             uow_factory=uow_factory,
             clock=clock,
-            llm_factory=_graph_llm_for_user,
+            llm_factory=llm_factory,
             rebalance_service=rebalance_service,
             checkpointer=checkpointer,
             stage_callback=self._on_stage,
@@ -357,7 +346,6 @@ class GraphRunner:
         if cur_task is not None:
             self._active_tasks[run_id] = cur_task
         self._run_principals[run_id] = (principal, scope_id)
-        ctx_tok = _CURRENT_RUN_CTX.set((principal, scope_id))
         try:
             candidate_req_id = f"aiq_{run_id}"
             quota_req_id = self._consume_quota(principal, scope_id, candidate_req_id, required_units)
@@ -400,7 +388,6 @@ class GraphRunner:
                 await self._record_failure(rec, exc)
             raise
         finally:
-            _CURRENT_RUN_CTX.reset(ctx_tok)
             self._active_tasks.pop(run_id, None)
             self._run_principals.pop(run_id, None)
             self._release_user_slot(user_id, run_id)
@@ -461,11 +448,7 @@ class GraphRunner:
         common_state: dict[str, Any] = {
             "run_id": run_id,
             "scope_id": scope_id,
-            "actor_id": principal.user_id,
-            "permissions": sorted(principal.permissions),
-            "allowed_scope_ids": (
-                sorted(principal.allowed_scope_ids) if principal.allowed_scope_ids is not None else None
-            ),
+            **serialize_principal_for_state(principal),
             "perspective": {
                 "speaker_id": perspective.speaker_id,
                 "addressee_id": perspective.addressee_id,
@@ -473,25 +456,45 @@ class GraphRunner:
             },
         }
 
+        if principal.principal_type == "bot" and principal.token_id and principal.bot_kind:
+            with self._uow_factory() as uow:
+                uow.tokens.append_bot_audit(
+                    BotAuditLog(
+                        log_id=self._id_gen.new_id("baud"),
+                        token_id=principal.token_id,
+                        bot_kind=principal.bot_kind,
+                        org_id=principal.organization_id,
+                        scope_id=scope_id,
+                        actor_user_id=principal.user_id,
+                        action="bot.ingest_started",
+                        target_id=run_id,
+                        grant_version=principal.grant_version,
+                        decision="allowed",
+                        summary=f"Started {graph_name} run {run_id}",
+                        created_at=self._clock.now(),
+                    )
+                )
+                uow.commit()
+
         async def _invoke(rec: RunRecord) -> dict[str, Any]:
             if use_planner:
                 return cast(
                     dict[str, Any],
                     await self._planner_graph.ainvoke(
                         {**common_state, "goal_text": raw_text},
-                        config={"configurable": {"thread_id": f"{run_id}:planner"}},
+                        config={"configurable": {"thread_id": f"{run_id}:planner", "principal": principal}},
                     ),
                 )
             out = await self._ingest_graph.ainvoke(
                 {**common_state, "raw_text": raw_text, "mode": mode},
-                config={"configurable": {"thread_id": f"{run_id}:ingest"}},
+                config={"configurable": {"thread_id": f"{run_id}:ingest", "principal": principal}},
             )
             if mode == "auto" and out.get("handoff_to_planner"):
                 rec.graph_name = "planner"
                 self._persist_run(rec)
                 out = await self._planner_graph.ainvoke(
                     {**common_state, "goal_text": raw_text},
-                    config={"configurable": {"thread_id": f"{run_id}:planner"}},
+                    config={"configurable": {"thread_id": f"{run_id}:planner", "principal": principal}},
                 )
             return cast(dict[str, Any], out)
 
@@ -529,10 +532,9 @@ class GraphRunner:
                     {
                         "run_id": run_id,
                         "rebalance_id": rebalance_id,
-                        "actor_id": user_id,
-                        "permissions": sorted(principal.permissions),
+                        **serialize_principal_for_state(principal),
                     },
-                    config={"configurable": {"thread_id": f"{run_id}:negotiation"}},
+                    config={"configurable": {"thread_id": f"{run_id}:negotiation", "principal": principal}},
                 ),
             )
 
@@ -546,6 +548,18 @@ class GraphRunner:
             invoke_fn=_invoke,
         )
 
+    @staticmethod
+    def _effective_allowed_run_scopes(principal: Principal) -> frozenset[str] | None:
+        if not principal.user_id or (principal.principal_type == "bot" and principal.bot_kind != "personal"):
+            raise ForbiddenScopeError(
+                t("privacy.bot_personal_endpoint_denied"), code="BOT_PERSONAL_ENDPOINT_DENIED"
+            )
+        if principal.principal_type == "bot":
+            return principal.allowed_scope_ids or frozenset()
+        if principal.principal_type == "pat":
+            return principal.allowed_scope_ids
+        return None
+
     def list_runs(
         self,
         principal: Principal,
@@ -553,13 +567,19 @@ class GraphRunner:
         status: str | None = None,
         limit: int = 30,
     ) -> list[RunRecord]:
-        if not principal.user_id or (principal.principal_type == "bot" and principal.bot_kind != "personal"):
-            raise ForbiddenScopeError(t("privacy.bot_personal_endpoint_denied"), code="BOT_PERSONAL_ENDPOINT_DENIED")
+        allowed_scopes = self._effective_allowed_run_scopes(principal)
+        assert principal.user_id is not None
         with self._uow_factory() as uow:
-            rows = uow.ai_runs.list_for_owner(principal.user_id, status=status, limit=limit)
+            rows = uow.ai_runs.list_for_owner(
+                principal.user_id,
+                status=status,
+                allowed_scope_ids=sorted(allowed_scopes) if allowed_scopes is not None else None,
+                limit=limit,
+            )
             return [RunRecord.from_sql(r) for r in rows]
 
     def get_run(self, principal: Principal, run_id: str) -> RunRecord:
+        allowed_scopes = self._effective_allowed_run_scopes(principal)
         with self._uow_factory() as uow:
             sql_row = uow.ai_runs.get(run_id)
         if sql_row is not None:
@@ -572,9 +592,7 @@ class GraphRunner:
             rec = cached
         if rec.owner_user_id != principal.user_id:
             raise ForbiddenScopeError(t("orch.run_forbidden"))
-        if principal.principal_type == "bot" and rec.scope_id and (
-            principal.allowed_scope_ids is None or rec.scope_id not in principal.allowed_scope_ids
-        ):
+        if allowed_scopes is not None and (not rec.scope_id or rec.scope_id not in allowed_scopes):
             raise ForbiddenScopeError(t("orch.run_forbidden"))
         return rec
 
@@ -582,11 +600,77 @@ class GraphRunner:
     def _is_cancelled(rec: RunRecord) -> bool:
         return rec.status == "CANCELLED"
 
+    def _verify_originating_bot_for_resume(self, principal: Principal, rec: RunRecord) -> None:
+        if rec.initiator_principal_type != "bot":
+            return
+        now = self._clock.now()
+        with self._uow_factory() as uow:
+            tok = uow.tokens.get_by_id(rec.initiator_token_id) if rec.initiator_token_id else None
+            bot_principal: Principal | None = None
+            denied_reason: str | None = None
+            if tok is None:
+                denied_reason = "origin_token_missing"
+            else:
+                try:
+                    bot_principal = resolve_active_bot_principal_in_uow(uow, tok, now)
+                except UnauthorizedError as exc:
+                    denied_reason = exc.code or "origin_token_invalid"
+                else:
+                    if (
+                        not rec.scope_id
+                        or bot_principal.allowed_scope_ids is None
+                        or rec.scope_id not in bot_principal.allowed_scope_ids
+                    ):
+                        denied_reason = "origin_scope_revoked"
+                    elif not bot_principal.has_perm("ingest:run", scope_id=rec.scope_id):
+                        denied_reason = "origin_perm_revoked"
+            if denied_reason is not None:
+                if tok is not None and tok.bot_kind in {"personal", "workspace", "organization"}:
+                    uow.tokens.append_bot_audit(
+                        BotAuditLog(
+                            log_id=self._id_gen.new_id("baud"),
+                            token_id=tok.token_id,
+                            bot_kind=tok.bot_kind,
+                            org_id=tok.organization_id,
+                            scope_id=rec.scope_id,
+                            actor_user_id=principal.user_id,
+                            action="bot.draft_approved",
+                            target_id=rec.run_id,
+                            grant_version=tok.grant_version,
+                            decision="denied",
+                            summary=f"Denied resuming draft {rec.run_id}: {denied_reason}",
+                            meta={"reason": denied_reason},
+                            created_at=now,
+                        )
+                    )
+                    uow.commit()
+                raise ForbiddenScopeError(t("orch.bot_origin_revoked"), code="BOT_GRANT_REVOKED")
+            assert tok is not None and bot_principal is not None and tok.bot_kind is not None
+            uow.tokens.append_bot_audit(
+                BotAuditLog(
+                    log_id=self._id_gen.new_id("baud"),
+                    token_id=tok.token_id,
+                    bot_kind=tok.bot_kind,
+                    org_id=tok.organization_id,
+                    scope_id=rec.scope_id,
+                    actor_user_id=principal.user_id,
+                    action="bot.draft_approved",
+                    target_id=rec.run_id,
+                    grant_version=bot_principal.grant_version,
+                    decision="allowed",
+                    summary=f"Approved draft {rec.run_id}",
+                    created_at=now,
+                )
+            )
+            uow.commit()
+
     async def resume_run(
         self,
         principal: Principal,
         run_id: str,
         resume_payload: dict[str, Any],
+        *,
+        expected_draft_hash: str | None = None,
     ) -> RunRecord:
         # Personal Bots and all other Bots are strictly forbidden from self-approving/resuming drafts.
         if principal.principal_type == "bot":
@@ -597,50 +681,96 @@ class GraphRunner:
         rec = self.get_run(principal, run_id)
         if rec.status != "WAITING_HUMAN":
             raise ValidationError(t("orch.run_not_waiting"))
-        # Re-verify current scope access before committing drafts (fail-closed).
+        if rec.draft_hash is not None:
+            if not expected_draft_hash or not hmac.compare_digest(expected_draft_hash, rec.draft_hash):
+                raise VersionConflictError(t("orch.draft_hash_mismatch"), code="DRAFT_HASH_MISMATCH")
+        elif expected_draft_hash is not None:
+            raise VersionConflictError(t("orch.draft_hash_mismatch"), code="DRAFT_HASH_MISMATCH")
+
+        # Enforce caller permissions for committing drafts (prevents read-only PAT escalation).
+        if rec.graph_name in {"ingest", "planner"}:
+            ensure_permission(principal, "tasks:write", scope_id=rec.scope_id)
+            if rec.graph_name == "ingest" and isinstance(resume_payload, dict):
+                approved_facts = resume_payload.get("approved_facts")
+                if isinstance(approved_facts, list) and any(
+                    isinstance(fc, dict) and fc.get("label") and fc.get("value") for fc in approved_facts
+                ):
+                    ensure_permission(principal, "facts:write", scope_id=rec.scope_id)
+        else:
+            ensure_permission(principal, "rebalance:act")
+
+        # Re-verify current scope access and originating Bot grant before committing drafts (fail-closed).
         if rec.scope_id:
             with self._uow_factory() as uow:
-                require_scope_access(uow, principal, rec.scope_id, write=True, require_exists=True)
+                require_scope_access(
+                    uow,
+                    principal,
+                    rec.scope_id,
+                    write=True,
+                    require_exists=not is_personal_scope(rec.scope_id),
+                )
+        self._verify_originating_bot_for_resume(principal, rec)
 
         graph = self._graphs[rec.graph_name]
-        config = {"configurable": {"thread_id": f"{run_id}:{rec.graph_name}"}}
-        rec.status = "RUNNING"
-        rec.stage = "resuming"
-        self._persist_run(rec)
+        config = {"configurable": {"thread_id": f"{run_id}:{rec.graph_name}", "principal": principal}}
         effective_resume = resume_payload if resume_payload else {"confirmed": True}
         self._acquire_user_slot(rec.owner_user_id, run_id)
-        cur_task = asyncio.current_task()
-        if cur_task is not None:
-            self._active_tasks[run_id] = cur_task
-        ctx_tok = _CURRENT_RUN_CTX.set((principal, rec.scope_id))
+        claimed = False
         try:
+            with self._uow_factory() as uow:
+                claimed = uow.ai_runs.claim_for_resume(
+                    run_id,
+                    self._clock.now(),
+                    expected_draft_hash=rec.draft_hash,
+                )
+                if claimed:
+                    uow.commit()
+                else:
+                    latest = uow.ai_runs.get(run_id)
+                    if latest is not None and latest.status != "WAITING_HUMAN":
+                        raise ValidationError(t("orch.run_not_waiting"))
+                    raise VersionConflictError(t("orch.draft_hash_mismatch"), code="DRAFT_HASH_MISMATCH")
+
+            rec.status = "RUNNING"
+            rec.stage = "resuming"
+            self._runs[run_id] = rec
+            cur_task = asyncio.current_task()
+            if cur_task is not None:
+                self._active_tasks[run_id] = cur_task
             out = await graph.ainvoke(Command(resume=effective_resume), config=config)
             if self._is_cancelled(rec):
                 return rec
             await self._finalize_invoke_output(rec, out)
         except asyncio.CancelledError:
-            if not self._is_cancelled(rec):
+            if claimed and not self._is_cancelled(rec):
                 rec.status = "CANCELLED"
                 rec.stage = "cancelled"
                 self._persist_run(rec)
             raise
         except Exception as exc:
-            await self._record_failure(rec, exc)
+            if claimed:
+                await self._record_failure(rec, exc)
             raise
         finally:
-            _CURRENT_RUN_CTX.reset(ctx_tok)
             self._active_tasks.pop(run_id, None)
             self._release_user_slot(rec.owner_user_id, run_id)
         return rec
 
     async def cancel_run(self, principal: Principal, run_id: str) -> RunRecord:
         rec = self.get_run(principal, run_id)
+        if principal.principal_type == "bot" and (
+            rec.initiator_principal_type != "bot" or rec.initiator_token_id != principal.token_id
+        ):
+            raise ForbiddenScopeError(t("orch.bot_cancel_denied"), code="BOT_CANCEL_DENIED")
         was_running = rec.status == "RUNNING"
+        with self._uow_factory() as uow:
+            changed = uow.ai_runs.mark_cancelled(run_id, self._clock.now())
+            if not changed:
+                latest = uow.ai_runs.get(run_id)
+                return RunRecord.from_sql(latest) if latest is not None else rec
+            uow.commit()
         rec.status = "CANCELLED"
         rec.stage = "cancelled"
-        with self._uow_factory() as uow:
-            uow.ai_runs.mark_cancelled(run_id, self._clock.now())
-            uow.commit()
         self._runs[run_id] = rec
         active_task = self._active_tasks.pop(run_id, None)
         if active_task is not None and not active_task.done() and active_task is not asyncio.current_task():
@@ -676,6 +806,7 @@ class GraphRunner:
             rec.status = "COMPLETED"
             rec.stage = "completed"
             rec.interrupt_payload = None
+            rec.draft_hash = None
             rec.result = {
                 "committed_task_ids": out.get("committed_task_ids", []),
                 "committed_fact_ids": out.get("committed_fact_ids", []),

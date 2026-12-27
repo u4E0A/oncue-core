@@ -8,6 +8,8 @@ from datetime import date, datetime, timedelta, tzinfo
 from typing import Any, Literal, cast
 
 from oncue.domain.models import (
+    BotKind,
+    BotScopeGrant,
     DomainEvent,
     DraftTaskProposal,
     PerspectiveMeta,
@@ -16,6 +18,7 @@ from oncue.domain.models import (
     Scope,
     ScopeMember,
     SourceSpan,
+    SubjectType,
     TimeAnchor,
     TimeMode,
 )
@@ -31,15 +34,106 @@ _VALID_INPUT_MODES = frozenset(
 )
 
 
-def principal_from_state(state: Mapping[str, Any]) -> Principal:
-    """Build a domain Principal from a LangGraph state dictionary."""
+def serialize_principal_for_state(principal: Principal) -> dict[str, Any]:
+    """Serialize a full domain Principal into JSON-safe LangGraph state fields."""
+    grants_payload: dict[str, dict[str, Any]] | None = None
+    if principal.bot_scope_grants is not None:
+        grants_payload = {
+            sid: {
+                "grant_id": g.grant_id,
+                "token_id": g.token_id,
+                "scope_id": g.scope_id,
+                "status": g.status,
+                "permissions": sorted(g.permissions),
+                "resource_owner_type": g.resource_owner_type,
+                "resource_owner_id": g.resource_owner_id,
+                "granted_by": g.granted_by,
+                "approved_by": g.approved_by,
+                "expires_at": g.expires_at.isoformat() if g.expires_at else None,
+                "grant_version": g.grant_version,
+            }
+            for sid, g in principal.bot_scope_grants.items()
+        }
+    return {
+        "actor_id": principal.user_id,
+        "principal_type": principal.principal_type,
+        "token_id": principal.token_id,
+        "permissions": sorted(principal.permissions),
+        "allowed_scope_ids": (
+            sorted(principal.allowed_scope_ids) if principal.allowed_scope_ids is not None else None
+        ),
+        "bridge_id": principal.bridge_id,
+        "is_instance_admin": principal.is_instance_admin,
+        "bot_kind": principal.bot_kind,
+        "organization_id": principal.organization_id,
+        "allow_direct_write": principal.allow_direct_write,
+        "grant_version": principal.grant_version,
+        "bot_scope_grants": grants_payload,
+        "session_id": principal.session_id,
+    }
+
+
+def principal_from_state(
+    state: Mapping[str, Any],
+    config: Mapping[str, Any] | None = None,
+) -> Principal:
+    """Build a full domain Principal from LangGraph runtime config or serialized state."""
+    if config is not None:
+        configurable = config.get("configurable")
+        if isinstance(configurable, Mapping):
+            live_principal = configurable.get("principal")
+            if isinstance(live_principal, Principal):
+                return live_principal
+
     allowed = state.get("allowed_scope_ids")
+    raw_type = str(state.get("principal_type") or "user")
+    principal_type: Literal["user", "pat", "bot", "bridge"] = (
+        cast(Literal["user", "pat", "bot", "bridge"], raw_type)
+        if raw_type in {"user", "pat", "bot", "bridge"}
+        else "user"
+    )
+    raw_bot_kind = state.get("bot_kind")
+    bot_kind: BotKind | None = (
+        cast(BotKind, raw_bot_kind)
+        if raw_bot_kind in {"personal", "workspace", "organization"}
+        else None
+    )
+    raw_grants = state.get("bot_scope_grants")
+    bot_scope_grants: dict[str, BotScopeGrant] | None = None
+    if isinstance(raw_grants, Mapping):
+        bot_scope_grants = {}
+        for sid, g_raw in raw_grants.items():
+            if not isinstance(g_raw, Mapping):
+                continue
+            exp_raw = g_raw.get("expires_at")
+            exp_dt = datetime.fromisoformat(str(exp_raw)) if exp_raw else None
+            bot_scope_grants[str(sid)] = BotScopeGrant(
+                grant_id=str(g_raw["grant_id"]),
+                token_id=str(g_raw["token_id"]),
+                scope_id=str(g_raw["scope_id"]),
+                status=cast(Any, str(g_raw["status"])),
+                permissions=frozenset(g_raw.get("permissions", [])),
+                resource_owner_type=cast(SubjectType, str(g_raw["resource_owner_type"])),
+                resource_owner_id=str(g_raw["resource_owner_id"]),
+                granted_by=str(g_raw["granted_by"]),
+                approved_by=str(g_raw["approved_by"]) if g_raw.get("approved_by") is not None else None,
+                expires_at=exp_dt,
+                grant_version=int(g_raw.get("grant_version", 1)),
+            )
     return Principal(
-        principal_type="user",
-        user_id=state["actor_id"],
-        token_id=None,
+        principal_type=principal_type,
+        user_id=state.get("actor_id"),
+        token_id=state.get("token_id"),
         permissions=frozenset(state.get("permissions", [])),
         allowed_scope_ids=frozenset(allowed) if allowed is not None else None,
+        bridge_id=state.get("bridge_id"),
+        is_instance_admin=bool(state.get("is_instance_admin", False)),
+        bot_kind=bot_kind,
+        organization_id=state.get("organization_id"),
+        allow_direct_write=bool(state.get("allow_direct_write", False)),
+        grant_version=int(state.get("grant_version", 1)),
+        bot_scope_grants=bot_scope_grants,
+        session_id=state.get("session_id"),
     )
 
 

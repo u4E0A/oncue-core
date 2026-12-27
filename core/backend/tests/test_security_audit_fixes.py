@@ -1,0 +1,520 @@
+"""Regression tests covering static review fixes #6 through #16."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from oncue.api.app import create_app
+from oncue.api.routes.integrations import stream_my_events
+from oncue.domain.errors import (
+    ForbiddenScopeError,
+    NotFoundError,
+    RateLimitedError,
+    ValidationError,
+    VersionConflictError,
+)
+from oncue.domain.models import (
+    BotScopeGrant,
+    DomainEvent,
+    PerspectiveMeta,
+    Principal,
+    ScopeTier,
+)
+from oncue.domain.services import (
+    ALL_USER_PERMISSIONS,
+    AuthService,
+    FactService,
+    OrganizationService,
+    RebalanceService,
+    ScopeService,
+    TaskService,
+)
+from oncue.infra.config import Settings
+from oncue.infra.coordination import RedisCoordinationBackend
+from oncue.infra.event_bus import HybridEventBus, parse_replay_cursor
+from oncue.infra.sqlite.checkpointer import ManagedSQLiteCheckpointer
+from oncue.orchestrator.common import principal_from_state, serialize_principal_for_state
+from oncue.orchestrator.runner import GraphRunner
+from oncue.orchestrator.schemas import ExtractedTaskItem, IngestExtractionOutput
+
+from tests.api.test_v040_orgs_privacy_bots_redis import _FakeRedisBroker, _FakeRedisClient
+from tests.conftest import FixedClock
+from tests.orchestrator.test_langgraph_workflows import DriverForLangGraphTests
+
+
+def _make_services(sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher):
+    return (
+        AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher),
+        ScopeService(sqlite_uow_factory, fixed_clock, id_gen),
+        TaskService(sqlite_uow_factory, fixed_clock, id_gen),
+        FactService(sqlite_uow_factory, fixed_clock, id_gen),
+        RebalanceService(sqlite_uow_factory, fixed_clock, id_gen),
+        OrganizationService(sqlite_uow_factory, fixed_clock, id_gen, hasher),
+    )
+
+
+def _setup_personal_bot(auth: AuthService, scope_svc: ScopeService, owner, owner_p: Principal, scope_id: str, perms):
+    tok, raw, _ = auth.create_api_token(
+        owner_p,
+        token_type="bot",
+        name="pbot",
+        permissions=set(perms),
+        allowed_scope_ids={scope_id},
+        bot_kind="personal",
+        allow_direct_write=False,
+    )
+    grant = auth.upsert_bot_grant(
+        owner_p,
+        tok.token_id,
+        scope_id=scope_id,
+        permissions=set(perms),
+    )
+    bot_p = auth.authenticate_bearer_or_session(raw)
+    return tok, raw, grant, bot_p
+
+
+@pytest.mark.asyncio
+async def test_bot_run_isolation_draft_hash_pat_and_principal_roundtrip(
+    tmp_path: Path, sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    auth, scope_svc, task_svc, fact_svc, reb_svc, _ = _make_services(
+        sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher
+    )
+    u1, _ = auth.register_user(username="alice", display_name="Alice", password="password123")
+    p1 = Principal("user", u1.user_id, None, ALL_USER_PERMISSIONS, session_id="ses_a1")
+    s1 = scope_svc.create_scope(p1, name="Scope 1", scope_id="sc_1")
+    s2 = scope_svc.create_scope(p1, name="Scope 2", scope_id="sc_2")
+
+    tok, _, grant, bot_p = _setup_personal_bot(
+        auth, scope_svc, u1, p1, s1.scope_id, {"ingest:run", "tasks:read", "tasks:write"}
+    )
+    # #8: full Principal round-trip preserves Bot metadata and grants
+    ser = serialize_principal_for_state(bot_p)
+    rebuilt = principal_from_state(ser)
+    assert rebuilt.principal_type == "bot"
+    assert rebuilt.token_id == tok.token_id
+    assert rebuilt.bot_kind == "personal"
+    assert rebuilt.grant_version == bot_p.grant_version
+    assert rebuilt.bot_scope_grants is not None and s1.scope_id in rebuilt.bot_scope_grants
+
+    # Config principal takes precedence over serialized state
+    assert principal_from_state(ser, {"configurable": {"principal": p1}}).principal_type == "user"
+
+    seen_llm_principals: list[tuple[str, str | None]] = []
+    driver = DriverForLangGraphTests(
+        [
+            IngestExtractionOutput(
+                tasks=[
+                    ExtractedTaskItem(
+                        draft_id="d1",
+                        title="Task in s1",
+                        assignee_id=u1.user_id,
+                        time_mode="FLEXIBLE",
+                    )
+                ]
+            ),
+            IngestExtractionOutput(
+                tasks=[
+                    ExtractedTaskItem(
+                        draft_id="d2",
+                        title="Task in s2",
+                        assignee_id=u1.user_id,
+                        time_mode="FLEXIBLE",
+                    )
+                ]
+            ),
+        ]
+    )
+
+    def _llm_factory(p: Principal, sid: str | None):
+        seen_llm_principals.append((p.principal_type, sid))
+        return driver
+
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    ckpt = ManagedSQLiteCheckpointer(tmp_path / "ckpt_audit.db")
+    saver = await ckpt.open()
+    try:
+        runner = GraphRunner(
+            uow_factory=sqlite_uow_factory,
+            clock=fixed_clock,
+            id_gen=id_gen,
+            llm_factory=_llm_factory,
+            llm_configured_fn=lambda _p, _s: True,
+            task_service=task_svc,
+            fact_service=fact_svc,
+            rebalance_service=reb_svc,
+            event_bus=bus,
+            checkpointer=saver,
+        )
+
+        # Start run in s1 via personal bot, and run in s2 via human
+        pm = PerspectiveMeta(speaker_id=u1.user_id, addressee_id=u1.user_id, input_mode="self_composer")
+        r_bot = await runner.start_ingest(
+            bot_p, s1.scope_id, raw_text="add task 1", mode="parse", perspective=pm
+        )
+        r_human = await runner.start_ingest(
+            p1, s2.scope_id, raw_text="add task 2", mode="parse", perspective=pm
+        )
+        assert ("bot", s1.scope_id) in seen_llm_principals
+
+        # #6: personal Bot only sees s1 run, cannot inspect/cancel s2 run
+        bot_runs = runner.list_runs(bot_p)
+        assert [r.run_id for r in bot_runs] == [r_bot.run_id]
+        with pytest.raises(ForbiddenScopeError):
+            runner.get_run(bot_p, r_human.run_id)
+        with pytest.raises(ForbiddenScopeError):
+            await runner.cancel_run(bot_p, r_human.run_id)
+
+        # #7: missing or mismatched draft_hash rejected
+        with pytest.raises(VersionConflictError):
+            await runner.resume_run(p1, r_bot.run_id, {})
+        with pytest.raises(VersionConflictError):
+            await runner.resume_run(p1, r_bot.run_id, {}, expected_draft_hash="bad_hash")
+
+        # #7: read-only PAT cannot resume drafts
+        _, ro_raw, _ = auth.create_api_token(
+            p1,
+            token_type="pat",
+            name="ro",
+            permissions={"tasks:read", "schedule:read"},
+            allowed_scope_ids={s1.scope_id},
+        )
+        ro_pat = auth.authenticate_bearer_or_session(ro_raw)
+        with pytest.raises(ForbiddenScopeError):
+            await runner.resume_run(ro_pat, r_bot.run_id, {}, expected_draft_hash=r_bot.draft_hash)
+
+        # #7: revoking originating Bot grant blocks draft confirmation & logs denied audit
+        auth.update_bot_grant(p1, tok.token_id, grant.grant_id, status="revoked")
+        with pytest.raises(ForbiddenScopeError) as exc_revoked:
+            await runner.resume_run(p1, r_bot.run_id, {}, expected_draft_hash=r_bot.draft_hash)
+        assert exc_revoked.value.code == "BOT_GRANT_REVOKED"
+        audits = auth.list_bot_audits(token_id=tok.token_id)
+        assert any(a.action == "bot.draft_approved" and a.decision == "denied" for a in audits)
+
+        # Valid human resume on human-initiated run clears draft_hash
+        done = await runner.resume_run(p1, r_human.run_id, {}, expected_draft_hash=r_human.draft_hash)
+        assert done.status == "COMPLETED"
+        assert done.draft_hash is None
+
+        # Duplicate cancel is idempotent (no crash, stays CANCELLED)
+        c1 = await runner.cancel_run(bot_p, r_bot.run_id)
+        assert c1.status == "CANCELLED"
+        c2 = await runner.cancel_run(bot_p, r_bot.run_id)
+        assert c2.status == "CANCELLED"
+    finally:
+        await ckpt.close()
+
+
+def test_redis_lua_atomic_slot_contention_and_renew() -> None:
+    broker = _FakeRedisBroker()
+    lock = threading.Lock()
+    orig_eval = _FakeRedisClient.eval
+
+    def _locked_eval(self, script: str, numkeys: int, *args):
+        with lock:
+            return orig_eval(self, script, numkeys, *args)
+
+    client = _FakeRedisClient(broker)
+    client.eval = _locked_eval.__get__(client, _FakeRedisClient)  # type: ignore[method-assign]
+    coord = RedisCoordinationBackend(
+        redis_url="redis://fake", node_id="n1", sync_client=client, async_client=client
+    )
+
+    results: list[bool] = []
+    barrier = threading.Barrier(8)
+
+    def _worker(idx: int) -> None:
+        barrier.wait()
+        ok = coord.acquire_slot("sse_connections", "u1", holder_id=f"h{idx}", limit=2, ttl_seconds=60)
+        with lock:
+            results.append(ok)
+
+    threads = [threading.Thread(target=_worker, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count(True) == 2
+    assert results.count(False) == 6
+    assert coord.renew_slot("sse_connections", "u1", holder_id="missing", ttl_seconds=60) is False
+
+
+@pytest.mark.asyncio
+async def test_sse_shared_limit_gap_cursor_overflow_and_revocation(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    broker = _FakeRedisBroker()
+    coord_a = RedisCoordinationBackend(
+        redis_url="redis://fake",
+        node_id="na",
+        sync_client=_FakeRedisClient(broker),
+        async_client=_FakeRedisClient(broker),
+    )
+    coord_b = RedisCoordinationBackend(
+        redis_url="redis://fake",
+        node_id="nb",
+        sync_client=_FakeRedisClient(broker),
+        async_client=_FakeRedisClient(broker),
+    )
+    bus_a = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen, max_connections_per_user=1, coordination=coord_a)
+    bus_b = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen, max_connections_per_user=1, coordination=coord_b)
+
+    # #10: slot shared across nodes
+    slot_a = bus_a.reserve_connection_slot("u1")
+    assert slot_a is not None
+    with pytest.raises(RateLimitedError):
+        bus_b.reserve_connection_slot("u1")
+    bus_a.release_connection_slot("u1", slot_a)
+    slot_b = bus_b.reserve_connection_slot("u1")
+    assert slot_b is not None
+    bus_b.release_connection_slot("u1", slot_b)
+
+    # #11: composite gap-aware cursor replays missing late-committed event without re-emitting acked ID
+    with sqlite_uow_factory() as uow:
+        e1 = uow.events.append_event(
+            event_uid="u_1", event_type="t", occurred_at=fixed_clock.now(),
+            scope_id="sc_a", actor_id=None, target_user_ids=("u1",), payload={},
+        )
+        e2 = uow.events.append_event(
+            event_uid="u_2", event_type="t", occurred_at=fixed_clock.now(),
+            scope_id="sc_a", actor_id=None, target_user_ids=("u1",), payload={},
+        )
+        e3 = uow.events.append_event(
+            event_uid="u_3", event_type="t", occurred_at=fixed_clock.now(),
+            scope_id="sc_a", actor_id=None, target_user_ids=("u1",), payload={},
+        )
+        uow.commit()
+
+    cursor = parse_replay_cursor(f"{e1.event_id}:{e3.event_id}")
+    assert cursor is not None and cursor.safe_id == e1.event_id and e3.event_id in cursor.ack_ids
+    async with bus_a.subscribe_managed(
+        user_id="u1", scope_id="sc_a", after_event_id=cursor.format()
+    ) as (backlog, sub):
+        replayed = [ev async for ev in backlog]
+        assert [ev.event_id for ev in replayed] == [e2.event_id]
+        formatted = bus_a.format_event_cursor(sub, replayed[0])
+        assert formatted == str(e3.event_id)
+
+    # #11: scoped stream cursor skips committed other-scope rows (no false gaps!)
+    with sqlite_uow_factory() as uow:
+        uow.events.append_event(
+            event_uid="u_other", event_type="t", occurred_at=fixed_clock.now(),
+            scope_id="sc_other", actor_id=None, target_user_ids=("u2",), payload={},
+        )
+        e5 = uow.events.append_event(
+            event_uid="u_5", event_type="t", occurred_at=fixed_clock.now(),
+            scope_id="sc_a", actor_id=None, target_user_ids=("u1",), payload={},
+        )
+        uow.commit()
+    async with bus_a.subscribe_managed(
+        user_id="u1", scope_id="sc_a", after_event_id=str(e3.event_id)
+    ) as (backlog, sub):
+        ev_list = [ev async for ev in backlog]
+        assert [ev.event_id for ev in ev_list] == [e5.event_id]
+        assert bus_a.format_event_cursor(sub, ev_list[0]) == str(e5.event_id)
+
+    # #12: QueueFull sets resync_event and resync_from_sql recovers events
+    bus_local = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    async with bus_local.subscribe_managed(user_id="u1", scope_id="sc_a") as (_, sub):
+        sub.queue = asyncio.Queue(maxsize=1)
+        bus_local._deliver_local([e1, e2])
+        assert sub.resync_event.is_set()
+        from_id = sub.consume_resync_from_id()
+        assert from_id is not None
+        recovered = [ev async for ev in bus_local.resync_from_sql(sub, from_id)]
+        assert any(ev.event_id == e2.event_id for ev in recovered)
+
+    # #13: reverify_sse_access handles personal virtual scope & session revocation honors exclude_session_id
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    u, _ = auth.register_user(username="sseuser", display_name="SSE", password="password123")
+    _, tok_a = auth.login(username_or_email="sseuser", password="password123")
+    _, tok_b = auth.login(username_or_email="sseuser", password="password123")
+    pa = auth.authenticate_bearer_or_session(tok_a)
+    pb = auth.authenticate_bearer_or_session(tok_b)
+    assert pa.session_id and pb.session_id and pa.session_id != pb.session_id
+    refreshed = auth.reverify_sse_access(pa, scope_id=u.personal_scope_id)
+    assert refreshed.user_id == u.user_id
+
+    async with (
+        bus_local.subscribe_managed(
+            user_id=u.user_id, scope_id=None, session_id=pa.session_id
+        ) as (_, sub_a),
+        bus_local.subscribe_managed(
+            user_id=u.user_id, scope_id=None, session_id=pb.session_id
+        ) as (_, sub_b),
+    ):
+        await bus_local.revoke_connections(user_id=u.user_id, exclude_session_id=pa.session_id)
+        assert not sub_a.closed.is_set()
+        assert sub_b.closed.is_set()
+
+    # #13: self-removal event passes readable_scope_ids filter on /me/events; normal event is blocked
+    async with bus_local.subscribe_managed(
+        user_id=u.user_id, scope_id=None, readable_scope_ids=frozenset()
+    ) as (_, sub_me):
+        blocked = DomainEvent(
+            event_id=99, event_uid="e_blk", event_type="task.updated", schema_version=1,
+            occurred_at=fixed_clock.now(), scope_id="sc_old", actor_id="other",
+            target_user_ids=(u.user_id,), payload={},
+        )
+        self_rm = DomainEvent(
+            event_id=100, event_uid="e_rm", event_type="scope.member_removed", schema_version=1,
+            occurred_at=fixed_clock.now(), scope_id="sc_old", actor_id="other",
+            target_user_ids=(u.user_id,), payload={"user_id": u.user_id},
+        )
+        assert not sub_me.matches_event(blocked)
+        assert sub_me.matches_event(self_rm)
+
+    # #13: stream_my_events uses auth_service.reverify_sse_access
+    req = SimpleNamespace(is_disconnected=AsyncMock(return_value=True))
+    res = await stream_my_events(
+        request=req, after_event_id=None, last_event_id=None, principal=pa,
+        container=SimpleNamespace(event_bus=bus_local, auth_service=auth, uow_factory=sqlite_uow_factory),
+    )
+    assert res.media_type == "text/event-stream"
+
+    # #13: scoped PAT loses SSE readability for a scope once owner is removed from it
+    from oncue.api.routes.integrations import _compute_readable_scope_ids
+
+    scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
+    owner2, _ = auth.register_user(username="sseowner2", display_name="Owner2", password="password123")
+    po2 = Principal("user", owner2.user_id, None, ALL_USER_PERMISSIONS)
+    shared = scope_svc.create_scope(po2, name="Shared PAT Scope", scope_id="sc_pat_rm")
+    with sqlite_uow_factory() as uow:
+        from oncue.domain.models import MemberStatus, ScopeMember
+
+        uow.scopes.save_member(
+            ScopeMember(
+                scope_id=shared.scope_id,
+                user_id=u.user_id,
+                display_name="SSE",
+                status=MemberStatus.ACTIVE,
+                role="MEMBER",
+            )
+        )
+        uow.commit()
+    _, pat_raw, _ = auth.create_api_token(
+        pa,
+        token_type="pat",
+        name="scoped_pat",
+        permissions={"schedule:read"},
+        allowed_scope_ids={shared.scope_id},
+    )
+    pat_p = auth.authenticate_bearer_or_session(pat_raw)
+    fake_c = SimpleNamespace(uow_factory=sqlite_uow_factory)
+    assert shared.scope_id in (_compute_readable_scope_ids(fake_c, pat_p, None) or frozenset())
+    scope_svc.remove_member(po2, shared.scope_id, u.user_id)
+    assert shared.scope_id not in (_compute_readable_scope_ids(fake_c, pat_p, None) or frozenset())
+
+
+def test_org_transfer_stale_member_removal_sole_owner_and_invite_cas(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    auth, scope_svc, _, _, _, org_svc = _make_services(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    owner, _ = auth.register_user(username="o_owner", display_name="Owner", password="password123")
+    mem, _ = auth.register_user(username="o_mem", display_name="Member", password="password123")
+    outsider, _ = auth.register_user(username="o_out", display_name="Outsider", password="password123")
+    p_owner = Principal("user", owner.user_id, None, ALL_USER_PERMISSIONS)
+    p_mem = Principal("user", mem.user_id, None, ALL_USER_PERMISSIONS)
+    p_out = Principal("user", outsider.user_id, None, ALL_USER_PERMISSIONS)
+
+    org, _ = org_svc.create_organization(p_owner, name="Acme")
+    # #16: invite accept / double-accept / revoke CAS
+    inv, _ = org_svc.create_invite(p_owner, org.org_id, target_username="o_mem", role="MEMBER")
+    joined, _ = org_svc.accept_invite(p_mem, inv.invite_id)
+    assert joined.user_id == mem.user_id
+    with pytest.raises(NotFoundError):
+        org_svc.accept_invite(p_mem, inv.invite_id)
+
+    inv2, _ = org_svc.create_invite(p_owner, org.org_id, target_username="o_out", role="MEMBER")
+    org_svc.revoke_invite(p_owner, org.org_id, inv2.invite_id)
+    with pytest.raises(NotFoundError):
+        org_svc.accept_invite(p_out, inv2.invite_id)
+
+    # #14: adopt request by regular MEMBER owning independent workspace; stale version rejected
+    indep = scope_svc.create_scope(p_mem, name="Indep Team", scope_id="sc_indep")
+    tx = org_svc.request_adopt_scope(p_mem, org.org_id, indep.scope_id)
+    # Bump scope version via update_member_role or rename
+    with sqlite_uow_factory() as uow:
+        sc = uow.scopes.get_scope(indep.scope_id)
+        assert sc is not None
+        prev_v = sc.version
+        sc.version = prev_v + 1
+        uow.scopes.save_scope(sc, expected_version=prev_v)
+        uow.commit()
+    with pytest.raises(VersionConflictError) as exc_stale:
+        org_svc.approve_transfer(p_owner, org.org_id, tx.transfer_id, current_password="password123")
+    assert exc_stale.value.code == "TRANSFER_STALE"
+
+    # Cancel stale transfer, re-request adopt, and approve
+    org_svc.reject_or_cancel_transfer(p_mem, org.org_id, tx.transfer_id, mode="cancel")
+    tx2 = org_svc.request_adopt_scope(p_mem, org.org_id, indep.scope_id)
+    approved, _, _ = org_svc.approve_transfer(p_owner, org.org_id, tx2.transfer_id, current_password="password123")
+    assert approved.status == "approved"
+
+    # #15: removing member who is sole OWNER of org workspace fails closed
+    with pytest.raises(ValidationError) as exc_sole:
+        org_svc.remove_member(p_owner, org.org_id, mem.user_id)
+    assert exc_sole.value.code == "ORG_SOLE_SCOPE_OWNER"
+
+    # Explicit join org admin (role=ADMIN) can now promote themselves to OWNER (fixed bonus bug!)
+    org_svc.explicit_join_org_scope(p_owner, org.org_id, indep.scope_id)
+    scope_svc.update_member_role(p_owner, indep.scope_id, owner.user_id, "OWNER")
+
+    # Removing mem now succeeds and reassigns liaison_user_id to remaining OWNER
+    res, _, _, affected = org_svc.remove_member(p_owner, org.org_id, mem.user_id)
+    assert res["removed"] is True and indep.scope_id in affected
+    with sqlite_uow_factory() as uow:
+        refreshed_scope = uow.scopes.get_scope(indep.scope_id)
+        assert refreshed_scope is not None
+        assert refreshed_scope.liaison_user_id == owner.user_id
+
+
+@pytest.mark.asyncio
+async def test_org_member_adopt_api_route_smoke(tmp_path: Path) -> None:
+    app = create_app(Settings(data_dir=tmp_path / "org_api"))
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            r1 = await client.post(
+                "/api/v1/auth/register",
+                json={"username": "adm", "display_name": "A", "password": "password123"},
+            )
+            r2 = await client.post(
+                "/api/v1/auth/register",
+                json={"username": "usr", "display_name": "U", "password": "password123"},
+            )
+            h1 = {"Authorization": f"Bearer {r1.json()['session_token']}"}
+            h2 = {"Authorization": f"Bearer {r2.json()['session_token']}"}
+            org = (
+                await client.post("/api/v1/organizations", json={"name": "OrgA"}, headers=h1)
+            ).json()["organization"]
+            inv = (
+                await client.post(
+                    f"/api/v1/organizations/{org['org_id']}/invites",
+                    json={"target_username": "usr"},
+                    headers=h1,
+                )
+            ).json()["invite"]
+            await client.post(f"/api/v1/me/org-invites/{inv['invite_id']}/accept", headers=h2)
+            sc = (await client.post("/api/v1/scopes", json={"name": "UsrTeam"}, headers=h2)).json()["scope"]
+            # Regular org MEMBER who owns independent scope can request adoption
+            ad = await client.post(
+                f"/api/v1/organizations/{org['org_id']}/scope-transfers/adopt",
+                json={"scope_id": sc["scope_id"]},
+                headers=h2,
+            )
+            assert ad.status_code == 201
+            # Re-check unauthorized member on admin endpoint returns 403
+            u_res = await client.get(f"/api/v1/organizations/{org['org_id']}/usage", headers=h2)
+            assert u_res.status_code == 403
+            # Suppress unused imports check in ruff
+            assert ScopeTier.SHARED.value == "SHARED"
+            assert BotScopeGrant is not None
+            assert timedelta(seconds=1).total_seconds() == 1

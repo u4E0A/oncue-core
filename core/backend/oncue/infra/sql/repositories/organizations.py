@@ -252,6 +252,45 @@ class SQLOrganizationRepository(SQLRepository):
         ).fetchone()
         return self._to_invite(row) if row else None
 
+    def transition_invite_status(
+        self,
+        invite_id: str,
+        *,
+        org_id: str,
+        to_status: InviteStatus,
+        decided_by: str | None,
+        decided_at: datetime,
+    ) -> bool:
+        self._begin_write()
+        cur = self._conn.execute(
+            """
+            UPDATE organization_invites
+            SET status = ?, decided_by = ?, decided_at = ?
+            WHERE invite_id = ? AND org_id = ? AND status = 'pending'
+            """,
+            (to_status, decided_by, decided_at.isoformat(), invite_id, org_id),
+        )
+        return cur.rowcount > 0
+
+    def revoke_pending_invites_for_user(
+        self,
+        org_id: str,
+        target_user_id: str,
+        *,
+        decided_by: str,
+        decided_at: datetime,
+    ) -> int:
+        self._begin_write()
+        cur = self._conn.execute(
+            """
+            UPDATE organization_invites
+            SET status = 'revoked', decided_by = ?, decided_at = ?
+            WHERE org_id = ? AND target_user_id = ? AND status = 'pending'
+            """,
+            (decided_by, decided_at.isoformat(), org_id, target_user_id),
+        )
+        return int(cur.rowcount)
+
     def list_invites_for_org(
         self,
         org_id: str,
@@ -343,6 +382,55 @@ class SQLOrganizationRepository(SQLRepository):
             (scope_id, org_id),
         ).fetchone()
         return self._to_transfer(row) if row else None
+
+    def transition_transfer_status(
+        self,
+        transfer_id: str,
+        *,
+        org_id: str,
+        to_status: TransferStatus,
+        approved_by: str | None = None,
+        effective_at: datetime | None = None,
+        updated_at: datetime,
+    ) -> bool:
+        self._begin_write()
+        cur = self._conn.execute(
+            """
+            UPDATE organization_scope_transfers
+            SET status = ?,
+                approved_by = COALESCE(?, approved_by),
+                effective_at = COALESCE(?, effective_at),
+                updated_at = ?
+            WHERE transfer_id = ? AND org_id = ? AND status = 'pending'
+            """,
+            (
+                to_status,
+                approved_by,
+                encode_datetime(effective_at),
+                updated_at.isoformat(),
+                transfer_id,
+                org_id,
+            ),
+        )
+        return cur.rowcount > 0
+
+    def cancel_other_pending_transfers_for_scope(
+        self,
+        scope_id: str,
+        *,
+        exclude_transfer_id: str,
+        updated_at: datetime,
+    ) -> int:
+        self._begin_write()
+        cur = self._conn.execute(
+            """
+            UPDATE organization_scope_transfers
+            SET status = 'cancelled', updated_at = ?
+            WHERE scope_id = ? AND transfer_id != ? AND status = 'pending'
+            """,
+            (updated_at.isoformat(), scope_id, exclude_transfer_id),
+        )
+        return int(cur.rowcount)
 
     def list_transfers_for_org(
         self,

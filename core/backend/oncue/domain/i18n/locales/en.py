@@ -26,6 +26,7 @@ MESSAGES_EN: dict[str, str] = {
     "error.ai_rate_limited": "Too many AI requests. Try again later.",
     "error.sse_connection_limit": "Too many live sync connections. Close extra tabs or devices and try again.",
     "error.engine_not_started": "Orchestration engine is not running.",
+    "error.version_conflict": "This resource was updated by someone else. Refresh and try again.",
     "error.version_conflict.fact": "This project fact was updated by someone else. Refresh and try again.",
     "error.version_conflict.rebalance": "This rebalance request was updated by someone else. Refresh and try again.",
     "error.version_conflict.task": "This task was updated by someone else. Refresh and try again.",
@@ -642,6 +643,13 @@ MESSAGES_EN: dict[str, str] = {
     "orch.bot_self_approval_denied": (
         "Bot tokens cannot confirm or resume plan drafts. Use a user session or authorized PAT."
     ),
+    "orch.bot_cancel_denied": "This Bot can only cancel runs that it started.",
+    "orch.bot_origin_revoked": (
+        "The Bot token or workspace grant that created this draft is no longer active."
+    ),
+    "orch.draft_hash_mismatch": (
+        "This draft changed or is missing a version check. Refresh and review the latest draft before confirming."
+    ),
     "orch.run_not_waiting": "This run is not waiting for confirmation.",
     "org.not_found": "Organization not found.",
     "org.archived_readonly": "This organization is archived and read-only.",
@@ -659,6 +667,9 @@ MESSAGES_EN: dict[str, str] = {
     "org.member_not_found": "Organization member not found.",
     "org.already_member": "This user is already a member of the organization.",
     "org.sole_owner_required": "An organization must retain at least one owner. Transfer ownership first.",
+    "org.sole_scope_owner": (
+        "This member is the sole owner of workspace '{scope_name}'. Assign another owner before removing them."
+    ),
     "org.archive_blocked_active_subscription": (
         "This organization has an active paid subscription or pending order and cannot be archived yet."
     ),
@@ -668,6 +679,9 @@ MESSAGES_EN: dict[str, str] = {
     "org.scope_not_in_org": "This workspace does not belong to the organization.",
     "org.transfer_not_found": "Workspace transfer request not found.",
     "org.transfer_expired": "Workspace transfer request has expired.",
+    "org.transfer_stale": (
+        "Workspace state or requester ownership changed since this request was created. Submit a new request."
+    ),
     "org.adopt_missing_members": (
         "{count} active workspace member(s) have not joined the organization yet."
     ),

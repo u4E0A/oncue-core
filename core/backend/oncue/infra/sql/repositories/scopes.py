@@ -6,6 +6,8 @@ import json
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
 
+from oncue.domain.errors import VersionConflictError
+from oncue.domain.i18n import t
 from oncue.domain.models import (
     InviteKind,
     InviteStatus,
@@ -34,8 +36,41 @@ class SQLScopeRepository(SQLRepository):
         suffix = self._dialect.lock_row_suffix()
         self._conn.execute(f"SELECT scope_id FROM scopes WHERE scope_id = ?{suffix}", (scope_id,)).fetchone()
 
-    def save_scope(self, scope: Scope) -> None:
+    def save_scope(self, scope: Scope, *, expected_version: int | None = None) -> None:
         self._begin_write()
+        if expected_version is not None:
+            cur = self._conn.execute(
+                """
+                UPDATE scopes
+                SET parent_scope_id = ?, organization_id = ?, name = ?, accent_color = ?,
+                    liaison_user_id = ?, default_work_preset = ?, default_work_start_min = ?,
+                    default_work_end_min = ?, governance_mode = ?, allow_subordinate_direct_decline = ?,
+                    allow_member_assign_others = ?, allow_subordinate_cancel_superior_task = ?,
+                    version = ?, extensions_json = ?
+                WHERE scope_id = ? AND version = ?
+                """,
+                (
+                    scope.parent_scope_id,
+                    scope.organization_id,
+                    scope.name,
+                    scope.accent_color,
+                    scope.liaison_user_id,
+                    scope.default_work_preset.value,
+                    scope.default_work_start_min,
+                    scope.default_work_end_min,
+                    scope.governance.mode,
+                    1 if scope.governance.allow_subordinate_direct_decline else 0,
+                    1 if scope.governance.allow_member_assign_others else 0,
+                    1 if scope.governance.allow_subordinate_cancel_superior_task else 0,
+                    scope.version,
+                    json.dumps(scope.extensions, ensure_ascii=False),
+                    scope.scope_id,
+                    expected_version,
+                ),
+            )
+            if cur.rowcount == 0:
+                raise VersionConflictError(t("error.version_conflict"))
+            return
         self._upsert_row(
             "scopes",
             {
@@ -326,6 +361,26 @@ class SQLScopeRepository(SQLRepository):
                 """,
                 (revoked_by, now_iso, revoked_by, now_iso, scope_id),
             )
+        return int(cur.rowcount)
+
+    def revoke_pending_invites_for_scope_user(
+        self,
+        scope_id: str,
+        target_user_id: str,
+        *,
+        revoked_by: str,
+        revoked_at: datetime,
+    ) -> int:
+        self._begin_write()
+        now_iso = revoked_at.isoformat()
+        cur = self._conn.execute(
+            """
+            UPDATE scope_invites
+            SET status = 'revoked', revoked_by = ?, revoked_at = ?, decided_by = ?, decided_at = ?
+            WHERE scope_id = ? AND invite_kind = 'targeted' AND target_user_id = ? AND status = 'pending'
+            """,
+            (revoked_by, now_iso, revoked_by, now_iso, scope_id, target_user_id),
+        )
         return int(cur.rowcount)
 
     def save_link(self, link: ScopeLink) -> None:

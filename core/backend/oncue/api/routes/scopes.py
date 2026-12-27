@@ -299,7 +299,26 @@ async def remove_member(
 ) -> dict[str, object]:
     res, events = container.scope_service.remove_member(principal, scope_id, member_user_id)
     await container.event_bus.publish(events)
-    await container.event_bus.revoke_connections(user_id=member_user_id, scope_ids=[scope_id])
+    revoke_scopes: list[str] = [scope_id]
+    with container.uow_factory() as uow:
+        direct_scopes = {s.scope_id for s in uow.scopes.list_scopes_for_user(member_user_id)}
+        for lk in uow.scopes.list_links(scope_id):
+            if lk.tier.value != "SHARED":
+                continue
+            peer_id = lk.target_scope_id if lk.source_scope_id == scope_id else lk.source_scope_id
+            if peer_id in direct_scopes:
+                continue
+            still_linked = any(
+                pl.tier.value == "SHARED"
+                and (
+                    (pl.target_scope_id if pl.source_scope_id == peer_id else pl.source_scope_id)
+                    in direct_scopes
+                )
+                for pl in uow.scopes.list_links(peer_id)
+            )
+            if not still_linked:
+                revoke_scopes.append(peer_id)
+    await container.event_bus.revoke_connections(user_id=member_user_id, scope_ids=revoke_scopes)
     return res
 
 
@@ -339,12 +358,22 @@ async def create_scope_link(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
+    with container.uow_factory() as uow:
+        prev_link = uow.scopes.get_link(scope_id, body.target_scope_id)
     link = container.scope_service.set_scope_link(
         principal,
         source_scope_id=scope_id,
         target_scope_id=body.target_scope_id,
         tier=body.tier,
     )
+    if prev_link is not None and prev_link.tier.value == "SHARED" and link.tier.value != "SHARED":
+        with container.uow_factory() as uow:
+            src_members = {m.user_id for m in uow.scopes.list_members(scope_id)}
+            tgt_members = {m.user_id for m in uow.scopes.list_members(body.target_scope_id)}
+        for uid in tgt_members - src_members:
+            await container.event_bus.revoke_connections(user_id=uid, scope_ids=[scope_id])
+        for uid in src_members - tgt_members:
+            await container.event_bus.revoke_connections(user_id=uid, scope_ids=[body.target_scope_id])
     return {"link": link_to_dto(link)}
 
 

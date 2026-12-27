@@ -156,6 +156,7 @@ class Principal:
     allow_direct_write: bool = False
     grant_version: int = 1
     bot_scope_grants: dict[str, BotScopeGrant] | None = None
+    session_id: str | None = None
 
     def has_perm(self, perm: str, *, scope_id: str | None = None) -> bool:
         if "*" not in self.permissions and perm not in self.permissions:

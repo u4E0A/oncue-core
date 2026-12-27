@@ -15,6 +15,7 @@ import type {
   OrganizationUsageSummary,
   OrgRole,
   Scope,
+  ScopeMember,
 } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueSelect } from "./ui/CueSelect";
@@ -23,6 +24,7 @@ import { PasswordInput } from "./ui/PasswordInput";
 interface OrganizationsViewProps {
   currentUserId: string;
   scopes: Scope[];
+  membersByScope: Record<string, ScopeMember[]>;
   onRefreshWorkspace: () => void;
   onOpenScope: (scopeId: string) => void;
 }
@@ -32,6 +34,7 @@ type OrgSubTab = "overview" | "members" | "scopes" | "bots" | "audit";
 export function OrganizationsView({
   currentUserId,
   scopes,
+  membersByScope,
   onRefreshWorkspace,
   onOpenScope,
 }: OrganizationsViewProps) {
@@ -93,12 +96,13 @@ export function OrganizationsView({
       setMembers(mRes.items);
       setOrgScopes(sRes.items);
       if (isAdmin) {
+        const isArchived = selectedOrg?.status === "archived";
         const [iRes, tRes, uRes, aRes, bRes] = await Promise.all([
           api.listOrgInvites(selectedOrgId),
           api.listOrgTransfers(selectedOrgId),
           api.getOrgUsage(selectedOrgId),
           api.listOrgAuditLogs(selectedOrgId, { limit: 50 }),
-          api.listTokens(selectedOrgId),
+          isArchived ? Promise.resolve({ items: [] as ApiTokenItem[] }) : api.listTokens(selectedOrgId),
         ]);
         setInvites(iRes.items);
         setTransfers(tRes.items);
@@ -115,7 +119,7 @@ export function OrganizationsView({
     } catch (err) {
       pushToast({ message: formatFriendlyError(err, t("orgs.loadFailed")), tone: "warn" });
     }
-  }, [selectedOrgId, isAdmin, pushToast, t]);
+  }, [selectedOrgId, isAdmin, selectedOrg?.status, pushToast, t]);
 
   useEffect(() => {
     void loadOrgs();
@@ -125,8 +129,20 @@ export function OrganizationsView({
     void loadOrgDetail();
   }, [loadOrgDetail]);
 
+  useEffect(() => {
+    if (!isAdmin && (subTab === "bots" || subTab === "audit")) {
+      setSubTab("overview");
+    }
+  }, [isAdmin, subTab]);
+
   const adoptableScopes = scopes.filter(
-    (s) => s.effective_tier !== "PERSONAL" && !s.organization_id
+    (s) =>
+      s.effective_tier !== "PERSONAL" &&
+      !s.scope_id.startsWith("personal/") &&
+      !s.organization_id &&
+      (membersByScope[s.scope_id] ?? []).some(
+        (m) => m.user_id === currentUserId && m.role === "OWNER"
+      )
   );
 
   const handleCreateOrg = async () => {
@@ -540,7 +556,7 @@ export function OrganizationsView({
                     ))}
                   </div>
 
-                  {isAdmin && adoptableScopes.length > 0 && (
+                  {selectedOrg.status === "active" && adoptableScopes.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-[#CBD5E1] p-3">
                       <CueSelect
                         ariaLabel={t("orgs.adoptScopeAria")}
@@ -564,13 +580,20 @@ export function OrganizationsView({
                         type="button"
                         disabled={!adoptScopeId}
                         onClick={async () => {
-                          await api.requestAdoptScope(selectedOrg.org_id, {
-                            scope_id: adoptScopeId,
-                            transfer_existing_attachments: adoptTransferAttachments,
-                          });
-                          setAdoptScopeId("");
-                          await loadOrgDetail();
-                          pushToast({ message: t("orgs.adoptRequested"), tone: "info" });
+                          try {
+                            await api.requestAdoptScope(selectedOrg.org_id, {
+                              scope_id: adoptScopeId,
+                              transfer_existing_attachments: adoptTransferAttachments,
+                            });
+                            setAdoptScopeId("");
+                            await loadOrgDetail();
+                            pushToast({ message: t("orgs.adoptRequested"), tone: "info" });
+                          } catch (err) {
+                            pushToast({
+                              message: formatFriendlyError(err, t("orgs.loadFailed")),
+                              tone: "warn",
+                            });
+                          }
                         }}
                         className="rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
                       >
@@ -593,42 +616,89 @@ export function OrganizationsView({
                               {tx.kind.toUpperCase()} · {tx.scope_id}
                             </span>
                             <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setConfirmPassword("");
-                                  setPasswordModal({
-                                    title: t("orgs.approveTransferTitle"),
-                                    desc: t("orgs.approveTransferDesc", {
-                                      kind: tx.kind,
-                                      scopeId: tx.scope_id,
-                                    }),
-                                    onConfirm: async (pw) => {
-                                      await api.approveOrgTransfer(
+                              {isOwner && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmPassword("");
+                                    setPasswordModal({
+                                      title: t("orgs.approveTransferTitle"),
+                                      desc: t("orgs.approveTransferDesc", {
+                                        kind: tx.kind,
+                                        scopeId: tx.scope_id,
+                                      }),
+                                      onConfirm: async (pw) => {
+                                        await api.approveOrgTransfer(
+                                          selectedOrg.org_id,
+                                          tx.transfer_id,
+                                          pw
+                                        );
+                                        await loadOrgDetail();
+                                        onRefreshWorkspace();
+                                        pushToast({
+                                          message: t("orgs.transferApproved"),
+                                          tone: "success",
+                                        });
+                                      },
+                                    });
+                                  }}
+                                  className="rounded bg-[#0E7490] px-2 py-0.5 text-[11px] font-medium text-white"
+                                >
+                                  {t("common.action.approve")}
+                                </button>
+                              )}
+                              {isOwner && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await api.rejectOrgTransfer(
                                         selectedOrg.org_id,
-                                        tx.transfer_id,
-                                        pw
+                                        tx.transfer_id
                                       );
                                       await loadOrgDetail();
-                                      onRefreshWorkspace();
-                                      pushToast({ message: t("orgs.transferApproved"), tone: "success" });
-                                    },
-                                  });
-                                }}
-                                className="rounded bg-[#0E7490] px-2 py-0.5 text-[11px] font-medium text-white"
-                              >
-                                {t("common.action.approve")}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  await api.rejectOrgTransfer(selectedOrg.org_id, tx.transfer_id);
-                                  await loadOrgDetail();
-                                }}
-                                className="text-[11px] text-[#DC2626] hover:underline"
-                              >
-                                {t("common.action.reject")}
-                              </button>
+                                      pushToast({
+                                        message: t("orgs.transferRejected"),
+                                        tone: "info",
+                                      });
+                                    } catch (err) {
+                                      pushToast({
+                                        message: formatFriendlyError(err, t("orgs.loadFailed")),
+                                        tone: "warn",
+                                      });
+                                    }
+                                  }}
+                                  className="text-[11px] text-[#DC2626] hover:underline"
+                                >
+                                  {t("common.action.reject")}
+                                </button>
+                              )}
+                              {(isOwner || tx.requested_by === currentUserId) && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await api.cancelOrgTransfer(
+                                        selectedOrg.org_id,
+                                        tx.transfer_id
+                                      );
+                                      await loadOrgDetail();
+                                      pushToast({
+                                        message: t("orgs.transferCancelled"),
+                                        tone: "info",
+                                      });
+                                    } catch (err) {
+                                      pushToast({
+                                        message: formatFriendlyError(err, t("orgs.loadFailed")),
+                                        tone: "warn",
+                                      });
+                                    }
+                                  }}
+                                  className="text-[11px] text-[#64748B] hover:underline"
+                                >
+                                  {t("common.action.cancel")}
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))}

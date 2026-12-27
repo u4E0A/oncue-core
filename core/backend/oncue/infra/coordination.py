@@ -82,6 +82,15 @@ class CoordinationBackend(Protocol):
         ttl_seconds: int = 120,
     ) -> bool: ...
 
+    def renew_slot(
+        self,
+        namespace: str,
+        key: str,
+        *,
+        holder_id: str,
+        ttl_seconds: int = 120,
+    ) -> bool: ...
+
     def release_slot(self, namespace: str, key: str, *, holder_id: str) -> None: ...
 
     async def publish_wake(self, scope_id: str | None = None) -> None: ...
@@ -90,6 +99,8 @@ class CoordinationBackend(Protocol):
         *,
         user_id: str | None = None,
         token_id: str | None = None,
+        session_id: str | None = None,
+        exclude_session_id: str | None = None,
         scope_ids: Sequence[str] | None = None,
     ) -> None: ...
     async def publish_run_cancel(self, run_id: str) -> None: ...
@@ -181,6 +192,27 @@ class InMemoryCoordinationBackend:
             holders[holder_id] = now + ttl_seconds
             return True
 
+    def renew_slot(
+        self,
+        namespace: str,
+        key: str,
+        *,
+        holder_id: str,
+        ttl_seconds: int = 120,
+    ) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            holders = self._slots.get((namespace, key))
+            if not holders:
+                return False
+            expired = [h for h, exp in holders.items() if exp <= now]
+            for h in expired:
+                holders.pop(h, None)
+            if holder_id not in holders:
+                return False
+            holders[holder_id] = now + ttl_seconds
+            return True
+
     def release_slot(self, namespace: str, key: str, *, holder_id: str) -> None:
         with self._lock:
             holders = self._slots.get((namespace, key))
@@ -198,12 +230,63 @@ class InMemoryCoordinationBackend:
         *,
         user_id: str | None = None,
         token_id: str | None = None,
+        session_id: str | None = None,
+        exclude_session_id: str | None = None,
         scope_ids: Sequence[str] | None = None,
     ) -> None:
-        del user_id, token_id, scope_ids
+        del user_id, token_id, session_id, exclude_session_id, scope_ids
 
     async def publish_run_cancel(self, run_id: str) -> None:
         del run_id
+
+
+_ACQUIRE_SLOT_LUA = """
+if redis.replicate_commands then redis.replicate_commands() end
+local t = redis.call('TIME')
+local now = tonumber(t[1]) + tonumber(t[2]) / 1000000
+local holder = ARGV[1]
+local ttl = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+local existing = redis.call('ZSCORE', KEYS[1], holder)
+local current = redis.call('ZCARD', KEYS[1])
+if (not existing) and (current >= limit) then
+  return 0
+end
+redis.call('ZADD', KEYS[1], now + ttl, holder)
+redis.call('EXPIRE', KEYS[1], math.max(math.floor(ttl * 2), 60))
+return 1
+"""
+
+_RENEW_SLOT_LUA = """
+if redis.replicate_commands then redis.replicate_commands() end
+local t = redis.call('TIME')
+local now = tonumber(t[1]) + tonumber(t[2]) / 1000000
+local holder = ARGV[1]
+local ttl = tonumber(ARGV[2])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+local existing = redis.call('ZSCORE', KEYS[1], holder)
+if not existing then
+  return 0
+end
+redis.call('ZADD', KEYS[1], now + ttl, holder)
+redis.call('EXPIRE', KEYS[1], math.max(math.floor(ttl * 2), 60))
+return 1
+"""
+
+_RATE_LIMIT_INCR_LUA = """
+if redis.replicate_commands then redis.replicate_commands() end
+local t = redis.call('TIME')
+local now_s = tonumber(t[1])
+local window = tonumber(ARGV[1])
+local bucket_id = math.floor(now_s / window)
+local wkey = KEYS[1] .. ':' .. tostring(bucket_id)
+local cnt = redis.call('INCR', wkey)
+if cnt == 1 then
+  redis.call('EXPIRE', wkey, math.max(2, window * 2))
+end
+return {cnt, now_s}
+"""
 
 
 class RedisCoordinationBackend:
@@ -366,13 +449,12 @@ class RedisCoordinationBackend:
         detail: str | None = None,
     ) -> None:
         rkey = f"{self._prefix}:rl:{bucket}:{key}"
+        window = max(1, window_seconds)
         try:
             client = self._ensure_sync_client()
-            now_s = int(time.time())
-            window_key = f"{rkey}:{now_s // max(1, window_seconds)}"
-            count = int(client.incr(window_key))
-            if count == 1:
-                client.expire(window_key, max(2, window_seconds * 2))
+            res = client.eval(_RATE_LIMIT_INCR_LUA, 1, rkey, window)
+            count = int(res[0])
+            now_s = int(res[1])
         except Exception as exc:
             raise CoordinationUnavailableError() from exc
         if count > max(1, limit):
@@ -381,7 +463,7 @@ class RedisCoordinationBackend:
                 meta={
                     "limit": limit,
                     "window_seconds": window_seconds,
-                    "retry_after_seconds": max(1, window_seconds - (now_s % max(1, window_seconds))),
+                    "retry_after_seconds": max(1, window - (now_s % window)),
                 },
             )
 
@@ -423,17 +505,26 @@ class RedisCoordinationBackend:
         ttl_seconds: int = 120,
     ) -> bool:
         skey = f"{self._prefix}:slot:{namespace}:{key}"
-        now = time.time()
         try:
             client = self._ensure_sync_client()
-            client.zremrangebyscore(skey, "-inf", now)
-            current = int(client.zcard(skey))
-            existing = client.zscore(skey, holder_id)
-            if existing is None and current >= max(1, limit):
-                return False
-            client.zadd(skey, {holder_id: now + ttl_seconds})
-            client.expire(skey, max(ttl_seconds * 2, 60))
-            return True
+            ok = client.eval(_ACQUIRE_SLOT_LUA, 1, skey, holder_id, max(1, ttl_seconds), max(1, limit))
+            return bool(int(ok))
+        except Exception as exc:
+            raise CoordinationUnavailableError() from exc
+
+    def renew_slot(
+        self,
+        namespace: str,
+        key: str,
+        *,
+        holder_id: str,
+        ttl_seconds: int = 120,
+    ) -> bool:
+        skey = f"{self._prefix}:slot:{namespace}:{key}"
+        try:
+            client = self._ensure_sync_client()
+            ok = client.eval(_RENEW_SLOT_LUA, 1, skey, holder_id, max(1, ttl_seconds))
+            return bool(int(ok))
         except Exception as exc:
             raise CoordinationUnavailableError() from exc
 
@@ -458,6 +549,8 @@ class RedisCoordinationBackend:
         *,
         user_id: str | None = None,
         token_id: str | None = None,
+        session_id: str | None = None,
+        exclude_session_id: str | None = None,
         scope_ids: Sequence[str] | None = None,
     ) -> None:
         try:
@@ -467,6 +560,8 @@ class RedisCoordinationBackend:
                     "origin": self.node_id,
                     "user_id": user_id,
                     "token_id": token_id,
+                    "session_id": session_id,
+                    "exclude_session_id": exclude_session_id,
                     "scope_ids": list(scope_ids) if scope_ids else None,
                 }
             )

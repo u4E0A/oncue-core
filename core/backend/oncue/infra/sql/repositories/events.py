@@ -85,3 +85,34 @@ class SQLEventRepository(SQLRepository):
             if (user_id is None and scope_id is None) or event.matches_stream(user_id=user_id, scope_id=scope_id):
                 events.append(event)
         return events
+
+    def get_latest_events(self, limit: int = 50) -> list[DomainEvent]:
+        rows = self._conn.execute(
+            "SELECT * FROM domain_events ORDER BY event_id DESC LIMIT ?",
+            (max(1, min(500, limit)),),
+        ).fetchall()
+        events = [
+            DomainEvent(
+                event_id=int(r["event_id"]),
+                event_uid=str(r["event_uid"]),
+                event_type=str(r["event_type"]),
+                schema_version=int(r["schema_version"]),
+                occurred_at=decode_required_datetime(r["occurred_at"]),
+                scope_id=str(r["scope_id"]) if r["scope_id"] is not None else None,
+                actor_id=str(r["actor_id"]) if r["actor_id"] is not None else None,
+                target_user_ids=tuple(json.loads(r["target_user_ids_json"])),
+                payload=json.loads(r["payload_json"]),
+            )
+            for r in rows
+        ]
+        events.reverse()
+        return events
+
+    def list_existing_event_ids_between(self, low_exclusive: int, high_exclusive: int) -> set[int]:
+        if high_exclusive - low_exclusive <= 1:
+            return set()
+        rows = self._conn.execute(
+            "SELECT event_id FROM domain_events WHERE event_id > ? AND event_id < ?",
+            (low_exclusive, high_exclusive),
+        ).fetchall()
+        return {int(r["event_id"]) for r in rows}

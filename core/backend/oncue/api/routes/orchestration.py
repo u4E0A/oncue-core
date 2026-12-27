@@ -99,7 +99,9 @@ async def resume_run(
 ) -> dict[str, Any]:
     if container.graph_runner is None:
         raise ValidationError(t("error.engine_not_started"))
-    rec = await container.graph_runner.resume_run(principal, run_id, body.resume)
+    rec = await container.graph_runner.resume_run(
+        principal, run_id, body.resume, expected_draft_hash=body.draft_hash
+    )
     return {"run": run_to_dto(rec)}
 
 

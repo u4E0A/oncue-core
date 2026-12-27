@@ -212,6 +212,23 @@ class SQLUserRepository(SQLRepository):
             return None
         return (str(row["session_id"]), str(row["user_id"]))
 
+    def get_session_by_id(self, session_id: str, now: datetime) -> AuthSession | None:
+        row = self._conn.execute(
+            "SELECT session_id, user_id, created_at, expires_at FROM auth_sessions WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        if not row:
+            return None
+        exp = decode_datetime(row["expires_at"])
+        if exp is None or exp <= now:
+            return None
+        return AuthSession(
+            session_id=str(row["session_id"]),
+            user_id=str(row["user_id"]),
+            created_at=decode_datetime(row["created_at"]) or now,
+            expires_at=exp,
+        )
+
     def list_sessions(self, user_id: str, now: datetime) -> list[AuthSession]:
         rows = self._conn.execute(
             "SELECT session_id, user_id, created_at, expires_at FROM auth_sessions "

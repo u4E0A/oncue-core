@@ -1,16 +1,16 @@
 """NegotiationGraph: multi-round cross-team conflict simulation and durable interrupt recovery."""
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any, TypedDict
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from oncue.domain.i18n import t
+from oncue.domain.models import Principal
 from oncue.domain.ports import Clock, LLMProvider, UoWFactory
 from oncue.domain.services import RebalanceService
 from oncue.orchestrator.common import (
@@ -26,8 +26,19 @@ from oncue.orchestrator.tools import DomainTools
 class NegotiationState(TypedDict, total=False):
     run_id: str
     rebalance_id: str
-    actor_id: str
+    actor_id: str | None
+    principal_type: str
+    token_id: str | None
     permissions: list[str]
+    allowed_scope_ids: list[str] | None
+    bridge_id: str | None
+    is_instance_admin: bool
+    bot_kind: str | None
+    organization_id: str | None
+    allow_direct_write: bool
+    grant_version: int
+    bot_scope_grants: dict[str, dict[str, Any]] | None
+    session_id: str | None
     options: list[dict[str, Any]]
     round_count: int
     last_feedback: str | None
@@ -43,7 +54,7 @@ class _NegotiationNodes:
         *,
         uow_factory: UoWFactory,
         clock: Clock,
-        llm_factory: Callable[[str | None], LLMProvider],
+        llm_factory: Callable[[Principal, str | None], LLMProvider],
         rebalance_service: RebalanceService,
         emit_stage: Callable[[str, str, dict[str, Any] | None], Awaitable[None]],
     ) -> None:
@@ -54,8 +65,9 @@ class _NegotiationNodes:
         self._emit_stage = emit_stage
         self._tools = DomainTools(uow_factory)
 
-    async def analyze_options(self, state: NegotiationState) -> dict[str, Any]:
+    async def analyze_options(self, state: NegotiationState, config: RunnableConfig | None = None) -> dict[str, Any]:
         await self._emit_stage(state["run_id"], "negotiating", None)
+        principal = principal_from_state(state, config)
         with self._uow_factory() as uow:
             tx = uow.rebalances.get(state["rebalance_id"])
             if tx is None:
@@ -78,7 +90,7 @@ class _NegotiationNodes:
             if rep is not None:
                 ripple_checks.append({"slot": slot, "ripple": rep})
 
-        llm = self._llm_factory(state["actor_id"])
+        llm = self._llm_factory(principal, None)
         sys_prompt = load_rendered_prompt(self._uow_factory, "negotiation_options", {})
         proposed = await llm.generate_structured(
             role="negotiation",
@@ -100,7 +112,7 @@ class _NegotiationNodes:
             "round_count": state.get("round_count", 0) + 1,
         }
 
-    async def human_decision(self, state: NegotiationState) -> dict[str, Any]:
+    async def human_decision(self, state: NegotiationState, config: RunnableConfig | None = None) -> dict[str, Any]:
         decision_payload = interrupt(
             {
                 "kind": "negotiation_options",
@@ -113,7 +125,7 @@ class _NegotiationNodes:
         if not isinstance(decision_payload, dict):
             return {"final_status": "CANCELLED"}
 
-        principal = principal_from_state(state)
+        principal = principal_from_state(state, config)
         action = str(decision_payload.get("action", "decide"))
         if action == "replan":
             return {
@@ -154,7 +166,7 @@ def build_negotiation_graph(
     *,
     uow_factory: UoWFactory,
     clock: Clock,
-    llm_factory: Callable[[str | None], LLMProvider],
+    llm_factory: Callable[[Principal, str | None], LLMProvider],
     rebalance_service: RebalanceService,
     checkpointer: BaseCheckpointSaver[Any],
     stage_callback: StageCallback | None = None,

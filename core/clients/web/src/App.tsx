@@ -390,12 +390,16 @@ function AuthenticatedWorkspace({
                 }
                 onConfirm={async (drafts: DraftProposal[], approvedFacts) => {
                   try {
-                    await api.resumeRun(activeRun.run_id, {
-                      approved_tasks: drafts,
-                      ...(approvedFacts && approvedFacts.length > 0
-                        ? { approved_facts: approvedFacts }
-                        : {}),
-                    });
+                    await api.resumeRun(
+                      activeRun.run_id,
+                      {
+                        approved_tasks: drafts,
+                        ...(approvedFacts && approvedFacts.length > 0
+                          ? { approved_facts: approvedFacts }
+                          : {}),
+                      },
+                      activeRun.draft_hash
+                    );
                     setActiveRun(null);
                     setComposerDraft("");
                     invalidateAll();
@@ -603,6 +607,7 @@ function AuthenticatedWorkspace({
                     <LazyOrganizationsView
                       currentUserId={user.user_id}
                       scopes={scopes}
+                      membersByScope={membersByScope}
                       onRefreshWorkspace={invalidateAll}
                       onOpenScope={(sid) => setActiveNav(`team:${sid}`)}
                     />
@@ -720,7 +725,7 @@ function AuthenticatedWorkspace({
               membersMap={membersMap}
               onCommit={async (payload) => {
                 try {
-                  await api.resumeRun(activeRun.run_id, payload);
+                  await api.resumeRun(activeRun.run_id, payload, activeRun.draft_hash);
                   setActiveRun(null);
                   setComposerDraft("");
                   invalidateAll();

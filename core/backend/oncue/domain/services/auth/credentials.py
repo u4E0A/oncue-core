@@ -10,6 +10,7 @@ from typing import Literal
 from oncue.domain.errors import ForbiddenScopeError, NotFoundError, UnauthorizedError, ValidationError
 from oncue.domain.i18n import SUPPORTED_LOCALES, get_request_locale, normalize_locale, t
 from oncue.domain.models import (
+    ApiToken,
     BotScopeGrant,
     InstanceSettings,
     MemberStatus,
@@ -28,6 +29,7 @@ from oncue.domain.ports import (
     UnitOfWork,
     UoWFactory,
 )
+from oncue.domain.rules.privacy import ensure_not_non_personal_bot, ensure_permission, is_personal_scope
 from oncue.domain.services.auth.email_flows import (
     prepare_verification_record,
     send_post_register_verification,
@@ -38,6 +40,7 @@ from oncue.domain.services.common import (
     generate_raw_token,
     hash_token_sha256,
     normalize_handle,
+    require_scope_access,
     validate_timezone,
 )
 
@@ -68,6 +71,71 @@ class RegisterOutcome:
     verification_required: bool
     verification_delivery: Literal["none", "smtp", "manual_required"] = "none"
     message: str | None = None
+
+
+def resolve_active_bot_principal_in_uow(
+    uow: UnitOfWork,
+    tok: ApiToken,
+    now: datetime,
+) -> Principal:
+    """Validate an active Bot token and resolve its current scope grants without side effects."""
+    if tok.revoked_at is not None or tok.token_type != "bot":
+        raise UnauthorizedError(t("auth.token_invalid"))
+    if tok.expires_at is not None and tok.expires_at <= now:
+        raise UnauthorizedError(t("auth.token_expired"))
+    if tok.user_id:
+        owner = uow.users.get_by_id(tok.user_id)
+        if owner is None or owner.is_disabled:
+            raise UnauthorizedError(t("auth.account_disabled"), code="ACCOUNT_DISABLED")
+    if tok.bot_kind not in {"personal", "workspace", "organization"}:
+        raise UnauthorizedError(t("auth.token_invalid"), code="BOT_REAUTH_REQUIRED")
+    org_active = True
+    if tok.bot_kind == "organization":
+        if not tok.organization_id:
+            raise UnauthorizedError(t("auth.token_invalid"), code="BOT_REAUTH_REQUIRED")
+        org = uow.organizations.get(tok.organization_id)
+        org_active = org is not None and org.status == "active"
+
+    raw_grants = uow.tokens.list_grants_for_token(tok.token_id)
+    effective_grants: dict[str, BotScopeGrant] = {}
+    for g in raw_grants:
+        if g.status != "active" or g.revoked_at is not None:
+            continue
+        if g.expires_at is not None and g.expires_at <= now:
+            continue
+        if tok.allowed_scope_ids is not None and g.scope_id not in tok.allowed_scope_ids:
+            continue
+        if g.scope_id.startswith("personal/"):
+            if tok.bot_kind != "personal" or g.scope_id != f"personal/{tok.user_id}":
+                continue
+        else:
+            scope = uow.scopes.get_scope(g.scope_id)
+            if scope is None:
+                continue
+            if tok.bot_kind == "organization":
+                if not org_active or scope.organization_id != tok.organization_id:
+                    continue
+            elif tok.bot_kind == "personal":
+                if not tok.user_id:
+                    continue
+                mem = uow.scopes.get_member(g.scope_id, tok.user_id)
+                if mem is None or mem.status != MemberStatus.ACTIVE:
+                    continue
+        effective_grants[g.scope_id] = g
+
+    return Principal(
+        principal_type="bot",
+        user_id=tok.user_id if tok.bot_kind == "personal" else (tok.responsible_user_id or tok.user_id),
+        token_id=tok.token_id,
+        permissions=tok.permissions,
+        allowed_scope_ids=frozenset(effective_grants.keys()),
+        is_instance_admin=False,
+        bot_kind=tok.bot_kind,
+        organization_id=tok.organization_id,
+        allow_direct_write=bool(tok.allow_direct_write and tok.bot_kind == "personal"),
+        grant_version=tok.grant_version,
+        bot_scope_grants=effective_grants,
+    )
 
 
 def issue_user_session(uow: UnitOfWork, id_gen: IdGenerator, user_id: str, now: datetime) -> str:
@@ -429,57 +497,10 @@ class AuthCredentialsMixin:
                         raise UnauthorizedError(t("auth.account_disabled"), code="ACCOUNT_DISABLED")
 
                 if tok.token_type == "bot":
-                    if tok.bot_kind not in {"personal", "workspace", "organization"}:
-                        raise UnauthorizedError(t("auth.token_invalid"), code="BOT_REAUTH_REQUIRED")
-                    org_active = True
-                    if tok.bot_kind == "organization":
-                        if not tok.organization_id:
-                            raise UnauthorizedError(t("auth.token_invalid"), code="BOT_REAUTH_REQUIRED")
-                        org = uow.organizations.get(tok.organization_id)
-                        org_active = org is not None and org.status == "active"
-
-                    raw_grants = uow.tokens.list_grants_for_token(tok.token_id)
-                    effective_grants: dict[str, BotScopeGrant] = {}
-                    for g in raw_grants:
-                        if g.status != "active" or g.revoked_at is not None:
-                            continue
-                        if g.expires_at is not None and g.expires_at <= now:
-                            continue
-                        if tok.allowed_scope_ids is not None and g.scope_id not in tok.allowed_scope_ids:
-                            continue
-                        if g.scope_id.startswith("personal/"):
-                            if tok.bot_kind != "personal" or g.scope_id != f"personal/{tok.user_id}":
-                                continue
-                        else:
-                            scope = uow.scopes.get_scope(g.scope_id)
-                            if scope is None:
-                                continue
-                            if tok.bot_kind == "organization":
-                                if not org_active or scope.organization_id != tok.organization_id:
-                                    continue
-                            elif tok.bot_kind == "personal":
-                                if not tok.user_id:
-                                    continue
-                                mem = uow.scopes.get_member(g.scope_id, tok.user_id)
-                                if mem is None or mem.status != MemberStatus.ACTIVE:
-                                    continue
-                        effective_grants[g.scope_id] = g
-
+                    bot_principal = resolve_active_bot_principal_in_uow(uow, tok, now)
                     uow.tokens.touch_last_used(tok.token_id, now)
                     uow.commit()
-                    return Principal(
-                        principal_type="bot",
-                        user_id=tok.user_id if tok.bot_kind == "personal" else (tok.responsible_user_id or tok.user_id),
-                        token_id=tok.token_id,
-                        permissions=tok.permissions,
-                        allowed_scope_ids=frozenset(effective_grants.keys()),
-                        is_instance_admin=False,
-                        bot_kind=tok.bot_kind,
-                        organization_id=tok.organization_id,
-                        allow_direct_write=bool(tok.allow_direct_write and tok.bot_kind == "personal"),
-                        grant_version=tok.grant_version,
-                        bot_scope_grants=effective_grants,
-                    )
+                    return bot_principal
 
                 uow.tokens.touch_last_used(tok.token_id, now)
                 uow.commit()
@@ -508,8 +529,76 @@ class AuthCredentialsMixin:
                     permissions=ALL_USER_PERMISSIONS,
                     allowed_scope_ids=None,
                     is_instance_admin=user.is_instance_admin,
+                    session_id=info[0],
                 )
         raise UnauthorizedError(t("auth.session_expired"))
+
+    def reverify_sse_access(
+        self,
+        principal: Principal,
+        *,
+        scope_id: str | None = None,
+    ) -> Principal:
+        """Read-only re-verification of session/token validity and current scope access for SSE."""
+        now = self._clock.now()
+        with self._uow_factory() as uow:
+            if principal.principal_type == "user":
+                if not principal.user_id or not principal.session_id:
+                    raise UnauthorizedError(t("auth.session_expired"))
+                sess = uow.users.get_session_by_id(principal.session_id, now)
+                if sess is None or sess.user_id != principal.user_id:
+                    raise UnauthorizedError(t("auth.session_expired"))
+                user = uow.users.get_by_id(principal.user_id)
+                if user is None or user.is_disabled:
+                    raise UnauthorizedError(t("auth.account_disabled"), code="ACCOUNT_DISABLED")
+                refreshed = Principal(
+                    principal_type="user",
+                    user_id=user.user_id,
+                    token_id=None,
+                    permissions=ALL_USER_PERMISSIONS,
+                    allowed_scope_ids=None,
+                    is_instance_admin=user.is_instance_admin,
+                    session_id=sess.session_id,
+                )
+            elif principal.principal_type in {"pat", "bot"}:
+                if not principal.token_id:
+                    raise UnauthorizedError(t("auth.token_invalid"))
+                tok = uow.tokens.get_by_id(principal.token_id)
+                if tok is None or tok.revoked_at is not None:
+                    raise UnauthorizedError(t("auth.token_invalid"))
+                if tok.expires_at is not None and tok.expires_at <= now:
+                    raise UnauthorizedError(t("auth.token_expired"))
+                if tok.user_id:
+                    owner = uow.users.get_by_id(tok.user_id)
+                    if owner is None or owner.is_disabled:
+                        raise UnauthorizedError(t("auth.account_disabled"), code="ACCOUNT_DISABLED")
+                if tok.token_type == "bot":
+                    refreshed = resolve_active_bot_principal_in_uow(uow, tok, now)
+                else:
+                    refreshed = Principal(
+                        principal_type="pat",
+                        user_id=tok.user_id,
+                        token_id=tok.token_id,
+                        permissions=tok.permissions,
+                        allowed_scope_ids=tok.allowed_scope_ids,
+                        is_instance_admin=False,
+                    )
+            else:
+                raise UnauthorizedError(t("auth.token_invalid"))
+
+            if scope_id is not None:
+                ensure_permission(refreshed, "schedule:read", scope_id=scope_id)
+                require_scope_access(
+                    uow,
+                    refreshed,
+                    scope_id,
+                    write=False,
+                    require_exists=not is_personal_scope(scope_id),
+                )
+            else:
+                ensure_not_non_personal_bot(refreshed)
+                ensure_permission(refreshed, "schedule:read")
+            return refreshed
 
     def get_user_and_prefs(self, user_id: str) -> tuple[User, UserPreferences]:
         with self._uow_factory() as uow:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -32,12 +33,15 @@ from oncue.domain.models import DomainEvent, Principal
 from oncue.domain.ports import ExternalBusySlot, IngestionParser
 from oncue.domain.rules.perspective import needs_perspective_prompt
 from oncue.domain.rules.privacy import ensure_not_non_personal_bot, ensure_permission
-from oncue.domain.services.common import require_scope_access
+from oncue.domain.services.common import list_accessible_scope_ids, require_scope_access
+from oncue.infra.event_bus import _MAX_CONSECUTIVE_OVERFLOWS, parse_replay_cursor
 
 router = APIRouter(prefix="/api/v1")
 
+_SSE_REVERIFY_INTERVAL_SECONDS = 15.0
 
-def _format_sse(ev: DomainEvent) -> str:
+
+def _format_sse(ev: DomainEvent, cursor_id: str | None = None) -> str:
     payload = {
         "event_id": ev.event_id,
         "event_uid": ev.event_uid,
@@ -48,13 +52,48 @@ def _format_sse(ev: DomainEvent) -> str:
         "actor_id": ev.actor_id,
         "payload": ev.payload,
     }
-    return f"id: {ev.event_id}\nevent: {ev.event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+    id_line = cursor_id if cursor_id is not None else str(ev.event_id)
+    return f"id: {id_line}\nevent: {ev.event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _compute_readable_scope_ids(
+    container: AppContainer,
+    principal: Principal,
+    scope_id: str | None,
+) -> frozenset[str] | None:
+    if principal.principal_type == "bot":
+        bot_granted = frozenset(
+            sid
+            for sid in (principal.allowed_scope_ids or frozenset())
+            if principal.has_perm("schedule:read", scope_id=sid)
+        )
+        if principal.bot_kind == "personal":
+            if not principal.user_id:
+                return frozenset()
+            with container.uow_factory() as uow:
+                owner = uow.users.get_by_id(principal.user_id)
+                if owner is None:
+                    return frozenset()
+                return bot_granted & frozenset(list_accessible_scope_ids(uow, owner))
+        return bot_granted
+    if scope_id is not None:
+        return None
+    if not principal.user_id:
+        return frozenset()
+    with container.uow_factory() as uow:
+        user = uow.users.get_by_id(principal.user_id)
+        if user is None:
+            return frozenset()
+        accessible = frozenset(list_accessible_scope_ids(uow, user))
+    if principal.principal_type == "pat" and principal.allowed_scope_ids is not None:
+        return accessible & principal.allowed_scope_ids
+    return accessible
 
 
 @router.get("/me/events")
 async def stream_my_events(
     request: Request,
-    after_event_id: int | None = Query(default=None),
+    after_event_id: str | None = Query(default=None),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
@@ -70,7 +109,7 @@ async def stream_my_events(
 async def stream_scope_events(
     scope_id: str,
     request: Request,
-    after_event_id: int | None = Query(default=None),
+    after_event_id: str | None = Query(default=None),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
@@ -87,46 +126,113 @@ def _sse_response(
     container: AppContainer,
     principal: Principal,
     scope_id: str | None,
-    after_event_id: int | None,
+    after_event_id: str | None,
     last_event_id: str | None,
 ) -> StreamingResponse:
-    cursor_id = after_event_id
-    if cursor_id is None and last_event_id and last_event_id.isdigit():
-        cursor_id = int(last_event_id)
-    container.event_bus.ensure_connection_capacity(principal.user_id)
+    raw_cursor = after_event_id if after_event_id is not None else last_event_id
+    parsed_cursor = parse_replay_cursor(raw_cursor)
+    refreshed = container.auth_service.reverify_sse_access(principal, scope_id=scope_id)
+    readable_scopes = _compute_readable_scope_ids(container, refreshed, scope_id)
+    slot_id = container.event_bus.reserve_connection_slot(refreshed.user_id)
+
+    async def _reverify(cur_principal: Principal, sub: Any) -> Principal | None:
+        try:
+            nxt = await asyncio.to_thread(
+                container.auth_service.reverify_sse_access,
+                cur_principal,
+                scope_id=scope_id,
+            )
+        except DomainError:
+            sub.closed.set()
+            return None
+        new_readable = await asyncio.to_thread(_compute_readable_scope_ids, container, nxt, scope_id)
+        sub.update_access(
+            allowed_scope_ids=nxt.allowed_scope_ids,
+            readable_scope_ids=new_readable,
+        )
+        return nxt
 
     async def event_gen() -> AsyncIterator[str]:
-        async with container.event_bus.subscribe_stream(
-            user_id=principal.user_id,
+        current_principal = refreshed
+        last_verified = time.monotonic()
+        async with container.event_bus.subscribe_managed(
+            user_id=current_principal.user_id,
             scope_id=scope_id,
-            after_event_id=cursor_id,
-            token_id=principal.token_id,
-            bot_kind=principal.bot_kind,
-            allowed_scope_ids=principal.allowed_scope_ids,
-        ) as (backlog, queue, closed_event, mark_seen):
+            after_event_id=parsed_cursor.format() if parsed_cursor is not None else None,
+            token_id=current_principal.token_id,
+            session_id=current_principal.session_id,
+            principal_type=current_principal.principal_type,
+            bot_kind=current_principal.bot_kind,
+            allowed_scope_ids=current_principal.allowed_scope_ids,
+            readable_scope_ids=readable_scopes,
+            reserved_slot_id=slot_id,
+        ) as (backlog, sub):
             async for ev in backlog:
-                if closed_event.is_set() or await request.is_disconnected():
+                if sub.closed.is_set() or await request.is_disconnected():
                     return
-                yield _format_sse(ev)
-            while not closed_event.is_set():
+                if time.monotonic() - last_verified >= _SSE_REVERIFY_INTERVAL_SECONDS:
+                    nxt = await _reverify(current_principal, sub)
+                    if nxt is None:
+                        return
+                    current_principal = nxt
+                    last_verified = time.monotonic()
+                    if not sub.matches_event(ev):
+                        continue
+                yield _format_sse(ev, container.event_bus.format_event_cursor(sub, ev))
+
+            while not sub.closed.is_set():
                 if await request.is_disconnected():
                     break
-                get_task = asyncio.create_task(queue.get())
-                close_task = asyncio.create_task(closed_event.wait())
+                if time.monotonic() - last_verified >= _SSE_REVERIFY_INTERVAL_SECONDS:
+                    nxt = await _reverify(current_principal, sub)
+                    if nxt is None:
+                        return
+                    current_principal = nxt
+                    last_verified = time.monotonic()
+
+                if sub.resync_event.is_set():
+                    sub.consecutive_overflows += 1
+                    if sub.consecutive_overflows > _MAX_CONSECUTIVE_OVERFLOWS:
+                        return
+                    from_id = sub.consume_resync_from_id()
+                    nxt = await _reverify(current_principal, sub)
+                    if nxt is None:
+                        return
+                    current_principal = nxt
+                    last_verified = time.monotonic()
+                    if from_id is not None:
+                        async for ev in container.event_bus.resync_from_sql(sub, from_id):
+                            if sub.closed.is_set() or await request.is_disconnected():
+                                return
+                            yield _format_sse(ev, container.event_bus.format_event_cursor(sub, ev))
+                    if not sub.resync_event.is_set():
+                        sub.consecutive_overflows = 0
+                    continue
+
+                get_task = asyncio.create_task(sub.queue.get())
+                close_task = asyncio.create_task(sub.closed.wait())
+                resync_task = asyncio.create_task(sub.resync_event.wait())
                 done, pending = await asyncio.wait(
-                    {get_task, close_task},
-                    timeout=15.0,
+                    {get_task, close_task, resync_task},
+                    timeout=_SSE_REVERIFY_INTERVAL_SECONDS,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 for p in pending:
                     p.cancel()
-                if closed_event.is_set() or close_task in done:
+                if sub.closed.is_set() or close_task in done:
                     return
                 if get_task in done:
                     ev = get_task.result()
-                    if mark_seen(ev.event_uid):
-                        yield _format_sse(ev)
+                    if sub.matches_event(ev) and sub.mark_seen(ev.event_uid):
+                        yield _format_sse(ev, container.event_bus.format_event_cursor(sub, ev))
+                elif resync_task in done:
+                    continue
                 else:
+                    nxt = await _reverify(current_principal, sub)
+                    if nxt is None:
+                        return
+                    current_principal = nxt
+                    last_verified = time.monotonic()
                     yield ": ping\n\n"
 
     return StreamingResponse(

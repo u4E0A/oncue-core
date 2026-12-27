@@ -1,19 +1,18 @@
 """IngestGraph: on-demand archive tool loop, Map-Reduce batch chunking, deterministic reconcile & review."""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any, TypedDict
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from oncue.domain.context_builder import ContextBuilder
-from oncue.domain.models import BATCH_THRESHOLD_CHARS, DomainEvent, DraftTaskProposal
+from oncue.domain.models import BATCH_THRESHOLD_CHARS, DomainEvent, DraftTaskProposal, Principal
 from oncue.domain.ports import Clock, EventBus, IdGenerator, LLMProvider, UoWFactory
 from oncue.domain.services import FactService, TaskService
 from oncue.orchestrator.common import (
@@ -35,9 +34,19 @@ from oncue.orchestrator.tools import DomainTools
 class IngestState(TypedDict, total=False):
     run_id: str
     scope_id: str
-    actor_id: str
+    actor_id: str | None
+    principal_type: str
+    token_id: str | None
     permissions: list[str]
     allowed_scope_ids: list[str] | None
+    bridge_id: str | None
+    is_instance_admin: bool
+    bot_kind: str | None
+    organization_id: str | None
+    allow_direct_write: bool
+    grant_version: int
+    bot_scope_grants: dict[str, dict[str, Any]] | None
+    session_id: str | None
     raw_text: str
     mode: str
     perspective: dict[str, Any]
@@ -163,7 +172,7 @@ class _IngestNodes:
         uow_factory: UoWFactory,
         clock: Clock,
         id_gen: IdGenerator,
-        llm_factory: Callable[[str | None], LLMProvider],
+        llm_factory: Callable[[Principal, str | None], LLMProvider],
         task_service: TaskService,
         fact_service: FactService,
         event_bus: EventBus | None,
@@ -184,16 +193,16 @@ class _IngestNodes:
         self._chunk_size = chunk_size
         self._max_chunks = max_chunks
 
-    async def prepare_context(self, state: IngestState) -> dict[str, Any]:
+    async def prepare_context(self, state: IngestState, config: RunnableConfig | None = None) -> dict[str, Any]:
         await self._emit_stage(state["run_id"], "reading_context", None)
-        principal = principal_from_state(state)
+        principal = principal_from_state(state, config)
         with self._uow_factory() as uow:
             ctx = self._ctx_builder.build_for_scope(uow, principal, state["scope_id"])
 
         archive_queries: list[str] = []
         fact_hits: list[dict[str, Any]] = []
         if should_plan_archive_lookup(state["raw_text"], state.get("mode", "auto")):
-            llm = self._llm_factory(state["actor_id"])
+            llm = self._llm_factory(principal, state.get("scope_id"))
             sys_plan = load_rendered_prompt(
                 self._uow_factory,
                 "ingest_archive_plan",
@@ -235,8 +244,8 @@ class _IngestNodes:
     def route_archive(state: IngestState) -> str:
         return "lookup_archive" if state.get("archive_queries") else "extract_tasks"
 
-    async def lookup_archive(self, state: IngestState) -> dict[str, Any]:
-        principal = principal_from_state(state)
+    async def lookup_archive(self, state: IngestState, config: RunnableConfig | None = None) -> dict[str, Any]:
+        principal = principal_from_state(state, config)
         hits = list(state.get("archive_hits", []))
         for q in state.get("archive_queries", [])[:3]:
             hits = _append_unique_hits(
@@ -303,9 +312,10 @@ class _IngestNodes:
 
         return await asyncio.gather(*[_run_chunk(chunk) for chunk in chunks])
 
-    async def extract_tasks(self, state: IngestState) -> dict[str, Any]:
+    async def extract_tasks(self, state: IngestState, config: RunnableConfig | None = None) -> dict[str, Any]:
         await self._emit_stage(state["run_id"], "extracting", None)
-        llm = self._llm_factory(state["actor_id"])
+        principal = principal_from_state(state, config)
+        llm = self._llm_factory(principal, state.get("scope_id"))
         raw_text = state["raw_text"]
         mode = state.get("mode", "auto")
         is_batch = mode == "batch" or len(raw_text) > BATCH_THRESHOLD_CHARS
@@ -383,9 +393,9 @@ class _IngestNodes:
             "obsolete_notes": obsolete_notes,
         }
 
-    async def execute_tools(self, state: IngestState) -> dict[str, Any]:
+    async def execute_tools(self, state: IngestState, config: RunnableConfig | None = None) -> dict[str, Any]:
         await self._emit_stage(state["run_id"], "reading_context", None)
-        principal = principal_from_state(state)
+        principal = principal_from_state(state, config)
         archive_hits = list(state.get("archive_hits", []))
         fact_hits = list(state.get("fact_hits", []))
 
@@ -440,8 +450,8 @@ class _IngestNodes:
             }
         return {}
 
-    async def commit_approved(self, state: IngestState) -> dict[str, Any]:
-        principal = principal_from_state(state)
+    async def commit_approved(self, state: IngestState, config: RunnableConfig | None = None) -> dict[str, Any]:
+        principal = principal_from_state(state, config)
         scope_id = state["scope_id"]
         default_tz = self._clock.now().tzinfo
         committed_facts: list[str] = []
@@ -488,7 +498,7 @@ def build_ingest_graph(
     uow_factory: UoWFactory,
     clock: Clock,
     id_gen: IdGenerator,
-    llm_factory: Callable[[str | None], LLMProvider],
+    llm_factory: Callable[[Principal, str | None], LLMProvider],
     task_service: TaskService,
     fact_service: FactService,
     checkpointer: BaseCheckpointSaver[Any],

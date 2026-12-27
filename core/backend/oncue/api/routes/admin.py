@@ -334,6 +334,8 @@ async def admin_patch_user(
         payload={"source": "user_updated"},
         extra_events=extra,
     )
+    if body.is_disabled is True:
+        await container.event_bus.revoke_connections(user_id=user_id)
     return {"user": admin_user_to_dto(updated)}
 
 
@@ -354,6 +356,7 @@ async def admin_reset_password(
         target_user_ids=(user_id,),
         payload={"category": "security", "target_user_id": user_id},
     )
+    await container.event_bus.revoke_connections(user_id=user_id)
     return {"reset": True, "revoked_sessions": revoked}
 
 
@@ -364,6 +367,7 @@ async def admin_revoke_user_sessions(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     revoked = container.admin_service.revoke_user_sessions(admin_user, user_id)
+    await container.event_bus.revoke_connections(user_id=user_id)
     return {"revoked_sessions": revoked}
 
 

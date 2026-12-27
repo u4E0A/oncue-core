@@ -137,7 +137,7 @@ export interface BillingOrderItem {
   plan_id: string;
   plan_name_snapshot: string;
   billing_cycle: "monthly" | "yearly";
-  order_kind: "new" | "renew" | "upgrade" | "monthly_to_yearly" | string;
+  order_kind: "new" | "renewal" | "renew" | "upgrade" | "monthly_to_yearly" | string;
   channel_id: string;
   amount_cents: number;
   standard_price_cents: number;
@@ -170,7 +170,7 @@ export interface BillingCheckoutQuote {
   plan_id: string;
   plan_name: string;
   billing_cycle: "monthly" | "yearly";
-  order_kind: "new" | "renew" | "upgrade" | "monthly_to_yearly" | string;
+  order_kind: "new" | "renewal" | "renew" | "upgrade" | "monthly_to_yearly" | string;
   currency: string;
   standard_price_cents: number;
   credit_applied_cents: number;
@@ -189,7 +189,11 @@ export interface BillingCheckoutQuote {
   reason_message: string | null;
   quote_snapshot_hash: string | null;
   expires_at: string | null;
-  credit_items: Array<Record<string, unknown>>;
+  credit_items: Array<{
+    segment_id?: string;
+    kind?: string;
+    credit_cents?: number;
+  }>;
 }
 
 export interface BillingUserSummary {

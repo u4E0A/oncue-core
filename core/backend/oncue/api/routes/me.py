@@ -410,7 +410,9 @@ async def upsert_bot_grant(
         permissions=set(body.permissions),
         expires_days=body.expires_days,
     )
-    if grant.status != "active":
+    if grant.status != "active" or (
+        "*" not in grant.permissions and "schedule:read" not in grant.permissions
+    ):
         await container.event_bus.revoke_connections(token_id=token_id, scope_ids=[grant.scope_id])
     return {"grant": bot_grant_to_dto(grant)}
 
@@ -431,7 +433,9 @@ async def patch_bot_grant(
         status=body.status,
         permissions=set(body.permissions) if body.permissions is not None else None,
     )
-    if grant.status != "active":
+    if grant.status != "active" or (
+        "*" not in grant.permissions and "schedule:read" not in grant.permissions
+    ):
         await container.event_bus.revoke_connections(token_id=token_id, scope_ids=[grant.scope_id])
     return {"grant": bot_grant_to_dto(grant)}
 

@@ -505,6 +505,8 @@ const workspaceEn = {
   "orgs.approveTransferTitle": "Confirm workspace transfer",
   "orgs.approveTransferDesc": "Enter your password to approve {kind} for workspace {scopeId}.",
   "orgs.transferApproved": "Transfer approved.",
+  "orgs.transferRejected": "Transfer request rejected.",
+  "orgs.transferCancelled": "Transfer request cancelled.",
   "orgs.transferOwnerTitle": "Transfer organization ownership",
   "orgs.transferOwnerDesc": "Enter your password to transfer ownership to {name}.",
   "orgs.ownerTransferred": "Ownership transferred.",

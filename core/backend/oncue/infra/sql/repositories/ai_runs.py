@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Literal, cast
 
@@ -55,26 +56,30 @@ class SQLAIRunRepository(SQLRepository):
         owner_user_id: str,
         *,
         status: str | None = None,
+        allowed_scope_ids: Sequence[str] | None = None,
         limit: int = 30,
     ) -> list[AIRunRecord]:
+        clauses = ["owner_user_id = ?"]
+        params: list[object] = [owner_user_id]
         if status:
-            rows = self._conn.execute(
-                """
-                SELECT * FROM ai_runs
-                WHERE owner_user_id = ? AND status = ?
-                ORDER BY updated_at DESC LIMIT ?
-                """,
-                (owner_user_id, status, max(1, min(100, limit))),
-            ).fetchall()
-        else:
-            rows = self._conn.execute(
-                """
-                SELECT * FROM ai_runs
-                WHERE owner_user_id = ?
-                ORDER BY updated_at DESC LIMIT ?
-                """,
-                (owner_user_id, max(1, min(100, limit))),
-            ).fetchall()
+            clauses.append("status = ?")
+            params.append(status)
+        if allowed_scope_ids is not None:
+            unique_scopes = list(dict.fromkeys(s for s in allowed_scope_ids if s))
+            if not unique_scopes:
+                return []
+            placeholders = self._in_placeholders(len(unique_scopes))
+            clauses.append(f"scope_id IN ({placeholders})")
+            params.extend(unique_scopes)
+        params.append(max(1, min(100, limit)))
+        rows = self._conn.execute(
+            f"""
+            SELECT * FROM ai_runs
+            WHERE {' AND '.join(clauses)}
+            ORDER BY updated_at DESC LIMIT ?
+            """,
+            tuple(params),
+        ).fetchall()
         return [self._to_run(r) for r in rows]
 
     def list_stale_running(self, older_than: datetime, *, limit: int = 50) -> list[AIRunRecord]:
@@ -87,6 +92,34 @@ class SQLAIRunRepository(SQLRepository):
             (older_than.isoformat(), max(1, limit)),
         ).fetchall()
         return [self._to_run(r) for r in rows]
+
+    def claim_for_resume(
+        self,
+        run_id: str,
+        updated_at: datetime,
+        *,
+        expected_draft_hash: str | None = None,
+    ) -> bool:
+        self._begin_write()
+        if expected_draft_hash is not None:
+            cur = self._conn.execute(
+                """
+                UPDATE ai_runs
+                SET status = 'RUNNING', stage = 'resuming', updated_at = ?
+                WHERE run_id = ? AND status = 'WAITING_HUMAN' AND draft_hash = ?
+                """,
+                (updated_at.isoformat(), run_id, expected_draft_hash),
+            )
+        else:
+            cur = self._conn.execute(
+                """
+                UPDATE ai_runs
+                SET status = 'RUNNING', stage = 'resuming', updated_at = ?
+                WHERE run_id = ? AND status = 'WAITING_HUMAN'
+                """,
+                (updated_at.isoformat(), run_id),
+            )
+        return cur.rowcount > 0
 
     def mark_cancelled(self, run_id: str, updated_at: datetime) -> bool:
         self._begin_write()

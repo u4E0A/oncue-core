@@ -1059,7 +1059,7 @@ class ScopeService:
                 raise NotFoundError(t("scope.member_not_found"))
 
             owner_count = sum(1 for m in members if m.role == "OWNER")
-            if is_org_admin and actor_member is None:
+            if is_org_admin:
                 if target_member.role == "OWNER" and new_role != "OWNER" and owner_count <= 1:
                     raise ValidationError(t("scope.role_update_failed"))
             else:
@@ -1079,6 +1079,9 @@ class ScopeService:
 
             target_member.role = new_role
             uow.scopes.save_member(target_member)
+            prev_ver = scope.version
+            scope.version = prev_ver + 1
+            uow.scopes.save_scope(scope, expected_version=prev_ver)
             targets = tuple(sorted({m.user_id for m in members if m.status == MemberStatus.ACTIVE}))
             ev = emit_domain_event(
                 uow,
@@ -1092,6 +1095,7 @@ class ScopeService:
                     "scope_id": scope_id,
                     "member_user_id": target_user_id,
                     "new_role": new_role,
+                    "version": scope.version,
                 },
             )
             uow.commit()
@@ -1231,6 +1235,28 @@ class ScopeService:
                 )
 
             uow.scopes.delete_member(scope_id, member_user_id)
+            uow.scopes.revoke_pending_invites_for_scope_user(
+                scope_id,
+                member_user_id,
+                revoked_by=principal.user_id,
+                revoked_at=now,
+            )
+            if scope.liaison_user_id == member_user_id:
+                rem_owners = [
+                    m
+                    for m in members
+                    if m.user_id != member_user_id and m.status == MemberStatus.ACTIVE and m.role == "OWNER"
+                ]
+                rem_active = [
+                    m for m in members if m.user_id != member_user_id and m.status == MemberStatus.ACTIVE
+                ]
+                if rem_owners:
+                    scope.liaison_user_id = rem_owners[0].user_id
+                elif rem_active:
+                    scope.liaison_user_id = rem_active[0].user_id
+            prev_ver = scope.version
+            scope.version = prev_ver + 1
+            uow.scopes.save_scope(scope, expected_version=prev_ver)
             targets = tuple(
                 sorted(
                     {

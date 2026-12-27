@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from oncue.api.routes.integrations import stream_my_events
-from oncue.domain.models import Principal
+from oncue.domain.models import MemberStatus, Principal, Scope, ScopeMember, User
 from oncue.infra.event_bus import HybridEventBus
 
 
@@ -30,6 +30,34 @@ async def test_replay_continues_past_unrelated_pages_and_joins_live_events(
         )
 
     with sqlite_uow_factory() as uow:
+        uow.users.save(
+            User(
+                user_id="alice",
+                username="alice",
+                email=None,
+                display_name="Alice",
+                password_hash=None,
+                created_at=fixed_clock.now(),
+            )
+        )
+        uow.scopes.save_scope(
+            Scope(
+                scope_id="team",
+                name="Team",
+                parent_scope_id=None,
+                liaison_user_id="alice",
+                created_at=fixed_clock.now(),
+            )
+        )
+        uow.scopes.save_member(
+            ScopeMember(
+                scope_id="team",
+                user_id="alice",
+                display_name="Alice",
+                status=MemberStatus.ACTIVE,
+                role="OWNER",
+            )
+        )
         cursor = append(uow)
         first = append(uow, "team")
         for _ in range(401):
@@ -46,12 +74,14 @@ async def test_replay_continues_past_unrelated_pages_and_joins_live_events(
         assert [ev.event_id for ev in visible] == [first.event_id, broadcast.event_id, actor.event_id]
 
     request = SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
+    alice_principal = Principal("user", "alice", None, frozenset({"schedule:read"}), session_id="ses_alice")
+    auth_stub = SimpleNamespace(reverify_sse_access=lambda p, scope_id=None: p)
     response = await stream_my_events(
         request=request,
         after_event_id=None,
         last_event_id=str(cursor.event_id),
-        principal=Principal("user", "alice", None, frozenset({"schedule:read"})),
-        container=SimpleNamespace(event_bus=bus),
+        principal=alice_principal,
+        container=SimpleNamespace(event_bus=bus, auth_service=auth_stub, uow_factory=sqlite_uow_factory),
     )
     stream = response.body_iterator
 

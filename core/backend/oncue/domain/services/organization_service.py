@@ -12,6 +12,7 @@ from oncue.domain.errors import (
     PlanLimitExceededError,
     UnauthorizedError,
     ValidationError,
+    VersionConflictError,
 )
 from oncue.domain.i18n import t
 from oncue.domain.models import (
@@ -329,10 +330,11 @@ class OrganizationService:
         org_id: str,
         *,
         current_password: str,
-    ) -> tuple[Organization, list[DomainEvent]]:
+    ) -> tuple[Organization, list[DomainEvent], list[str]]:
         ensure_human_or_pat(principal, allow_pat=False)
         assert principal.user_id is not None
         now = self._clock.now()
+        revoked_token_ids: list[str] = []
         with self._uow() as uow:
             uow.organizations.lock_organization(org_id)
             org, _ = self._require_org_member(uow, org_id, principal.user_id, roles={"OWNER"})
@@ -349,9 +351,10 @@ class OrganizationService:
             org.updated_at = now
             uow.organizations.save(org)
             for s in uow.scopes.list_scopes_for_organization(org_id):
-                uow.tokens.revoke_grants_for_scope(s.scope_id, now)
+                revoked_token_ids.extend(uow.tokens.revoke_grants_for_scope(s.scope_id, now))
             for tok in uow.tokens.list_for_organization(org_id):
-                uow.tokens.revoke_by_id(tok.token_id, now)
+                if uow.tokens.revoke_by_id(tok.token_id, now):
+                    revoked_token_ids.append(tok.token_id)
             self._record_audit(
                 uow,
                 org_id=org_id,
@@ -373,7 +376,7 @@ class OrganizationService:
                 payload={"org_id": org_id, "status": "archived"},
             )
             uow.commit()
-            return org, [ev]
+            return org, [ev], list(dict.fromkeys(revoked_token_ids))
 
     def list_members(self, principal: Principal, org_id: str) -> list[OrganizationMember]:
         ensure_human_or_pat(principal, allow_pat=True)
@@ -417,8 +420,16 @@ class OrganizationService:
                 raise ValidationError(t("org.already_member"))
 
             existing_inv = uow.organizations.find_pending_invite(org_id, target.user_id)
-            if existing_inv is not None and existing_inv.expires_at > now:
-                return existing_inv, []
+            if existing_inv is not None:
+                if existing_inv.expires_at > now:
+                    return existing_inv, []
+                uow.organizations.transition_invite_status(
+                    existing_inv.invite_id,
+                    org_id=org_id,
+                    to_status="expired",
+                    decided_by=None,
+                    decided_at=now,
+                )
 
             inv = OrganizationInvite(
                 invite_id=self._id_gen.new_id("oinv"),
@@ -469,14 +480,22 @@ class OrganizationService:
         assert principal.user_id is not None
         now = self._clock.now()
         with self._uow() as uow:
+            uow.organizations.lock_organization(org_id)
             self._require_org_member(uow, org_id, principal.user_id, roles={"OWNER", "ADMIN"})
             inv = uow.organizations.get_invite(invite_id)
             if inv is None or inv.org_id != org_id or inv.status != "pending":
                 raise NotFoundError(t("scope.invite_invalid"))
+            if not uow.organizations.transition_invite_status(
+                invite_id,
+                org_id=org_id,
+                to_status="revoked",
+                decided_by=principal.user_id,
+                decided_at=now,
+            ):
+                raise NotFoundError(t("scope.invite_invalid"))
             inv.status = "revoked"
             inv.decided_by = principal.user_id
             inv.decided_at = now
-            uow.organizations.save_invite(inv)
             self._record_audit(
                 uow,
                 org_id=org_id,
@@ -497,26 +516,48 @@ class OrganizationService:
         ensure_human_or_pat(principal, allow_pat=False)
         assert principal.user_id is not None
         now = self._clock.now()
-        with self._uow() as uow:
-            pre = uow.organizations.get_invite(invite_id)
+        with self._uow() as pre_uow:
+            pre = pre_uow.organizations.get_invite(invite_id)
             if pre is None or pre.target_user_id != principal.user_id:
                 raise NotFoundError(t("scope.invite_invalid"))
-            uow.organizations.lock_organization(pre.org_id)
-            org = uow.organizations.get(pre.org_id)
+            target_org_id = pre.org_id
+
+        with self._uow() as uow:
+            # Lock organization BEFORE any SELECT in this transaction (avoids InnoDB REPEATABLE READ snapshot skew).
+            uow.organizations.lock_organization(target_org_id)
+            org = uow.organizations.get(target_org_id)
             if org is None or org.status != "active":
                 raise NotFoundError(t("org.not_found"))
             inv = uow.organizations.get_invite(invite_id)
-            if inv is None or inv.status != "pending":
+            if (
+                inv is None
+                or inv.org_id != target_org_id
+                or inv.target_user_id != principal.user_id
+                or inv.status != "pending"
+            ):
                 raise NotFoundError(t("scope.invite_invalid"))
             if inv.expires_at <= now:
-                inv.status = "expired"
-                uow.organizations.save_invite(inv)
+                uow.organizations.transition_invite_status(
+                    invite_id,
+                    org_id=target_org_id,
+                    to_status="expired",
+                    decided_by=None,
+                    decided_at=now,
+                )
                 uow.commit()
                 raise NotFoundError(t("scope.invite_invalid"))
 
             existing_mem = uow.organizations.get_member(inv.org_id, principal.user_id)
             if existing_mem is None:
                 self._enforce_org_seat_limit(uow, inv.org_id)
+            if not uow.organizations.transition_invite_status(
+                invite_id,
+                org_id=target_org_id,
+                to_status="accepted",
+                decided_by=principal.user_id,
+                decided_at=now,
+            ):
+                raise NotFoundError(t("scope.invite_invalid"))
             user = uow.users.get_by_id(principal.user_id)
             mem = OrganizationMember(
                 org_id=inv.org_id,
@@ -529,10 +570,6 @@ class OrganizationService:
                 display_name=user.display_name if user else None,
             )
             uow.organizations.save_member(mem)
-            inv.status = "accepted"
-            inv.decided_by = principal.user_id
-            inv.decided_at = now
-            uow.organizations.save_invite(inv)
             self._record_audit(
                 uow,
                 org_id=inv.org_id,
@@ -560,14 +597,33 @@ class OrganizationService:
         ensure_human_or_pat(principal, allow_pat=False)
         assert principal.user_id is not None
         now = self._clock.now()
+        with self._uow() as pre_uow:
+            pre = pre_uow.organizations.get_invite(invite_id)
+            if pre is None or pre.target_user_id != principal.user_id:
+                raise NotFoundError(t("scope.invite_invalid"))
+            target_org_id = pre.org_id
+
         with self._uow() as uow:
+            uow.organizations.lock_organization(target_org_id)
             inv = uow.organizations.get_invite(invite_id)
-            if inv is None or inv.target_user_id != principal.user_id or inv.status != "pending":
+            if (
+                inv is None
+                or inv.org_id != target_org_id
+                or inv.target_user_id != principal.user_id
+                or inv.status != "pending"
+            ):
+                raise NotFoundError(t("scope.invite_invalid"))
+            if not uow.organizations.transition_invite_status(
+                invite_id,
+                org_id=target_org_id,
+                to_status="declined",
+                decided_by=principal.user_id,
+                decided_at=now,
+            ):
                 raise NotFoundError(t("scope.invite_invalid"))
             inv.status = "declined"
             inv.decided_by = principal.user_id
             inv.decided_at = now
-            uow.organizations.save_invite(inv)
             uow.commit()
             return inv
 
@@ -646,10 +702,32 @@ class OrganizationService:
 
             affected_scope_ids: list[str] = []
             unassigned_tasks = 0
-            for scope in uow.scopes.list_scopes_for_organization(org_id):
-                sm = uow.scopes.get_member(scope.scope_id, target_user_id)
+            org_scopes = sorted(uow.scopes.list_scopes_for_organization(org_id), key=lambda s: s.scope_id)
+            locked_member_scopes: list[tuple[Scope, list[ScopeMember], ScopeMember]] = []
+            for s in org_scopes:
+                uow.scopes.lock_scope(s.scope_id)
+                fresh_scope = uow.scopes.get_scope(s.scope_id)
+                if fresh_scope is None or fresh_scope.organization_id != org_id:
+                    continue
+                members_in_scope = uow.scopes.list_members(fresh_scope.scope_id)
+                sm = next((m for m in members_in_scope if m.user_id == target_user_id), None)
                 if sm is None:
                     continue
+                if sm.role == "OWNER":
+                    other_active_owners = [
+                        m
+                        for m in members_in_scope
+                        if m.user_id != target_user_id and m.status == MemberStatus.ACTIVE and m.role == "OWNER"
+                    ]
+                    if not other_active_owners:
+                        raise ValidationError(
+                            t("org.sole_scope_owner", scope_name=fresh_scope.name),
+                            code="ORG_SOLE_SCOPE_OWNER",
+                            meta={"scope_id": fresh_scope.scope_id},
+                        )
+                locked_member_scopes.append((fresh_scope, members_in_scope, sm))
+
+            for scope, members_in_scope, _sm in locked_member_scopes:
                 affected_scope_ids.append(scope.scope_id)
                 for task in uow.tasks.list_tasks_in_scope(scope.scope_id, include_done=False):
                     if task.state in {TaskState.DONE, TaskState.CANCELLED_NOTICE}:
@@ -677,7 +755,36 @@ class OrganizationService:
                         )
                     )
                 uow.scopes.delete_member(scope.scope_id, target_user_id)
+                if scope.liaison_user_id == target_user_id:
+                    rem_owners = [
+                        m
+                        for m in members_in_scope
+                        if m.user_id != target_user_id and m.status == MemberStatus.ACTIVE and m.role == "OWNER"
+                    ]
+                    rem_active = [
+                        m for m in members_in_scope if m.user_id != target_user_id and m.status == MemberStatus.ACTIVE
+                    ]
+                    if rem_owners:
+                        scope.liaison_user_id = rem_owners[0].user_id
+                    elif rem_active:
+                        scope.liaison_user_id = rem_active[0].user_id
+                prev_scope_ver = scope.version
+                scope.version = prev_scope_ver + 1
+                uow.scopes.save_scope(scope, expected_version=prev_scope_ver)
 
+            for s in org_scopes:
+                uow.scopes.revoke_pending_invites_for_scope_user(
+                    s.scope_id,
+                    target_user_id,
+                    revoked_by=principal.user_id,
+                    revoked_at=now,
+                )
+            uow.organizations.revoke_pending_invites_for_user(
+                org_id,
+                target_user_id,
+                decided_by=principal.user_id,
+                decided_at=now,
+            )
             revoked_token_ids = uow.tokens.revoke_grants_for_org_user(org_id, target_user_id, now)
             uow.organizations.delete_member(org_id, target_user_id)
 
@@ -890,16 +997,15 @@ class OrganizationService:
             raise ValidationError(t("org.personal_scope_forbidden"))
         now = self._clock.now()
         with self._uow() as uow:
-            org = uow.organizations.get(org_id)
-            if org is None or org.status != "active":
-                raise NotFoundError(t("org.not_found"))
+            self._require_org_member(uow, org_id, principal.user_id)
+            uow.scopes.lock_scope(scope_id)
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
                 raise NotFoundError(t("scope.not_found_plain"))
             if scope.organization_id is not None:
                 raise ValidationError(t("org.scope_already_managed"))
             sm = uow.scopes.get_member(scope_id, principal.user_id)
-            if sm is None or sm.role != "OWNER":
+            if sm is None or sm.status != MemberStatus.ACTIVE or sm.role != "OWNER":
                 raise ForbiddenScopeError(t("org.scope_owner_required"))
             members = uow.scopes.list_members(scope_id)
             org_members = {m.user_id for m in uow.organizations.list_members(org_id) if m.status == "active"}
@@ -1032,9 +1138,12 @@ class OrganizationService:
             if tx is None or tx.org_id != org_id or tx.status != "pending":
                 raise NotFoundError(t("org.transfer_not_found"))
             if tx.expires_at <= now:
-                tx.status = "expired"
-                tx.updated_at = now
-                uow.organizations.save_transfer(tx)
+                uow.organizations.transition_transfer_status(
+                    transfer_id,
+                    org_id=org_id,
+                    to_status="expired",
+                    updated_at=now,
+                )
                 uow.commit()
                 raise ValidationError(t("org.transfer_expired"))
 
@@ -1045,9 +1154,16 @@ class OrganizationService:
             if is_personal_scope(scope.scope_id):
                 raise ValidationError(t("org.personal_scope_forbidden"))
 
+            expected_ver = tx.snapshot.get("scope_version")
+            if expected_ver is None or int(expected_ver) != scope.version:
+                raise VersionConflictError(t("org.transfer_stale"), code="TRANSFER_STALE")
+
             if tx.kind == "adopt":
                 if scope.organization_id is not None:
                     raise ValidationError(t("org.scope_already_managed"))
+                req_mem = uow.scopes.get_member(scope.scope_id, tx.requested_by)
+                if req_mem is None or req_mem.status != MemberStatus.ACTIVE or req_mem.role != "OWNER":
+                    raise VersionConflictError(t("org.transfer_stale"), code="TRANSFER_STALE")
                 members = uow.scopes.list_members(scope.scope_id)
                 org_members = {m.user_id for m in uow.organizations.list_members(org_id) if m.status == "active"}
                 missing = [
@@ -1115,9 +1231,10 @@ class OrganizationService:
                     scope.scope_id, revoked_by=principal.user_id, revoked_at=now
                 )
                 revoked_tokens = uow.tokens.revoke_grants_for_scope(scope.scope_id, now)
+                prev_scope_ver = scope.version
                 scope.organization_id = org_id
-                scope.version += 1
-                uow.scopes.save_scope(scope)
+                scope.version = prev_scope_ver + 1
+                uow.scopes.save_scope(scope, expected_version=prev_scope_ver)
                 action_name = "org.scope_adopted"
             else:
                 if scope.organization_id != org_id:
@@ -1126,16 +1243,30 @@ class OrganizationService:
                     scope.scope_id, revoked_by=principal.user_id, revoked_at=now
                 )
                 revoked_tokens = uow.tokens.revoke_grants_for_scope(scope.scope_id, now)
+                prev_scope_ver = scope.version
                 scope.organization_id = None
-                scope.version += 1
-                uow.scopes.save_scope(scope)
+                scope.version = prev_scope_ver + 1
+                uow.scopes.save_scope(scope, expected_version=prev_scope_ver)
                 action_name = "org.scope_detached"
 
+            if not uow.organizations.transition_transfer_status(
+                transfer_id,
+                org_id=org_id,
+                to_status="approved",
+                approved_by=principal.user_id,
+                effective_at=now,
+                updated_at=now,
+            ):
+                raise NotFoundError(t("org.transfer_not_found"))
+            uow.organizations.cancel_other_pending_transfers_for_scope(
+                scope.scope_id,
+                exclude_transfer_id=transfer_id,
+                updated_at=now,
+            )
             tx.status = "approved"
             tx.approved_by = principal.user_id
             tx.effective_at = now
             tx.updated_at = now
-            uow.organizations.save_transfer(tx)
             self._record_audit(
                 uow,
                 org_id=org_id,
@@ -1181,18 +1312,26 @@ class OrganizationService:
         assert principal.user_id is not None
         now = self._clock.now()
         with self._uow() as uow:
+            uow.organizations.lock_organization(org_id)
             tx = uow.organizations.get_transfer(transfer_id)
             if tx is None or tx.org_id != org_id or tx.status != "pending":
                 raise NotFoundError(t("org.transfer_not_found"))
             if mode == "cancel":
                 if tx.requested_by != principal.user_id:
                     self._require_org_member(uow, org_id, principal.user_id, roles={"OWNER"})
-                tx.status = "cancelled"
+                next_status: Literal["cancelled", "rejected"] = "cancelled"
             else:
                 self._require_org_member(uow, org_id, principal.user_id, roles={"OWNER"})
-                tx.status = "rejected"
+                next_status = "rejected"
+            if not uow.organizations.transition_transfer_status(
+                transfer_id,
+                org_id=org_id,
+                to_status=next_status,
+                updated_at=now,
+            ):
+                raise NotFoundError(t("org.transfer_not_found"))
+            tx.status = next_status
             tx.updated_at = now
-            uow.organizations.save_transfer(tx)
             self._record_audit(
                 uow,
                 org_id=org_id,

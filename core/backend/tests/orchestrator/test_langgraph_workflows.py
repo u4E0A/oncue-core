@@ -178,7 +178,12 @@ async def test_ingest_graph_cold_archive_reconcile_and_interrupt_resume(
 
         bus.publish = _capture_publish  # type: ignore[method-assign]
         drafts[1]["assignee_id"] = u_chen.user_id
-        resumed = await runner.resume_run(p_chen, rec.run_id, {"approved_tasks": drafts, "approved_facts": []})
+        resumed = await runner.resume_run(
+            p_chen,
+            rec.run_id,
+            {"approved_tasks": drafts, "approved_facts": []},
+            expected_draft_hash=rec.draft_hash,
+        )
         assert resumed.status == "COMPLETED"
         assert len(resumed.result["committed_task_ids"]) == 2
         created_events = [ev for ev in published_batches if getattr(ev, "event_type", "") == "task.created"]
@@ -287,7 +292,9 @@ async def test_planner_graph_verify_fix_loop_and_negotiation_persistence(
         assert plan_run.status == "WAITING_HUMAN"
         assert plan_run.interrupt_payload["conflicts"] == []
         assert plan_run.interrupt_payload["drafts"][0]["exact_datetime"] == free_slot_iso
-        res_plan = await runner.resume_run(p_chen, plan_run.run_id, {})
+        res_plan = await runner.resume_run(
+            p_chen, plan_run.run_id, {}, expected_draft_hash=plan_run.draft_hash
+        )
         assert res_plan.status == "COMPLETED"
         assert len(res_plan.result["committed_task_ids"]) == 1
 
@@ -318,11 +325,21 @@ async def test_planner_graph_verify_fix_loop_and_negotiation_persistence(
         neg_run = await runner.start_negotiation(p_wang, rebalance_id=tx.rebalance_id)
         assert neg_run.status == "WAITING_HUMAN"
         # Trigger replan -> hits round 2 interrupt
-        neg_run2 = await runner.resume_run(p_wang, neg_run.run_id, {"action": "replan", "reason": "对方不同意"})
+        neg_run2 = await runner.resume_run(
+            p_wang,
+            neg_run.run_id,
+            {"action": "replan", "reason": "对方不同意"},
+            expected_draft_hash=neg_run.draft_hash,
+        )
         assert neg_run2.status == "WAITING_HUMAN"
         assert neg_run2.interrupt_payload["round_count"] == 2
         # Finalize decline
-        neg_done = await runner.resume_run(p_wang, neg_run.run_id, {"action": "decide", "decision": "decline"})
+        neg_done = await runner.resume_run(
+            p_wang,
+            neg_run.run_id,
+            {"action": "decide", "decision": "decline"},
+            expected_draft_hash=neg_run2.draft_hash,
+        )
         assert neg_done.status == "COMPLETED"
         assert neg_done.result["final_status"] == "DECLINED"
     finally:
@@ -615,7 +632,9 @@ async def test_auto_mode_hands_off_to_planner_with_isolated_checkpoint(
         assert driver.calls[0]["role"] == "extraction"
         assert driver.calls[1]["role"] == "planning"
 
-        done = await runner.resume_run(p_chen, run.run_id, {})
+        done = await runner.resume_run(
+            p_chen, run.run_id, {}, expected_draft_hash=run.draft_hash
+        )
         assert done.status == "COMPLETED"
         assert len(done.result["committed_task_ids"]) == 1
     finally:

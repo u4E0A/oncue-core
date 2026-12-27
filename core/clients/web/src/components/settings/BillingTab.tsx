@@ -379,7 +379,15 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
             <div className="text-sm font-semibold text-[#0F172A]">
               {t("billing.quote.title", {
                 plan: pendingQuote.quote.plan_name,
-                kind: pendingQuote.quote.order_kind,
+                kind:
+                  pendingQuote.quote.order_kind === "renewal" ||
+                  pendingQuote.quote.order_kind === "renew"
+                    ? t("billing.quote.kind.renewal")
+                    : pendingQuote.quote.order_kind === "upgrade"
+                      ? t("billing.quote.kind.upgrade")
+                      : pendingQuote.quote.order_kind === "monthly_to_yearly"
+                        ? t("billing.quote.kind.monthly_to_yearly")
+                        : t("billing.quote.kind.new"),
               })}
             </div>
             <button
@@ -396,7 +404,7 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
             </p>
           ) : (
             <div className="mt-3 flex flex-col gap-2 text-xs text-[#334155]">
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <div>
                   <span className="text-[#64748B]">{t("billing.quote.standardPrice")}: </span>
                   <strong className="font-mono-num">
@@ -427,28 +435,99 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
                     )}
                   </strong>
                 </div>
+                {pendingQuote.quote.next_renewal_price_cents !== null && (
+                  <div>
+                    <span className="text-[#64748B]">{t("billing.quote.nextRenewal")}: </span>
+                    <strong className="font-mono-num">
+                      {formatBillingPrice(
+                        pendingQuote.quote.next_renewal_price_cents,
+                        pendingQuote.quote.currency,
+                        currencies
+                      )}
+                    </strong>
+                  </div>
+                )}
               </div>
-              {pendingQuote.quote.projected_period_end && (
-                <div className="text-[11px] text-[#475569]">
-                  {t("billing.quote.projectedEnd", {
-                    date: formatIntlDate(new Date(pendingQuote.quote.projected_period_end), {
-                      year: "numeric",
-                      month: "2-digit",
-                      day: "2-digit",
-                    }),
+              {pendingQuote.quote.credit_items && pendingQuote.quote.credit_items.length > 0 && (
+                <ul className="flex flex-col gap-0.5 rounded-lg bg-[#F8FAFC] px-2.5 py-2 text-[11px] text-[#475569]">
+                  {pendingQuote.quote.credit_items.map((ci, idx) => {
+                    const label =
+                      ci.kind === "active_prorated"
+                        ? t("billing.quote.creditActiveProrated")
+                        : ci.kind === "scheduled_full"
+                          ? t("billing.quote.creditScheduledFull")
+                          : t("billing.quote.creditGeneric");
+                    const cents = Number(ci.credit_cents ?? 0);
+                    return (
+                      <li key={`${ci.segment_id || ci.kind || "c"}-${idx}`} className="flex justify-between">
+                        <span>{label}</span>
+                        <span className="font-mono-num">
+                          -{formatBillingPrice(cents, pendingQuote.quote.currency, currencies)}
+                        </span>
+                      </li>
+                    );
                   })}
+                </ul>
+              )}
+              {(pendingQuote.quote.current_period_end || pendingQuote.quote.projected_period_end) && (
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#475569]">
+                  {pendingQuote.quote.current_period_end && (
+                    <span>
+                      {t("billing.quote.currentEnd", {
+                        date: formatIntlDate(new Date(pendingQuote.quote.current_period_end), {
+                          year: "numeric",
+                          month: "2-digit",
+                          day: "2-digit",
+                        }),
+                      })}
+                    </span>
+                  )}
+                  {pendingQuote.quote.projected_period_end && (
+                    <span>
+                      {t("billing.quote.projectedEnd", {
+                        date: formatIntlDate(new Date(pendingQuote.quote.projected_period_end), {
+                          year: "numeric",
+                          month: "2-digit",
+                          day: "2-digit",
+                        }),
+                      })}
+                    </span>
+                  )}
                 </div>
               )}
               {pendingQuote.quote.quota_decreases.length > 0 && (
                 <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-2.5 text-[11px] text-[#92400E]">
                   <div className="font-semibold">{t("billing.quote.decreaseHeading")}</div>
                   <ul className="mt-1 list-disc pl-4">
-                    {pendingQuote.quote.quota_decreases.map((d) => (
-                      <li key={d.field}>
-                        {d.field}: {String(d.current_limit ?? t("billing.user.unlimited"))} →{" "}
-                        {String(d.new_limit ?? t("billing.user.unlimited"))}
-                      </li>
-                    ))}
+                    {pendingQuote.quote.quota_decreases.map((d) => {
+                      const isByteField =
+                        d.field === "max_attachment_bytes" || d.field === "max_storage_bytes";
+                      const fmtLimit = (val: number | null) =>
+                        val === null
+                          ? t("billing.user.unlimited")
+                          : isByteField
+                            ? formatBytes(val)
+                            : String(val);
+                      const fieldLabel =
+                        d.field === "daily_ai_limit"
+                          ? t("billing.quota.daily_ai_limit")
+                          : d.field === "max_team_members"
+                            ? t("billing.quota.max_team_members")
+                            : d.field === "max_org_seats"
+                              ? t("billing.quota.max_org_seats")
+                              : d.field === "max_free_orgs"
+                                ? t("billing.quota.max_free_orgs")
+                                : d.field === "max_attachment_bytes"
+                                  ? t("billing.quota.max_attachment_bytes")
+                                  : d.field === "max_storage_bytes"
+                                    ? t("billing.quota.max_storage_bytes")
+                                    : d.field;
+                      return (
+                        <li key={d.field}>
+                          {fieldLabel}: {fmtLimit(d.current_limit)} → {fmtLimit(d.new_limit)}
+                        </li>
+                      );
+                    })}
                   </ul>
                   {pendingQuote.quote.requires_quota_decrease_ack && (
                     <label className="mt-2 flex items-center gap-2 font-medium">

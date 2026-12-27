@@ -508,6 +508,8 @@ const workspaceZh = {
   "orgs.approveTransferTitle": "确认工作区归属变更",
   "orgs.approveTransferDesc": "请输入当前密码以批准工作区 {scopeId} 的 {kind} 操作。",
   "orgs.transferApproved": "已批准变更。",
+  "orgs.transferRejected": "已拒绝变更申请。",
+  "orgs.transferCancelled": "已取消变更申请。",
   "orgs.transferOwnerTitle": "移交组织所有权",
   "orgs.transferOwnerDesc": "请输入当前密码以将所有权移交给 {name}。",
   "orgs.ownerTransferred": "已移交组织所有权。",

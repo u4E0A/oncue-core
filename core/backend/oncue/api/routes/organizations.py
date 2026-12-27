@@ -103,9 +103,11 @@ async def archive_organization(
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    org, events = container.organization_service.archive_organization(
+    org, events, revoked_token_ids = container.organization_service.archive_organization(
         principal, org_id, current_password=body.current_password
     )
+    for tid in revoked_token_ids:
+        await container.event_bus.revoke_connections(token_id=tid)
     await container.event_bus.publish(events)
     return {"organization": organization_to_dto(org)}
 
@@ -147,7 +149,29 @@ async def remove_org_member(
     )
     await container.event_bus.publish(events)
     if affected_scopes:
-        await container.event_bus.revoke_connections(user_id=user_id, scope_ids=affected_scopes)
+        revoke_scopes = list(affected_scopes)
+        with container.uow_factory() as uow:
+            direct_scopes = {s.scope_id for s in uow.scopes.list_scopes_for_user(user_id)}
+            seen = set(revoke_scopes)
+            for sid in affected_scopes:
+                for lk in uow.scopes.list_links(sid):
+                    if lk.tier.value != "SHARED":
+                        continue
+                    peer_id = lk.target_scope_id if lk.source_scope_id == sid else lk.source_scope_id
+                    if peer_id in seen or peer_id in direct_scopes:
+                        continue
+                    still_linked = any(
+                        pl.tier.value == "SHARED"
+                        and (
+                            (pl.target_scope_id if pl.source_scope_id == peer_id else pl.source_scope_id)
+                            in direct_scopes
+                        )
+                        for pl in uow.scopes.list_links(peer_id)
+                    )
+                    if not still_linked:
+                        seen.add(peer_id)
+                        revoke_scopes.append(peer_id)
+        await container.event_bus.revoke_connections(user_id=user_id, scope_ids=revoke_scopes)
     for tid in revoked_tokens:
         await container.event_bus.revoke_connections(token_id=tid)
     return res

@@ -170,10 +170,10 @@ export const tasksApi = {
   },
   getRun: (runId: string) =>
     request<{ run: RunRecord }>(`/api/v1/runs/${encodeURIComponent(runId)}`),
-  resumeRun: (runId: string, resume: Record<string, unknown>) =>
+  resumeRun: (runId: string, resume: Record<string, unknown>, draftHash?: string | null) =>
     request<{ run: RunRecord }>(`/api/v1/runs/${encodeURIComponent(runId)}/resume`, {
       method: "POST",
-      body: JSON.stringify({ resume }),
+      body: JSON.stringify(draftHash ? { resume, draft_hash: draftHash } : { resume }),
     }),
   cancelRun: (runId: string) =>
     request<{ run: RunRecord }>(`/api/v1/runs/${encodeURIComponent(runId)}`, {

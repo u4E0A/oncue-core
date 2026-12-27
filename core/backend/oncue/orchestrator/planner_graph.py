@@ -1,19 +1,18 @@
 """PlannerGraph: Plan -> Verify -> Fix zero-hard-conflict closed-loop goal planning."""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Awaitable, Callable, Sequence
 from copy import deepcopy
 from datetime import datetime, timedelta
 from typing import Any, TypedDict
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from oncue.domain.context_builder import ContextBuilder
-from oncue.domain.models import PerspectiveMeta
+from oncue.domain.models import PerspectiveMeta, Principal
 from oncue.domain.ports import Clock, EventBus, LLMProvider, UoWFactory
 from oncue.domain.rules.perspective import (
     has_ambiguous_name_reference,
@@ -39,9 +38,19 @@ from oncue.orchestrator.tools import DomainTools
 class PlannerState(TypedDict, total=False):
     run_id: str
     scope_id: str
-    actor_id: str
+    actor_id: str | None
+    principal_type: str
+    token_id: str | None
     permissions: list[str]
     allowed_scope_ids: list[str] | None
+    bridge_id: str | None
+    is_instance_admin: bool
+    bot_kind: str | None
+    organization_id: str | None
+    allow_direct_write: bool
+    grant_version: int
+    bot_scope_grants: dict[str, dict[str, Any]] | None
+    session_id: str | None
     goal_text: str
     perspective: dict[str, Any]
     context_summary: dict[str, Any]
@@ -99,7 +108,7 @@ class _PlannerNodes:
         *,
         uow_factory: UoWFactory,
         clock: Clock,
-        llm_factory: Callable[[str | None], LLMProvider],
+        llm_factory: Callable[[Principal, str | None], LLMProvider],
         task_service: TaskService,
         event_bus: EventBus | None,
         emit_stage: Callable[[str, str, dict[str, Any] | None], Awaitable[None]],
@@ -144,13 +153,13 @@ class _PlannerNodes:
                 )
         return enforce_dag_chronology([proposal_to_dict(p) for p in reconciled])
 
-    async def generate_plan(self, state: PlannerState) -> dict[str, Any]:
+    async def generate_plan(self, state: PlannerState, config: RunnableConfig | None = None) -> dict[str, Any]:
         await self._emit_stage(state["run_id"], "planning", None)
-        principal = principal_from_state(state)
+        principal = principal_from_state(state, config)
         persp = perspective_from_state(state)
         with self._uow_factory() as uow:
             ctx = self._ctx_builder.build_for_scope(uow, principal, state["scope_id"])
-        llm = self._llm_factory(state["actor_id"])
+        llm = self._llm_factory(principal, state.get("scope_id"))
         now = self._clock.now()
         radar = self._tools.get_member_radar(
             state["scope_id"],
@@ -199,8 +208,9 @@ class _PlannerNodes:
             return "fix_conflicts"
         return "human_confirm"
 
-    async def fix_conflicts(self, state: PlannerState) -> dict[str, Any]:
-        llm = self._llm_factory(state["actor_id"])
+    async def fix_conflicts(self, state: PlannerState, config: RunnableConfig | None = None) -> dict[str, Any]:
+        principal = principal_from_state(state, config)
+        llm = self._llm_factory(principal, state.get("scope_id"))
         sys_prompt = load_rendered_prompt(
             self._uow_factory,
             "planner_fix",
@@ -236,8 +246,8 @@ class _PlannerNodes:
             return {"drafts": resume_val["approved_tasks"]}
         return {}
 
-    async def commit_plan(self, state: PlannerState) -> dict[str, Any]:
-        principal = principal_from_state(state)
+    async def commit_plan(self, state: PlannerState, config: RunnableConfig | None = None) -> dict[str, Any]:
+        principal = principal_from_state(state, config)
         committed, emitted_events = commit_drafts_in_order(
             task_service=self._task_service,
             principal=principal,
@@ -257,7 +267,7 @@ def build_planner_graph(
     *,
     uow_factory: UoWFactory,
     clock: Clock,
-    llm_factory: Callable[[str | None], LLMProvider],
+    llm_factory: Callable[[Principal, str | None], LLMProvider],
     task_service: TaskService,
     checkpointer: BaseCheckpointSaver[Any],
     event_bus: EventBus | None = None,
