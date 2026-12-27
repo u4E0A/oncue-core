@@ -91,18 +91,20 @@ class DBAPIConnectionAdapter:
         return sql
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> CursorResult:
-        prepared = self._prepare_sql(sql)
         cur = self._raw.cursor()
         if params:
-            cur.execute(prepared, tuple(params))
+            cur.execute(self._prepare_sql(sql), tuple(params))
         else:
-            cur.execute(prepared)
+            cur.execute(sql)
         return _CursorWrapper(cur)
 
     def executemany(self, sql: str, params_seq: Sequence[Sequence[Any]]) -> CursorResult:
-        prepared = self._prepare_sql(sql)
         cur = self._raw.cursor()
-        cur.executemany(prepared, [tuple(p) for p in params_seq])
+        rows = [tuple(p) for p in params_seq]
+        if not rows:
+            return _CursorWrapper(cur)
+        prepared = self._prepare_sql(sql) if any(rows) else sql
+        cur.executemany(prepared, rows)
         return _CursorWrapper(cur)
 
     def commit(self) -> None:
@@ -128,7 +130,7 @@ def escape_like_pattern(raw: str) -> str:
 
 @lru_cache(maxsize=512)
 def translate_qmark_placeholders(sql: str) -> str:
-    """Convert `?` parameter markers to `%s` while ignoring SQL string literals and comments."""
+    """Convert `?` parameter markers to `%s` outside quotes/comments, escaping all `%` to `%%`."""
     out: list[str] = []
     i = 0
     n = len(sql)
@@ -141,14 +143,14 @@ def translate_qmark_placeholders(sql: str) -> str:
         nxt = sql[i + 1] if i + 1 < n else ""
 
         if in_line_comment:
-            out.append(ch)
+            out.append("%%" if ch == "%" else ch)
             if ch == "\n":
                 in_line_comment = False
             i += 1
             continue
 
         if in_block_comment:
-            out.append(ch)
+            out.append("%%" if ch == "%" else ch)
             if ch == "*" and nxt == "/":
                 out.append(nxt)
                 in_block_comment = False
@@ -158,7 +160,7 @@ def translate_qmark_placeholders(sql: str) -> str:
             continue
 
         if in_single:
-            out.append(ch)
+            out.append("%%" if ch == "%" else ch)
             if ch == "'":
                 if nxt == "'":
                     out.append(nxt)

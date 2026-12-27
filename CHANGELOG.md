@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **PostgreSQL/MySQL HTTP 500 on Scope & Billing Summary Queries**: Fixed `translate_qmark_placeholders()` in `oncue/infra/sql/dialect.py` to escape literal `%` characters as `%%` everywhere (including inside single-quoted string literals like `'personal/%'` and SQL comments) while keeping `?` unchanged inside literals/comments, and updated `DBAPIConnectionAdapter.execute()` / `executemany()` to skip pyformat translation for parameterless queries. Fixes 500 errors on `GET /api/v1/billing/me`, `/api/v1/me/usage`, and peer scope membership checks (`max_member_count_for_owned_scopes`, `share_non_personal_scope`, `shared_peer_user_ids`) under PostgreSQL (`psycopg`) and MySQL (`pymysql`).
+
 ## [0.4.1] - 2026-12-27
 
 Hardens Bot draft confirmation and run isolation, fixes multi-instance Redis and SSE replay/authorization edge cases, closes organization invite and workspace-transfer race conditions, and updates Web organization and billing quote views. No database schema migrations required; compatible with `oncue-client >= 0.4.0` and SPI v2 commercial extensions.

@@ -209,17 +209,27 @@ def test_settings_database_url_parsing_and_redaction(tmp_path: Path) -> None:
 
 
 def test_sql_dialect_helpers_qmark_like_and_splitter() -> None:
+    from psycopg._queries import PostgresQuery
+    from psycopg.adapt import Transformer
+
     raw_sql = (
         "SELECT * FROM tasks WHERE title = ? "
         "AND note = 'keep ? and 100% ''literal''' -- comment ? % ignore\n"
-        "AND score % 2 = ?"
+        "AND /* block ? % ignore */ score % 2 = ?"
     )
     translated = translate_qmark_placeholders(raw_sql)
     assert translated == (
         "SELECT * FROM tasks WHERE title = %s "
-        "AND note = 'keep ? and 100% ''literal''' -- comment ? % ignore\n"
-        "AND score %% 2 = %s"
+        "AND note = 'keep ? and 100%% ''literal''' -- comment ? %% ignore\n"
+        "AND /* block ? %% ignore */ score %% 2 = %s"
     )
+    pg_query = PostgresQuery(Transformer())
+    pg_query.convert(translated, ("a", 1))
+    assert b"100%" in pg_query.query
+    assert b"$1" in pg_query.query and b"$2" in pg_query.query
+    formatted = translated % ("a", 1)
+    assert "'keep ? and 100% ''literal'''" in formatted
+    assert "score % 2 = 1" in formatted
 
     assert escape_like_pattern("100%_test!path") == "100!%!_test!!path"
 
@@ -237,6 +247,66 @@ def test_sql_dialect_helpers_qmark_like_and_splitter() -> None:
         "INSERT INTO a VALUES ('hello;world')",
         "INSERT INTO a VALUES ('x''y;z')",
     ]
+
+
+def test_pyformat_adapter_and_scope_queries_escape_percent_literals() -> None:
+    from oncue.infra.sql.repositories.scopes import SQLScopeRepository
+    from psycopg._queries import PostgresQuery
+    from psycopg.adapt import Transformer
+
+    executed: list[tuple[str, tuple[Any, ...] | None]] = []
+
+    class _FakeCursor:
+        rowcount = 0
+        lastrowid = None
+
+        def execute(self, sql: str, params: tuple[Any, ...] | None = None) -> None:
+            executed.append((sql, params))
+            if params is not None:
+                # Validate against both psycopg (PostgreSQL) and Python % formatting (pymysql).
+                pg_q = PostgresQuery(Transformer())
+                pg_q.convert(sql, params)
+                _ = sql % params
+
+        def executemany(self, sql: str, rows: list[tuple[Any, ...]]) -> None:
+            for row in rows:
+                self.execute(sql, row)
+
+        def fetchone(self) -> dict[str, Any]:
+            return {"max_cnt": 2}
+
+        def fetchall(self) -> list[dict[str, Any]]:
+            return [{"user_id": "u_2"}]
+
+    class _FakeRawConn:
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor()
+
+        def commit(self) -> None:
+            pass
+
+        def rollback(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    adapter = DBAPIConnectionAdapter(_FakeRawConn(), paramstyle="pyformat")
+    no_param_sql = "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d'), 'personal/%'"
+    adapter.execute(no_param_sql)
+    assert executed[-1] == (no_param_sql, None)
+
+    adapter.executemany(
+        "SELECT 1 FROM scopes WHERE scope_id NOT LIKE 'personal/%' AND liaison_user_id = ?",
+        [("u_1",), ("u_2",)],
+    )
+    assert "NOT LIKE 'personal/%%'" in executed[-1][0]
+    assert executed[-1][1] == ("u_2",)
+
+    scope_repo = SQLScopeRepository(adapter, PostgreSQLDialect(), lambda: None)
+    assert scope_repo.max_member_count_for_owned_scopes("u_1") == 2
+    assert scope_repo.share_non_personal_scope("u_1", "u_2") is True
+    assert scope_repo.shared_peer_user_ids("u_1") == {"u_2"}
 
 
 def test_schema_parity_across_sqlite_postgres_and_mysql(tmp_path: Path) -> None:
@@ -379,7 +449,7 @@ class _RecordingDBConnection:
         self.lifecycle: list[str] = []
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> _RecordingCursor:
-        translated = translate_qmark_placeholders(sql)
+        translated = translate_qmark_placeholders(sql) if params else sql
         self.calls.append((translated, tuple(params)))
         upper = translated.strip().upper()
         if "PG_DATABASE_SIZE" in upper or "INFORMATION_SCHEMA.TABLES" in upper:
