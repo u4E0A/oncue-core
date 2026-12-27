@@ -14,8 +14,8 @@ class TestStream extends EventTarget {
     connections.push(this);
   }
 
-  send(type: string, id: number, data = JSON.stringify({ event_type: type, payload: {} })) {
-    this.dispatchEvent(new MessageEvent(type, { data, lastEventId: String(id) }));
+  send(type: string, id: number | string | null, data = JSON.stringify({ event_type: type, payload: {} })) {
+    this.dispatchEvent(new MessageEvent(type, { data, lastEventId: id === null ? "" : String(id) }));
   }
 }
 
@@ -84,4 +84,39 @@ it("reconnects from the last decoded event", () => {
     vi.advanceTimersByTime(1000);
   });
   expect(connections[1].url).toContain("after_event_id=20");
+});
+
+it("refreshes full snapshot on stream.resync_required and keeps opaque range cursors across reconnect", () => {
+  const { stream, invalidate } = subscribe();
+  act(() => {
+    stream.send("task.updated", "100:102-180");
+    stream.send(
+      "stream.resync_required",
+      null,
+      JSON.stringify({
+        event_type: "stream.resync_required",
+        payload: { reason: "gap_window_exceeded", latest_event_id: 2200 },
+      })
+    );
+    vi.advanceTimersByTime(100);
+  });
+  const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey?.[0]);
+  expect(keys.sort()).toEqual([
+    "capabilities",
+    "me",
+    "members-all",
+    "my-facts",
+    "my-inbox",
+    "my-invites",
+    "my-schedule",
+    "organizations",
+    "scope-schedule",
+    "scopes",
+    "tokens",
+  ]);
+  act(() => {
+    stream.onerror?.();
+    vi.advanceTimersByTime(1000);
+  });
+  expect(connections[1].url).toContain("after_event_id=100%3A102-180");
 });

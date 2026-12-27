@@ -7,6 +7,7 @@ import json
 import time
 from collections.abc import AsyncIterator
 from contextlib import suppress
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Header, Query, Request, Response, UploadFile
@@ -55,6 +56,31 @@ def _format_sse(ev: DomainEvent, cursor_id: str | None = None) -> str:
     }
     id_line = cursor_id if cursor_id is not None else str(ev.event_id)
     return f"id: {id_line}\nevent: {ev.event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _format_resync_sse(
+    cursor_id: str | None,
+    *,
+    reason: str,
+    latest_event_id: int,
+    scope_id: str | None,
+    occurred_at: str,
+) -> str:
+    payload = {
+        "event_id": 0,
+        "event_uid": f"resync:{reason}:{latest_event_id}",
+        "event_type": "stream.resync_required",
+        "schema_version": 1,
+        "occurred_at": occurred_at,
+        "scope_id": scope_id,
+        "actor_id": None,
+        "payload": {
+            "reason": reason,
+            "latest_event_id": latest_event_id,
+        },
+    }
+    id_prefix = f"id: {cursor_id}\n" if cursor_id is not None else ""
+    return f"{id_prefix}event: stream.resync_required\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
 def _compute_readable_scope_ids(
@@ -225,7 +251,30 @@ def _sse_response(
                 if not allowed:
                     continue
                 cursor_str = await asyncio.to_thread(container.event_bus.format_event_cursor, sub, ev)
+                resync_reason = sub.consume_snapshot_resync_reason()
+                if resync_reason:
+                    yield _format_resync_sse(
+                        None,
+                        reason=resync_reason,
+                        latest_event_id=ev.event_id,
+                        scope_id=scope_id,
+                        occurred_at=ev.occurred_at.isoformat(),
+                    )
                 yield _format_sse(ev, cursor_str)
+
+            pending_resync = sub.consume_snapshot_resync_reason()
+            if pending_resync:
+                yield _format_resync_sse(
+                    None,
+                    reason=pending_resync,
+                    latest_event_id=sub.high_water_id,
+                    scope_id=scope_id,
+                    occurred_at=(
+                        container.clock.now().isoformat()
+                        if hasattr(container, "clock")
+                        else datetime.now(UTC).isoformat()
+                    ),
+                )
 
             while not sub.closed.is_set():
                 if await request.is_disconnected():
@@ -240,6 +289,17 @@ def _sse_response(
                 if sub.resync_event.is_set():
                     sub.consecutive_overflows += 1
                     if sub.consecutive_overflows > _MAX_CONSECUTIVE_OVERFLOWS:
+                        yield _format_resync_sse(
+                            None,
+                            reason="queue_overflow",
+                            latest_event_id=sub.high_water_id,
+                            scope_id=scope_id,
+                            occurred_at=(
+                                container.clock.now().isoformat()
+                                if hasattr(container, "clock")
+                                else datetime.now(UTC).isoformat()
+                            ),
+                        )
                         return
                     from_id = sub.consume_resync_from_id()
                     nxt = await _reverify(current_principal, sub)
@@ -261,6 +321,15 @@ def _sse_response(
                             cursor_str = await asyncio.to_thread(
                                 container.event_bus.format_event_cursor, sub, ev
                             )
+                            resync_reason = sub.consume_snapshot_resync_reason()
+                            if resync_reason:
+                                yield _format_resync_sse(
+                                    None,
+                                    reason=resync_reason,
+                                    latest_event_id=ev.event_id,
+                                    scope_id=scope_id,
+                                    occurred_at=ev.occurred_at.isoformat(),
+                                )
                             yield _format_sse(ev, cursor_str)
                     if not sub.resync_event.is_set():
                         sub.consecutive_overflows = 0
@@ -297,6 +366,15 @@ def _sse_response(
                         cursor_str = await asyncio.to_thread(
                             container.event_bus.format_event_cursor, sub, ev
                         )
+                        resync_reason = sub.consume_snapshot_resync_reason()
+                        if resync_reason:
+                            yield _format_resync_sse(
+                                None,
+                                reason=resync_reason,
+                                latest_event_id=ev.event_id,
+                                scope_id=scope_id,
+                                occurred_at=ev.occurred_at.isoformat(),
+                            )
                         yield _format_sse(ev, cursor_str)
                 else:
                     nxt = await _reverify(current_principal, sub)

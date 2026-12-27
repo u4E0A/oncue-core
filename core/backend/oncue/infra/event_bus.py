@@ -7,7 +7,7 @@ import json
 import logging
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -23,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 _REPLAY_PAGE_SIZE = 200
 _LOOKBACK_WINDOW = 50
+_MAX_SCAN_WINDOW = 500
+_MAX_TRACKED_GAP_SPAN = 2000
+_WAKE_LOOKBACK_WINDOW = 200
 _MAX_SEEN_UIDS = 2000
 _MAX_OPEN_GAPS = 64
 _GAP_EXPIRE_SECONDS = 60.0
@@ -31,17 +34,85 @@ _SSE_SLOT_RENEW_INTERVAL_SECONDS = 20.0
 _MAX_CONSECUTIVE_OVERFLOWS = 5
 
 
+def _merge_ranges(ranges: Sequence[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
+    valid = sorted((lo, hi) for lo, hi in ranges if lo <= hi)
+    if not valid:
+        return ()
+    merged: list[tuple[int, int]] = [valid[0]]
+    for lo, hi in valid[1:]:
+        prev_lo, prev_hi = merged[-1]
+        if lo <= prev_hi + 1:
+            if hi > prev_hi:
+                merged[-1] = (prev_lo, hi)
+        else:
+            merged.append((lo, hi))
+    return tuple(merged)
+
+
+def _ranges_from_ids(ids: Iterable[int]) -> tuple[tuple[int, int], ...]:
+    ordered = sorted(set(ids))
+    if not ordered:
+        return ()
+    ranges: list[tuple[int, int]] = []
+    start = prev = ordered[0]
+    for val in ordered[1:]:
+        if val == prev + 1:
+            prev = val
+        else:
+            ranges.append((start, prev))
+            start = prev = val
+    ranges.append((start, prev))
+    return tuple(ranges)
+
+
+class _AckRangeView:
+    """Compact membership and iteration view over merged inclusive ack ranges."""
+
+    __slots__ = ("_ranges",)
+
+    def __init__(self, ranges: tuple[tuple[int, int], ...]) -> None:
+        self._ranges = ranges
+
+    def __contains__(self, item: object) -> bool:
+        if not isinstance(item, int):
+            return False
+        for lo, hi in self._ranges:
+            if item < lo:
+                return False
+            if item <= hi:
+                return True
+        return False
+
+    def __len__(self) -> int:
+        return sum(hi - lo + 1 for lo, hi in self._ranges)
+
+    def __iter__(self) -> Iterator[int]:
+        for lo, hi in self._ranges:
+            yield from range(lo, hi + 1)
+
+    def __bool__(self) -> bool:
+        return bool(self._ranges)
+
+    def __repr__(self) -> str:
+        return f"_AckRangeView({self._ranges!r})"
+
+
 @dataclass(frozen=True, slots=True)
 class ReplayCursor:
-    """Gap-aware SSE cursor emitting plain int when contiguous or `<safe_id>:<csv>` during gaps."""
+    """Gap-aware SSE cursor emitting plain int when contiguous or `<safe_id>:<ranges>` during gaps."""
 
     safe_id: int
-    ack_ids: frozenset[int] = field(default_factory=frozenset)
+    ack_ranges: tuple[tuple[int, int], ...] = ()
+
+    @property
+    def ack_ids(self) -> _AckRangeView:
+        return _AckRangeView(self.ack_ranges)
 
     def format(self) -> str:
-        if not self.ack_ids:
+        if not self.ack_ranges:
             return str(self.safe_id)
-        return f"{self.safe_id}:{','.join(str(i) for i in sorted(self.ack_ids))}"
+        parts = [f"{lo}" if lo == hi else f"{lo}-{hi}" for lo, hi in self.ack_ranges]
+        return f"{self.safe_id}:{','.join(parts)}"
 
 
 def parse_replay_cursor(raw: str | int | None) -> ReplayCursor | None:
@@ -60,19 +131,30 @@ def parse_replay_cursor(raw: str | int | None) -> ReplayCursor | None:
     if not safe_part.isdigit():
         return None
     safe_id = int(safe_part)
-    acks: list[int] = []
+    ranges: list[tuple[int, int]] = []
     for piece in ack_part.split(","):
         p = piece.strip()
         if not p:
             continue
-        if not p.isdigit():
-            return None
-        val = int(p)
-        if val > safe_id:
-            acks.append(val)
-    if len(acks) > _MAX_OPEN_GAPS:
-        acks = sorted(set(acks))[-_MAX_OPEN_GAPS:]
-    return ReplayCursor(safe_id=safe_id, ack_ids=frozenset(acks))
+        if "-" in p:
+            bounds = p.split("-")
+            if len(bounds) != 2 or not bounds[0].isdigit() or not bounds[1].isdigit():
+                return None
+            lo, hi = int(bounds[0]), int(bounds[1])
+            if lo > hi:
+                return None
+        else:
+            if not p.isdigit():
+                return None
+            lo = hi = int(p)
+        if hi <= safe_id:
+            continue
+        lo = max(lo, safe_id + 1)
+        ranges.append((lo, hi))
+    merged = _merge_ranges(ranges)
+    if len(merged) > _MAX_OPEN_GAPS + 1:
+        merged = merged[-(_MAX_OPEN_GAPS + 1) :]
+    return ReplayCursor(safe_id=safe_id, ack_ranges=merged)
 
 
 @dataclass(eq=False)
@@ -93,9 +175,20 @@ class _Subscriber:
     seen_uids: deque[str] = field(default_factory=lambda: deque(maxlen=_MAX_SEEN_UIDS))
     seen_uid_set: set[str] = field(default_factory=set)
     safe_id: int | None = None
+    high_water_id: int = 0
+    snapshot_resync_reason: str | None = None
     delivered_above: set[int] = field(default_factory=set)
     skipped_above: set[int] = field(default_factory=set)
     gap_first_seen: dict[int, float] = field(default_factory=dict)
+
+    def _record_resync_reason(self, reason: str) -> None:
+        if self.snapshot_resync_reason is None:
+            self.snapshot_resync_reason = reason
+
+    def consume_snapshot_resync_reason(self) -> str | None:
+        reason = self.snapshot_resync_reason
+        self.snapshot_resync_reason = None
+        return reason
 
     def mark_seen(self, uid: str) -> bool:
         if uid in self.seen_uid_set:
@@ -112,30 +205,53 @@ class _Subscriber:
             return
         now = time.monotonic()
         self.safe_id = cursor.safe_id
-        self.delivered_above = set(cursor.ack_ids)
+        self.high_water_id = cursor.safe_id
+        self.snapshot_resync_reason = None
+        self.delivered_above = set()
         self.skipped_above = set()
         self.gap_first_seen = {}
-        if cursor.ack_ids:
-            max_ack = max(cursor.ack_ids)
-            start_id = cursor.safe_id + 1
-            if max_ack - start_id > _MAX_OPEN_GAPS * 4:
-                start_id = max(start_id, max_ack - _LOOKBACK_WINDOW)
-            for missing_id in range(start_id, max_ack):
-                if missing_id not in self.delivered_above:
-                    self.gap_first_seen[missing_id] = now
+        if cursor.ack_ranges:
+            max_ack = max(hi for _, hi in cursor.ack_ranges)
+            self.high_water_id = max_ack
+            effective_ranges = cursor.ack_ranges
+            if max_ack - cursor.safe_id > _MAX_TRACKED_GAP_SPAN:
+                self._record_resync_reason("gap_window_exceeded")
+                new_floor = max_ack - _MAX_TRACKED_GAP_SPAN
+                self.safe_id = new_floor
+                effective_ranges = tuple(
+                    (max(lo, new_floor + 1), hi) for lo, hi in cursor.ack_ranges if hi > new_floor
+                )
+            for lo, hi in effective_ranges:
+                self.delivered_above.update(range(lo, hi + 1))
+            missing_ids: list[int] = []
+            prev_hi = self.safe_id
+            for lo, hi in effective_ranges:
+                if lo > prev_hi + 1:
+                    missing_ids.extend(range(prev_hi + 1, lo))
+                prev_hi = hi
+            if len(missing_ids) > _MAX_OPEN_GAPS:
+                self._record_resync_reason("gap_limit_exceeded")
+                for dropped_gid in missing_ids[:-_MAX_OPEN_GAPS]:
+                    self.skipped_above.add(dropped_gid)
+                missing_ids = missing_ids[-_MAX_OPEN_GAPS:]
+            for gid in missing_ids:
+                self.gap_first_seen[gid] = now
 
     def init_fresh_cursor(self, latest_events: Sequence[DomainEvent], now_dt: datetime) -> None:
         """Seed a newly opened stream cursor while preserving recent uncommitted ID holes."""
         self.delivered_above.clear()
         self.skipped_above.clear()
         self.gap_first_seen.clear()
+        self.snapshot_resync_reason = None
         if not latest_events:
             self.safe_id = 0
+            self.high_water_id = 0
             return
         now_mono = time.monotonic()
         cutoff = now_dt - timedelta(seconds=_GAP_EXPIRE_SECONDS)
         ordered = sorted(latest_events, key=lambda e: e.event_id)
         latest_id = ordered[-1].event_id
+        self.high_water_id = latest_id
         recent_ids: list[int] = []
         id_set = {e.event_id for e in ordered}
         for ev in reversed(ordered):
@@ -164,6 +280,19 @@ class _Subscriber:
         for eid in id_set:
             if eid > self.safe_id:
                 self.delivered_above.add(eid)
+
+    def record_non_matching(self, event_id: int) -> None:
+        if self.safe_id is None or event_id <= self.safe_id or event_id in self.delivered_above:
+            return
+        self.gap_first_seen.pop(event_id, None)
+        self.skipped_above.add(event_id)
+        if event_id > self.high_water_id:
+            self.high_water_id = event_id
+        while (self.safe_id + 1) in self.delivered_above or (self.safe_id + 1) in self.skipped_above:
+            self.safe_id += 1
+            self.skipped_above.discard(self.safe_id)
+            self.delivered_above.discard(self.safe_id)
+            self.gap_first_seen.pop(self.safe_id, None)
 
     def update_access(
         self,
@@ -213,6 +342,7 @@ class _Subscriber:
         *,
         skippable_ids: set[int] | None = None,
         track_gaps: bool = True,
+        scan_truncated: bool = False,
     ) -> str:
         now = time.monotonic()
         if self.safe_id is None:
@@ -223,34 +353,54 @@ class _Subscriber:
         else:
             if not track_gaps:
                 self.safe_id = event_id
+                self.high_water_id = max(self.high_water_id, event_id)
                 self.delivered_above.clear()
                 self.skipped_above.clear()
                 self.gap_first_seen.clear()
                 return str(self.safe_id)
 
+            if scan_truncated:
+                self._record_resync_reason("scan_window_exceeded")
+
             self.delivered_above.add(event_id)
             self.gap_first_seen.pop(event_id, None)
-            span = event_id - self.safe_id
-            if span > _LOOKBACK_WINDOW + 1:
-                new_floor = event_id - _LOOKBACK_WINDOW - 1
+            prev_hw = max(self.safe_id, self.high_water_id)
+            if event_id > self.high_water_id:
+                self.high_water_id = event_id
+
+            if event_id > prev_hw + 1:
+                scan_start = max(prev_hw + 1, event_id - _MAX_SCAN_WINDOW)
+                for missing_id in range(scan_start, event_id):
+                    if missing_id in self.delivered_above or missing_id in self.skipped_above:
+                        continue
+                    if skippable_ids is not None and missing_id in skippable_ids:
+                        self.skipped_above.add(missing_id)
+                        continue
+                    self.gap_first_seen.setdefault(missing_id, now)
+
+            if skippable_ids:
+                for gid in list(self.gap_first_seen):
+                    if gid in skippable_ids:
+                        self.gap_first_seen.pop(gid, None)
+                        self.skipped_above.add(gid)
+
+            if event_id - self.safe_id > _MAX_TRACKED_GAP_SPAN + 1:
+                new_floor = event_id - _MAX_TRACKED_GAP_SPAN - 1
+                self._record_resync_reason("gap_window_exceeded")
                 self.safe_id = new_floor
                 self.delivered_above = {i for i in self.delivered_above if i > new_floor}
                 self.skipped_above = {i for i in self.skipped_above if i > new_floor}
                 self.gap_first_seen = {g: ts for g, ts in self.gap_first_seen.items() if g > new_floor}
-            for missing_id in range(self.safe_id + 1, event_id):
-                if missing_id in self.delivered_above or missing_id in self.skipped_above:
-                    continue
-                if skippable_ids is not None and missing_id in skippable_ids:
-                    self.skipped_above.add(missing_id)
-                    continue
-                self.gap_first_seen.setdefault(missing_id, now)
 
-            # Expire stale gaps (e.g. rolled-back transactions) and cap open gap set.
+            # Expire stale gaps (e.g. rolled-back transactions) and cap open gap set with explicit resync.
             expired = [gid for gid, ts in self.gap_first_seen.items() if now - ts >= _GAP_EXPIRE_SECONDS]
-            for gid in expired:
-                self.gap_first_seen.pop(gid, None)
-                self.skipped_above.add(gid)
+            if expired:
+                self._record_resync_reason("gap_expired")
+                for gid in expired:
+                    self.gap_first_seen.pop(gid, None)
+                    self.skipped_above.add(gid)
             while len(self.gap_first_seen) > _MAX_OPEN_GAPS:
+                self._record_resync_reason("gap_limit_exceeded")
                 oldest_gid = min(self.gap_first_seen)
                 self.gap_first_seen.pop(oldest_gid, None)
                 self.skipped_above.add(oldest_gid)
@@ -270,8 +420,8 @@ class _Subscriber:
             if not self.gap_first_seen:
                 return str(self.safe_id)
             min_gap = min(self.gap_first_seen)
-        relevant_acks = {i for i in self.delivered_above if i > self.safe_id and i > min_gap}
-        return ReplayCursor(safe_id=self.safe_id, ack_ids=frozenset(relevant_acks)).format()
+        relevant_acks = [i for i in self.delivered_above if i > self.safe_id and i > min_gap]
+        return ReplayCursor(safe_id=self.safe_id, ack_ranges=_ranges_from_ids(relevant_acks)).format()
 
     def matches_event(self, ev: DomainEvent) -> bool:
         if self.closed.is_set():
@@ -449,7 +599,7 @@ class HybridEventBus:
         async with self._wake_lock:
             if not self._polled_initialized:
                 await asyncio.to_thread(self._seed_cold_start_if_needed)
-            scan_cursor = max(0, self._last_polled_id - _LOOKBACK_WINDOW)
+            scan_cursor = max(0, self._last_polled_id - _WAKE_LOOKBACK_WINDOW)
             while True:
                 page = await asyncio.to_thread(self._read_page, scan_cursor, None)
                 if not page:
@@ -670,6 +820,7 @@ class HybridEventBus:
         if sub.safe_id is None:
             if ev.event_id <= 1:
                 sub.safe_id = 0
+                sub.high_water_id = 0
             else:
                 low_init = max(0, ev.event_id - _LOOKBACK_WINDOW - 1)
                 between_init = self._load_events_between(low_init, ev.event_id)
@@ -678,30 +829,41 @@ class HybridEventBus:
                 existing_init = {row.event_id for row in between_init}
                 missing_init = [eid for eid in range(low_init + 1, ev.event_id) if eid not in existing_init]
                 sub.safe_id = (missing_init[0] - 1) if missing_init else low_init
-        if sub.safe_id is not None and ev.event_id > sub.safe_id + 1:
-            low = max(sub.safe_id, ev.event_id - _LOOKBACK_WINDOW - 1)
-            missing_from_cache = any(
-                eid not in self._recent_events_by_id
-                and eid not in sub.delivered_above
-                and eid not in sub.skipped_above
-                for eid in range(low + 1, ev.event_id)
-            )
-            if missing_from_cache:
-                for row in self._load_events_between(low, ev.event_id):
-                    self._record_committed_event(row)
-            skippable_ids: set[int] = set()
-            for eid in range(low + 1, ev.event_id):
-                if eid in sub.delivered_above or eid in sub.skipped_above:
-                    continue
-                cached = self._recent_events_by_id.get(eid)
-                if cached is not None and not sub.matches_event(cached):
-                    skippable_ids.add(eid)
-        else:
-            skippable_ids = set()
+                sub.high_water_id = sub.safe_id
+        scan_truncated = False
+        skippable_ids: set[int] = set()
+        if sub.safe_id is not None:
+            scan_floor = max(sub.safe_id, sub.high_water_id)
+            if ev.event_id > scan_floor + 1:
+                if ev.event_id - scan_floor - 1 > _MAX_SCAN_WINDOW:
+                    scan_truncated = True
+                    low = ev.event_id - _MAX_SCAN_WINDOW - 1
+                else:
+                    low = scan_floor
+                missing_from_cache = any(
+                    eid not in self._recent_events_by_id
+                    and eid not in sub.delivered_above
+                    and eid not in sub.skipped_above
+                    for eid in range(low + 1, ev.event_id)
+                )
+                if missing_from_cache:
+                    for row in self._load_events_between(low, ev.event_id):
+                        self._record_committed_event(row)
+                for eid in range(low + 1, ev.event_id):
+                    if eid in sub.delivered_above or eid in sub.skipped_above:
+                        continue
+                    cached = self._recent_events_by_id.get(eid)
+                    if cached is not None and not sub.matches_event(cached):
+                        skippable_ids.add(eid)
+            for gid in sub.gap_first_seen:
+                cached_gap = self._recent_events_by_id.get(gid)
+                if cached_gap is not None and not sub.matches_event(cached_gap):
+                    skippable_ids.add(gid)
         return sub.advance_cursor_for_event(
             ev.event_id,
             skippable_ids=skippable_ids,
             track_gaps=True,
+            scan_truncated=scan_truncated,
         )
 
     async def resync_from_sql(self, sub: _Subscriber, from_id: int) -> AsyncIterator[DomainEvent]:
@@ -744,8 +906,11 @@ class HybridEventBus:
                     continue
                 if event.event_id in cursor.ack_ids:
                     continue
-                if sub.matches_event(event) and sub.mark_seen(event.event_uid):
-                    yield event
+                if sub.matches_event(event):
+                    if sub.mark_seen(event.event_uid):
+                        yield event
+                else:
+                    sub.record_non_matching(event.event_id)
             if len(page) < _REPLAY_PAGE_SIZE:
                 return
             scan_cursor = page[-1].event_id

@@ -788,3 +788,157 @@ async def test_sse_round2_slow_tx_overflow_and_fail_closed_delivery(
         assert got_eid == 505
     finally:
         await s5d.aclose()
+
+
+@pytest.mark.asyncio
+async def test_sse_round3_range_cursor_beyond_50_and_resync_event(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    """Regression tests for residual SSE #3: gaps survive >50 events with range cursors + resync signal."""
+    import json as _json
+
+    from oncue.api.routes.integrations import stream_scope_events
+    from oncue.infra.event_bus import _MAX_CONSECUTIVE_OVERFLOWS, _MAX_TRACKED_GAP_SPAN
+
+    def _insert_ev(eid: int, scope_id: str, target_uid: str) -> DomainEvent:
+        now = fixed_clock.now()
+        uid = f"evt_r3_{eid}"
+        with sqlite_uow_factory() as uow:
+            uow._conn.execute(  # type: ignore[attr-defined]
+                """
+                INSERT INTO domain_events (
+                  event_id, event_uid, event_type, schema_version, occurred_at,
+                  scope_id, actor_id, target_user_ids_json, payload_json
+                ) VALUES (?, ?, 'task.updated', 1, ?, ?, NULL, ?, '{}')
+                """,
+                (eid, uid, now.isoformat(), scope_id, f'["{target_uid}"]'),
+            )
+            uow.commit()
+        return DomainEvent(
+            event_id=eid,
+            event_uid=uid,
+            event_type="task.updated",
+            schema_version=1,
+            occurred_at=now,
+            scope_id=scope_id,
+            actor_id=None,
+            target_user_ids=(target_uid,),
+            payload={},
+        )
+
+    def _parse_sse(frame: str) -> tuple[str | None, str, dict]:
+        cid: str | None = None
+        etype = ""
+        data: dict = {}
+        for line in frame.splitlines():
+            if line.startswith("id: "):
+                cid = line[4:]
+            elif line.startswith("event: "):
+                etype = line[7:]
+            elif line.startswith("data: "):
+                data = _json.loads(line[6:])
+        return cid, etype, data
+
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
+    u, _ = auth.register_user(username="sser3", display_name="SSE3", password="password123")
+    _, tok_raw = auth.login(username_or_email="sser3", password="password123")
+    p_user = auth.authenticate_bearer_or_session(tok_raw)
+    sc = scope_svc.create_scope(p_user, name="SSE Scope 3", scope_id="sc_sse_3")
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    req = SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
+    container = SimpleNamespace(event_bus=bus, auth_service=auth, uow_factory=sqlite_uow_factory, clock=fixed_clock)
+
+    # Gap 101 stays tracked cleanly through 151, 152, and 180 (compact inclusive range)
+    _insert_ev(100, sc.scope_id, u.user_id)
+    evs_102_180 = [_insert_ev(eid, sc.scope_id, u.user_id) for eid in range(102, 181)]
+    cur_151 = ""
+    cur_152 = ""
+    cur_180 = ""
+    async with bus.subscribe_managed(user_id=u.user_id, scope_id=sc.scope_id, after_event_id="100") as (_, sub):
+        for ev in evs_102_180:
+            cur = bus.format_event_cursor(sub, ev)
+            if ev.event_id == 151:
+                cur_151 = cur
+            elif ev.event_id == 152:
+                cur_152 = cur
+            elif ev.event_id == 180:
+                cur_180 = cur
+    assert cur_151 == "100:102-151"
+    assert cur_152 == "100:102-152"
+    assert cur_180 == "100:102-180"
+
+    # Delayed 101 commits later -> reconnect from "100:102-180" replays 101 and collapses cursor to "180"
+    _insert_ev(101, sc.scope_id, u.user_id)
+    async with bus.subscribe_managed(
+        user_id=u.user_id, scope_id=sc.scope_id, after_event_id=cur_180
+    ) as (backlog, sub_rec):
+        got = [ev async for ev in backlog]
+        assert [ev.event_id for ev in got] == [101]
+        assert bus.format_event_cursor(sub_rec, got[0]) == "180"
+
+    # Multi-range cursor parses and replays both holes without re-emitting acked IDs
+    multi = parse_replay_cursor("100:102-150,152-180")
+    assert multi is not None and multi.format() == "100:102-150,152-180"
+    assert 101 not in multi.ack_ids and 150 in multi.ack_ids and 151 not in multi.ack_ids and 180 in multi.ack_ids
+
+    # Reconnect with non-matching gap 101 collapses cleanly via record_non_matching
+    _insert_ev(200, sc.scope_id, u.user_id)
+    _insert_ev(201, "sc_other_r3", "nobody")
+    _insert_ev(202, sc.scope_id, u.user_id)
+    async with bus.subscribe_managed(
+        user_id=u.user_id, scope_id=sc.scope_id, after_event_id="200:202"
+    ) as (backlog_nm, sub_nm):
+        got_nm = [ev async for ev in backlog_nm]
+        assert got_nm == []
+        sub_nm.record_non_matching(201)
+        assert sub_nm.safe_id == 202
+
+    # Exceeding _MAX_TRACKED_GAP_SPAN emits stream.resync_required BEFORE the jumped cursor frame
+    far_id = 300 + _MAX_TRACKED_GAP_SPAN + 50
+    _insert_ev(300, sc.scope_id, u.user_id)
+    _insert_ev(far_id, sc.scope_id, u.user_id)
+    resp_far = await stream_scope_events(
+        scope_id=sc.scope_id,
+        request=req,
+        after_event_id="300:302",
+        last_event_id=None,
+        principal=p_user,
+        container=container,
+    )
+    s_far = resp_far.body_iterator
+    try:
+        f1 = await asyncio.wait_for(anext(s_far), timeout=3)
+        f2 = await asyncio.wait_for(anext(s_far), timeout=3)
+        id1, type1, data1 = _parse_sse(f1)
+        id2, type2, data2 = _parse_sse(f2)
+        assert id1 is None and type1 == "stream.resync_required"
+        assert data1["payload"]["reason"] in {"gap_window_exceeded", "scan_window_exceeded"}
+        assert type2 == "task.updated" and data2["event_id"] == far_id and id2 is not None
+    finally:
+        await s_far.aclose()
+
+    # Exceeding _MAX_CONSECUTIVE_OVERFLOWS emits stream.resync_required(reason='queue_overflow') before closing
+    resp_ov = await stream_scope_events(
+        scope_id=sc.scope_id,
+        request=req,
+        after_event_id=str(far_id),
+        last_event_id=None,
+        principal=p_user,
+        container=container,
+    )
+    s_ov = resp_ov.body_iterator
+    try:
+        next_ov = asyncio.create_task(anext(s_ov))
+        await asyncio.sleep(0.05)
+        for sub_ov in bus._subs:
+            sub_ov.consecutive_overflows = _MAX_CONSECUTIVE_OVERFLOWS
+            sub_ov.resync_event.set()
+        f_ov = await asyncio.wait_for(next_ov, timeout=3)
+        ov_id, ov_type, ov_data = _parse_sse(f_ov)
+        assert ov_id is None and ov_type == "stream.resync_required"
+        assert ov_data["payload"]["reason"] == "queue_overflow"
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(anext(s_ov), timeout=3)
+    finally:
+        await s_ov.aclose()

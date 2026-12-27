@@ -52,6 +52,23 @@ export function useRealtimeEvents(userId: string | undefined) {
       }, 80);
     };
 
+    const refreshFullSnapshot = () => {
+      refresh(
+        "capabilities",
+        "me",
+        "scopes",
+        "members-all",
+        "organizations",
+        "my-invites",
+        "tokens",
+        "my-schedule",
+        "my-inbox",
+        "scope-schedule",
+        "my-facts",
+        "notifications"
+      );
+    };
+
     const connect = () => {
       if (closed) return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -78,7 +95,7 @@ export function useRealtimeEvents(userId: string | undefined) {
         setSseNotice(null);
         if (hadDisconnect) {
           hadDisconnect = false;
-          refresh("my-schedule", "my-inbox", "scope-schedule", "my-facts", "notifications");
+          refreshFullSnapshot();
         }
       };
 
@@ -113,6 +130,9 @@ export function useRealtimeEvents(userId: string | undefined) {
             parsed.event_type === "run.interrupted"
           ) {
             setLiveStage(null);
+          } else if (parsed.event_type === "stream.resync_required") {
+            refreshFullSnapshot();
+            return;
           } else if (parsed.event_type === "instance.settings_updated") {
             refresh("capabilities", "admin");
             return;
@@ -232,6 +252,7 @@ export function useRealtimeEvents(userId: string | undefined) {
         "notification.created",
         "instance.settings_updated",
         "billing.updated",
+        "stream.resync_required",
       ];
       for (const et of eventTypes) {
         connection.addEventListener(et, handleEvent as EventListener);
