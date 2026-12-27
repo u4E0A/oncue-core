@@ -57,11 +57,21 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
   const subjectKeyRef = useRef(subjectKey);
   const selectedCurrencyRef = useRef(selectedCurrency);
   const loadSeqRef = useRef(0);
-  const plansSeqRef = useRef(0);
+  const catalogSeqRef = useRef(0);
   const quoteSeqRef = useRef(0);
   const checkoutSeqRef = useRef(0);
+  const activeSubmitRef = useRef<{ kind: "quote" | "checkout"; seq: number } | null>(null);
   subjectKeyRef.current = subjectKey;
   selectedCurrencyRef.current = selectedCurrency;
+
+  const invalidateQuoteState = useCallback(() => {
+    quoteSeqRef.current++;
+    setPendingQuote(null);
+    if (activeSubmitRef.current?.kind === "quote") {
+      activeSubmitRef.current = null;
+      setSubmittingPlanId(null);
+    }
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -75,6 +85,7 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
   const loadData = useCallback(
     async (currencyOverride?: string, targetKey = subjectKey) => {
       const seq = ++loadSeqRef.current;
+      const catalogSeq = ++catalogSeqRef.current;
       const st: SubjectType = targetKey === "user" ? "user" : "organization";
       try {
         const sumPromise =
@@ -85,33 +96,44 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
             return;
           }
           setSummary(sumRes);
-          setCatalog(null);
+          if (catalogSeqRef.current === catalogSeq) {
+            setCatalog(null);
+          }
           return;
         }
         const [sumRes, planRes] = await Promise.all([
           sumPromise,
           billingApi.listPlans(currencyOverride, st),
         ]);
-        if (!mountedRef.current || loadSeqRef.current !== seq || subjectKeyRef.current !== targetKey) {
+        if (!mountedRef.current || subjectKeyRef.current !== targetKey) {
           return;
         }
-        setSummary(sumRes);
-        setCatalog(planRes);
-        const curCandidate = currencyOverride || selectedCurrencyRef.current;
-        const enabledCodes = new Set((planRes.enabled_currencies || []).map((c) => c.code));
-        const nextCur =
-          curCandidate && (enabledCodes.size === 0 || enabledCodes.has(curCandidate))
-            ? curCandidate
-            : planRes.default_currency || "CNY";
-        setSelectedCurrency(nextCur);
-        const validChannels = planRes.channels.filter((c) =>
-          c.supported_currencies.includes(nextCur)
-        );
-        setSelectedChannel((prev) =>
-          validChannels.some((c) => c.channel_id === prev)
-            ? prev
-            : validChannels[0]?.channel_id || ""
-        );
+        if (loadSeqRef.current === seq) {
+          setSummary(sumRes);
+        }
+        if (catalogSeqRef.current === catalogSeq) {
+          setCatalog(planRes);
+          const prevCur = selectedCurrencyRef.current;
+          const curCandidate = currencyOverride || prevCur;
+          const enabledCodes = new Set((planRes.enabled_currencies || []).map((c) => c.code));
+          const nextCur =
+            curCandidate && (enabledCodes.size === 0 || enabledCodes.has(curCandidate))
+              ? curCandidate
+              : planRes.default_currency || "CNY";
+          if (nextCur !== prevCur) {
+            invalidateQuoteState();
+          }
+          selectedCurrencyRef.current = nextCur;
+          setSelectedCurrency(nextCur);
+          const validChannels = planRes.channels.filter((c) =>
+            c.supported_currencies.includes(nextCur)
+          );
+          setSelectedChannel((prev) =>
+            validChannels.some((c) => c.channel_id === prev)
+              ? prev
+              : validChannels[0]?.channel_id || ""
+          );
+        }
       } catch (err) {
         if (!mountedRef.current || loadSeqRef.current !== seq || subjectKeyRef.current !== targetKey) {
           return;
@@ -126,14 +148,15 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
         }
       }
     },
-    [pushToast, subMgmtEnabled, subjectKey, t]
+    [invalidateQuoteState, pushToast, subMgmtEnabled, subjectKey, t]
   );
 
   const handleSubjectChange = useCallback((nextKey: string) => {
     loadSeqRef.current++;
-    plansSeqRef.current++;
+    catalogSeqRef.current++;
     quoteSeqRef.current++;
     checkoutSeqRef.current++;
+    activeSubmitRef.current = null;
     subjectKeyRef.current = nextKey;
     setSubjectKey(nextKey);
     setSummary(null);
@@ -147,9 +170,8 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    quoteSeqRef.current++;
+    invalidateQuoteState();
     setLoading(true);
-    setPendingQuote(null);
     api
       .listOrganizations()
       .then((res) => {
@@ -175,7 +197,7 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
     return () => {
       cancelled = true;
     };
-  }, [open, loadData, handleSubjectChange, subjectKey, billingSyncTick]);
+  }, [open, loadData, handleSubjectChange, invalidateQuoteState, subjectKey, billingSyncTick]);
 
   // Poll QR checkout order status every 3s while pending modal is open
   useEffect(() => {
@@ -243,27 +265,31 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
   }, [activeCheckout, loadData, onChanged, pushToast, t]);
 
   const handleCycleChange = (nextCycle: "monthly" | "yearly") => {
-    quoteSeqRef.current++;
+    invalidateQuoteState();
     setBillingCycle(nextCycle);
-    setPendingQuote(null);
   };
 
   const handleCurrencyChange = async (cur: string) => {
-    const seq = ++plansSeqRef.current;
-    quoteSeqRef.current++;
+    const catalogSeq = ++catalogSeqRef.current;
+    invalidateQuoteState();
     const reqSubject = subjectKeyRef.current;
     const reqSubjectType: SubjectType = reqSubject === "user" ? "user" : "organization";
     selectedCurrencyRef.current = cur;
     setSelectedCurrency(cur);
-    setPendingQuote(null);
     if (!subMgmtEnabled) return;
     try {
       const planRes = await billingApi.listPlans(cur, reqSubjectType);
       if (
         !mountedRef.current ||
-        plansSeqRef.current !== seq ||
-        subjectKeyRef.current !== reqSubject
+        catalogSeqRef.current !== catalogSeq ||
+        subjectKeyRef.current !== reqSubject ||
+        selectedCurrencyRef.current !== cur
       ) {
+        return;
+      }
+      const enabledCodes = new Set((planRes.enabled_currencies || []).map((c) => c.code));
+      if (enabledCodes.size > 0 && !enabledCodes.has(cur)) {
+        void loadData(undefined, reqSubject);
         return;
       }
       setCatalog(planRes);
@@ -291,6 +317,7 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
     }
 
     const seq = ++quoteSeqRef.current;
+    activeSubmitRef.current = { kind: "quote", seq };
     setPendingQuote(null);
     setSubmittingPlanId(plan.plan_id);
     try {
@@ -322,7 +349,12 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
         tone: "warn",
       });
     } finally {
-      if (mountedRef.current && quoteSeqRef.current === seq) {
+      if (
+        mountedRef.current &&
+        activeSubmitRef.current?.kind === "quote" &&
+        activeSubmitRef.current.seq === seq
+      ) {
+        activeSubmitRef.current = null;
         setSubmittingPlanId(null);
       }
     }
@@ -347,6 +379,7 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
     const reqCycle = quote.billing_cycle;
     const reqCurrency = quote.currency;
     const seq = ++checkoutSeqRef.current;
+    activeSubmitRef.current = { kind: "checkout", seq };
     setSubmittingPlanId(plan.plan_id);
     try {
       const idemKey = `chk_${reqSubjectType}_${plan.plan_id}_${reqCycle}_${reqCurrency}_${Date.now()}`;
@@ -412,7 +445,12 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
         tone: "warn",
       });
     } finally {
-      if (mountedRef.current && checkoutSeqRef.current === seq) {
+      if (
+        mountedRef.current &&
+        activeSubmitRef.current?.kind === "checkout" &&
+        activeSubmitRef.current.seq === seq
+      ) {
+        activeSubmitRef.current = null;
         setSubmittingPlanId(null);
       }
     }

@@ -1008,4 +1008,421 @@ describe("Audit fixes #17-#19 (Organizations & Billing Quote UI)", () => {
     expect(screen.getByText(/Ghost/)).toBeTruthy();
     window.history.replaceState({}, "", "/");
   });
+
+  it("clears submitting state immediately when a quote is invalidated and prevents stale quotes from clearing newer submissions", async () => {
+    const baseSettings = {
+      default_currency: "CNY",
+      enabled_currencies: [{ code: "CNY", symbol: "¥", name: "CNY", minor_unit: 2, enabled: true }],
+      enforcement_enabled: true,
+      subscription_management_enabled: true,
+      checkout_enabled: true,
+      grace_period_days: 3,
+      contact_email: "",
+      invoice_note: "",
+    };
+    vi.spyOn(api, "listOrganizations").mockResolvedValue({ items: [] });
+    vi.spyOn(billingApi, "getMe").mockResolvedValue({
+      settings: baseSettings,
+      subscription: {
+        subscription_id: null,
+        subject_type: "user",
+        subject_id: "u_1",
+        plan_id: "free",
+        plan_name: "Free",
+        billing_cycle: "manual",
+        status: "free",
+        channel_id: "",
+        external_subscription_active: false,
+        current_period_start: null,
+        current_period_end: null,
+        cancel_at_period_end: false,
+      },
+      entitlement: {
+        subject_type: "user",
+        subject_id: "u_1",
+        plan_id: "free",
+        plan_name: "Free",
+        subscription_status: "free",
+        daily_ai_limit: 20,
+        used_ai_today: 0,
+        remaining_ai_today: 20,
+        max_team_members: 5,
+        max_org_seats: null,
+        max_free_orgs: 2,
+        max_attachment_bytes: 10485760,
+        max_storage_bytes: 209715200,
+        used_storage_bytes: 0,
+      },
+      orders: [],
+    });
+    vi.spyOn(billingApi, "listPlans").mockResolvedValue({
+      default_currency: "CNY",
+      enabled_currencies: [{ code: "CNY", symbol: "¥", name: "CNY", minor_unit: 2, enabled: true }],
+      enforcement_enabled: true,
+      subscription_management_enabled: true,
+      checkout_enabled: true,
+      plans: [
+        {
+          plan_id: "plan_a",
+          subject_type: "user",
+          display_name: "Alpha",
+          description: "",
+          currency: "CNY",
+          monthly_price_cents: 3900,
+          yearly_price_cents: 39000,
+          pricing_overrides: {},
+          gateway_price_map: {},
+          daily_ai_limit: 200,
+          max_team_members: 10,
+          max_org_seats: null,
+          max_free_orgs: 2,
+          max_attachment_bytes: 52428800,
+          max_storage_bytes: 5368709120,
+          features: [],
+          is_active: true,
+          is_default_free: false,
+          sort_order: 10,
+        },
+        {
+          plan_id: "plan_b",
+          subject_type: "user",
+          display_name: "Beta",
+          description: "",
+          currency: "CNY",
+          monthly_price_cents: 7900,
+          yearly_price_cents: 79000,
+          pricing_overrides: {},
+          gateway_price_map: {},
+          daily_ai_limit: 500,
+          max_team_members: 30,
+          max_org_seats: null,
+          max_free_orgs: 2,
+          max_attachment_bytes: 104857600,
+          max_storage_bytes: 10737418240,
+          features: [],
+          is_active: true,
+          is_default_free: false,
+          sort_order: 20,
+        },
+      ],
+      channels: [
+        {
+          channel_id: "stripe",
+          display_name: "Stripe",
+          environment: "sandbox",
+          supported_currencies: ["CNY"],
+          checkout_mode: "redirect",
+        },
+      ],
+    });
+
+    const quoteResolvers: Array<(val: Awaited<ReturnType<typeof billingApi.quoteCheckout>>) => void> = [];
+    vi.spyOn(billingApi, "quoteCheckout").mockImplementation(
+      () =>
+        new Promise((res) => {
+          quoteResolvers.push(res);
+        }) as ReturnType<typeof billingApi.quoteCheckout>
+    );
+
+    const makeQuoteRes = (planId: string, planName: string, cycle: "monthly" | "yearly") => ({
+      quote: {
+        eligible: true,
+        subject_type: "user" as const,
+        subject_id: "u_1",
+        plan_id: planId,
+        plan_name: planName,
+        billing_cycle: cycle,
+        order_kind: "new" as const,
+        currency: "CNY",
+        standard_price_cents: 3900,
+        credit_applied_cents: 0,
+        amount_cents: 3900,
+        current_plan_id: "free",
+        current_plan_name: "Free",
+        current_billing_cycle: "manual" as const,
+        current_period_end: null,
+        projected_period_start: "2026-12-27T00:00:00Z",
+        projected_period_end: "2027-01-26T00:00:00Z",
+        next_renewal_price_cents: 3900,
+        quota_decreases: [],
+        requires_quota_decrease_ack: false,
+        scheduled_segments_count: 0,
+        reason_code: null,
+        reason_message: null,
+        quote_snapshot_hash: `v1.9999999999.${planId}.${cycle}`,
+        expires_at: "2026-12-27T01:00:00Z",
+        credit_items: [],
+      },
+    });
+
+    const caps = {
+      api_version: "v1",
+      server_version: "0.4.1",
+      initialized: true,
+      registration_open: true,
+      storage_backend: "local",
+      llm_configured: false,
+      llm_roles: {},
+      commercial: {
+        edition: "commercial" as const,
+        billing_enabled: true,
+        subscription_management: true,
+        checkout_enabled: true,
+        quota_enforcement_enabled: true,
+        extensions: [],
+      },
+    };
+    const { rerender } = render(<BillingTab open capabilities={caps} onChanged={() => {}} />);
+    const buttonsBefore = await screen.findAllByRole("button", {
+      name: /Select plan|Subscribe|立即开通|选择此方案/,
+    });
+    expect(buttonsBefore).toHaveLength(2);
+
+    // Start quote on Alpha, then switch cycle before it resolves -> Alpha re-enables immediately
+    fireEvent.click(buttonsBefore[0]);
+    expect((buttonsBefore[0] as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Yearly|按年/ }));
+    await waitFor(() => {
+      const enabledBtns = screen.getAllByRole("button", {
+        name: /Select plan|Subscribe|立即开通|选择此方案/,
+      });
+      expect(enabledBtns).toHaveLength(2);
+      expect((enabledBtns[0] as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    // Start quote on Beta while Alpha's stale quote is still pending
+    const buttonsYearly = screen.getAllByRole("button", {
+      name: /Select plan|Subscribe|立即开通|选择此方案/,
+    });
+    fireEvent.click(buttonsYearly[1]);
+    expect((buttonsYearly[1] as HTMLButtonElement).disabled).toBe(true);
+
+    // Resolve stale Alpha quote -> must not open modal or clear Beta's submitting state
+    await act(async () => {
+      quoteResolvers[0](makeQuoteRes("plan_a", "Alpha", "monthly"));
+    });
+    expect(screen.queryByRole("button", { name: /Confirm & pay|确认并支付/ })).toBeNull();
+    expect((buttonsYearly[1] as HTMLButtonElement).disabled).toBe(true);
+
+    // Resolve Beta quote -> opens Beta quote modal and clears submitting state
+    await act(async () => {
+      quoteResolvers[1](makeQuoteRes("plan_b", "Beta", "yearly"));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Confirm & pay|确认并支付/ })).toBeTruthy();
+      expect(screen.getByText(/Beta（新购）|Beta \(New/)).toBeTruthy();
+      expect((buttonsYearly[1] as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    // Bumping billingSyncTick during an in-flight quote also re-enables the button immediately
+    fireEvent.click(buttonsYearly[0]);
+    expect((buttonsYearly[0] as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      useUIStore.getState().bumpBillingSync();
+    });
+    rerender(<BillingTab open capabilities={caps} onChanged={() => {}} />);
+    await waitFor(() => {
+      const btnsAfterSync = screen.getAllByRole("button", {
+        name: /Select plan|Subscribe|立即开通|选择此方案/,
+      });
+      expect(btnsAfterSync).toHaveLength(2);
+      expect((btnsAfterSync[0] as HTMLButtonElement).disabled).toBe(false);
+    });
+    await act(async () => {
+      quoteResolvers[2](makeQuoteRes("plan_a", "Alpha", "yearly"));
+    });
+    expect(screen.queryByRole("button", { name: /Confirm & pay|确认并支付/ })).toBeNull();
+  });
+
+  it("unifies catalog sequencing so stale currency or loadData listPlans responses never overwrite newer prices or channels", async () => {
+    const currencies = [
+      { code: "CNY", symbol: "¥", name: "CNY", minor_unit: 2, enabled: true },
+      { code: "USD", symbol: "$", name: "USD", minor_unit: 2, enabled: true },
+    ];
+    const baseSettings = {
+      default_currency: "CNY",
+      enabled_currencies: currencies,
+      enforcement_enabled: true,
+      subscription_management_enabled: true,
+      checkout_enabled: true,
+      grace_period_days: 3,
+      contact_email: "",
+      invoice_note: "",
+    };
+    const makeCatalog = (usdCents: number, channels: Array<{ channel_id: string; display_name: string; supported_currencies: string[] }>) => ({
+      default_currency: "CNY",
+      enabled_currencies: currencies,
+      enforcement_enabled: true,
+      subscription_management_enabled: true,
+      checkout_enabled: true,
+      plans: [
+        {
+          plan_id: "pro",
+          subject_type: "user" as const,
+          display_name: "Pro",
+          description: "",
+          currency: "CNY",
+          monthly_price_cents: 3900,
+          yearly_price_cents: 39000,
+          pricing_overrides: {
+            USD: { monthly_price_cents: usdCents, yearly_price_cents: usdCents * 10 },
+          },
+          gateway_price_map: {},
+          daily_ai_limit: 300,
+          max_team_members: 20,
+          max_org_seats: null,
+          max_free_orgs: 2,
+          max_attachment_bytes: 52428800,
+          max_storage_bytes: 5368709120,
+          features: [],
+          is_active: true,
+          is_default_free: false,
+          sort_order: 10,
+        },
+      ],
+      channels: channels.map((ch) => ({
+        ...ch,
+        environment: "sandbox" as const,
+        checkout_mode: "redirect" as const,
+      })),
+    });
+
+    vi.spyOn(api, "listOrganizations").mockResolvedValue({ items: [] });
+    vi.spyOn(billingApi, "getMe").mockResolvedValue({
+      settings: baseSettings,
+      subscription: {
+        subscription_id: null,
+        subject_type: "user",
+        subject_id: "u_1",
+        plan_id: "free",
+        plan_name: "Free",
+        billing_cycle: "manual",
+        status: "free",
+        channel_id: "",
+        external_subscription_active: false,
+        current_period_start: null,
+        current_period_end: null,
+        cancel_at_period_end: false,
+      },
+      entitlement: {
+        subject_type: "user",
+        subject_id: "u_1",
+        plan_id: "free",
+        plan_name: "Free",
+        subscription_status: "free",
+        daily_ai_limit: 20,
+        used_ai_today: 0,
+        remaining_ai_today: 20,
+        max_team_members: 5,
+        max_org_seats: null,
+        max_free_orgs: 2,
+        max_attachment_bytes: 10485760,
+        max_storage_bytes: 209715200,
+        used_storage_bytes: 0,
+      },
+      orders: [],
+    });
+
+    let resolveStaleCurrency!: (val: Awaited<ReturnType<typeof billingApi.listPlans>>) => void;
+    let resolveStaleLoadData!: (val: Awaited<ReturnType<typeof billingApi.listPlans>>) => void;
+    let callIdx = 0;
+    vi.spyOn(billingApi, "listPlans").mockImplementation(() => {
+      callIdx++;
+      if (callIdx === 1) {
+        // Initial loadData (CNY)
+        return Promise.resolve(
+          makeCatalog(600, [
+            { channel_id: "alipay", display_name: "Alipay", supported_currencies: ["CNY"] },
+            { channel_id: "stripe", display_name: "Stripe", supported_currencies: ["CNY", "USD"] },
+          ])
+        );
+      }
+      if (callIdx === 2) {
+        // Forward race: delayed currency switch to USD ($6.00)
+        return new Promise((res) => {
+          resolveStaleCurrency = res;
+        }) as ReturnType<typeof billingApi.listPlans>;
+      }
+      if (callIdx === 3) {
+        // Newer loadData after billingSyncTick ($9.00)
+        return Promise.resolve(
+          makeCatalog(900, [
+            { channel_id: "stripe", display_name: "Stripe", supported_currencies: ["CNY", "USD"] },
+          ])
+        );
+      }
+      if (callIdx === 4) {
+        // Reverse race: delayed loadData ($5.00, CNY-only Alipay)
+        return new Promise((res) => {
+          resolveStaleLoadData = res;
+        }) as ReturnType<typeof billingApi.listPlans>;
+      }
+      // Newer currency switch to USD ($12.00, Stripe)
+      return Promise.resolve(
+        makeCatalog(1200, [
+          { channel_id: "stripe", display_name: "Stripe", supported_currencies: ["USD"] },
+        ])
+      );
+    });
+
+    const caps = {
+      api_version: "v1",
+      server_version: "0.4.1",
+      initialized: true,
+      registration_open: true,
+      storage_backend: "local",
+      llm_configured: false,
+      llm_roles: {},
+      commercial: {
+        edition: "commercial" as const,
+        billing_enabled: true,
+        subscription_management: true,
+        checkout_enabled: true,
+        quota_enforcement_enabled: true,
+        extensions: [],
+      },
+    };
+    const { rerender } = render(<BillingTab open capabilities={caps} onChanged={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/¥39\.00/)).toBeTruthy());
+
+    // Forward race: currency switch -> delayed $6.00; billingSyncTick -> $9.00; stale $6.00 arrives
+    fireEvent.click(screen.getByRole("combobox", { name: /Currency|币种/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /USD/ }));
+    await act(async () => {
+      useUIStore.getState().bumpBillingSync();
+    });
+    rerender(<BillingTab open capabilities={caps} onChanged={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/\$9\.00/)).toBeTruthy());
+
+    await act(async () => {
+      resolveStaleCurrency(
+        makeCatalog(600, [
+          { channel_id: "stripe", display_name: "Stripe", supported_currencies: ["CNY", "USD"] },
+        ])
+      );
+    });
+    expect(screen.getByText(/\$9\.00/)).toBeTruthy();
+    expect(screen.queryByText(/\$6\.00/)).toBeNull();
+
+    // Reverse race: loadData -> delayed $5.00 CNY-only; currency switch -> $12.00 USD/Stripe; stale loadData arrives
+    await act(async () => {
+      useUIStore.getState().bumpBillingSync();
+    });
+    rerender(<BillingTab open capabilities={caps} onChanged={() => {}} />);
+    fireEvent.click(screen.getByRole("combobox", { name: /Currency|币种/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /USD/ }));
+    await waitFor(() => expect(screen.getByText(/\$12\.00/)).toBeTruthy());
+    expect(screen.getByRole("combobox", { name: /Payment|支付/ }).textContent).toContain("Stripe");
+
+    await act(async () => {
+      resolveStaleLoadData(
+        makeCatalog(500, [
+          { channel_id: "alipay", display_name: "Alipay", supported_currencies: ["CNY"] },
+        ])
+      );
+    });
+    expect(screen.getByText(/\$12\.00/)).toBeTruthy();
+    expect(screen.queryByText(/\$5\.00/)).toBeNull();
+    expect(screen.getByRole("combobox", { name: /Payment|支付/ }).textContent).toContain("Stripe");
+  });
 });
