@@ -21,6 +21,8 @@ import { BillingCurrenciesPanel } from "./billing/BillingCurrenciesPanel";
 import { BillingOrdersSubsPanel } from "./billing/BillingOrdersSubsPanel";
 import { BillingPlansPanel } from "./billing/BillingPlansPanel";
 import {
+  parseMibBytes,
+  parseSortOrder,
   planPrices,
   type BillingSubTab,
   type ChannelDraft,
@@ -254,19 +256,25 @@ export function BillingTab({ syncTick, onMutated }: BillingTabProps) {
         max_team_members: planForm.max_team_members.trim() ? Number(planForm.max_team_members) : null,
         max_org_seats: planForm.max_org_seats.trim() ? Number(planForm.max_org_seats) : null,
         max_free_orgs: planForm.max_free_orgs.trim() ? Number(planForm.max_free_orgs) : null,
-        max_attachment_bytes: planForm.max_attachment_mb.trim()
-          ? Math.round(Number(planForm.max_attachment_mb) * 1024 * 1024)
-          : null,
-        max_storage_bytes: planForm.max_storage_mb.trim()
-          ? Math.round(Number(planForm.max_storage_mb) * 1024 * 1024)
-          : null,
+        max_attachment_bytes: parseMibBytes(
+          planForm.max_attachment_mb,
+          planForm.initial_max_attachment_mb,
+          planForm.orig_max_attachment_bytes,
+          t("billing.form.maxAttachMb")
+        ),
+        max_storage_bytes: parseMibBytes(
+          planForm.max_storage_mb,
+          planForm.initial_max_storage_mb,
+          planForm.orig_max_storage_bytes,
+          t("billing.form.maxStorageMb")
+        ),
         features: planForm.features_text
           .split("\n")
           .map((s) => s.trim())
           .filter(Boolean),
-        is_active: planForm.is_active,
+        is_active: planForm.is_default_free ? true : planForm.is_active,
         is_default_free: planForm.is_default_free,
-        sort_order: Number(planForm.sort_order) || 50,
+        sort_order: parseSortOrder(planForm.sort_order, t("billing.form.sortOrder")),
       };
 
       if (planForm.creating) {

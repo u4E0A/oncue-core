@@ -15,6 +15,8 @@ def request_reschedule(ctx: ActionContext) -> None:
     data = ctx.data
     task.state = TaskState.CONFLICT
     ctx.save()
+    ctx.uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", ctx.now)
+    ctx.uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", ctx.now)
     ctx.emit(
         "task.state_changed",
         {

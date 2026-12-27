@@ -232,7 +232,8 @@ def _broadcast_announcement(
     actor: User,
     settings: InstanceSettings,
     now: datetime,
-) -> None:
+) -> str:
+    broadcast_id = id_gen.new_id("bcast")
     active_users = [u for u in uow.users.list_all() if not u.is_disabled]
     notifications: list[UserNotification] = []
     for u in active_users:
@@ -246,6 +247,7 @@ def _broadcast_announcement(
                 title=t("notif.site_announcement.title", locale=loc),
                 body=settings.announcement_banner,
                 detail={
+                    "broadcast_id": broadcast_id,
                     "site_name": settings.site_name or "OnCue",
                     "updated_by": f"@{actor.username}",
                 },
@@ -254,6 +256,7 @@ def _broadcast_announcement(
         )
     if notifications:
         uow.notifications.create_user_notifications_bulk(notifications)
+    return broadcast_id
 
 
 class AdminSettingsMixin:
@@ -473,8 +476,9 @@ class AdminSettingsMixin:
                     and "announcement_banner" in tracker.changed
                     and bool(settings.announcement_banner)
                 )
+                banner_broadcast_id: str | None = None
                 if banner_announced:
-                    _broadcast_announcement(uow, self._id_gen, actor, settings, now)
+                    banner_broadcast_id = _broadcast_announcement(uow, self._id_gen, actor, settings, now)
                 joiner = "、" if audit_locale == "zh-CN" else "; "
                 append_audit_log(
                     uow,
@@ -513,6 +517,7 @@ class AdminSettingsMixin:
                             event_type="notification.created",
                             now=now,
                             payload={
+                                "broadcast_id": banner_broadcast_id,
                                 "category": "platform",
                                 "kind": "SITE_ANNOUNCEMENT",
                                 "title": t("notif.site_announcement.title", locale=settings.default_locale),

@@ -85,7 +85,8 @@ class NotificationService:
             raise ValidationError(t("notif.title_required"))
         clean_body = body.strip()[:1000]
         now = self._clock.now()
-        payload_detail = {**(detail or {}), "sender": f"@{actor.username}"}
+        broadcast_id = self._id_gen.new_id("bcast")
+        payload_detail = {**(detail or {}), "sender": f"@{actor.username}", "broadcast_id": broadcast_id}
 
         with self._uow() as uow:
             active_users = [u for u in uow.users.list_all() if not u.is_disabled]
@@ -128,6 +129,7 @@ class NotificationService:
                 actor_id=actor.user_id,
                 target_user_ids=("*",),
                 payload={
+                    "broadcast_id": broadcast_id,
                     "category": category,
                     "kind": "PLATFORM_NOTICE",
                     "title": clean_title,

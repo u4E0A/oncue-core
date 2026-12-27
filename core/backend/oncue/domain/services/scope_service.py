@@ -812,27 +812,36 @@ class ScopeService:
             else None
         )
         claiming_active_shadow = shadow_m is not None and shadow_m.status == MemberStatus.SHADOW
-        already_member = uow.scopes.get_member(inv.scope_id, user.user_id) is not None
-        if not claiming_active_shadow and not already_member:
+        existing_member = uow.scopes.get_member(inv.scope_id, user.user_id)
+        already_active_member = (
+            existing_member is not None and existing_member.status == MemberStatus.ACTIVE
+        )
+        if not claiming_active_shadow and not already_active_member:
             self._enforce_member_limit(uow, inv.scope_id)
 
         reclaimed_count = 0
         if claiming_active_shadow and shadow_m is not None:
-            merged_aliases = list(shadow_m.unique_aliases)
-            for a in inv.unique_aliases:
-                if a.strip() and a.strip() not in merged_aliases:
-                    merged_aliases.append(a.strip())
-            _, reclaimed_count = self._takeover_shadow_member(
-                uow,
-                scope_id=inv.scope_id,
-                shadow_user_id=shadow_m.user_id,
-                user_id=user.user_id,
-                display_name=shadow_m.display_name,
-                unique_aliases=merged_aliases,
-                role=shadow_m.role,
-                username=user.username,
-            )
-        elif not already_member:
+            if already_active_member:
+                if shadow_m.user_id != user.user_id:
+                    reclaimed_count = self._reclaim_shadow_references(
+                        uow, inv.scope_id, shadow_m.user_id, user.user_id
+                    )
+            else:
+                merged_aliases = list(shadow_m.unique_aliases)
+                for a in inv.unique_aliases:
+                    if a.strip() and a.strip() not in merged_aliases:
+                        merged_aliases.append(a.strip())
+                _, reclaimed_count = self._takeover_shadow_member(
+                    uow,
+                    scope_id=inv.scope_id,
+                    shadow_user_id=shadow_m.user_id,
+                    user_id=user.user_id,
+                    display_name=shadow_m.display_name,
+                    unique_aliases=merged_aliases,
+                    role=shadow_m.role,
+                    username=user.username,
+                )
+        elif existing_member is None:
             uow.scopes.save_member(
                 ScopeMember(
                     scope_id=inv.scope_id,
@@ -1304,6 +1313,9 @@ class ScopeService:
                 task.updated_at = now
                 uow.tasks.update_task(task, prev_version)
                 sync_time_block(uow, task)
+                if task.assignee_id == "UNASSIGNED":
+                    uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
+                    uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
                 uow.tasks.append_audit(
                     TaskAuditEntry(
                         audit_id=self._id_gen.new_id("aud"),

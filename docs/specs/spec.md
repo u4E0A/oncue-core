@@ -160,11 +160,11 @@
 
 1. **中途转派 / 扁平拆卡**：当前负责人与发起人均可发起 `handoff` 并触发新人雷达冲突检查；**在新人点 `accept` 前，原负责人仍为兜底人**；接手后下游自动改挂。拆卡不做父子嵌套，采用 `complete_and_relay`（完结并接力 `@某人`）——原卡直接变 `DONE`，生成 `depends_on=[原卡]` 的新卡，原下游自动改挂至新卡末尾。
 2. **需求实质变更与取消**：
-   * **实质变更判定集合**：当任务处于 `READY` 时，若修改命中 `{title, checklist, deliverable, due_at, depends_on}` 任意字段，**确定性退回 `PENDING_CONFIRM` 并生成 `pending_diff`**；修改 `PENDING_CONFIRM` / `WAITING` 任务则原地更新并标 `已更新`；
+   * **实质变更判定集合**：当任务处于 `READY` 时，若由其他人修改且命中 `{title, checklist, deliverable, due_at, depends_on}` 任意字段，**确定性退回 `PENDING_CONFIRM` 并生成 `pending_diff`**；本人修改、个人空间、未指派任务及 `SHADOW` 虚拟成员任务豁免额外确认（仍遵守依赖与排期规则）。修改 `PENDING_CONFIRM` / `WAITING` 任务则原地更新并标 `已更新`；
    * **取消**：未进入执行（`PENDING_CONFIRM` / `WAITING`）时 `cancel` 直接静默归档；已进入执行（`READY`）时 `cancel` 转 `CANCELLED_NOTICE` 并推送高优终止提醒。
 3. **多对一汇聚依赖**：严格执行硬 AND 逻辑。部分前置完成仅静默刷新进度数字（`等待：1/2 · 差阿杰`），绝不提前打扰；最后一个前置完成时一次性转 `READY` 并入队唯一一次解锁提醒。
 4. **跨组/联邦契约**：`SCOPED` 与 `FEDERATED` 契约卡内部拆解对外黑盒不可见；跨组/全局硬约束须经对应组接口人或 `FederationBridge` 确认生效。
-5. **弹性待办（`time_mode == "FLEXIBLE"`）**：不编造具体时刻、不占全局忙碌块、不报时间冲突，收在个人视图底部的 **`弹性待办`** 折叠区，仅在窗口临近结束前静默提醒一次。
+5. **弹性待办（`time_mode == "FLEXIBLE"`）**：不编造具体时刻、不占全局忙碌块、不报时间冲突，收在个人视图底部的 **`弹性待办`** 折叠区，不触发普通临期提醒（注：现行实现暂不新增弹性窗口提醒机制，与早期草案不同）。
 
 ---
 
@@ -192,7 +192,7 @@
 
 1. 上游任务变为 `DONE`，导致下游任务从 `WAITING` 切换为 `READY`（**入队时带 5 秒撤销防抖窗 `Undo Grace Window`，5 秒内发起人执行 `undo_complete` 则自动取消发送**）；
 2. 任务进入 `CONFLICT`（含跨团紧急协调）或 `CANCELLED_NOTICE`；
-3. `time_mode == "EXACT"` 且 `state == "READY"`，距 `due_at` 不足预警阈值（默认 2 小时）。
+3. `time_mode == "EXACT"` 且 `due_at` 非空、状态为 `READY` 或 `PENDING_CONFIRM`（执行人为有效非 `SHADOW` 成员），距 `due_at` 不足预警阈值（默认 2 小时；`WAITING`、`CONFLICT`、`DONE`、`CANCELLED_NOTICE`、`TBD` 与 `FLEXIBLE` 不触发普通临期提醒）。派发前服务端会再次核对任务状态、执行人、时间模式与剩余窗口，并取消失效提醒。（注：历史草案曾仅列 `READY` 并设想弹性窗口提醒，现行实现统一以本条规则为准。）
 
 ---
 

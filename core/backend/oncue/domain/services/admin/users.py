@@ -75,24 +75,24 @@ def _create_admin_role_notification(
     actor: User,
     target: User,
     now: datetime,
-) -> None:
+) -> UserNotification:
     loc = resolve_user_locale(uow, target.user_id)
-    uow.notifications.create_user_notification(
-        UserNotification(
-            notif_id=id_gen.new_id("unot"),
-            user_id=target.user_id,
-            category="security",
-            kind="ADMIN_ROLE_CHANGED",
-            title=t("notif.admin_role.title", locale=loc),
-            body=t(
-                "notif.admin_role.granted" if target.is_instance_admin else "notif.admin_role.revoked",
-                locale=loc,
-                actor=actor.username,
-            ),
-            detail={"actor": f"@{actor.username}", "is_instance_admin": target.is_instance_admin},
-            created_at=now,
-        )
+    notif = UserNotification(
+        notif_id=id_gen.new_id("unot"),
+        user_id=target.user_id,
+        category="security",
+        kind="ADMIN_ROLE_CHANGED",
+        title=t("notif.admin_role.title", locale=loc),
+        body=t(
+            "notif.admin_role.granted" if target.is_instance_admin else "notif.admin_role.revoked",
+            locale=loc,
+            actor=actor.username,
+        ),
+        detail={"actor": f"@{actor.username}", "is_instance_admin": target.is_instance_admin},
+        created_at=now,
     )
+    uow.notifications.create_user_notification(notif)
+    return notif
 
 
 class AdminUsersMixin:
@@ -122,7 +122,7 @@ class AdminUsersMixin:
         is_disabled: bool | None = None,
         is_instance_admin: bool | None = None,
         email_verified: bool | None = None,
-    ) -> tuple[User, bool]:
+    ) -> tuple[User, UserNotification | None]:
         now = self._clock.now()
         with self._uow_factory() as uow:
             target = uow.users.get_by_id(target_user_id)
@@ -160,8 +160,9 @@ class AdminUsersMixin:
                     actions.append(t("admin.user_action.unverify_email", locale=audit_loc))
 
             uow.users.save(target)
+            created_notif: UserNotification | None = None
             if admin_role_changed:
-                _create_admin_role_notification(uow, self._id_gen, actor, target, now)
+                created_notif = _create_admin_role_notification(uow, self._id_gen, actor, target, now)
             if actions:
                 joiner = "、" if audit_loc == "zh-CN" else ", "
                 append_audit_log(
@@ -183,9 +184,9 @@ class AdminUsersMixin:
                     now=now,
                 )
             uow.commit()
-            return target, admin_role_changed
+            return target, created_notif
 
-    def force_reset_password(self, actor: User, target_user_id: str, new_password: str) -> int:
+    def force_reset_password(self, actor: User, target_user_id: str, new_password: str) -> tuple[int, UserNotification]:
         if len(new_password) < MIN_PASSWORD_LENGTH:
             raise ValidationError(t("auth.new_password_min_length", min_len=MIN_PASSWORD_LENGTH))
         now = self._clock.now()
@@ -214,20 +215,19 @@ class AdminUsersMixin:
                 now=now,
             )
             rec_loc = resolve_user_locale(uow, target.user_id, fallback_locale=audit_loc)
-            uow.notifications.create_user_notification(
-                UserNotification(
-                    notif_id=self._id_gen.new_id("unot"),
-                    user_id=target.user_id,
-                    category="security",
-                    kind="PASSWORD_RESET",
-                    title=t("notif.password_reset.title", locale=rec_loc),
-                    body=t("notif.password_reset.body", locale=rec_loc),
-                    detail={"actor": f"@{actor.username}"},
-                    created_at=now,
-                )
+            reset_notif = UserNotification(
+                notif_id=self._id_gen.new_id("unot"),
+                user_id=target.user_id,
+                category="security",
+                kind="PASSWORD_RESET",
+                title=t("notif.password_reset.title", locale=rec_loc),
+                body=t("notif.password_reset.body", locale=rec_loc),
+                detail={"actor": f"@{actor.username}"},
+                created_at=now,
             )
+            uow.notifications.create_user_notification(reset_notif)
             uow.commit()
-            return revoked
+            return revoked, reset_notif
 
     def revoke_user_sessions(self, actor: User, target_user_id: str) -> int:
         with self._uow_factory() as uow:

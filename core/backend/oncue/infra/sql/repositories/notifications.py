@@ -50,6 +50,18 @@ class SQLNotificationRepository(SQLRepository):
         )
         return cur.rowcount
 
+    def cancel_pending_by_id(self, notif_id: str, cancelled_at: datetime) -> bool:
+        self._begin_write()
+        cur = self._conn.execute(
+            """
+            UPDATE pending_notifications
+            SET cancelled_at = ?, claimed_by = NULL, claim_expires_at = NULL
+            WHERE notif_id = ? AND cancelled_at IS NULL AND dispatched_at IS NULL
+            """,
+            (cancelled_at.isoformat(), notif_id),
+        )
+        return cur.rowcount == 1
+
     def claim_due(
         self,
         now: datetime,
@@ -141,14 +153,30 @@ class SQLNotificationRepository(SQLRepository):
                 break
         return due
 
-    def has_recent_notification(self, task_id: str, trigger_kind: str, since: datetime) -> bool:
-        rows = self._conn.execute(
-            """
-            SELECT created_at, cancelled_at FROM pending_notifications
-            WHERE task_id = ? AND trigger_kind = ? AND cancelled_at IS NULL
-            """,
-            (task_id, trigger_kind),
-        ).fetchall()
+    def has_recent_notification(
+        self,
+        task_id: str,
+        trigger_kind: str,
+        since: datetime,
+        *,
+        user_id: str | None = None,
+    ) -> bool:
+        if user_id is not None:
+            rows = self._conn.execute(
+                """
+                SELECT created_at, cancelled_at FROM pending_notifications
+                WHERE task_id = ? AND trigger_kind = ? AND user_id = ? AND cancelled_at IS NULL
+                """,
+                (task_id, trigger_kind, user_id),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                """
+                SELECT created_at, cancelled_at FROM pending_notifications
+                WHERE task_id = ? AND trigger_kind = ? AND cancelled_at IS NULL
+                """,
+                (task_id, trigger_kind),
+            ).fetchall()
         for r in rows:
             created = decode_required_datetime(r["created_at"])
             created_cmp = created if created.tzinfo is not None else created.replace(tzinfo=since.tzinfo)

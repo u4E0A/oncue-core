@@ -319,13 +319,20 @@ async def admin_patch_user(
         email_verified=body.email_verified,
     )
     extra: list[DomainEvent] = []
-    if created_notification:
+    if created_notification is not None:
         extra.append(
             container.admin_service.emit_broadcast_event(
                 admin_user,
                 event_type="notification.created",
                 target_user_ids=(user_id,),
-                payload={"category": "security", "target_user_id": user_id},
+                payload={
+                    "notif_id": created_notification.notif_id,
+                    "category": "security",
+                    "kind": created_notification.kind,
+                    "title": created_notification.title,
+                    "body": created_notification.body,
+                    "target_user_id": user_id,
+                },
             )
         )
     await _publish_admin_broadcast(
@@ -346,7 +353,7 @@ async def admin_reset_password(
     admin_user: User = Depends(require_admin_session),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
-    revoked = container.admin_service.force_reset_password(
+    revoked, reset_notif = container.admin_service.force_reset_password(
         admin_user, user_id, body.new_password
     )
     await _publish_admin_broadcast(
@@ -354,7 +361,14 @@ async def admin_reset_password(
         admin_user,
         event_type="notification.created",
         target_user_ids=(user_id,),
-        payload={"category": "security", "target_user_id": user_id},
+        payload={
+            "notif_id": reset_notif.notif_id,
+            "category": "security",
+            "kind": reset_notif.kind,
+            "title": reset_notif.title,
+            "body": reset_notif.body,
+            "target_user_id": user_id,
+        },
     )
     await container.event_bus.revoke_connections(user_id=user_id)
     return {"reset": True, "revoked_sessions": revoked}

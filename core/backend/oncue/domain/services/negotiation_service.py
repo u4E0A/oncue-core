@@ -293,6 +293,9 @@ class TaskNegotiationService:
                 raise ForbiddenScopeError(t("neg.resolve_owner_only"))
 
             prev_version = task.version
+            prev_assignee_id = task.assignee_id
+            prev_due_at = task.due_at
+            prev_time_mode = task.time_mode
             all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
 
             if decision == "accept":
@@ -352,6 +355,15 @@ class TaskNegotiationService:
             validate_task_invariants(task)
             uow.tasks.update_task(task, expected_version=prev_version)
             sync_time_block(uow, task)
+            if (
+                task.assignee_id != prev_assignee_id
+                or task.due_at != prev_due_at
+                or task.time_mode != prev_time_mode
+                or task.state not in {TaskState.READY, TaskState.PENDING_CONFIRM}
+            ):
+                uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
+            if task.assignee_id != prev_assignee_id or task.state != TaskState.READY:
+                uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
 
             neg.leader_decision = decision
             neg.leader_reply = clean_reply

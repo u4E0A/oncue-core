@@ -162,3 +162,20 @@ it("refreshes capabilities, adminSyncTick, and billingSyncTick on instance.setti
   expect(useUIStore.getState().adminSyncTick).toBeGreaterThan(adm0);
   expect(useUIStore.getState().billingSyncTick).toBeGreaterThan(bill0);
 });
+
+it("bumps billingSyncTick on organization.updated and organization.member_removed", () => {
+  const { stream } = subscribe();
+  const bill0 = useUIStore.getState().billingSyncTick;
+  act(() => {
+    stream.send("organization.updated", 501);
+    vi.advanceTimersByTime(100);
+  });
+  const bill1 = useUIStore.getState().billingSyncTick;
+  expect(bill1).toBeGreaterThan(bill0);
+
+  act(() => {
+    stream.send("organization.member_removed", 502);
+    vi.advanceTimersByTime(100);
+  });
+  expect(useUIStore.getState().billingSyncTick).toBeGreaterThan(bill1);
+});

@@ -32,6 +32,7 @@ def cancel(ctx: ActionContext) -> None:
         task.state = TaskState.CANCELLED_NOTICE
     ctx.save()
     uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
+    uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
     uow.negotiations.close_open_for_task(
         task.task_id,
         status="WITHDRAWN",
@@ -73,6 +74,9 @@ def ack_cancel(ctx: ActionContext) -> None:
     now = ctx.now
     task.state = TaskState.DONE
     ctx.save()
+    uow.notifications.cancel_pending_for_task(task.task_id, "CANCELLED", now)
+    uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
+    uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
     for child in uow.tasks.list_downstream_tasks(task.task_id, include_done=False):
         c_prev = child.version
         child.upstream_cancelled = True

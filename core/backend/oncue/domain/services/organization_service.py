@@ -836,6 +836,9 @@ class OrganizationService:
                     task.updated_at = now
                     uow.tasks.update_task(task, prev_ver)
                     sync_time_block(uow, task)
+                    if task.assignee_id == "UNASSIGNED":
+                        uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
+                        uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
                     uow.tasks.append_audit(
                         TaskAuditEntry(
                             audit_id=self._id_gen.new_id("aud"),

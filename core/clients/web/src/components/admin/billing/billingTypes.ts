@@ -1,7 +1,41 @@
 import { t } from "../../../i18n";
 import type { AdminPlanUpsertPayload } from "../../../lib/billingApi";
-import { parsePrice, toMajorString } from "../../../lib/billingPrice";
+import { parsePrice, PriceInputError, toMajorString } from "../../../lib/billingPrice";
 import type { BillingCurrency, BillingPlan, SubjectType } from "../../../lib/types";
+
+const MIB_BYTES = 1024 * 1024;
+
+export function formatMibInput(bytes: number | null): string {
+  if (bytes === null) return "";
+  if (bytes === 0) return "0";
+  return Number((bytes / MIB_BYTES).toFixed(6)).toString();
+}
+
+export function parseMibBytes(
+  raw: string,
+  initialRaw: string,
+  origBytes: number | null,
+  label: string
+): number | null {
+  if (raw === initialRaw) return origBytes;
+  const clean = raw.trim();
+  if (!clean) return null;
+  const val = Number(clean);
+  if (!Number.isFinite(val) || val < 0) {
+    throw new PriceInputError(`${label}: invalid non-negative number`);
+  }
+  return Math.round(val * MIB_BYTES);
+}
+
+export function parseSortOrder(raw: string, label: string): number {
+  const clean = raw.trim();
+  if (clean === "") return 50;
+  const val = Number(clean);
+  if (!Number.isInteger(val) || val < 0 || val > 10000) {
+    throw new PriceInputError(`${label}: must be an integer between 0 and 10000`);
+  }
+  return val;
+}
 
 export type BillingSubTab = "channels" | "plans" | "currencies" | "orders";
 
@@ -29,10 +63,15 @@ export interface PlanFormState {
   max_org_seats: string;
   max_free_orgs: string;
   max_attachment_mb: string;
+  initial_max_attachment_mb: string;
+  orig_max_attachment_bytes: number | null;
   max_storage_mb: string;
+  initial_max_storage_mb: string;
+  orig_max_storage_bytes: number | null;
   features_text: string;
   is_active: boolean;
   is_default_free: boolean;
+  was_default_free: boolean;
   sort_order: string;
 }
 
@@ -82,10 +121,15 @@ export function makePlanForm(
       max_org_seats: "",
       max_free_orgs: "",
       max_attachment_mb: "",
+      initial_max_attachment_mb: "",
+      orig_max_attachment_bytes: null,
       max_storage_mb: "",
+      initial_max_storage_mb: "",
+      orig_max_storage_bytes: null,
       features_text: "",
       is_active: true,
       is_default_free: false,
+      was_default_free: false,
       sort_order: "40",
     };
   }
@@ -97,6 +141,8 @@ export function makePlanForm(
       yearly: toMajorString(ov.yearly_price_cents, mu),
     };
   }
+  const initialAttach = formatMibInput(plan.max_attachment_bytes);
+  const initialStorage = formatMibInput(plan.max_storage_bytes);
   return {
     creating: false,
     plan_id: plan.plan_id,
@@ -112,17 +158,16 @@ export function makePlanForm(
     max_team_members: plan.max_team_members !== null ? String(plan.max_team_members) : "",
     max_org_seats: plan.max_org_seats !== null ? String(plan.max_org_seats) : "",
     max_free_orgs: plan.max_free_orgs !== null ? String(plan.max_free_orgs) : "",
-    max_attachment_mb:
-      plan.max_attachment_bytes !== null
-        ? String(Math.round(plan.max_attachment_bytes / (1024 * 1024)))
-        : "",
-    max_storage_mb:
-      plan.max_storage_bytes !== null
-        ? String(Math.round(plan.max_storage_bytes / (1024 * 1024)))
-        : "",
+    max_attachment_mb: initialAttach,
+    initial_max_attachment_mb: initialAttach,
+    orig_max_attachment_bytes: plan.max_attachment_bytes,
+    max_storage_mb: initialStorage,
+    initial_max_storage_mb: initialStorage,
+    orig_max_storage_bytes: plan.max_storage_bytes,
     features_text: (plan.features || []).join("\n"),
     is_active: plan.is_active,
     is_default_free: plan.is_default_free,
+    was_default_free: plan.is_default_free,
     sort_order: String(plan.sort_order),
   };
 }

@@ -74,11 +74,22 @@ def reconcile_draft_proposals(
         clean_deps = [did for did in p.depends_on_draft_ids if did in valid_draft_ids and did != p.draft_id]
 
         # Deterministic time resolution: whenever (anchor_date, anchor) exist, compute exact clock from user prefs
+        today = now.date()
         resolved_dt: datetime | None = p.exact_datetime
         resolved_mode = p.time_mode
         resolved_anchor = p.anchor
-        resolved_anchor_date = _parse_iso_date(p.anchor_date)
-        clean_flex_end = _parse_iso_date(p.flex_window_end)
+        raw_anchor_date = (p.anchor_date or "").strip()
+        raw_flex_end = (p.flex_window_end or "").strip()
+        parsed_anchor_date = _parse_iso_date(p.anchor_date)
+        parsed_flex_end = _parse_iso_date(p.flex_window_end)
+        anchor_date_invalid_or_stale = bool(raw_anchor_date) and (
+            parsed_anchor_date is None or (today - date.fromisoformat(parsed_anchor_date)).days > 365
+        )
+        flex_end_invalid_or_stale = bool(raw_flex_end) and (
+            parsed_flex_end is None or (today - date.fromisoformat(parsed_flex_end)).days > 365
+        )
+        resolved_anchor_date = None if anchor_date_invalid_or_stale else parsed_anchor_date
+        clean_flex_end = None if flex_end_invalid_or_stale else parsed_flex_end
 
         if resolved_anchor_date and resolved_anchor is not None:
             parsed_date = date.fromisoformat(resolved_anchor_date)
@@ -91,19 +102,35 @@ def reconcile_draft_proposals(
             )
             resolved_mode = TimeMode.EXACT
             clean_flex_end = None
-        elif resolved_mode == TimeMode.EXACT and resolved_dt is None:
+        elif anchor_date_invalid_or_stale and resolved_anchor is not None:
             resolved_mode = TimeMode.TBD
+            resolved_dt = None
             resolved_anchor = None
             clean_flex_end = None
-        elif resolved_mode == TimeMode.EXACT and resolved_dt is not None:
-            if resolved_dt.tzinfo is None or (resolved_dt < now and (now - resolved_dt).days > 365):
+
+        if resolved_mode == TimeMode.EXACT:
+            if (
+                resolved_dt is None
+                or resolved_dt.tzinfo is None
+                or (resolved_dt < now and (now - resolved_dt).days > 365)
+            ):
                 # Never trust naive or absurdly stale datetimes from LLM; drop to TBD
                 resolved_mode = TimeMode.TBD
                 resolved_dt = None
                 resolved_anchor = None
+                resolved_anchor_date = None
                 clean_flex_end = None
             else:
                 clean_flex_end = None
+
+        if resolved_mode == TimeMode.FLEXIBLE and (
+            flex_end_invalid_or_stale or (not raw_flex_end and anchor_date_invalid_or_stale)
+        ):
+            resolved_mode = TimeMode.TBD
+            resolved_dt = None
+            resolved_anchor = None
+            resolved_anchor_date = None
+            clean_flex_end = None
 
         if resolved_mode == TimeMode.TBD and resolved_dt is None and clean_flex_end is not None:
             resolved_mode = TimeMode.FLEXIBLE

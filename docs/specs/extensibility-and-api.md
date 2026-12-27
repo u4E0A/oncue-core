@@ -253,7 +253,7 @@ class Principal:
 | `GET /api/v1/scopes/{scope_id}/schedule` | `schedule:read` / `domain/` | 获取空间任务视图；`SHARED` 可按 `assignee_id` 筛选；`SCOPED` 隐藏兄弟组内部；`FEDERATED` 仅返桥接卡 |
 | `GET/POST /api/v1/scopes/{scope_id}/members` | `schedule:read` / `scopes:admin` | 列出空间花名册（含 `ACTIVE`/`SHADOW` 与 `unique_aliases`），或创建 `SHADOW` 影子成员 |
 | `POST /api/v1/scopes/{scope_id}/invites` | `scopes:admin` / `domain/` | 生成邀请链接（可指定绑定的 `shadow_user_id` 以便认领） |
-| `POST /api/v1/invites/{code}/accept` | 已认证用户 / `domain/` | 用户明确确认接受邀请并加入工作区；若绑定了 `SHADOW` 成员，**原子将名下全部任务/忙碌块原地认领并转为 `ACTIVE`**（已在注册时绑定账号的邀请仅允许该绑定账号接受，否则返回 `403 INVITE_BOUND_OTHER`） |
+| `POST /api/v1/invites/{code}/accept` | 已认证用户 / `domain/` | 用户明确确认接受邀请并加入工作区；若绑定了 `SHADOW` 成员，**原子将名下全部任务/忙碌块原地认领**——若接受者已是该工作区 `ACTIVE` 成员则保留其原有角色与资料（避免唯一 `OWNER` 被降级为 `MEMBER`），否则将其转为 `ACTIVE`（已在注册时绑定账号的邀请仅允许该绑定账号接受，否则返回 `403 INVITE_BOUND_OTHER`） |
 | `GET/POST/DELETE /api/v1/scopes/{scope_id}/links` | `scopes:admin` / `domain/` | 管理空间与目标空间的 `SHARED` / `SCOPED` / `FEDERATED` 确定性隔离边界 |
 | `GET /api/v1/scopes/{scope_id}/bot-grants` | `scopes:admin` / `domain/` | 列出当前工作区的所有 Bot 授权记录（含待审批 `pending`、已生效 `active`、已暂停 `paused` 与已撤销 `revoked`） |
 
@@ -263,7 +263,7 @@ class Principal:
 | ----- | ----- | ----- |
 | `POST /api/v1/scopes/{scope_id}/tasks` | `tasks:write` / `domain/` | **零 LLM 结构化直建任务**：供确定性客户端、CLI、Webhook 自动化或前端直接创建；同样执行视角检查、时间锚点换算、DAG 环检测与忙闲冲突扫描；支持附带 `external_refs` 与 `extensions` |
 | `GET /api/v1/tasks/{task_id}` | `tasks:read` / `domain/` | 获取单张任务详情、前后置关联摘要、引用事实快照与最近实质变更 Diff |
-| `PATCH /api/v1/tasks/{task_id}` | `tasks:write` / `domain/` | 更新四要素字段与 `extensions`。人工编辑自动写入 `locked_fields`；支持传入 `unlock_fields: list[str]` 显式解除字段锁；若任务处于 `READY` 且改动命中实质字段集合（`title`、`checklist`、`deliverable`、`due_at`、`depends_on`），**确定性退回 `PENDING_CONFIRM` 并生成结构化 `pending_diff`** |
+| `PATCH /api/v1/tasks/{task_id}` | `tasks:write` / `domain/` | 更新四要素字段与 `extensions`。人工编辑自动写入 `locked_fields`；支持传入 `unlock_fields: list[str]` 显式解除字段锁；若任务处于 `READY`、由其他人修改且改动命中实质字段集合（`title`、`checklist`、`deliverable`、`due_at`、`depends_on`），**确定性退回 `PENDING_CONFIRM` 并生成结构化 `pending_diff`**（本人修改、个人空间、未指派与 `SHADOW` 成员任务豁免，仍遵守依赖与排期规则） |
 | `POST /api/v1/tasks/{task_id}/actions` | `tasks:act` / `domain/`（或恢复 `interrupt`） | 统一状态机动作入口（详见 4.5 节），单次请求原子完成状态流转、全局忙碌块同步、下游解锁与事件派发 |
 | `POST /api/v1/tasks/{task_id}/ripple-preview` | `tasks:read` / `domain/` | **零 LLM 纯计算**：输入 `proposed_due_at`（及可选 `proposed_duration_minutes`），返回自身新冲突校验 + 所有下游节点的最早顺延时间、剩余余量 `slack_minutes` 与是否雪崩 |
 | `GET /api/v1/tasks/{task_id}/history` | `tasks:read` / `domain/` | 查询不可变审计流水（创建、确认、人工改写锁、转派、状态变化、变更 Diff 历史） |

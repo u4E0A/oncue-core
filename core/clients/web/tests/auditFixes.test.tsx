@@ -7,7 +7,7 @@ import { BillingTab } from "../src/components/settings/BillingTab";
 import { ScopesTab } from "../src/components/settings/ScopesTab";
 import { api } from "../src/lib/api";
 import { billingApi } from "../src/lib/billingApi";
-import type { Scope, ScopeMember } from "../src/lib/types";
+import type { Organization, Scope, ScopeMember } from "../src/lib/types";
 import { useUIStore } from "../src/store/uiStore";
 
 describe("Audit fixes #17-#19 (Organizations & Billing Quote UI)", () => {
@@ -1424,5 +1424,116 @@ describe("Audit fixes #17-#19 (Organizations & Billing Quote UI)", () => {
     expect(screen.getByText(/\$12\.00/)).toBeTruthy();
     expect(screen.queryByText(/\$5\.00/)).toBeNull();
     expect(screen.getByRole("combobox", { name: /Payment|支付/ }).textContent).toContain("Stripe");
+  });
+
+  it("resets BillingTab to personal billing when org ownership is lost or archived without spurious error toast (#9)", async () => {
+    const ownedOrg: Organization = {
+      org_id: "org_r9",
+      name: "OwnedOrg",
+      slug: "owned-r9",
+      status: "active",
+      created_by: "u_1",
+      my_role: "OWNER",
+      my_status: "active",
+      archived_at: null,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    let orgsState: Organization[] = [ownedOrg];
+    vi.spyOn(api, "listOrganizations").mockImplementation(async () => ({ items: orgsState }));
+    const baseSettings = {
+      default_currency: "CNY",
+      enabled_currencies: [{ code: "CNY", symbol: "¥", name: "CNY", minor_unit: 2, enabled: true }],
+      enforcement_enabled: true,
+      subscription_management_enabled: true,
+      checkout_enabled: true,
+      grace_period_days: 3,
+      contact_email: "",
+      invoice_note: "",
+    };
+    const makeSummary = (st: "user" | "organization", sid: string) => ({
+      settings: baseSettings,
+      subscription: {
+        subscription_id: null,
+        subject_type: st,
+        subject_id: sid,
+        plan_id: "free",
+        plan_name: st === "organization" ? "OrgFree" : "PersonalFree",
+        billing_cycle: "manual" as const,
+        status: "free" as const,
+        channel_id: "",
+        external_subscription_active: false,
+        current_period_start: null,
+        current_period_end: null,
+        cancel_at_period_end: false,
+      },
+      entitlement: {
+        subject_type: st,
+        subject_id: sid,
+        plan_id: "free",
+        plan_name: st === "organization" ? "OrgFree" : "PersonalFree",
+        subscription_status: "free" as const,
+        daily_ai_limit: 20,
+        used_ai_today: 0,
+        remaining_ai_today: 20,
+        max_team_members: 5,
+        max_org_seats: null,
+        max_free_orgs: 2,
+        max_attachment_bytes: 10485760,
+        max_storage_bytes: 209715200,
+        used_storage_bytes: 0,
+      },
+      orders: [],
+    });
+    vi.spyOn(billingApi, "getMe").mockResolvedValue(makeSummary("user", "u_1"));
+    const getOrgSpy = vi
+      .spyOn(billingApi, "getOrgBilling")
+      .mockResolvedValue(makeSummary("organization", "org_r9"));
+    vi.spyOn(billingApi, "listPlans").mockResolvedValue({
+      default_currency: "CNY",
+      enabled_currencies: [{ code: "CNY", symbol: "¥", name: "CNY", minor_unit: 2, enabled: true }],
+      enforcement_enabled: true,
+      subscription_management_enabled: true,
+      checkout_enabled: true,
+      plans: [],
+      channels: [],
+    });
+    const pushToastSpy = vi.spyOn(useUIStore.getState(), "pushToast");
+
+    const caps = {
+      api_version: "v1",
+      server_version: "0.4.1",
+      initialized: true,
+      registration_open: true,
+      storage_backend: "local",
+      llm_configured: false,
+      llm_roles: {},
+      commercial: {
+        edition: "commercial" as const,
+        billing_enabled: true,
+        subscription_management: true,
+        checkout_enabled: true,
+        quota_enforcement_enabled: true,
+        extensions: [],
+      },
+    };
+    const { rerender } = render(<BillingTab open capabilities={caps} onChanged={() => {}} />);
+    const switcher = await screen.findByRole("combobox", { name: /Billing subject|计费主体/ });
+    fireEvent.click(switcher);
+    fireEvent.click(await screen.findByRole("option", { name: /OwnedOrg/ }));
+    await waitFor(() => expect(screen.getByText("OrgFree")).toBeTruthy());
+
+    // Ownership transferred / org archived -> listOrganizations no longer includes active owned org.
+    orgsState = [{ ...ownedOrg, status: "archived" as const }];
+    const orgCallsBefore = getOrgSpy.mock.calls.length;
+    getOrgSpy.mockRejectedValue(new Error("403 forbidden"));
+    await act(async () => {
+      useUIStore.getState().bumpBillingSync();
+    });
+    rerender(<BillingTab open capabilities={caps} onChanged={() => {}} />);
+
+    await waitFor(() => expect(screen.getByText("PersonalFree")).toBeTruthy());
+    expect(getOrgSpy.mock.calls.length).toBe(orgCallsBefore);
+    expect(pushToastSpy).not.toHaveBeenCalled();
   });
 });

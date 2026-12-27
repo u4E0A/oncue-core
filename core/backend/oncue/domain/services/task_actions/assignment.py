@@ -21,6 +21,7 @@ def accept(ctx: ActionContext) -> None:
     task = ctx.task
     uow = ctx.uow
     principal = ctx.principal
+    prev_assignee = task.assignee_id
     if task.pending_handoff_to:
         if principal.user_id != task.pending_handoff_to:
             raise ForbiddenScopeError(t("task.accept_handoff_only"))
@@ -40,6 +41,10 @@ def accept(ctx: ActionContext) -> None:
     task.state = TaskState.READY if are_all_upstream_done(task, all_tasks) else TaskState.WAITING
     task.pending_diff = []
     ctx.save()
+    if task.assignee_id != prev_assignee or task.state not in {TaskState.READY, TaskState.PENDING_CONFIRM}:
+        uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", ctx.now)
+    if task.assignee_id != prev_assignee or task.state != TaskState.READY:
+        uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", ctx.now)
     ctx.emit(
         "task.state_changed",
         {
@@ -80,6 +85,9 @@ def handoff(ctx: ActionContext) -> None:
         task.state = TaskState.PENDING_CONFIRM
 
     ctx.save()
+    if target_member.status == MemberStatus.SHADOW:
+        uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", ctx.now)
+    uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", ctx.now)
     ctx.emit(
         "task.handed_off",
         {
@@ -146,6 +154,7 @@ def decline(ctx: ActionContext) -> None:
         task.pending_diff = []
         ctx.save(validate=True)
         uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
+        uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
 
         neg_id: str | None = None
         summary_msg = reason or t("task.decline_summary")

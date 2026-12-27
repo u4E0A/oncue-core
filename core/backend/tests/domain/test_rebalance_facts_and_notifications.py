@@ -222,7 +222,14 @@ async def test_background_dispatcher_updates_last_notified_without_bumping_task_
     u1, _ = auth.register_user(username="lin", display_name="林希", password="password123")
     p1 = Principal("user", u1.user_id, None, ALL_USER_PERMISSIONS)
 
-    created, _ = task_svc.create_task(p1, "default", title="汇报准备", assignee_id=u1.user_id)
+    created, _ = task_svc.create_task(
+        p1,
+        "default",
+        title="汇报准备",
+        assignee_id=u1.user_id,
+        time_mode=TimeMode.EXACT,
+        due_at=fixed_clock.now() + timedelta(minutes=30),
+    )
     assert created.version == 1
 
     now = fixed_clock.now()

@@ -26,6 +26,7 @@ def complete(ctx: ActionContext) -> None:
     task.state = TaskState.DONE
     ctx.save()
     uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
+    uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
 
     unlocked_ids = _unlock_downstream_tasks(ctx)
     ctx.extra_result["unlocked_task_ids"] = unlocked_ids
@@ -57,6 +58,7 @@ def undo_complete(ctx: ActionContext) -> None:
             child.version += 1
             child.updated_at = now
             uow.tasks.update_task(child, expected_version=c_prev)
+            uow.notifications.cancel_pending_for_task(child.task_id, "DUE_SOON", now)
             reverted_ids.append(child.task_id)
     ctx.extra_result["reverted_task_ids"] = reverted_ids
     ctx.emit(
@@ -89,6 +91,8 @@ def complete_and_relay(ctx: ActionContext) -> None:
 
     task.state = TaskState.DONE
     ctx.save()
+    uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
+    uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
 
     try:
         next_dur = int(data.get("next_duration_minutes", 60))
@@ -142,11 +146,15 @@ def complete_and_relay(ctx: ActionContext) -> None:
     for child in downstream_before:
         c_prev = child.version
         child.depends_on = [relay_task.task_id if d == task.task_id else d for d in child.depends_on]
-        if child.state == TaskState.READY:
+        reverted_to_waiting = child.state == TaskState.READY
+        if reverted_to_waiting:
             child.state = TaskState.WAITING
         child.version += 1
         child.updated_at = now
         uow.tasks.update_task(child, expected_version=c_prev)
+        if reverted_to_waiting:
+            uow.notifications.cancel_pending_for_task(child.task_id, "DUE_SOON", now)
+            uow.notifications.cancel_pending_for_task(child.task_id, "UNLOCKED", now)
         rewired_ids.append(child.task_id)
 
     ctx.extra_result["relay_task_id"] = relay_task.task_id

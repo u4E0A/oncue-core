@@ -9,14 +9,25 @@ import hmac
 import json
 import time
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import httpx
 
 from oncue.domain.i18n import resolve_locale, t
-from oncue.domain.models import DomainEvent, Scope, UserNotification, UserPreferences
+from oncue.domain.models import (
+    DomainEvent,
+    MemberStatus,
+    PendingNotification,
+    Scope,
+    TaskCard,
+    TaskState,
+    TimeMode,
+    UserNotification,
+    UserPreferences,
+)
 from oncue.domain.ports import Clock, IdGenerator, SecretCipher, UnitOfWork
 from oncue.domain.rules.notifications import build_notification_if_eligible
+from oncue.domain.rules.privacy import is_personal_scope
 from oncue.infra.event_bus import HybridEventBus
 
 RETRY_BACKOFF_SECONDS = (10, 30, 120, 600, 1800)
@@ -138,13 +149,31 @@ class BackgroundDispatcher:
             default_locale = uow.admin.get_settings().default_locale
             prefs_cache: dict[str, UserPreferences] = {}
             scopes_cache: dict[str, Scope | None] = {}
+            user_exists_cache: dict[str, bool] = {}
             for task in candidates:
-                if task.due_at is None or task.assignee_id == "UNASSIGNED":
+                if (
+                    task.due_at is None
+                    or task.assignee_id == "UNASSIGNED"
+                    or task.time_mode != TimeMode.EXACT
+                    or task.state not in {TaskState.READY, TaskState.PENDING_CONFIRM}
+                ):
                     continue
-                prefs = prefs_cache.get(task.assignee_id)
+                uid = task.assignee_id
+                if uid not in user_exists_cache:
+                    user_exists_cache[uid] = uow.users.get_by_id(uid) is not None
+                if not user_exists_cache[uid]:
+                    continue
+                if task.scope_id not in scopes_cache:
+                    scopes_cache[task.scope_id] = uow.scopes.get_scope(task.scope_id)
+                scope = scopes_cache[task.scope_id]
+                if not is_personal_scope(task.scope_id) and scope is not None:
+                    member = uow.scopes.get_member(task.scope_id, uid)
+                    if member is None or member.status != MemberStatus.ACTIVE:
+                        continue
+                prefs = prefs_cache.get(uid)
                 if prefs is None:
-                    prefs = uow.users.get_preferences(task.assignee_id) or UserPreferences(user_id=task.assignee_id)
-                    prefs_cache[task.assignee_id] = prefs
+                    prefs = uow.users.get_preferences(uid) or UserPreferences(user_id=uid)
+                    prefs_cache[uid] = prefs
                 if prefs.due_soon_minutes <= 0:
                     continue
 
@@ -155,12 +184,8 @@ class BackgroundDispatcher:
 
                 dedup_minutes = max(prefs.due_soon_minutes, prefs.cooldown_minutes)
                 since = now - timedelta(minutes=dedup_minutes)
-                if uow.notifications.has_recent_notification(task.task_id, "DUE_SOON", since):
+                if uow.notifications.has_recent_notification(task.task_id, "DUE_SOON", since, user_id=uid):
                     continue
-
-                if task.scope_id not in scopes_cache:
-                    scopes_cache[task.scope_id] = uow.scopes.get_scope(task.scope_id)
-                scope = scopes_cache[task.scope_id]
                 recipient_locale = resolve_locale(prefs.locale, default_locale)
                 if remaining_min < 60:
                     mins_text = t(
@@ -190,58 +215,103 @@ class BackgroundDispatcher:
                     uow.notifications.enqueue(notif)
             uow.commit()
 
+    @staticmethod
+    def _is_pending_notification_still_valid(
+        uow: UnitOfWork,
+        notif: PendingNotification,
+        task: TaskCard | None,
+        now: datetime,
+    ) -> bool:
+        if task is None:
+            return False
+        if uow.users.get_by_id(notif.user_id) is None:
+            return False
+        if not is_personal_scope(task.scope_id):
+            scope = uow.scopes.get_scope(task.scope_id)
+            if scope is not None:
+                member = uow.scopes.get_member(task.scope_id, notif.user_id)
+                if member is None or member.status != MemberStatus.ACTIVE:
+                    return False
+
+        if notif.trigger_kind == "DUE_SOON":
+            if (
+                task.assignee_id != notif.user_id
+                or task.state not in {TaskState.READY, TaskState.PENDING_CONFIRM}
+                or task.time_mode != TimeMode.EXACT
+                or task.due_at is None
+            ):
+                return False
+            prefs = uow.users.get_preferences(notif.user_id) or UserPreferences(user_id=notif.user_id)
+            if prefs.due_soon_minutes <= 0:
+                return False
+            due_dt = task.due_at if task.due_at.tzinfo is not None else task.due_at.replace(tzinfo=now.tzinfo)
+            remaining_sec = (due_dt - now).total_seconds()
+            return 0 < remaining_sec <= prefs.due_soon_minutes * 60
+        if notif.trigger_kind == "UNLOCKED":
+            return task.assignee_id == notif.user_id and task.state == TaskState.READY
+        if notif.trigger_kind == "CANCELLED":
+            return task.assignee_id == notif.user_id and task.state == TaskState.CANCELLED_NOTICE
+        if notif.trigger_kind == "CONFLICT":
+            return task.assignee_id == notif.user_id and task.state == TaskState.CONFLICT
+        return task.state not in {TaskState.DONE, TaskState.CANCELLED_NOTICE}
+
     async def _dispatch_due_notifications(self) -> None:
         now = self._clock.now()
         emitted: list[DomainEvent] = []
         with self._uow_factory() as uow:
             due = uow.notifications.claim_due(now, holder_id=self._node_id, lease_seconds=60, limit=50)
             for n in due:
-                uow.notifications.mark_dispatched(n.notif_id, now)
                 task = uow.tasks.get_task(n.task_id)
-                if task is not None:
-                    uow.tasks.touch_last_notified(n.task_id, now)
-                if uow.users.get_by_id(n.user_id) is not None:
-                    detail_payload: dict[str, object] = {
-                        "pending_notif_id": n.notif_id,
-                        "task_id": n.task_id,
-                        "trigger_kind": n.trigger_kind,
-                        "scope_id": task.scope_id if task else None,
-                    }
-                    if task is not None:
-                        detail_payload["task_title"] = task.title
-                        if n.trigger_kind == "DUE_SOON" and task.due_at is not None:
-                            due_dt = (
-                                task.due_at
-                                if task.due_at.tzinfo is not None
-                                else task.due_at.replace(tzinfo=now.tzinfo)
-                            )
-                            detail_payload["remaining_minutes"] = max(
-                                1, round((due_dt - now).total_seconds() / 60.0)
-                            )
-                    uow.notifications.create_user_notification(
-                        UserNotification(
-                            notif_id=self._id_gen.new_id("unot"),
-                            user_id=n.user_id,
-                            category="schedule",
-                            kind=n.trigger_kind,
-                            title=n.title,
-                            body=n.body,
-                            detail=detail_payload,
-                            action_type="task",
-                            action_target_id=n.task_id,
-                            created_at=now,
-                        )
+                if not self._is_pending_notification_still_valid(uow, n, task, now):
+                    uow.notifications.cancel_pending_by_id(n.notif_id, now)
+                    continue
+                if task is None:
+                    uow.notifications.cancel_pending_by_id(n.notif_id, now)
+                    continue
+                uow.notifications.mark_dispatched(n.notif_id, now)
+                uow.tasks.touch_last_notified(n.task_id, now)
+                detail_payload: dict[str, object] = {
+                    "pending_notif_id": n.notif_id,
+                    "task_id": n.task_id,
+                    "trigger_kind": n.trigger_kind,
+                    "scope_id": task.scope_id,
+                    "task_title": task.title,
+                }
+                if n.trigger_kind == "DUE_SOON" and task.due_at is not None:
+                    due_dt = (
+                        task.due_at
+                        if task.due_at.tzinfo is not None
+                        else task.due_at.replace(tzinfo=now.tzinfo)
                     )
+                    detail_payload["remaining_minutes"] = max(
+                        1, round((due_dt - now).total_seconds() / 60.0)
+                    )
+                user_notif_id = self._id_gen.new_id("unot")
+                uow.notifications.create_user_notification(
+                    UserNotification(
+                        notif_id=user_notif_id,
+                        user_id=n.user_id,
+                        category="schedule",
+                        kind=n.trigger_kind,
+                        title=n.title,
+                        body=n.body,
+                        detail=detail_payload,
+                        action_type="task",
+                        action_target_id=n.task_id,
+                        created_at=now,
+                    )
+                )
                 emitted.append(
                     uow.events.append_event(
                         event_uid=self._id_gen.new_id("evt"),
                         event_type="notification.dispatched",
                         occurred_at=now,
-                        scope_id=task.scope_id if task else None,
+                        scope_id=task.scope_id,
                         actor_id=None,
                         target_user_ids=(n.user_id,),
                         payload={
-                            "notif_id": n.notif_id,
+                            "notif_id": user_notif_id,
+                            "pending_notif_id": n.notif_id,
                             "task_id": n.task_id,
                             "trigger_kind": n.trigger_kind,
                             "title": n.title,

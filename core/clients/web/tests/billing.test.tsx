@@ -897,4 +897,54 @@ describe("Contract-driven commercial billing UI visibility and flows", () => {
     expect(screen.getByText(/待对账/)).toBeInTheDocument();
     expect(screen.getByText(/预付续期已达上限，已转入对账。/)).toBeInTheDocument();
   });
+
+  it("preserves exact byte limits (1.5 MiB / non-exact bytes) and sort_order 0 when editing untouched fields, and locks default free checkbox", async () => {
+    mockAdminBilling();
+    const customPlans = [
+      {
+        ...SAMPLE_PLANS[0],
+        plan_id: "free",
+        display_name: "免费版",
+        is_default_free: true,
+        is_active: true,
+        max_attachment_bytes: 1572864, // 1.5 MiB
+        max_storage_bytes: 1500000, // non-exact MiB
+        sort_order: 0,
+      },
+    ];
+    vi.spyOn(adminBillingApi, "listPlans").mockResolvedValue({ items: customPlans });
+    vi.spyOn(adminBillingApi, "overview").mockResolvedValue({
+      ...SAMPLE_ADMIN_OVERVIEW,
+      plans: customPlans,
+    });
+    const updateSpy = vi
+      .spyOn(adminBillingApi, "updatePlan")
+      .mockResolvedValue({ plan: customPlans[0] });
+
+    render(<AdminBillingTab syncTick={0} />);
+    fireEvent.click(await screen.findByRole("button", { name: "付费套餐" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "编辑" })[0]);
+
+    const nameInput = screen.getByLabelText("显示名称");
+    fireEvent.change(nameInput, { target: { value: "免费版 v2" } });
+
+    const checkboxes = screen.getAllByRole("checkbox");
+    expect(checkboxes[0]).toBeDisabled();
+    expect(checkboxes[1]).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "保存套餐" }));
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith(
+        "free",
+        expect.objectContaining({
+          display_name: "免费版 v2",
+          max_attachment_bytes: 1572864,
+          max_storage_bytes: 1500000,
+          sort_order: 0,
+          is_active: true,
+          is_default_free: true,
+        })
+      )
+    );
+  });
 });

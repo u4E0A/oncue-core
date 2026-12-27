@@ -133,7 +133,7 @@ export function BillingPlanForm({
           {t("billing.form.maxMembers")}
           <input
             type="number"
-            min={1}
+            min={0}
             value={planForm.max_team_members}
             onChange={(e) => setPlanForm({ ...planForm, max_team_members: e.target.value })}
             className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
@@ -144,7 +144,7 @@ export function BillingPlanForm({
             {t("billing.form.maxOrgSeats")}
             <input
               type="number"
-              min={1}
+              min={0}
               value={planForm.max_org_seats}
               onChange={(e) => setPlanForm({ ...planForm, max_org_seats: e.target.value })}
               className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
@@ -166,7 +166,8 @@ export function BillingPlanForm({
           {t("billing.form.maxAttachMb")}
           <input
             type="number"
-            min={1}
+            min={0}
+            step="any"
             value={planForm.max_attachment_mb}
             onChange={(e) => setPlanForm({ ...planForm, max_attachment_mb: e.target.value })}
             className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
@@ -176,7 +177,8 @@ export function BillingPlanForm({
           {t("billing.form.maxStorageMb")}
           <input
             type="number"
-            min={1}
+            min={0}
+            step="any"
             value={planForm.max_storage_mb}
             onChange={(e) => setPlanForm({ ...planForm, max_storage_mb: e.target.value })}
             className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
@@ -186,6 +188,9 @@ export function BillingPlanForm({
           {t("billing.form.sortOrder")}
           <input
             type="number"
+            min={0}
+            max={10000}
+            step={1}
             value={planForm.sort_order}
             onChange={(e) => setPlanForm({ ...planForm, sort_order: e.target.value })}
             className="font-mono-num mt-1 w-full rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5"
@@ -263,7 +268,8 @@ export function BillingPlanForm({
           <label className="flex items-center gap-1.5 text-[#374151]">
             <input
               type="checkbox"
-              checked={planForm.is_active}
+              disabled={planForm.is_default_free}
+              checked={planForm.is_default_free || planForm.is_active}
               onChange={(e) => setPlanForm({ ...planForm, is_active: e.target.checked })}
             />
             {t("billing.form.isActive")}
@@ -271,8 +277,15 @@ export function BillingPlanForm({
           <label className="flex items-center gap-1.5 text-[#374151]">
             <input
               type="checkbox"
+              disabled={planForm.was_default_free}
               checked={planForm.is_default_free}
-              onChange={(e) => setPlanForm({ ...planForm, is_default_free: e.target.checked })}
+              onChange={(e) =>
+                setPlanForm({
+                  ...planForm,
+                  is_default_free: e.target.checked,
+                  is_active: e.target.checked ? true : planForm.is_active,
+                })
+              }
             />
             {t("billing.form.isDefaultFree")}
           </label>

@@ -166,7 +166,16 @@ export function useRealtimeEvents(userId: string | undefined) {
             parsed.event_type === "organization.updated" ||
             parsed.event_type === "organization.member_removed"
           ) {
-            refresh("organizations", "scopes", "my-invites", "tokens", "orgSync", "tokensSync", "scopeInvitesSync");
+            refresh(
+              "organizations",
+              "scopes",
+              "my-invites",
+              "tokens",
+              "orgSync",
+              "tokensSync",
+              "scopeInvitesSync",
+              "billingSync"
+            );
           } else if (parsed.event_type === "bot.grant_updated") {
             refresh("tokens", "organizations", "scopes", "tokensSync", "orgSync");
           } else if (parsed.event_type === "notification.created") {

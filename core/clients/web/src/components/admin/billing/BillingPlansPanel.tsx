@@ -3,6 +3,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useT } from "../../../i18n";
 import { formatFriendlyError } from "../../../lib/api";
 import { adminBillingApi, formatBillingPrice } from "../../../lib/billingApi";
+import { formatBytes } from "../../../lib/format";
 import type { BillingCurrency, BillingPlan } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
 import { InlineConfirm } from "../../ui/InlineConfirm";
@@ -117,11 +118,11 @@ export function BillingPlansPanel({
                 </td>
                 <td className="font-mono-num px-4 py-3 text-[#374151]">
                   {p.max_attachment_bytes !== null
-                    ? `${Math.round(p.max_attachment_bytes / (1024 * 1024))} MB`
+                    ? formatBytes(p.max_attachment_bytes)
                     : t("billing.user.unlimited")}
                   {" / "}
                   {p.max_storage_bytes !== null
-                    ? `${Math.round(p.max_storage_bytes / (1024 * 1024))} MB`
+                    ? formatBytes(p.max_storage_bytes)
                     : t("billing.user.unlimited")}
                 </td>
                 <td className="px-4 py-3">

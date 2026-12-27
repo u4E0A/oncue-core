@@ -494,6 +494,7 @@ class TaskService:
             return
         task.assignee_id = clean_assignee
         task.pending_handoff_to = None
+        task.pending_diff = []
         if clean_assignee == "UNASSIGNED":
             task.state = TaskState.CONFLICT
         elif clean_assignee == principal.user_id or (
@@ -596,6 +597,7 @@ class TaskService:
             after_snapshot = self._substantive_snapshot(task)
             diffs = compute_substantive_diff(before_snapshot, after_snapshot)
             previous_state = task.state
+            prev_assignee_id = task.assignee_id
             all_tasks = self._recompute_post_update_state(
                 uow,
                 task,
@@ -615,8 +617,14 @@ class TaskService:
             task.updated_at = now
             uow.tasks.update_task(task, expected_version=expected_version or prev_version)
             sync_time_block(uow, task)
-            if schedule_edited:
+            if (
+                schedule_edited
+                or task.assignee_id != prev_assignee_id
+                or task.state not in {TaskState.READY, TaskState.PENDING_CONFIRM}
+            ):
                 uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
+            if task.assignee_id != prev_assignee_id or task.state != TaskState.READY:
+                uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
 
             uow.tasks.append_audit(
                 TaskAuditEntry(

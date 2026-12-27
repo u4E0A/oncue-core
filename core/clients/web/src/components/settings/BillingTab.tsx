@@ -170,30 +170,39 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    const syncSubject = subjectKey;
+    loadSeqRef.current++;
+    catalogSeqRef.current++;
     invalidateQuoteState();
     setLoading(true);
-    api
-      .listOrganizations()
-      .then((res) => {
-        if (!cancelled) {
-          const activeOwnerOrgs = res.items.filter(
-            (o) => o.my_role === "OWNER" && o.status === "active"
-          );
-          setOwnerOrgs(activeOwnerOrgs);
-          if (
-            subjectKeyRef.current !== "user" &&
-            !activeOwnerOrgs.some((o) => o.org_id === subjectKeyRef.current)
-          ) {
-            handleSubjectChange("user");
-          }
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setOwnerOrgs([]);
-        }
-      });
-    void loadData(undefined, subjectKey);
+    void (async () => {
+      let orgsLoaded = false;
+      let activeOwnerOrgs: Organization[] = [];
+      try {
+        const res = await api.listOrganizations();
+        if (cancelled || !mountedRef.current) return;
+        orgsLoaded = true;
+        activeOwnerOrgs = res.items.filter(
+          (o) => o.my_role === "OWNER" && o.status === "active"
+        );
+        setOwnerOrgs(activeOwnerOrgs);
+      } catch {
+        if (cancelled || !mountedRef.current) return;
+        setOwnerOrgs([]);
+      }
+      if (
+        syncSubject !== "user" &&
+        orgsLoaded &&
+        !activeOwnerOrgs.some((o) => o.org_id === syncSubject)
+      ) {
+        handleSubjectChange("user");
+        return;
+      }
+      if (cancelled || !mountedRef.current || subjectKeyRef.current !== syncSubject) {
+        return;
+      }
+      await loadData(undefined, syncSubject);
+    })();
     return () => {
       cancelled = true;
     };

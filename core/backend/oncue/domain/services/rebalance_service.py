@@ -264,6 +264,9 @@ class RebalanceService:
                 team_a_task.updated_at = now
                 uow.tasks.update_task(team_a_task, expected_version=t_prev)
                 uow.availability.delete_blocks_by_source("task", team_a_task.task_id)
+                if target_member.status == MemberStatus.SHADOW:
+                    uow.notifications.cancel_pending_for_task(team_a_task.task_id, "DUE_SOON", now)
+                uow.notifications.cancel_pending_for_task(team_a_task.task_id, "UNLOCKED", now)
 
                 # Confirm Team B emergency task immediately
                 self._create_team_b_ready_task(uow, tx, now)
@@ -342,6 +345,7 @@ class RebalanceService:
                 team_a_task.updated_at = now
                 uow.tasks.update_task(team_a_task, expected_version=t_prev)
                 sync_time_block(uow, team_a_task)
+                uow.notifications.cancel_pending_for_task(team_a_task.task_id, "DUE_SOON", now)
                 self._create_team_b_ready_task(uow, tx, now)
                 self._save_tx_transition(
                     uow, tx, status=RebalanceStatus.COMPLETED_DEFER, prev_version=prev_ver, now=now
