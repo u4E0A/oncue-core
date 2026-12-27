@@ -118,6 +118,8 @@ export interface ScopeTargetedInvite {
   inviter_name: string;
   shadow_user_id: string | null;
   shadow_display_name: string | null;
+  shadow_task_count?: number;
+  invite_kind?: "link" | "targeted";
   status: "pending" | "accepted" | "declined" | "revoked" | "expired";
   expires_at: string;
   created_at: string | null;

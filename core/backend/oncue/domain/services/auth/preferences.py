@@ -26,6 +26,17 @@ _VALID_SEARCH_VISIBILITY = {"public", "exact_username", "shared_scope_only", "hi
 _VALID_DIRECT_ADD_POLICY = {"anyone", "shared_scope_only", "confirm_always", "self_join_only"}
 
 
+def is_usable_byok_config(rec: LLMConfigRecord | None, inst: InstanceSettings) -> bool:
+    """Return True only when user BYOK is enabled and the saved record is usable for calls."""
+    return bool(
+        inst.allow_user_byok
+        and rec is not None
+        and (rec.base_url or "").strip()
+        and (rec.model or "").strip()
+        and rec.api_key_encrypted
+    )
+
+
 def compute_quota_snapshot(
     uow: UnitOfWork,
     owner_type: SubjectType,
@@ -35,6 +46,7 @@ def compute_quota_snapshot(
     *,
     billing_provider: BillingProvider | None,
     allow_byok: bool = True,
+    actor_user_id: str | None = None,
 ) -> AIQuotaSnapshot:
     used_today = uow.admin.get_daily_ai_usage(owner_type, owner_id, usage_date)
     if billing_provider is None:
@@ -48,17 +60,21 @@ def compute_quota_snapshot(
             plan_name=None,
             unlimited_reason="community_edition",
         )
-    if owner_type == "user":
-        user = uow.users.get_by_id(owner_id)
-        if allow_byok and inst.allow_user_byok and uow.users.get_llm_config(owner_id) is not None:
+    if allow_byok:
+        byok_uid = actor_user_id or (owner_id if owner_type == "user" else None)
+        if byok_uid and is_usable_byok_config(uow.users.get_llm_config(byok_uid), inst):
             return AIQuotaSnapshot(
                 owner_type=owner_type,
                 owner_id=owner_id,
                 daily_limit=None,
                 used_today=used_today,
                 remaining_today=None,
+                plan_id=None,
+                plan_name=None,
                 unlimited_reason="user_byok",
             )
+    if owner_type == "user":
+        user = uow.users.get_by_id(owner_id)
         if user is not None and user.is_instance_admin:
             return AIQuotaSnapshot(
                 owner_type=owner_type,
@@ -238,6 +254,7 @@ class AuthPreferencesMixin:
         *,
         owner_type: SubjectType = "user",
         allow_byok: bool = True,
+        actor_user_id: str | None = None,
     ) -> AIQuotaSnapshot:
         usage_date = self._clock.now().strftime("%Y-%m-%d")
         with self._uow_factory() as uow:
@@ -252,6 +269,7 @@ class AuthPreferencesMixin:
                 usage_date,
                 billing_provider=self._billing_provider,
                 allow_byok=allow_byok,
+                actor_user_id=actor_user_id,
             )
 
     def consume_ai_quota_or_raise(
@@ -282,7 +300,10 @@ class AuthPreferencesMixin:
                 usage_date,
                 billing_provider=self._billing_provider,
                 allow_byok=allow_byok,
+                actor_user_id=actor_user_id,
             )
+            if snap.unlimited_reason == "user_byok":
+                return snap, ""
             consumed, current_used, _already = uow.admin.consume_daily_ai_usage_if_within_limit(
                 request_id=req_id,
                 owner_type=owner_type,

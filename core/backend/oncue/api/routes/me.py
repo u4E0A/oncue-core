@@ -208,11 +208,14 @@ async def get_llm_config(
     configured = llm.is_configured()
     source = "managed_official" if configured else "none"
     if policy.allow_user_byok:
+        from oncue.domain.services.auth.preferences import is_usable_byok_config
+
         rec = container.auth_service.get_llm_config(uid)
         if rec is not None:
+            usable_byok = is_usable_byok_config(rec, policy)
             return {
                 "configured": configured,
-                "source": "user_byok",
+                "source": "user_byok" if usable_byok else source,
                 "allow_user_byok": True,
                 "base_url": rec.base_url,
                 "model": rec.model,

@@ -336,7 +336,16 @@ export function BillingOrdersSubsPanel({
                         : t("billing.orders.cycleMonthly")}
                     </td>
                     <td className="font-mono-num px-3 py-2">
-                      {o.channel_id} · {formatBillingPrice(o.amount_cents, o.currency, currencies)}
+                      <div>
+                        {o.channel_id} · {formatBillingPrice(o.amount_cents, o.currency, currencies)}
+                      </div>
+                      {o.refunded_amount_cents > 0 && (
+                        <div className="text-[10px] text-[#92400E]">
+                          {t("billing.orders.refundedTag", {
+                            amount: formatBillingPrice(o.refunded_amount_cents, o.currency, currencies),
+                          })}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2">
                       {o.deferred_conflict ? (

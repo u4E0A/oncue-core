@@ -35,9 +35,16 @@ async def user_ai_call(
         override = uow.admin.get_active_prompt(prompt_key)
 
     quota_req_id: str | None = None
-    if owner_id:
-        allow_byok = principal.principal_type != "bot" or (
-            principal.bot_kind == "personal" and scope_id == f"personal/{principal.user_id}"
+    resolve_source_fn = getattr(llm, "resolve_source", None)
+    actual_source = resolve_source_fn(role) if callable(resolve_source_fn) else None
+    if owner_id and actual_source != "user_byok":
+        allow_byok = (
+            False
+            if actual_source == "managed_official"
+            else (
+                principal.principal_type != "bot"
+                or (principal.bot_kind == "personal" and scope_id == f"personal/{principal.user_id}")
+            )
         )
         _snap, quota_req_id = container.auth_service.consume_ai_quota_or_raise(
             owner_id,
@@ -47,6 +54,8 @@ async def user_ai_call(
             token_id=principal.token_id,
             allow_byok=allow_byok,
         )
+        if not quota_req_id:
+            quota_req_id = None
 
     prompt_tpl = override.content if override is not None else PROMPT_SPECS[prompt_key].default_content
     try:

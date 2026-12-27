@@ -131,21 +131,21 @@ class OpenAICompatibleLLMProvider:
         try:
             self._resolve_endpoint_spec(role=role)
             return True
-        except LLMNotConfiguredError:
+        except (LLMNotConfiguredError, ValidationError):
             return False
 
     def resolve_source(self, role: LLMRole = "extraction") -> Literal["user_byok", "managed_official", "none"]:
         try:
             ep = self._resolve_endpoint_spec(role=role)
             return "user_byok" if ep.origin == "user_byok" else "managed_official"
-        except LLMNotConfiguredError:
+        except (LLMNotConfiguredError, ValidationError):
             return "none"
 
     def resolve_admin_source(self, role: LLMRole = "extraction") -> Literal["admin_db", "env", "none"]:
         try:
             ep = self.for_instance()._resolve_endpoint_spec(role=role)
             return ep.origin if ep.origin in {"admin_db", "env"} else "none"
-        except LLMNotConfiguredError:
+        except (LLMNotConfiguredError, ValidationError):
             return "none"
 
     def _resolve_endpoint(self, role: LLMRole = "extraction") -> tuple[str, str, str]:

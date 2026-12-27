@@ -85,8 +85,16 @@ async def capabilities(
         except Exception:
             pass
 
+    llm_scope_id = (
+        f"personal/{user_id}"
+        if principal is not None
+        and principal.principal_type == "bot"
+        and principal.bot_kind == "personal"
+        and user_id is not None
+        else None
+    )
     llm = (
-        container.llm_provider.for_principal(principal, scope_id=None)
+        container.llm_provider.for_principal(principal, scope_id=llm_scope_id)
         if principal is not None
         else container.llm_provider.for_instance()
     )

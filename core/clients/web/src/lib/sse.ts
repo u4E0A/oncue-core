@@ -60,6 +60,7 @@ export function useRealtimeEvents(userId: string | undefined) {
       refresh(
         "capabilities",
         "me",
+        "admin",
         "scopes",
         "members-all",
         "organizations",
@@ -144,7 +145,7 @@ export function useRealtimeEvents(userId: string | undefined) {
             refreshFullSnapshot();
             return;
           } else if (parsed.event_type === "instance.settings_updated") {
-            refresh("capabilities", "admin");
+            refresh("capabilities", "admin", "billingSync");
             return;
           } else if (parsed.event_type === "billing.updated") {
             refresh("capabilities", "me", "admin", "notifications", "billingSync", "orgSync");

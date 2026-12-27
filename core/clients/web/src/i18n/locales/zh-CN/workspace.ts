@@ -461,6 +461,7 @@ const workspaceZh = {
   "workspace.inbox.scopeInviteTitle": "{inviter} 邀请你加入工作区 {scope}",
   "workspace.inbox.orgInviteTitle": "{inviter} 邀请你加入组织 {org}（{role}）",
   "workspace.inbox.shadowClaimHint": "接管占位成员：{name}",
+  "workspace.inbox.shadowClaimHintWithTasks": "接管占位成员：{name}（{count} 项待认领任务）",
   "workspace.inbox.inviteAccepted": "已接受邀请。",
   "workspace.inbox.inviteDeclined": "已拒绝邀请。",
   "workspace.inbox.pendingRunsHeading": "待确认的 AI 草稿",

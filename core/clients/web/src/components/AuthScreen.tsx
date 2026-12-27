@@ -285,6 +285,13 @@ export function AuthScreen({
       const cleanInvite = inviteCode.trim() || undefined;
       if (mode === "login") {
         const res = await api.login(username.trim(), password);
+        if (cleanInvite) {
+          try {
+            window.sessionStorage.setItem("oncue.pending_invite_code", cleanInvite);
+          } catch {
+            // ignore storage errors
+          }
+        }
         setStoredToken(res.session_token);
       } else {
         let detectedTz: string | undefined;
@@ -302,17 +309,21 @@ export function AuthScreen({
           timezone: detectedTz,
           invite_code: cleanInvite,
         });
-        if (res.invite_claimed) {
-          pushToast({
-            message: tPlural("auth.inviteClaimed", res.invite_claimed.reclaimed_tasks),
-            tone: "success",
-          });
+        if (cleanInvite) {
+          try {
+            window.sessionStorage.setItem("oncue.pending_invite_code", cleanInvite);
+          } catch {
+            // ignore storage errors
+          }
         }
         if (res.verification_required || !res.session_token) {
+          const msg = res.invite_bound
+            ? t("auth.accountCreatedVerifyInviteBound")
+            : res.message || t("auth.accountCreatedVerify");
           setPendingVerify({
             ident: res.user.username,
             email: res.user.email || email.trim(),
-            message: res.message || t("auth.accountCreatedVerify"),
+            message: msg,
           });
           setUserEditedMode(true);
           setMode("login");
@@ -320,9 +331,6 @@ export function AuthScreen({
           return;
         }
         setStoredToken(res.session_token);
-      }
-      if (window.location.search.includes("invite=")) {
-        window.history.replaceState({}, "", window.location.pathname);
       }
       onAuthenticated();
     } catch (err) {
@@ -707,7 +715,7 @@ export function AuthScreen({
                       ? t("auth.submitLoginJoin", { scope: invitePreview.scope_name })
                       : t("auth.submitLogin")
                     : invitePreview
-                      ? t("auth.submitRegisterJoin", { scope: invitePreview.scope_name })
+                      ? t("auth.submitRegisterJoin")
                       : t("auth.submitRegister")}
               </button>
             </form>

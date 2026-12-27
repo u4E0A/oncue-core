@@ -55,6 +55,7 @@ Copy [`.env.example`](../../.env.example) to `.env` in the repository root and a
 | `ONCUE_MAX_IDEMPOTENCY_BODY_BYTES` | `262144` (`256 KiB`) | Max request/response payload size stored by `Idempotency-Key` replay cache (`4096`–`4194304`) |
 | `ONCUE_LLM_MAX_OUTPUT_TOKENS` | `4096` | Upper bound passed to LLM `max_completion_tokens` per call (`256`–`32768`) |
 | `ONCUE_AI_MAX_CONCURRENCY_PER_USER` | `2` | Max concurrent active AI orchestration runs per user (`1`–`20`) |
+| `ONCUE_AI_RUN_TIMEOUT_SECONDS` | `900` | AI run concurrency slot TTL and stale `RUNNING` run reaper timeout in seconds (`30`–`86400`; expired runs are marked failed with idempotent quota refund) |
 | `ONCUE_MAX_CACHED_RUNS` | `500` | Max in-memory orchestration run records kept before evicting terminal runs (`20`–`10000`) |
 | `ONCUE_RATE_LIMIT_ENABLED` | `true` | Enable built-in sliding-window rate limiting across auth, email, and AI endpoints |
 | `ONCUE_AUTH_RATE_LIMIT_PER_MIN` | `30` | Max login, registration, email verification, password reset, and admin step-up attempts per minute (`1`–`600`) |

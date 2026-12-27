@@ -222,7 +222,7 @@ class Principal:
 | `GET /healthz` | 公开 / `api/` | 进程存活探针 |
 | `GET /readyz` | 公开 / `api/` | 检查 SQLite 连通性、Schema 版本与插件注册表 |
 | `GET /api/v1/capabilities` | 公开或已认证 / `api/` | 能力发现与限额元数据 |
-| `POST /api/v1/auth/register` | 公开 / `domain/` | 统一账号注册（首位用户初始化 `default` 工作区；可选 `invite_code` 仅用于 `invite_only` 准入与原子账号绑定，写入 `bound_user_id` 并返回 `invite_bound: true`，不会自动加入工作区或认领 `SHADOW` 席位/历史任务；加入工作区及 `SHADOW → ACTIVE` 认领须在注册后由用户调用 `POST /api/v1/invites/{code}/accept` 明确确认） |
+| `POST /api/v1/auth/register` | 公开 / `domain/` | 统一账号注册（首位用户初始化 `default` 工作区；可选 `invite_code` 仅用于 `invite_only` 准入与原子账号绑定，写入 `bound_user_id` 并返回 `invite_bound: true`，不会自动加入工作区或认领 `SHADOW` 席位/历史任务；加入工作区及 `SHADOW → ACTIVE` 认领须在注册后由用户调用 `POST /api/v1/invites/{code}/accept` 或 `POST /api/v1/me/invites/{invite_id}/accept` 明确确认） |
 | `POST /api/v1/auth/login` | 公开 / `domain/` | 账密或邮箱登录（v0.4.0 起不再接受 `invite_code`；新账号注册准入绑定请用注册接口，加入工作区请登录后显式接受邀请），签发 30 天 Session |
 | `POST /api/v1/auth/logout` | 已认证 / `domain/` | 销毁当前会话 |
 | `POST /api/v1/auth/logout-all` | 已认证 / `domain/` | 注销其他或全部活跃会话 |
@@ -233,7 +233,7 @@ class Principal:
 | `GET /api/v1/invites/{code}` | 公开 / `domain/` | 只读校验并预览邀请链接详情、来源团队、绑定状态（`bound`）与待认领 `SHADOW` 席位任务数 |
 | `GET/POST/DELETE /api/v1/tokens` | 已认证 / `domain/` | 管理 `oc_pat_*` 与 `oc_bot_*` 令牌（仅创建响应返回明文 `token`） |
 | `GET/PATCH /api/v1/me/preferences` | `user`/`pat` / `domain/` | 管理 `work_preset`、自定义起止时段、`timezone`、免打扰时段 `quiet_hours`、冷却分钟数 `cooldown_minutes`（默认 240） |
-| `GET/PUT/DELETE /api/v1/me/llm-config` | `user` / `infra/` | 管理 BYOK 模型配置（`base_url`、`model`、角色路由、加密保存的 `api_key`） |
+| `GET/PUT/DELETE /api/v1/me/llm-config` | `user` / `infra/` | 管理 BYOK 模型配置（`base_url`、`model`、角色路由、加密保存的 `api_key`）。仅当 `allow_user_byok=true` 且端点、模型与已存密钥齐全时报告 `source="user_byok"` 并豁免个人与组织工作区商业 AI 调用额度；使用实例模型时按实际资源承担方扣减并在上游失败时幂等返还；工作区/组织 Bot 永不使用创建者 BYOK，个人 Bot 仅在 `personal/{user_id}` 使用本人 BYOK |
 | `POST /api/v1/me/llm-config/test` | `user` / `infra/` | 真实向目标模型发起极简连通性探活，返回延迟与支持的结构化能力（**严禁假测试**） |
 
 ### 4.2 个人聚合视图与全库检索

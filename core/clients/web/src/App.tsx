@@ -935,7 +935,10 @@ function AppGate() {
           user={user ?? null}
           userLoading={capQuery.isLoading || (meQuery.isLoading && !meQuery.error)}
           adminEnabled={capabilities?.admin_enabled !== false}
-          onSettingsUpdated={() => void qc.invalidateQueries({ queryKey: ["capabilities"] })}
+          onSettingsUpdated={() => {
+            void qc.invalidateQueries({ queryKey: ["capabilities"] });
+            useUIStore.getState().bumpBillingSync();
+          }}
           onBackWorkspace={() => navigateTo("/")}
           onGoLogin={() => navigateTo("/")}
         />

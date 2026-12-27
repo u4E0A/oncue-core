@@ -1082,7 +1082,6 @@ async def test_round5_wake_delayed_commits_member_transfer_bot_grants_and_events
 
     from oncue.api.routes.integrations import stream_scope_events
     from oncue.domain.models import AIRunRecord
-    from oncue.orchestrator.runner import GraphRunner
 
     # --- Issue #6: remote wake recovers delayed commits > 200 events behind _last_polled_id ---
     auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
@@ -1289,7 +1288,7 @@ async def test_round5_wake_delayed_commits_member_transfer_bot_grants_and_events
                 assert reloaded_tok.allowed_scope_ids is not None
                 assert sc_org_id in reloaded_tok.allowed_scope_ids
 
-            # Non-scope-admin cannot call GET /scopes/{sc_org_id}/bot-grants (explicitly test after r5owner leaves or non-admin)
+            # Non-scope-admin cannot call GET /scopes/{sc_org_id}/bot-grants (explicitly test stranger).
             r_stranger = await client.post(
                 "/api/v1/auth/register",
                 json={"username": "r5stranger", "display_name": "Str", "password": "password123"},
@@ -1354,7 +1353,10 @@ async def test_round5_wake_delayed_commits_member_transfer_bot_grants_and_events
 
             with container.uow_factory() as uow:
                 all_evs = uow.events.list_events_after(0, limit=500)
-                assert any(e.event_type == "bot.grant_updated" and e.payload.get("grant_id") == grant_id for e in all_evs)
+                assert any(
+                    e.event_type == "bot.grant_updated" and e.payload.get("grant_id") == grant_id
+                    for e in all_evs
+                )
                 assert any(
                     e.event_type == "invite.updated"
                     and e.payload.get("invite_id") == sc_inv_id
@@ -1399,3 +1401,384 @@ async def test_round5_wake_delayed_commits_member_transfer_bot_grants_and_events
                 assert latest.payload.get("scope_id") == ind_scope_id
                 assert latest.matches_stream(user_id=owner_uid, scope_id=None) is True
                 assert latest.matches_stream(user_id=owner_uid, scope_id=ind_scope_id) is False
+
+
+@pytest.mark.asyncio
+async def test_round7_bound_link_invites_and_byok_quota_rules(tmp_path: Path) -> None:
+    """Round 7 regression tests for #7 (bound link invites) and #14 (BYOK cost-payer quota rules)."""
+    from oncue.api.routes.ai_helpers import user_ai_call
+    from oncue.domain.commercial import CommercialCapabilities, EntitlementSnapshot
+    from oncue.domain.errors import AIQuotaExceededError, LLMUpstreamError
+    from oncue.domain.models import InstanceSettings, SubjectType
+
+    class _StubBillingProvider:
+        def __init__(self, org_limit: int = 1, user_limit: int = 1) -> None:
+            self.org_limit = org_limit
+            self.user_limit = user_limit
+
+        def capabilities(self) -> CommercialCapabilities:
+            return CommercialCapabilities(
+                billing_enabled=True,
+                subscription_management=True,
+                checkout_enabled=False,
+                quota_enforcement_enabled=True,
+            )
+
+        def resolve_entitlement(
+            self, subject_type: SubjectType, subject_id: str, instance_settings: InstanceSettings
+        ) -> EntitlementSnapshot:
+            del instance_settings
+            lim = self.org_limit if subject_type == "organization" else self.user_limit
+            return EntitlementSnapshot(
+                subject_type=subject_type,
+                subject_id=subject_id,
+                daily_limit=lim,
+                plan_id="stub_paid",
+                plan_name="Stub Paid",
+                subscription_status="active",
+            )
+
+    app = create_app(
+        Settings(
+            data_dir=tmp_path / "r7_core",
+            llm_base_url="https://llm.example.com/v1",
+            llm_api_key="sk-managed-env",
+            llm_model="gpt-test",
+        )
+    )
+    async with app.router.lifespan_context(app):
+        container = app.state.container
+        container.billing_provider = _StubBillingProvider(org_limit=1, user_limit=1)
+        container.auth_service._billing_provider = container.billing_provider
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # --- Issue #7: registration binds link invite without auto-join; exposed in /me/invites ---
+            adm = (
+                await client.post(
+                    "/api/v1/auth/register",
+                    json={"username": "r7adm", "display_name": "R7Adm", "password": "password123"},
+                )
+            ).json()
+            h_adm = {"Authorization": f"Bearer {adm['session_token']}"}
+            with container.uow_factory() as uow:
+                s = uow.admin.get_settings()
+                s.allow_user_byok = True
+                uow.admin.save_settings(s)
+                uow.commit()
+
+            sc = (await client.post("/api/v1/scopes", json={"name": "InviteTeam"}, headers=h_adm)).json()["scope"]
+            sc_id = sc["scope_id"]
+            shadow = (
+                await client.post(
+                    f"/api/v1/scopes/{sc_id}/members",
+                    json={"display_name": "Ghost"},
+                    headers=h_adm,
+                )
+            ).json()["member"]
+            shadow_uid = shadow["user_id"]
+            await client.post(
+                f"/api/v1/scopes/{sc_id}/tasks",
+                json={"title": "Ghost open task", "assignee_id": shadow_uid},
+                headers=h_adm,
+            )
+            inv_res = (
+                await client.post(
+                    f"/api/v1/scopes/{sc_id}/invites",
+                    json={"shadow_user_id": shadow_uid},
+                    headers=h_adm,
+                )
+            ).json()
+            raw_code = inv_res["invite_code"]
+            inv_id = inv_res["invite_id"]
+
+            # Register with invite code -> invite_bound=True, NO auto-join, NO auto-claim
+            reg_u = (
+                await client.post(
+                    "/api/v1/auth/register",
+                    json={
+                        "username": "r7invuser",
+                        "display_name": "InvUser",
+                        "password": "password123",
+                        "invite_code": raw_code,
+                    },
+                )
+            ).json()
+            assert reg_u.get("invite_bound") is True
+            assert "invite_claimed" not in reg_u
+            h_inv = {"Authorization": f"Bearer {reg_u['session_token']}"}
+            inv_uid = reg_u["user"]["user_id"]
+
+            # Not a member yet; shadow task still assigned to shadow_uid
+            with container.uow_factory() as uow:
+                assert uow.scopes.get_member(sc_id, inv_uid) is None
+                sh_tasks = uow.tasks.list_tasks_in_scope(sc_id, include_done=False)
+                assert any(t.assignee_id == shadow_uid for t in sh_tasks)
+
+            # Another user cannot see, accept, or decline the bound link invite
+            other = (
+                await client.post(
+                    "/api/v1/auth/register",
+                    json={"username": "r7other", "display_name": "Other", "password": "password123"},
+                )
+            ).json()
+            h_other = {"Authorization": f"Bearer {other['session_token']}"}
+            other_invites = (await client.get("/api/v1/me/invites", headers=h_other)).json()["scope_invites"]
+            assert other_invites == []
+            assert (await client.post(f"/api/v1/me/invites/{inv_id}/accept", headers=h_other)).status_code == 404
+            assert (await client.post(f"/api/v1/me/invites/{inv_id}/decline", headers=h_other)).status_code == 404
+
+            # Bound user sees link invite with shadow_task_count=1 and NO raw invite_code
+            my_invites = (await client.get("/api/v1/me/invites", headers=h_inv)).json()["scope_invites"]
+            assert len(my_invites) == 1
+            item = my_invites[0]
+            assert item["invite_id"] == inv_id
+            assert item["invite_kind"] == "link"
+            assert item["shadow_task_count"] == 1
+            assert "invite_code" not in item
+
+            # Explicit accept via /me/invites/{id}/accept joins scope & reclaims shadow task
+            acc = await client.post(f"/api/v1/me/invites/{inv_id}/accept", headers=h_inv)
+            assert acc.status_code == 200
+            assert acc.json()["reclaimed_tasks"] == 1
+            with container.uow_factory() as uow:
+                assert uow.scopes.get_member(sc_id, inv_uid) is not None
+                assert all(t.assignee_id == inv_uid for t in uow.tasks.list_tasks_in_scope(sc_id, include_done=False))
+
+            # Bound link invite decline & revoke notification
+            inv2 = (
+                await client.post(f"/api/v1/scopes/{sc_id}/invites", json={}, headers=h_adm)
+            ).json()
+            u_dec = (
+                await client.post(
+                    "/api/v1/auth/register",
+                    json={
+                        "username": "r7dec",
+                        "display_name": "Dec",
+                        "password": "password123",
+                        "invite_code": inv2["invite_code"],
+                    },
+                )
+            ).json()
+            h_dec = {"Authorization": f"Bearer {u_dec['session_token']}"}
+            dec_res = await client.post(
+                f"/api/v1/me/invites/{inv2['invite_id']}/decline", headers=h_dec
+            )
+            assert dec_res.status_code == 200
+
+            inv3 = (
+                await client.post(f"/api/v1/scopes/{sc_id}/invites", json={}, headers=h_adm)
+            ).json()
+            u_rev = (
+                await client.post(
+                    "/api/v1/auth/register",
+                    json={
+                        "username": "r7rev",
+                        "display_name": "Rev",
+                        "password": "password123",
+                        "invite_code": inv3["invite_code"],
+                    },
+                )
+            ).json()
+            rev_uid = u_rev["user"]["user_id"]
+            del_inv_res = await client.delete(
+                f"/api/v1/scopes/{sc_id}/invites/{inv3['invite_id']}", headers=h_adm
+            )
+            assert del_inv_res.status_code == 200
+            with container.uow_factory() as uow:
+                rev_evs = [
+                    e
+                    for e in uow.events.list_events_after(0, limit=500)
+                    if e.event_type == "invite.updated"
+                    and e.payload.get("invite_id") == inv3["invite_id"]
+                    and e.payload.get("status") == "revoked"
+                ]
+                assert rev_evs and rev_uid in rev_evs[-1].target_user_ids
+
+            # --- Issue #14: BYOK cost-payer quota rules across routes, GraphRunner, Bots & /me/llm-config ---
+            org_resp = await client.post(
+                "/api/v1/organizations", json={"name": "ByokOrg"}, headers=h_adm
+            )
+            org = org_resp.json()["organization"]
+            org_id = org["org_id"]
+            org_sc = (
+                await client.post(f"/api/v1/organizations/{org_id}/scopes", json={"name": "OrgSc"}, headers=h_adm)
+            ).json()["scope"]
+            org_sc_id = org_sc["scope_id"]
+            # Add inv_uid (member with BYOK) and other_uid (non-BYOK) to org & org scope
+            for u_name, u_hdr, u_id in (("r7invuser", h_inv, inv_uid), ("r7other", h_other, other["user"]["user_id"])):
+                oi = (
+                    await client.post(
+                        f"/api/v1/organizations/{org_id}/invites",
+                        json={"target_username": u_name},
+                        headers=h_adm,
+                    )
+                ).json()["invite"]
+                acc_org_res = await client.post(
+                    f"/api/v1/me/org-invites/{oi['invite_id']}/accept", headers=u_hdr
+                )
+                assert acc_org_res.status_code == 200
+                assert (
+                    await client.post(
+                        f"/api/v1/organizations/{org_id}/scopes/{org_sc_id}/members",
+                        json={"target_user_id": u_id, "role": "MEMBER"},
+                        headers=h_adm,
+                    )
+                ).status_code in {200, 201}
+
+            # Save usable BYOK for r7invuser
+            assert (
+                await client.put(
+                    "/api/v1/me/llm-config",
+                    json={"base_url": "https://byok.example.com/v1", "api_key": "sk-user-byok", "model": "byok-model"},
+                    headers=h_inv,
+                )
+            ).status_code == 200
+            me_llm = (await client.get("/api/v1/me/llm-config", headers=h_inv)).json()
+            assert me_llm["source"] == "user_byok"
+
+            # Save incomplete BYOK (empty api_key, loopback URL) for r7dec -> must not crash or count as user_byok
+            with container.uow_factory() as uow:
+                from oncue.domain.models import LLMConfigRecord
+
+                uow.users.save_llm_config(
+                    LLMConfigRecord(
+                        user_id=u_dec["user"]["user_id"],
+                        base_url="https://127.0.0.1:11434/v1",
+                        api_key_encrypted="",
+                        model="local-model",
+                        updated_at=container.clock.now(),
+                    )
+                )
+                uow.commit()
+            dec_res = await client.get("/api/v1/me/llm-config", headers=h_dec)
+            assert dec_res.status_code == 200
+            assert dec_res.json()["source"] != "user_byok"
+            # Public URL with empty api_key also must not count as usable BYOK
+            with container.uow_factory() as uow:
+                uow.users.save_llm_config(
+                    LLMConfigRecord(
+                        user_id=u_dec["user"]["user_id"],
+                        base_url="https://public-byok.example.com/v1",
+                        api_key_encrypted="",
+                        model="public-model",
+                        updated_at=container.clock.now(),
+                    )
+                )
+                uow.commit()
+            dec_res2 = await client.get("/api/v1/me/llm-config", headers=h_dec)
+            assert dec_res2.status_code == 200
+            assert dec_res2.json()["source"] != "user_byok"
+
+            # Exhaust org quota (limit=1) with non-BYOK member
+            p_other = container.auth_service.authenticate_bearer_or_session(other["session_token"])
+            p_inv = container.auth_service.authenticate_bearer_or_session(reg_u["session_token"])
+            async with user_ai_call(
+                container,
+                p_other,
+                scope_id=org_sc_id,
+                role="extraction",
+                prompt_key="ingest_extract",
+                unconfigured_detail="unconfigured",
+            ):
+                pass
+            with pytest.raises(AIQuotaExceededError):
+                async with user_ai_call(
+                    container,
+                    p_other,
+                    scope_id=org_sc_id,
+                    role="extraction",
+                    prompt_key="ingest_extract",
+                    unconfigured_detail="unconfigured",
+                ):
+                    pass
+
+            usage_date = container.clock.now().strftime("%Y-%m-%d")
+            with container.uow_factory() as uow:
+                org_used_before = uow.admin.get_daily_ai_usage("organization", org_id, usage_date)
+                user_used_before = uow.admin.get_daily_ai_usage("user", inv_uid, usage_date)
+            assert org_used_before == 1 and user_used_before == 0
+
+            # BYOK member succeeds on ordinary AI call in exhausted org scope with 0 quota increment
+            async with user_ai_call(
+                container,
+                p_inv,
+                scope_id=org_sc_id,
+                role="extraction",
+                prompt_key="ingest_extract",
+                unconfigured_detail="unconfigured",
+            ) as (used_llm, _):
+                assert used_llm.resolve_source("extraction") == "user_byok"
+            with container.uow_factory() as uow:
+                assert uow.admin.get_daily_ai_usage("organization", org_id, usage_date) == 1
+                assert uow.admin.get_daily_ai_usage("user", inv_uid, usage_date) == 0
+
+            # BYOK member succeeds via GraphRunner._consume_quota (used by start_ingest) with 0 increment
+            runner = container.graph_runner
+            assert runner is not None
+            assert runner._consume_quota(p_inv, org_sc_id, "aiq_r7_byok", 1, role="extraction") is None
+            with container.uow_factory() as uow:
+                assert uow.admin.get_daily_ai_usage("organization", org_id, usage_date) == 1
+                assert uow.admin.get_daily_ai_usage("user", inv_uid, usage_date) == 0
+
+            # Workspace Bot created by BYOK user NEVER uses creator BYOK
+            ws_bot_tok, ws_bot_raw, _ = container.auth_service.create_api_token(
+                p_adm := container.auth_service.authenticate_bearer_or_session(adm["session_token"]),
+                token_type="bot",
+                name="wsbot",
+                permissions={"ingest:run"},
+                allowed_scope_ids={org_sc_id},
+                bot_kind="workspace",
+            )
+            assert ws_bot_tok.token_id
+            container.auth_service.upsert_bot_grant(
+                p_adm, ws_bot_tok.token_id, scope_id=org_sc_id, permissions={"ingest:run"}
+            )
+            p_ws_bot = container.auth_service.authenticate_bearer_or_session(ws_bot_raw)
+            ws_bot_llm = container.llm_provider.for_principal(p_ws_bot, scope_id=org_sc_id)
+            assert ws_bot_llm.resolve_source("extraction") == "managed_official"
+            with pytest.raises(AIQuotaExceededError):
+                runner._consume_quota(p_ws_bot, org_sc_id, "aiq_r7_wsbot", 1, role="extraction")
+
+            # Personal Bot uses creator BYOK only in personal/{uid}; org scope uses managed_official.
+            pbot_tok, pbot_raw, _ = container.auth_service.create_api_token(
+                p_inv,
+                token_type="bot",
+                name="pbot_r7",
+                permissions={"ingest:run"},
+                allowed_scope_ids={f"personal/{inv_uid}", org_sc_id},
+                bot_kind="personal",
+            )
+            container.auth_service.upsert_bot_grant(
+                p_inv,
+                pbot_tok.token_id,
+                scope_id=f"personal/{inv_uid}",
+                permissions={"ingest:run"},
+            )
+            container.auth_service.upsert_bot_grant(
+                p_inv, pbot_tok.token_id, scope_id=org_sc_id, permissions={"ingest:run"}
+            )
+            p_pbot = container.auth_service.authenticate_bearer_or_session(pbot_raw)
+            pbot_personal_llm = container.llm_provider.for_principal(
+                p_pbot, scope_id=f"personal/{inv_uid}"
+            )
+            assert pbot_personal_llm.resolve_source("extraction") == "user_byok"
+            assert runner._consume_quota(p_pbot, f"personal/{inv_uid}", "aiq_r7_pbot_p", 1, role="extraction") is None
+            pbot_org_llm = container.llm_provider.for_principal(p_pbot, scope_id=org_sc_id)
+            assert pbot_org_llm.resolve_source("extraction") == "managed_official"
+            with pytest.raises(AIQuotaExceededError):
+                runner._consume_quota(p_pbot, org_sc_id, "aiq_r7_pbot_o", 1, role="extraction")
+
+            # Non-BYOK user upstream error refunds quota cleanly
+            container.billing_provider.org_limit = 5
+            with pytest.raises(LLMUpstreamError):
+                async with user_ai_call(
+                    container,
+                    p_other,
+                    scope_id=org_sc_id,
+                    role="extraction",
+                    prompt_key="ingest_extract",
+                    unconfigured_detail="unconfigured",
+                ):
+                    raise LLMUpstreamError("boom")
+            with container.uow_factory() as uow:
+                assert uow.admin.get_daily_ai_usage("organization", org_id, usage_date) == 1

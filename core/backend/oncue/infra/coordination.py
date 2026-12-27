@@ -108,6 +108,12 @@ class CoordinationBackend(Protocol):
     ) -> None: ...
     async def publish_run_cancel(self, run_id: str) -> None: ...
 
+    def bump_config_version(self, namespace: str) -> int: ...
+    def get_config_version(self, namespace: str) -> int: ...
+    def publish_config_invalidation_sync(self, namespace: str) -> None: ...
+    async def publish_config_invalidation(self, namespace: str) -> None: ...
+    def add_config_invalidation_listener(self, callback: Callable[[str], None]) -> None: ...
+
 
 class InMemoryCoordinationBackend:
     """Default zero-dependency single-process coordination backend."""
@@ -119,6 +125,8 @@ class InMemoryCoordinationBackend:
         self._limiter = rate_limiter or SlidingWindowRateLimiter()
         self._lock = threading.Lock()
         self._slots: dict[tuple[str, str], dict[str, float]] = {}
+        self._config_versions: dict[str, int] = {}
+        self._config_listeners: list[Callable[[str], None]] = []
 
     def register_handlers(
         self,
@@ -244,6 +252,26 @@ class InMemoryCoordinationBackend:
     async def publish_run_cancel(self, run_id: str) -> None:
         del run_id
 
+    def bump_config_version(self, namespace: str) -> int:
+        with self._lock:
+            nxt = self._config_versions.get(namespace, 0) + 1
+            self._config_versions[namespace] = nxt
+            return nxt
+
+    def get_config_version(self, namespace: str) -> int:
+        with self._lock:
+            return self._config_versions.get(namespace, 0)
+
+    def publish_config_invalidation_sync(self, namespace: str) -> None:
+        del namespace
+
+    async def publish_config_invalidation(self, namespace: str) -> None:
+        del namespace
+
+    def add_config_invalidation_listener(self, callback: Callable[[str], None]) -> None:
+        with self._lock:
+            self._config_listeners.append(callback)
+
 
 _ACQUIRE_SLOT_LUA = """
 if redis.replicate_commands then redis.replicate_commands() end
@@ -319,6 +347,7 @@ class RedisCoordinationBackend:
         self._on_wake: WakeHandler | None = None
         self._on_revocation: RevocationHandler | None = None
         self._on_run_cancel: RunCancelHandler | None = None
+        self._config_listeners: list[Callable[[str], None]] = []
         self._sub_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
 
@@ -333,6 +362,10 @@ class RedisCoordinationBackend:
     @property
     def run_cancel_channel(self) -> str:
         return f"{self._prefix}:run_cancel"
+
+    @property
+    def config_invalidation_channel(self) -> str:
+        return f"{self._prefix}:config_invalidation"
 
     def _ensure_sync_client(self) -> Any:
         if self._sync_client is not None:
@@ -414,6 +447,7 @@ class RedisCoordinationBackend:
                     self.events_channel,
                     self.revocations_channel,
                     self.run_cancel_channel,
+                    self.config_invalidation_channel,
                 )
                 while not self._stop_event.is_set():
                     msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
@@ -440,6 +474,18 @@ class RedisCoordinationBackend:
                         rid = str(payload.get("run_id") or "")
                         if rid:
                             await self._on_run_cancel(rid)
+                    elif channel == self.config_invalidation_channel:
+                        ns = str(payload.get("namespace") or "")
+                        if ns:
+                            for cb in list(self._config_listeners):
+                                try:
+                                    cb(ns)
+                                except Exception:
+                                    logger.warning(
+                                        "Config invalidation listener failed for namespace %s",
+                                        ns,
+                                        exc_info=True,
+                                    )
             except asyncio.CancelledError:
                 break
             except Exception:
@@ -594,3 +640,55 @@ class RedisCoordinationBackend:
             await client.publish(self.run_cancel_channel, payload)
         except Exception:
             logger.warning("Failed to publish Redis run cancel signal", exc_info=True)
+
+    def bump_config_version(self, namespace: str) -> int:
+        ns = (namespace or "").strip()
+        if not ns:
+            return 0
+        try:
+            client = self._ensure_sync_client()
+            ver = int(client.incr(f"{self._prefix}:cfgver:{ns}"))
+            with contextlib.suppress(Exception):
+                payload = json.dumps({"origin": self.node_id, "namespace": ns, "version": ver})
+                client.publish(self.config_invalidation_channel, payload)
+            return ver
+        except Exception:
+            logger.warning("Failed to bump Redis config version for %s", ns, exc_info=True)
+            return 0
+
+    def get_config_version(self, namespace: str) -> int:
+        ns = (namespace or "").strip()
+        if not ns:
+            return 0
+        try:
+            client = self._ensure_sync_client()
+            raw = client.get(f"{self._prefix}:cfgver:{ns}")
+            return int(raw) if raw is not None else 0
+        except Exception:
+            logger.warning("Failed to read Redis config version for %s", ns, exc_info=True)
+            return -1
+
+    def publish_config_invalidation_sync(self, namespace: str) -> None:
+        ns = (namespace or "").strip()
+        if not ns:
+            return
+        try:
+            client = self._ensure_sync_client()
+            payload = json.dumps({"origin": self.node_id, "namespace": ns})
+            client.publish(self.config_invalidation_channel, payload)
+        except Exception:
+            logger.warning("Failed to publish sync Redis config invalidation for %s", ns, exc_info=True)
+
+    async def publish_config_invalidation(self, namespace: str) -> None:
+        ns = (namespace or "").strip()
+        if not ns:
+            return
+        try:
+            client = self._ensure_async_client()
+            payload = json.dumps({"origin": self.node_id, "namespace": ns})
+            await client.publish(self.config_invalidation_channel, payload)
+        except Exception:
+            logger.warning("Failed to publish Redis config invalidation for %s", ns, exc_info=True)
+
+    def add_config_invalidation_listener(self, callback: Callable[[str], None]) -> None:
+        self._config_listeners.append(callback)

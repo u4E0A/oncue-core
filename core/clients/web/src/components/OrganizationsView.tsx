@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Building2, LogIn, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { useT } from "../i18n";
 import { api, formatFriendlyError } from "../lib/api";
@@ -76,65 +76,146 @@ export function OrganizationsView({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [confirmBusy, setConfirmBusy] = useState(false);
 
+  const mountedRef = useRef(true);
+  const selectedOrgIdRef = useRef(selectedOrgId);
+  const orgsSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+  const botAuditSeqRef = useRef(0);
+  selectedOrgIdRef.current = selectedOrgId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const clearOrgDetailState = useCallback(() => {
+    setMembers([]);
+    setInvites([]);
+    setOrgScopes([]);
+    setTransfers([]);
+    setUsage(null);
+    setAudits([]);
+    setOrgBots([]);
+    setBotAudits({});
+    setBotAuditOpenId(null);
+    setAssignMemberByScope({});
+    setAssignRoleByScope({});
+    setBotGrantScopeByToken({});
+    setAdoptScopeId("");
+    setInviteUsername("");
+    setNewScopeName("");
+    setPasswordModal(null);
+    setConfirmPassword("");
+  }, []);
+
+  const handleSelectOrg = (nextOrgId: string) => {
+    if (nextOrgId === selectedOrgIdRef.current) return;
+    detailSeqRef.current++;
+    botAuditSeqRef.current++;
+    selectedOrgIdRef.current = nextOrgId;
+    clearOrgDetailState();
+    setSelectedOrgId(nextOrgId);
+  };
+
   const loadOrgs = useCallback(async () => {
+    const seq = ++orgsSeqRef.current;
     try {
       const res = await api.listOrganizations();
+      if (!mountedRef.current || orgsSeqRef.current !== seq) return;
       setOrgs(res.items);
-      setSelectedOrgId((prev) =>
-        res.items.some((o) => o.org_id === prev) ? prev : res.items[0]?.org_id || ""
-      );
+      const nextOrgId = res.items.some((o) => o.org_id === selectedOrgIdRef.current)
+        ? selectedOrgIdRef.current
+        : res.items[0]?.org_id || "";
+      if (nextOrgId !== selectedOrgIdRef.current) {
+        detailSeqRef.current++;
+        botAuditSeqRef.current++;
+        selectedOrgIdRef.current = nextOrgId;
+        clearOrgDetailState();
+        setSelectedOrgId(nextOrgId);
+      } else if (!nextOrgId) {
+        clearOrgDetailState();
+      }
     } catch (err) {
+      if (!mountedRef.current || orgsSeqRef.current !== seq) return;
       pushToast({ message: formatFriendlyError(err, t("orgs.loadFailed")), tone: "warn" });
     } finally {
-      setLoading(false);
+      if (mountedRef.current && orgsSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
-  }, [pushToast, t]);
+  }, [clearOrgDetailState, pushToast, t]);
 
   const selectedOrg = orgs.find((o) => o.org_id === selectedOrgId) || null;
   const isOwner = selectedOrg?.my_role === "OWNER";
   const isAdmin = isOwner || selectedOrg?.my_role === "ADMIN";
 
-  const loadOrgDetail = useCallback(async () => {
-    if (!selectedOrgId) return;
-    try {
-      const [mRes, sRes, tRes] = await Promise.all([
-        api.listOrgMembers(selectedOrgId),
-        api.listOrgScopes(selectedOrgId),
-        api.listOrgTransfers(selectedOrgId).catch(() => ({ items: [] as OrganizationScopeTransfer[] })),
-      ]);
-      setMembers(mRes.items);
-      setOrgScopes(sRes.items);
-      setTransfers(tRes.items);
-      if (isAdmin) {
-        const isArchived = selectedOrg?.status === "archived";
-        const [iRes, uRes, aRes, bRes] = await Promise.all([
-          api.listOrgInvites(selectedOrgId),
-          api.getOrgUsage(selectedOrgId),
-          api.listOrgAuditLogs(selectedOrgId, { limit: 50 }),
-          isArchived ? Promise.resolve({ items: [] as ApiTokenItem[] }) : api.listTokens(selectedOrgId),
+  const loadOrgDetail = useCallback(
+    async (targetOrgId?: string) => {
+      const reqOrgId = targetOrgId ?? selectedOrgIdRef.current;
+      if (!reqOrgId || reqOrgId !== selectedOrgIdRef.current) return;
+      const seq = ++detailSeqRef.current;
+      try {
+        const corePromise = Promise.all([
+          api.listOrgMembers(reqOrgId),
+          api.listOrgScopes(reqOrgId),
+          api.listOrgTransfers(reqOrgId).catch(() => ({ items: [] as OrganizationScopeTransfer[] })),
         ]);
-        setInvites(iRes.items);
-        setUsage(uRes);
-        setAudits(aRes.items);
-        setOrgBots(bRes.items);
-      } else {
-        setInvites([]);
-        setUsage(null);
-        setAudits([]);
-        setOrgBots([]);
+        const isArchived = selectedOrg?.org_id === reqOrgId && selectedOrg?.status === "archived";
+        const adminPromise = isAdmin
+          ? Promise.all([
+              api.listOrgInvites(reqOrgId),
+              api.getOrgUsage(reqOrgId),
+              api.listOrgAuditLogs(reqOrgId, { limit: 50 }),
+              isArchived ? Promise.resolve({ items: [] as ApiTokenItem[] }) : api.listTokens(reqOrgId),
+            ])
+          : Promise.resolve(null);
+        const [[mRes, sRes, tRes], adminData] = await Promise.all([corePromise, adminPromise]);
+        if (
+          !mountedRef.current ||
+          detailSeqRef.current !== seq ||
+          selectedOrgIdRef.current !== reqOrgId
+        ) {
+          return;
+        }
+        setMembers(mRes.items);
+        setOrgScopes(sRes.items);
+        setTransfers(tRes.items);
+        if (adminData) {
+          const [iRes, uRes, aRes, bRes] = adminData;
+          setInvites(iRes.items);
+          setUsage(uRes);
+          setAudits(aRes.items);
+          setOrgBots(bRes.items);
+        } else {
+          setInvites([]);
+          setUsage(null);
+          setAudits([]);
+          setOrgBots([]);
+        }
+      } catch (err) {
+        if (
+          !mountedRef.current ||
+          detailSeqRef.current !== seq ||
+          selectedOrgIdRef.current !== reqOrgId
+        ) {
+          return;
+        }
+        pushToast({ message: formatFriendlyError(err, t("orgs.loadFailed")), tone: "warn" });
       }
-    } catch (err) {
-      pushToast({ message: formatFriendlyError(err, t("orgs.loadFailed")), tone: "warn" });
-    }
-  }, [selectedOrgId, isAdmin, selectedOrg?.status, pushToast, t]);
+    },
+    [selectedOrg?.org_id, selectedOrg?.status, isAdmin, pushToast, t]
+  );
 
   useEffect(() => {
     void loadOrgs();
   }, [loadOrgs, orgSyncTick]);
 
   useEffect(() => {
-    void loadOrgDetail();
-  }, [loadOrgDetail, orgSyncTick, tokensSyncTick]);
+    if (!selectedOrgId) return;
+    void loadOrgDetail(selectedOrgId);
+  }, [selectedOrgId, loadOrgDetail, orgSyncTick, tokensSyncTick]);
 
   useEffect(() => {
     if (!isAdmin && (subTab === "bots" || subTab === "audit")) {
@@ -208,7 +289,7 @@ export function OrganizationsView({
               <button
                 key={o.org_id}
                 type="button"
-                onClick={() => setSelectedOrgId(o.org_id)}
+                onClick={() => handleSelectOrg(o.org_id)}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                   o.org_id === selectedOrgId
                     ? "border-[#0E7490] bg-[#ECFEFF] text-[#0E7490]"
@@ -832,10 +913,26 @@ export function OrganizationsView({
                                     return;
                                   }
                                   setBotAuditOpenId(b.token_id);
+                                  const auditSeq = ++botAuditSeqRef.current;
+                                  const reqOrgId = selectedOrgIdRef.current;
                                   try {
                                     const res = await api.listBotAudits(b.token_id, 30);
+                                    if (
+                                      !mountedRef.current ||
+                                      botAuditSeqRef.current !== auditSeq ||
+                                      selectedOrgIdRef.current !== reqOrgId
+                                    ) {
+                                      return;
+                                    }
                                     setBotAudits((prev) => ({ ...prev, [b.token_id]: res.items }));
                                   } catch {
+                                    if (
+                                      !mountedRef.current ||
+                                      botAuditSeqRef.current !== auditSeq ||
+                                      selectedOrgIdRef.current !== reqOrgId
+                                    ) {
+                                      return;
+                                    }
                                     setBotAudits((prev) => ({ ...prev, [b.token_id]: [] }));
                                   }
                                 }}

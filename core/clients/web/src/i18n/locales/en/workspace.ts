@@ -458,6 +458,7 @@ const workspaceEn = {
   "workspace.inbox.scopeInviteTitle": "{inviter} invited you to {scope}",
   "workspace.inbox.orgInviteTitle": "{inviter} invited you to organization {org} ({role})",
   "workspace.inbox.shadowClaimHint": "Reclaims placeholder seat: {name}",
+  "workspace.inbox.shadowClaimHintWithTasks": "Reclaims placeholder seat: {name} ({count} pending tasks)",
   "workspace.inbox.inviteAccepted": "Invitation accepted.",
   "workspace.inbox.inviteDeclined": "Invitation declined.",
   "workspace.inbox.pendingRunsHeading": "Pending AI drafts",

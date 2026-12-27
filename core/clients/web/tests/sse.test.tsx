@@ -88,6 +88,7 @@ it("reconnects from the last decoded event", () => {
 
 it("refreshes full snapshot on stream.resync_required and keeps opaque range cursors across reconnect", () => {
   const { stream, invalidate } = subscribe();
+  const adm0 = useUIStore.getState().adminSyncTick;
   act(() => {
     stream.send("task.updated", "100:102-180");
     stream.send(
@@ -115,6 +116,7 @@ it("refreshes full snapshot on stream.resync_required and keeps opaque range cur
     "scopes",
     "tokens",
   ]);
+  expect(useUIStore.getState().adminSyncTick).toBeGreaterThan(adm0);
   act(() => {
     stream.onerror?.();
     vi.advanceTimersByTime(1000);
@@ -145,4 +147,18 @@ it("refreshes pending-runs and sync ticks for run.*, bot.grant_updated, invite.u
   expect(s1.tokensSyncTick).toBeGreaterThan(tok0);
   expect(s1.scopeInvitesSyncTick).toBeGreaterThan(inv0);
   expect(s1.billingSyncTick).toBeGreaterThan(bill0);
+});
+
+it("refreshes capabilities, adminSyncTick, and billingSyncTick on instance.settings_updated (#10)", () => {
+  const { stream, invalidate } = subscribe();
+  const adm0 = useUIStore.getState().adminSyncTick;
+  const bill0 = useUIStore.getState().billingSyncTick;
+  act(() => {
+    stream.send("instance.settings_updated", 401);
+    vi.advanceTimersByTime(100);
+  });
+  const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey?.[0]);
+  expect(keys).toContain("capabilities");
+  expect(useUIStore.getState().adminSyncTick).toBeGreaterThan(adm0);
+  expect(useUIStore.getState().billingSyncTick).toBeGreaterThan(bill0);
 });

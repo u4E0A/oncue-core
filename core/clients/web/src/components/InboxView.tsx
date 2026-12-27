@@ -140,7 +140,12 @@ export function InboxView({
                 </div>
                 {inv.shadow_display_name && (
                   <div className="text-[11px] text-[#64748B]">
-                    {t("workspace.inbox.shadowClaimHint", { name: inv.shadow_display_name })}
+                    {inv.shadow_task_count && inv.shadow_task_count > 0
+                      ? t("workspace.inbox.shadowClaimHintWithTasks", {
+                          name: inv.shadow_display_name,
+                          count: inv.shadow_task_count,
+                        })
+                      : t("workspace.inbox.shadowClaimHint", { name: inv.shadow_display_name })}
                   </div>
                 )}
               </div>

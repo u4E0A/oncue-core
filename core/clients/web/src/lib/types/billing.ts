@@ -279,6 +279,7 @@ export interface AdminBillingOverview {
     pending_orders: number;
     deferred_conflict_orders?: number;
     revenue_by_currency: Record<string, number>;
+    refunded_by_currency?: Record<string, number>;
     active_subscriptions: number;
     active_subscriptions_by_subject?: Record<string, number>;
   };

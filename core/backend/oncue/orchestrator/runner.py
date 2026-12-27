@@ -36,7 +36,7 @@ from oncue.domain.models import (
     PerspectiveMeta,
     Principal,
 )
-from oncue.domain.ports import Clock, EventBus, IdGenerator, LLMProvider, UoWFactory
+from oncue.domain.ports import Clock, EventBus, IdGenerator, LLMProvider, LLMRole, UoWFactory
 from oncue.domain.rules.privacy import ensure_permission, is_personal_scope
 from oncue.domain.services import FactService, RebalanceService, TaskService
 from oncue.domain.services.auth.credentials import resolve_active_bot_principal_in_uow
@@ -258,8 +258,15 @@ class GraphRunner:
         scope_id: str | None,
         request_id: str,
         units: int,
+        *,
+        role: LLMRole = "extraction",
     ) -> str | None:
         if self._quota_check_fn is None:
+            return None
+        llm = self._llm_factory_principal(principal, scope_id)
+        resolve_source_fn = getattr(llm, "resolve_source", None)
+        actual_source = resolve_source_fn(role) if callable(resolve_source_fn) else None
+        if actual_source == "user_byok":
             return None
         with self._uow_factory() as uow:
             owner_type, owner_id = resolve_scope_resource_owner(
@@ -267,7 +274,15 @@ class GraphRunner:
             )
         if not owner_id:
             return None
-        return self._quota_check_fn(
+        allow_byok = (
+            False
+            if actual_source == "managed_official"
+            else (
+                principal.principal_type != "bot"
+                or (principal.bot_kind == "personal" and scope_id == f"personal/{principal.user_id}")
+            )
+        )
+        req_id = self._quota_check_fn(
             owner_id=owner_id,
             owner_type=owner_type,
             request_id=request_id,
@@ -275,11 +290,9 @@ class GraphRunner:
             scope_id=scope_id,
             actor_user_id=principal.user_id,
             token_id=principal.token_id,
-            allow_byok=(
-                principal.principal_type != "bot"
-                or (principal.bot_kind == "personal" and scope_id == f"personal/{principal.user_id}")
-            ),
+            allow_byok=allow_byok,
         )
+        return req_id or None
 
     def _refund_quota_safe(self, quota_request_id: str | None) -> None:
         if self._quota_refund_fn is None or not quota_request_id:
@@ -350,7 +363,14 @@ class GraphRunner:
         self._run_principals[run_id] = (principal, scope_id)
         try:
             candidate_req_id = f"aiq_{run_id}"
-            quota_req_id = self._consume_quota(principal, scope_id, candidate_req_id, required_units)
+            quota_role: LLMRole = (
+                "planning"
+                if graph_name == "planner"
+                else ("negotiation" if graph_name == "negotiation" else "extraction")
+            )
+            quota_req_id = self._consume_quota(
+                principal, scope_id, candidate_req_id, required_units, role=quota_role
+            )
             rec = RunRecord(
                 run_id=run_id,
                 graph_name=graph_name,

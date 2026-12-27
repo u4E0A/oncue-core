@@ -657,7 +657,9 @@ class ScopeService:
                 event_type="invite.updated",
                 scope_id=None,
                 actor_id=principal.user_id,
-                target_user_ids=self._scope_admin_user_ids(uow, scope_id, inv.target_user_id, inv.created_by),
+                target_user_ids=self._scope_admin_user_ids(
+                    uow, scope_id, inv.target_user_id, inv.bound_user_id, inv.created_by
+                ),
                 payload={
                     "invite_id": inv.invite_id,
                     "invite_type": "scope",
@@ -685,14 +687,23 @@ class ScopeService:
                 shadow_m = (
                     uow.scopes.get_member(inv.scope_id, inv.shadow_user_id) if inv.shadow_user_id else None
                 )
+                shadow_task_count = 0
+                if shadow_m is not None and shadow_m.status == MemberStatus.SHADOW:
+                    shadow_task_count = sum(
+                        1
+                        for t_card in uow.tasks.list_tasks_in_scope(inv.scope_id, include_done=False)
+                        if t_card.assignee_id == shadow_m.user_id
+                    )
                 s_items.append(
                     {
                         "invite_id": inv.invite_id,
+                        "invite_kind": inv.invite_kind,
                         "scope_id": inv.scope_id,
                         "scope_name": scope.name if scope else inv.scope_id,
                         "inviter_name": creator.display_name if creator else t("scope.team_member_fallback"),
                         "shadow_user_id": inv.shadow_user_id,
                         "shadow_display_name": shadow_m.display_name if shadow_m else None,
+                        "shadow_task_count": shadow_task_count,
                         "status": eff_status,
                         "expires_at": inv.expires_at.isoformat(),
                         "created_at": inv.created_at.isoformat() if inv.created_at else None,
@@ -895,6 +906,12 @@ class ScopeService:
                 raise NotFoundError(t("scope.invite_invalid"))
             return self._consume_invite_tx(uow, inv, principal.user_id)
 
+    @staticmethod
+    def _is_invite_for_user(inv: ScopeInvite, user_id: str) -> bool:
+        return (inv.invite_kind == "targeted" and inv.target_user_id == user_id) or (
+            inv.invite_kind == "link" and inv.bound_user_id == user_id
+        )
+
     def accept_targeted_invite(
         self,
         principal: Principal,
@@ -904,18 +921,14 @@ class ScopeService:
             raise ValidationError(t("scope.invite_accept_user_required"))
         with self._uow() as pre_uow:
             pre_inv = pre_uow.scopes.get_invite_by_id(invite_id)
-            if (
-                pre_inv is None
-                or pre_inv.invite_kind != "targeted"
-                or pre_inv.target_user_id != principal.user_id
-            ):
+            if pre_inv is None or not self._is_invite_for_user(pre_inv, principal.user_id):
                 raise NotFoundError(t("scope.invite_invalid"))
             target_scope_id = pre_inv.scope_id
 
         with self._uow() as uow:
             uow.scopes.lock_scope(target_scope_id)
             inv = uow.scopes.get_invite_by_id(invite_id)
-            if inv is None or inv.invite_kind != "targeted" or inv.target_user_id != principal.user_id:
+            if inv is None or not self._is_invite_for_user(inv, principal.user_id):
                 raise NotFoundError(t("scope.invite_invalid"))
             return self._consume_invite_tx(uow, inv, principal.user_id)
 
@@ -927,12 +940,22 @@ class ScopeService:
         if not principal.user_id or principal.principal_type == "bot":
             raise ValidationError(t("scope.invite_accept_user_required"))
         now = self._clock.now()
+        with self._uow() as pre_uow:
+            pre_inv = pre_uow.scopes.get_invite_by_id(invite_id)
+            if (
+                pre_inv is None
+                or not self._is_invite_for_user(pre_inv, principal.user_id)
+                or pre_inv.status != "pending"
+            ):
+                raise NotFoundError(t("scope.invite_invalid"))
+            target_scope_id = pre_inv.scope_id
+
         with self._uow() as uow:
+            uow.scopes.lock_scope(target_scope_id)
             inv = uow.scopes.get_invite_by_id(invite_id)
             if (
                 inv is None
-                or inv.invite_kind != "targeted"
-                or inv.target_user_id != principal.user_id
+                or not self._is_invite_for_user(inv, principal.user_id)
                 or inv.status != "pending"
             ):
                 raise NotFoundError(t("scope.invite_invalid"))

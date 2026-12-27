@@ -62,7 +62,7 @@ export const authApi = {
     request<{
       user: User;
       session_token: string | null;
-      invite_claimed?: { scope_id: string; reclaimed_tasks: number } | null;
+      invite_bound?: boolean;
       verification_required?: boolean;
       verification_delivery?: "none" | "smtp" | "manual_required";
       message?: string | null;

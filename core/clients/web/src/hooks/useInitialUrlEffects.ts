@@ -96,22 +96,39 @@ export function useInitialUrlEffects({
   useEffect(() => {
     if (!authenticated) return;
     const params = new URLSearchParams(window.location.search);
-    const code = (params.get("invite") || "").trim();
+    let storedCode = "";
+    try {
+      storedCode = window.sessionStorage.getItem("oncue.pending_invite_code") || "";
+    } catch {
+      storedCode = "";
+    }
+    const code = (params.get("invite") || storedCode).trim();
     if (!code || handledInviteCodeRef.current === code) return;
     handledInviteCodeRef.current = code;
+    try {
+      window.sessionStorage.removeItem("oncue.pending_invite_code");
+    } catch {
+      // ignore storage errors
+    }
+    let cancelled = false;
     api
       .previewInvite(code)
       .then((preview) => {
+        if (cancelled) return;
         window.history.replaceState({}, "", window.location.pathname);
         setPendingInvite({ code, preview });
       })
       .catch((err) => {
+        if (cancelled) return;
         window.history.replaceState({}, "", window.location.pathname);
         pushToast({
           message: formatFriendlyError(err, t("workspace.inviteInvalid")),
           tone: "warn",
         });
       });
+    return () => {
+      cancelled = true;
+    };
   }, [authenticated, pushToast]);
 
   useEffect(() => {
@@ -121,6 +138,7 @@ export function useInitialUrlEffects({
     const resultFlag = params.get("billing_result");
     if (!orderId && !resultFlag) return;
     window.history.replaceState({}, "", window.location.pathname);
+    let cancelled = false;
     if (orderId) {
       void Promise.all([
         ensureOptionalNamespace("billing"),
@@ -129,6 +147,7 @@ export function useInitialUrlEffects({
         billingApi
           .getOrder(orderId)
           .then((res) => {
+            if (cancelled) return;
             if (res.order.status === "paid") {
               if (res.order.deferred_conflict) {
                 pushToast({
@@ -149,9 +168,13 @@ export function useInitialUrlEffects({
       );
     } else if (resultFlag === "cancel") {
       void ensureOptionalNamespace("billing").then(() => {
+        if (cancelled) return;
         pushToast({ message: t("billing.return.cancelled"), tone: "info" });
       });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [authenticated, billingEnabled, qc, pushToast]);
 
   return {

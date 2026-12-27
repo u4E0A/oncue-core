@@ -65,7 +65,7 @@ OnCue uses one unified account model for both solo use and teams:
    - Assign tasks to pending seats right away (marked **Not joined**).
 3. **Invite collaborators and manage membership**:
    - Generate an invite link for the workspace or a specific pending seat (`/?invite=oc_inv_...`).
-   - Opening the link previews the inviter, workspace name, and waiting task count. Registration and sign-in do not auto-join workspaces or auto-claim pending seats; after signing in, confirm joining from the invite link or Inbox so the pending seat converts into your active account with all assigned tasks intact.
+   - Opening the link previews the inviter, workspace name, and waiting task count. Registration binds link invites to the new account (`bound_user_id`) and sign-in preserves pending invites without auto-joining workspaces or auto-claiming pending seats; after signing in, confirm joining from the post-auth prompt or **Inbox** (bound link invites and targeted invites both appear there with pending task counts, without exposing raw invite codes) so the pending seat converts into your active account with all assigned tasks intact.
    - Outside-organization discovery and adds default to exact username matching (`exact_username`) and confirmation before joining (`confirm_always`), configurable under **Settings -> Account**.
    - Use **Organizations** to group multiple workspaces with shared member rosters, seat tracking, auditable admin access, and workspace adopt/detach transfers.
    - Workspace owners and admins can rename workspaces inline, inspect cross-workspace visibility rules, remove members, or leave non-personal workspaces from the same panel (the sole owner cannot leave until ownership is transferred).

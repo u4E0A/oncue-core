@@ -21,6 +21,7 @@ const billingEn = {
   "billing.orderStatus.failed": "Failed",
   "billing.orderStatus.expired": "Expired",
   "billing.orderStatus.refunded": "Refunded",
+  "billing.orders.refundedTag": "Refunded {amount}",
   "billing.orderStatus.canceled": "Cancelled",
 
   "billing.subStatus.free": "Free",
@@ -139,7 +140,7 @@ const billingEn = {
   "billing.cur.invoiceNote": "Invoice / receipt note",
   "billing.cur.saveBtn": "Save rules & currencies",
 
-  "billing.admOrders.revenue": "Total revenue",
+  "billing.admOrders.revenue": "Net revenue",
   "billing.admOrders.paidRatio": "Paid / total orders",
   "billing.admOrders.activeSubs": "Active subscriptions",
   "billing.admOrders.grantHeading": "Grant, extend, or revoke subscription",

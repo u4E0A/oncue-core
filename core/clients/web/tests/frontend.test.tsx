@@ -329,7 +329,7 @@ describe("Unified AuthScreen registration, validation & invite preview", () => {
     await waitFor(() => {
       expect(screen.getByText(/老陈 邀请你加入「Project-X」/)).toBeInTheDocument();
     });
-    expect(screen.getByText(/将关联「阿杰」及其 2 项待办/)).toBeInTheDocument();
+    expect(screen.getByText(/绑定占位席位「阿杰」（2 项待办），登录后需明确确认加入/)).toBeInTheDocument();
     const displayInput = screen.getByPlaceholderText("例如 林希") as HTMLInputElement;
     expect(displayInput.value).toBe("阿杰");
   });

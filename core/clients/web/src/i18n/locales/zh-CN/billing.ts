@@ -24,6 +24,7 @@ const billingZh = {
   "billing.orderStatus.failed": "下单失败",
   "billing.orderStatus.expired": "已超时",
   "billing.orderStatus.refunded": "已退款",
+  "billing.orders.refundedTag": "已退 {amount}",
   "billing.orderStatus.canceled": "已取消",
 
   "billing.subStatus.free": "免费版",
@@ -142,9 +143,9 @@ const billingZh = {
   "billing.cur.invoiceNote": "发票 / 收据备注说明",
   "billing.cur.saveBtn": "保存规则与币种",
 
-  "billing.admOrders.revenue": "累计支付收入",
+  "billing.admOrders.revenue": "净收入",
   "billing.admOrders.paidRatio": "已支付 / 总订单数",
-  "billing.admOrders.activeSubs": "活跃商业订阅",
+  "billing.admOrders.activeSubs": "活跃订阅",
   "billing.admOrders.grantHeading": "人工开通 / 延期 / 回收订阅",
   "billing.admOrders.userLabel": "用户（@username / 邮箱 / UID）",
   "billing.admOrders.userPlaceholder": "@zhouyue",
@@ -167,7 +168,7 @@ const billingZh = {
   "billing.admOrders.colStatus": "状态",
   "billing.admOrders.colTime": "时间",
   "billing.admOrders.emptyOrders": "暂无订单记录",
-  "billing.admOrders.subsHeading": "用户订阅状态",
+  "billing.admOrders.subsHeading": "订阅状态",
   "billing.admOrders.colPlan": "套餐",
   "billing.admOrders.colSource": "来源渠道",
   "billing.admOrders.colExpiry": "到期时间",

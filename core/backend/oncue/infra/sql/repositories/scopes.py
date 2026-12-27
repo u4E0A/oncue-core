@@ -322,11 +322,16 @@ class SQLScopeRepository(SQLRepository):
         status: InviteStatus | None = None,
     ) -> list[ScopeInvite]:
         clause = "AND status = ?" if status else ""
-        params: tuple[Any, ...] = (target_user_id, status) if status else (target_user_id,)
+        params: tuple[Any, ...] = (
+            (target_user_id, target_user_id, status)
+            if status
+            else (target_user_id, target_user_id)
+        )
         rows = self._conn.execute(
             f"""
             SELECT * FROM scope_invites
-            WHERE invite_kind = 'targeted' AND target_user_id = ? {clause}
+            WHERE ((invite_kind = 'targeted' AND target_user_id = ?)
+                OR (invite_kind = 'link' AND bound_user_id = ?)) {clause}
             ORDER BY created_at DESC
             """,
             params,
@@ -377,9 +382,12 @@ class SQLScopeRepository(SQLRepository):
             """
             UPDATE scope_invites
             SET status = 'revoked', revoked_by = ?, revoked_at = ?, decided_by = ?, decided_at = ?
-            WHERE scope_id = ? AND invite_kind = 'targeted' AND target_user_id = ? AND status = 'pending'
+            WHERE scope_id = ?
+              AND ((invite_kind = 'targeted' AND target_user_id = ?)
+                OR (invite_kind = 'link' AND bound_user_id = ?))
+              AND status = 'pending'
             """,
-            (revoked_by, now_iso, revoked_by, now_iso, scope_id, target_user_id),
+            (revoked_by, now_iso, revoked_by, now_iso, scope_id, target_user_id, target_user_id),
         )
         return int(cur.rowcount)
 

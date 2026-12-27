@@ -1,5 +1,7 @@
+import { useEffect, useRef } from "react";
 import { AlertTriangle, Check, CreditCard, ExternalLink, QrCode, RefreshCw } from "lucide-react";
 import { formatIntlDate, useT } from "../../../i18n";
+import { formatFriendlyError } from "../../../lib/api";
 import { billingApi } from "../../../lib/billingApi";
 import { ORDER_STATUS_LABELS } from "../../../lib/billingLabels";
 import type { BillingCheckoutResponse, BillingOrderItem } from "../../../lib/types";
@@ -35,33 +37,54 @@ export function BillingCheckoutModal({
   const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
 
+  const mountedRef = useRef(true);
+  const orderIdRef = useRef(activeCheckout.orderId);
+  orderIdRef.current = activeCheckout.orderId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const handleRefreshStatus = async () => {
-    const res = await billingApi.getOrder(activeCheckout.orderId);
-    if (res.order.status === "paid") {
-      if (res.order.deferred_conflict) {
-        onDeferredConflict?.(res.order.conflict_message);
+    const reqOrderId = activeCheckout.orderId;
+    try {
+      const res = await billingApi.getOrder(reqOrderId);
+      if (!mountedRef.current || orderIdRef.current !== reqOrderId) return;
+      if (res.order.status === "paid") {
+        if (res.order.deferred_conflict) {
+          onDeferredConflict?.(res.order.conflict_message);
+        } else {
+          onPaid();
+        }
+      } else if (
+        res.order.status === "failed" ||
+        res.order.status === "expired" ||
+        res.order.status === "refunded" ||
+        res.order.status === "canceled"
+      ) {
+        onTerminalStatus?.(res.order.status);
+        pushToast({
+          message: t("billing.checkout.statusToast", {
+            status: ORDER_STATUS_LABELS[res.order.status],
+          }),
+          tone: "info",
+        });
       } else {
-        onPaid();
+        pushToast({
+          message: t("billing.checkout.statusToast", {
+            status: ORDER_STATUS_LABELS[res.order.status],
+          }),
+          tone: "info",
+        });
       }
-    } else if (
-      res.order.status === "failed" ||
-      res.order.status === "expired" ||
-      res.order.status === "refunded" ||
-      res.order.status === "canceled"
-    ) {
-      onTerminalStatus?.(res.order.status);
+    } catch (err) {
+      if (!mountedRef.current || orderIdRef.current !== reqOrderId) return;
       pushToast({
-        message: t("billing.checkout.statusToast", {
-          status: ORDER_STATUS_LABELS[res.order.status],
-        }),
-        tone: "info",
-      });
-    } else {
-      pushToast({
-        message: t("billing.checkout.statusToast", {
-          status: ORDER_STATUS_LABELS[res.order.status],
-        }),
-        tone: "info",
+        message: formatFriendlyError(err, t("billing.user.loadFailed")),
+        tone: "warn",
       });
     }
   };

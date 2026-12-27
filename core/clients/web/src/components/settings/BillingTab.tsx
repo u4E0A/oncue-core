@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, ShieldCheck } from "lucide-react";
 import { formatIntlDate, useT } from "../../i18n";
 import { api, formatFriendlyError } from "../../lib/api";
@@ -53,17 +53,37 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
     ackDecrease: boolean;
   } | null>(null);
 
+  const mountedRef = useRef(true);
+  const subjectKeyRef = useRef(subjectKey);
+  const selectedCurrencyRef = useRef(selectedCurrency);
+  const loadSeqRef = useRef(0);
+  const plansSeqRef = useRef(0);
+  const quoteSeqRef = useRef(0);
+  const checkoutSeqRef = useRef(0);
+  subjectKeyRef.current = subjectKey;
+  selectedCurrencyRef.current = selectedCurrency;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const subjectType: SubjectType = subjectKey === "user" ? "user" : "organization";
-  const subjectId = subjectKey === "user" ? undefined : subjectKey;
 
   const loadData = useCallback(
     async (currencyOverride?: string, targetKey = subjectKey) => {
+      const seq = ++loadSeqRef.current;
       const st: SubjectType = targetKey === "user" ? "user" : "organization";
       try {
         const sumPromise =
           st === "organization" ? billingApi.getOrgBilling(targetKey) : billingApi.getMe();
         if (!subMgmtEnabled) {
           const sumRes = await sumPromise;
+          if (!mountedRef.current || loadSeqRef.current !== seq || subjectKeyRef.current !== targetKey) {
+            return;
+          }
           setSummary(sumRes);
           setCatalog(null);
           return;
@@ -72,9 +92,17 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
           sumPromise,
           billingApi.listPlans(currencyOverride, st),
         ]);
+        if (!mountedRef.current || loadSeqRef.current !== seq || subjectKeyRef.current !== targetKey) {
+          return;
+        }
         setSummary(sumRes);
         setCatalog(planRes);
-        const nextCur = currencyOverride || planRes.default_currency || "CNY";
+        const curCandidate = currencyOverride || selectedCurrencyRef.current;
+        const enabledCodes = new Set((planRes.enabled_currencies || []).map((c) => c.code));
+        const nextCur =
+          curCandidate && (enabledCodes.size === 0 || enabledCodes.has(curCandidate))
+            ? curCandidate
+            : planRes.default_currency || "CNY";
         setSelectedCurrency(nextCur);
         const validChannels = planRes.channels.filter((c) =>
           c.supported_currencies.includes(nextCur)
@@ -85,27 +113,57 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
             : validChannels[0]?.channel_id || ""
         );
       } catch (err) {
+        if (!mountedRef.current || loadSeqRef.current !== seq || subjectKeyRef.current !== targetKey) {
+          return;
+        }
         pushToast({
           message: formatFriendlyError(err, t("billing.user.loadFailed")),
           tone: "warn",
         });
       } finally {
-        setLoading(false);
+        if (mountedRef.current && loadSeqRef.current === seq && subjectKeyRef.current === targetKey) {
+          setLoading(false);
+        }
       }
     },
     [pushToast, subMgmtEnabled, subjectKey, t]
   );
 
+  const handleSubjectChange = useCallback((nextKey: string) => {
+    loadSeqRef.current++;
+    plansSeqRef.current++;
+    quoteSeqRef.current++;
+    checkoutSeqRef.current++;
+    subjectKeyRef.current = nextKey;
+    setSubjectKey(nextKey);
+    setSummary(null);
+    setCatalog(null);
+    setPendingQuote(null);
+    setActiveCheckout(null);
+    setSubmittingPlanId(null);
+    setLoading(true);
+  }, []);
+
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    quoteSeqRef.current++;
     setLoading(true);
     setPendingQuote(null);
     api
       .listOrganizations()
       .then((res) => {
         if (!cancelled) {
-          setOwnerOrgs(res.items.filter((o) => o.my_role === "OWNER"));
+          const activeOwnerOrgs = res.items.filter(
+            (o) => o.my_role === "OWNER" && o.status === "active"
+          );
+          setOwnerOrgs(activeOwnerOrgs);
+          if (
+            subjectKeyRef.current !== "user" &&
+            !activeOwnerOrgs.some((o) => o.org_id === subjectKeyRef.current)
+          ) {
+            handleSubjectChange("user");
+          }
         }
       })
       .catch(() => {
@@ -117,7 +175,7 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
     return () => {
       cancelled = true;
     };
-  }, [open, loadData, subjectKey, billingSyncTick]);
+  }, [open, loadData, handleSubjectChange, subjectKey, billingSyncTick]);
 
   // Poll QR checkout order status every 3s while pending modal is open
   useEffect(() => {
@@ -129,11 +187,15 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
     ) {
       return;
     }
+    let cancelled = false;
     const pollingOrderId = activeCheckout.orderId;
+    const reqSubject = subjectKeyRef.current;
+    const reqCurrency = selectedCurrencyRef.current;
     const timer = window.setInterval(() => {
       billingApi
         .getOrder(pollingOrderId)
         .then((res) => {
+          if (cancelled || !mountedRef.current || subjectKeyRef.current !== reqSubject) return;
           const ord = res.order;
           if (ord.status === "paid") {
             if (ord.deferred_conflict) {
@@ -156,7 +218,7 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
               );
               pushToast({ message: t("billing.user.paidToast"), tone: "success" });
             }
-            void loadData(selectedCurrency);
+            void loadData(reqCurrency, reqSubject);
             onChanged();
           } else if (
             ord.status === "failed" ||
@@ -169,19 +231,41 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
                 ? { ...prev, terminalStatus: ord.status }
                 : prev
             );
-            void loadData(selectedCurrency);
+            void loadData(reqCurrency, reqSubject);
           }
         })
         .catch(() => {});
     }, 3000);
-    return () => window.clearInterval(timer);
-  }, [activeCheckout, loadData, selectedCurrency, onChanged, pushToast, t]);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeCheckout, loadData, onChanged, pushToast, t]);
+
+  const handleCycleChange = (nextCycle: "monthly" | "yearly") => {
+    quoteSeqRef.current++;
+    setBillingCycle(nextCycle);
+    setPendingQuote(null);
+  };
 
   const handleCurrencyChange = async (cur: string) => {
+    const seq = ++plansSeqRef.current;
+    quoteSeqRef.current++;
+    const reqSubject = subjectKeyRef.current;
+    const reqSubjectType: SubjectType = reqSubject === "user" ? "user" : "organization";
+    selectedCurrencyRef.current = cur;
     setSelectedCurrency(cur);
+    setPendingQuote(null);
     if (!subMgmtEnabled) return;
     try {
-      const planRes = await billingApi.listPlans(cur, subjectType);
+      const planRes = await billingApi.listPlans(cur, reqSubjectType);
+      if (
+        !mountedRef.current ||
+        plansSeqRef.current !== seq ||
+        subjectKeyRef.current !== reqSubject
+      ) {
+        return;
+      }
       setCatalog(planRes);
       const validChannels = planRes.channels.filter((c) =>
         c.supported_currencies.includes(cur)
@@ -194,30 +278,53 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
 
   const handleRequestQuote = async (plan: BillingPlan) => {
     if (!checkoutEnabled) return;
-    const priceInfo = resolvePriceCents(plan, billingCycle, selectedCurrency);
+    const reqSubject = subjectKeyRef.current;
+    const reqSubjectType: SubjectType = reqSubject === "user" ? "user" : "organization";
+    const reqSubjectId = reqSubject === "user" ? undefined : reqSubject;
+    const reqCycle = billingCycle;
+    const reqCurrency = selectedCurrency;
+    const priceInfo = resolvePriceCents(plan, reqCycle, reqCurrency);
     if (!priceInfo.supported || priceInfo.cents === null || priceInfo.cents <= 0) return;
     if (!selectedChannel) {
       pushToast({ message: t("billing.user.noChannel"), tone: "warn" });
       return;
     }
 
+    const seq = ++quoteSeqRef.current;
+    setPendingQuote(null);
     setSubmittingPlanId(plan.plan_id);
     try {
       const res = await billingApi.quoteCheckout({
-        subject_type: subjectType,
-        subject_id: subjectId,
+        subject_type: reqSubjectType,
+        subject_id: reqSubjectId,
         plan_id: plan.plan_id,
-        billing_cycle: billingCycle,
-        currency: selectedCurrency,
+        billing_cycle: reqCycle,
+        currency: reqCurrency,
       });
+      if (
+        !mountedRef.current ||
+        quoteSeqRef.current !== seq ||
+        subjectKeyRef.current !== reqSubject
+      ) {
+        return;
+      }
       setPendingQuote({ plan, quote: res.quote, ackDecrease: false });
     } catch (err) {
+      if (
+        !mountedRef.current ||
+        quoteSeqRef.current !== seq ||
+        subjectKeyRef.current !== reqSubject
+      ) {
+        return;
+      }
       pushToast({
         message: formatFriendlyError(err, t("billing.user.checkoutFailed")),
         tone: "warn",
       });
     } finally {
-      setSubmittingPlanId(null);
+      if (mountedRef.current && quoteSeqRef.current === seq) {
+        setSubmittingPlanId(null);
+      }
     }
   };
 
@@ -225,22 +332,44 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
     if (!pendingQuote || !pendingQuote.quote.eligible) return;
     const { plan, quote, ackDecrease } = pendingQuote;
     if (quote.requires_quota_decrease_ack && !ackDecrease) return;
+    if (quote.billing_cycle !== billingCycle || quote.currency !== selectedCurrency) {
+      setPendingQuote(null);
+      return;
+    }
+    const reqChannel = selectedChannel;
+    if (!reqChannel) {
+      pushToast({ message: t("billing.user.noChannel"), tone: "warn" });
+      return;
+    }
+    const reqSubject = subjectKeyRef.current;
+    const reqSubjectType: SubjectType = reqSubject === "user" ? "user" : "organization";
+    const reqSubjectId = reqSubject === "user" ? undefined : reqSubject;
+    const reqCycle = quote.billing_cycle;
+    const reqCurrency = quote.currency;
+    const seq = ++checkoutSeqRef.current;
     setSubmittingPlanId(plan.plan_id);
     try {
-      const idemKey = `chk_${subjectType}_${plan.plan_id}_${billingCycle}_${selectedCurrency}_${Date.now()}`;
+      const idemKey = `chk_${reqSubjectType}_${plan.plan_id}_${reqCycle}_${reqCurrency}_${Date.now()}`;
       const res = await billingApi.checkout(
         {
-          subject_type: subjectType,
-          subject_id: subjectId,
+          subject_type: reqSubjectType,
+          subject_id: reqSubjectId,
           plan_id: plan.plan_id,
-          billing_cycle: billingCycle,
-          payment_channel: selectedChannel,
-          currency: selectedCurrency,
+          billing_cycle: reqCycle,
+          payment_channel: reqChannel,
+          currency: reqCurrency,
           quote_snapshot_hash: quote.quote_snapshot_hash,
           ack_quota_decrease: ackDecrease,
         },
         idemKey
       );
+      if (
+        !mountedRef.current ||
+        checkoutSeqRef.current !== seq ||
+        subjectKeyRef.current !== reqSubject
+      ) {
+        return;
+      }
       setPendingQuote(null);
       const amountLabel = formatBillingPrice(
         quote.amount_cents,
@@ -269,14 +398,23 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
           paid: false,
         });
       }
-      await loadData(selectedCurrency);
+      await loadData(reqCurrency, reqSubject);
     } catch (err) {
+      if (
+        !mountedRef.current ||
+        checkoutSeqRef.current !== seq ||
+        subjectKeyRef.current !== reqSubject
+      ) {
+        return;
+      }
       pushToast({
         message: formatFriendlyError(err, t("billing.user.checkoutFailed")),
         tone: "warn",
       });
     } finally {
-      setSubmittingPlanId(null);
+      if (mountedRef.current && checkoutSeqRef.current === seq) {
+        setSubmittingPlanId(null);
+      }
     }
   };
 
@@ -304,12 +442,7 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
             ariaLabel={t("billing.subject.switcherLabel")}
             size="sm"
             value={subjectKey}
-            onValueChange={(nextKey) => {
-              setSubjectKey(nextKey);
-              setPendingQuote(null);
-              setActiveCheckout(null);
-              setLoading(true);
-            }}
+            onValueChange={handleSubjectChange}
             options={[
               { value: "user", label: t("billing.subject.user") },
               ...ownerOrgs.map((o) => ({ value: o.org_id, label: `${o.name} (${t("billing.subject.organization")})` })),
@@ -603,6 +736,9 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
                   type="button"
                   disabled={
                     submittingPlanId === pendingQuote.plan.plan_id ||
+                    !selectedChannel ||
+                    pendingQuote.quote.billing_cycle !== billingCycle ||
+                    pendingQuote.quote.currency !== selectedCurrency ||
                     (pendingQuote.quote.requires_quota_decrease_ack && !pendingQuote.ackDecrease)
                   }
                   onClick={() => void handleConfirmCheckout()}
@@ -622,24 +758,37 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
           activeCheckout={activeCheckout}
           onClose={() => setActiveCheckout(null)}
           onPaid={() => {
-            setActiveCheckout((prev) => (prev ? { ...prev, paid: true } : null));
-            void loadData(selectedCurrency);
+            const reqOrderId = activeCheckout.orderId;
+            const reqSubject = subjectKeyRef.current;
+            const reqCurrency = selectedCurrencyRef.current;
+            setActiveCheckout((prev) => (prev && prev.orderId === reqOrderId ? { ...prev, paid: true } : prev));
+            void loadData(reqCurrency, reqSubject);
             onChanged();
           }}
           onDeferredConflict={(conflictMessage) => {
+            const reqOrderId = activeCheckout.orderId;
+            const reqSubject = subjectKeyRef.current;
+            const reqCurrency = selectedCurrencyRef.current;
             setActiveCheckout((prev) =>
-              prev ? { ...prev, deferredConflict: true, conflictMessage: conflictMessage || null } : null
+              prev && prev.orderId === reqOrderId
+                ? { ...prev, deferredConflict: true, conflictMessage: conflictMessage || null }
+                : prev
             );
             pushToast({
               message: conflictMessage || t("billing.user.deferredConflictToast"),
               tone: "warn",
             });
-            void loadData(selectedCurrency);
+            void loadData(reqCurrency, reqSubject);
             onChanged();
           }}
           onTerminalStatus={(status) => {
-            setActiveCheckout((prev) => (prev ? { ...prev, terminalStatus: status } : null));
-            void loadData(selectedCurrency);
+            const reqOrderId = activeCheckout.orderId;
+            const reqSubject = subjectKeyRef.current;
+            const reqCurrency = selectedCurrencyRef.current;
+            setActiveCheckout((prev) =>
+              prev && prev.orderId === reqOrderId ? { ...prev, terminalStatus: status } : prev
+            );
+            void loadData(reqCurrency, reqSubject);
           }}
         />
       )}
@@ -649,7 +798,7 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
           plans={catalog?.plans || []}
           sub={sub}
           billingCycle={billingCycle}
-          setBillingCycle={setBillingCycle}
+          setBillingCycle={handleCycleChange}
           selectedCurrency={selectedCurrency}
           onCurrencyChange={(cur) => void handleCurrencyChange(cur)}
           currencies={currencies}

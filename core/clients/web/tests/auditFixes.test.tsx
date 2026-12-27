@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AuthScreen } from "../src/components/AuthScreen";
+import { InboxView } from "../src/components/InboxView";
 import { OrganizationsView } from "../src/components/OrganizationsView";
 import { BillingTab } from "../src/components/settings/BillingTab";
 import { ScopesTab } from "../src/components/settings/ScopesTab";
 import { api } from "../src/lib/api";
 import { billingApi } from "../src/lib/billingApi";
 import type { Scope, ScopeMember } from "../src/lib/types";
+import { useUIStore } from "../src/store/uiStore";
 
 describe("Audit fixes #17-#19 (Organizations & Billing Quote UI)", () => {
   afterEach(() => {
@@ -573,5 +576,436 @@ describe("Audit fixes #17-#19 (Organizations & Billing Quote UI)", () => {
     await waitFor(() =>
       expect(patchGrantSpy).toHaveBeenCalledWith("tok_org", "bgt_sc", { status: "active" })
     );
+  });
+
+  it("ignores delayed BillingTab quote/checkout responses after switching subject (#4), invalidates quote on cycle change (#8), and refreshes on billingSyncTick (#10)", async () => {
+    let resolveUserCheckout!: (
+      val: Awaited<ReturnType<typeof billingApi.checkout>>
+    ) => void;
+    let resolveUserQuote!: (
+      val: Awaited<ReturnType<typeof billingApi.quoteCheckout>>
+    ) => void;
+    vi.spyOn(api, "listOrganizations").mockResolvedValue({
+      items: [
+        {
+          org_id: "org_sw",
+          name: "SwitchOrg",
+          slug: "switch",
+          status: "active",
+          created_by: "u_1",
+          my_role: "OWNER",
+          my_status: "active",
+          archived_at: null,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
+    const baseSettings = {
+      default_currency: "CNY",
+      enabled_currencies: [{ code: "CNY", symbol: "¥", name: "CNY", minor_unit: 2, enabled: true }],
+      enforcement_enabled: true,
+      subscription_management_enabled: true,
+      checkout_enabled: true,
+      grace_period_days: 3,
+      contact_email: "",
+      invoice_note: "",
+    };
+    const makeSummary = (st: "user" | "organization", sid: string) => ({
+      settings: baseSettings,
+      subscription: {
+        subscription_id: null,
+        subject_type: st,
+        subject_id: sid,
+        plan_id: "free",
+        plan_name: "Free",
+        billing_cycle: "manual" as const,
+        status: "free" as const,
+        channel_id: "",
+        external_subscription_active: false,
+        current_period_start: null,
+        current_period_end: null,
+        cancel_at_period_end: false,
+      },
+      entitlement: {
+        subject_type: st,
+        subject_id: sid,
+        plan_id: "free",
+        plan_name: "Free",
+        subscription_status: "free" as const,
+        daily_ai_limit: 20,
+        used_ai_today: 0,
+        remaining_ai_today: 20,
+        max_team_members: 5,
+        max_org_seats: null,
+        max_free_orgs: 2,
+        max_attachment_bytes: 10485760,
+        max_storage_bytes: 209715200,
+        used_storage_bytes: 0,
+      },
+      orders: [],
+    });
+    vi.spyOn(billingApi, "getMe").mockResolvedValue(makeSummary("user", "u_1"));
+    vi.spyOn(billingApi, "getOrgBilling").mockResolvedValue(makeSummary("organization", "org_sw"));
+    const listPlansSpy = vi.spyOn(billingApi, "listPlans").mockResolvedValue({
+      default_currency: "CNY",
+      enabled_currencies: [{ code: "CNY", symbol: "¥", name: "CNY", minor_unit: 2, enabled: true }],
+      enforcement_enabled: true,
+      subscription_management_enabled: true,
+      checkout_enabled: true,
+      plans: [
+        {
+          plan_id: "pro",
+          subject_type: "user",
+          display_name: "Pro",
+          description: "",
+          currency: "CNY",
+          monthly_price_cents: 3900,
+          yearly_price_cents: 39000,
+          pricing_overrides: {},
+          gateway_price_map: {},
+          daily_ai_limit: 300,
+          max_team_members: 20,
+          max_org_seats: null,
+          max_free_orgs: 2,
+          max_attachment_bytes: 52428800,
+          max_storage_bytes: 5368709120,
+          features: [],
+          is_active: true,
+          is_default_free: false,
+          sort_order: 10,
+        },
+      ],
+      channels: [
+        {
+          channel_id: "stripe",
+          display_name: "Stripe",
+          environment: "sandbox",
+          supported_currencies: ["CNY"],
+          checkout_mode: "redirect",
+        },
+      ],
+    });
+    vi.spyOn(billingApi, "quoteCheckout").mockImplementation(
+      () =>
+        new Promise((res) => {
+          resolveUserQuote = res;
+        }) as ReturnType<typeof billingApi.quoteCheckout>
+    );
+    vi.spyOn(billingApi, "checkout").mockImplementation(
+      () =>
+        new Promise((res) => {
+          resolveUserCheckout = res;
+        }) as ReturnType<typeof billingApi.checkout>
+    );
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+
+    const caps = {
+      api_version: "v1",
+      server_version: "0.4.1",
+      initialized: true,
+      registration_open: true,
+      storage_backend: "local",
+      llm_configured: false,
+      llm_roles: {},
+      commercial: {
+        edition: "commercial" as const,
+        billing_enabled: true,
+        subscription_management: true,
+        checkout_enabled: true,
+        quota_enforcement_enabled: true,
+        extensions: [],
+      },
+    };
+    const { rerender } = render(<BillingTab open capabilities={caps} onChanged={() => {}} />);
+    const chooseBtn = await screen.findByRole("button", { name: /Select plan|Subscribe|立即开通|选择此方案/ });
+    fireEvent.click(chooseBtn);
+
+    // Resolve user quote, then switch cycle -> stale quote modal disappears (#8)
+    await act(async () => {
+      resolveUserQuote({
+        quote: {
+          eligible: true,
+          subject_type: "user",
+          subject_id: "u_1",
+          plan_id: "pro",
+          plan_name: "Pro",
+          billing_cycle: "monthly",
+          order_kind: "new",
+          currency: "CNY",
+          standard_price_cents: 3900,
+          credit_applied_cents: 0,
+          amount_cents: 3900,
+          current_plan_id: "free",
+          current_plan_name: "Free",
+          current_billing_cycle: "manual",
+          current_period_end: null,
+          projected_period_start: "2026-12-27T00:00:00Z",
+          projected_period_end: "2027-01-26T00:00:00Z",
+          next_renewal_price_cents: 3900,
+          quota_decreases: [],
+          requires_quota_decrease_ack: false,
+          scheduled_segments_count: 0,
+          reason_code: null,
+          reason_message: null,
+          quote_snapshot_hash: "v1.9999999999.a.b",
+          expires_at: "2026-12-27T01:00:00Z",
+          credit_items: [],
+        },
+      });
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: /Confirm & pay|确认并支付/ })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /Yearly|按年/ }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Confirm & pay|确认并支付/ })).toBeNull());
+
+    // Start delayed checkout on user, switch to org before checkout resolves (#4)
+    fireEvent.click(screen.getByRole("button", { name: /Monthly|按月/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Select plan|Subscribe|立即开通|选择此方案/ }));
+    await act(async () => {
+      resolveUserQuote({
+        quote: {
+          eligible: true,
+          subject_type: "user",
+          subject_id: "u_1",
+          plan_id: "pro",
+          plan_name: "Pro",
+          billing_cycle: "monthly",
+          order_kind: "new",
+          currency: "CNY",
+          standard_price_cents: 3900,
+          credit_applied_cents: 0,
+          amount_cents: 3900,
+          current_plan_id: "free",
+          current_plan_name: "Free",
+          current_billing_cycle: "manual",
+          current_period_end: null,
+          projected_period_start: "2026-12-27T00:00:00Z",
+          projected_period_end: "2027-01-26T00:00:00Z",
+          next_renewal_price_cents: 3900,
+          quota_decreases: [],
+          requires_quota_decrease_ack: false,
+          scheduled_segments_count: 0,
+          reason_code: null,
+          reason_message: null,
+          quote_snapshot_hash: "v1.9999999999.a.b",
+          expires_at: "2026-12-27T01:00:00Z",
+          credit_items: [],
+        },
+      });
+    });
+    const confirmBtn = await screen.findByRole("button", { name: /Confirm & pay|确认并支付/ });
+    fireEvent.click(confirmBtn);
+    const switcher = await screen.findByRole("combobox", { name: /Billing subject|计费主体/ });
+    fireEvent.click(switcher);
+    fireEvent.click(await screen.findByRole("option", { name: /SwitchOrg/ }));
+    await act(async () => {
+      resolveUserCheckout({
+        order_id: "ord_stale_web",
+        session_id: "cs_stale",
+        channel: "stripe",
+        checkout_mode: "redirect",
+        checkout_url: "https://pay.example.com/stale",
+        qr_code_url: null,
+        expires_at: null,
+      });
+    });
+    await waitFor(() => expect(listPlansSpy).toHaveBeenCalledWith(undefined, "organization"));
+    expect(openSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText(/ord_stale_web/)).toBeNull();
+
+    // Bumping billingSyncTick reloads plans (#10)
+    const callsBefore = listPlansSpy.mock.calls.length;
+    await act(async () => {
+      useUIStore.getState().bumpBillingSync();
+    });
+    rerender(<BillingTab open capabilities={caps} onChanged={() => {}} />);
+    await waitFor(() => expect(listPlansSpy.mock.calls.length).toBeGreaterThan(callsBefore));
+  });
+
+  it("ignores stale OrganizationsView detail response after switching org (#6)", async () => {
+    let resolveOrgAWithAlice!: (
+      val: Awaited<ReturnType<typeof api.listOrgMembers>>
+    ) => void;
+    vi.spyOn(api, "listOrganizations").mockResolvedValue({
+      items: [
+        {
+          org_id: "org_a",
+          name: "OrgAlpha",
+          slug: "alpha",
+          status: "active",
+          created_by: "u_1",
+          my_role: "MEMBER",
+          my_status: "active",
+          archived_at: null,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          org_id: "org_b",
+          name: "OrgBeta",
+          slug: "beta",
+          status: "active",
+          created_by: "u_1",
+          my_role: "MEMBER",
+          my_status: "active",
+          archived_at: null,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api, "listOrgMembers").mockImplementation((oid: string) => {
+      if (oid === "org_a") {
+        return new Promise((res) => {
+          resolveOrgAWithAlice = res;
+        }) as ReturnType<typeof api.listOrgMembers>;
+      }
+      return Promise.resolve({
+        items: [
+          {
+            org_id: "org_b",
+            user_id: "u_bob",
+            username: "bob",
+            display_name: "BobBeta",
+            role: "MEMBER",
+            status: "active",
+            joined_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+      });
+    });
+    vi.spyOn(api, "listOrgScopes").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "listOrgTransfers").mockResolvedValue({ items: [] });
+
+    render(
+      <OrganizationsView
+        currentUserId="u_1"
+        scopes={[]}
+        membersByScope={{}}
+        onRefreshWorkspace={() => {}}
+        onOpenScope={() => {}}
+      />
+    );
+    await waitFor(() => expect(screen.getByText("OrgBeta")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /OrgBeta/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Members|成员名册/ }));
+    await waitFor(() => expect(screen.getByText("BobBeta")).toBeTruthy());
+
+    await act(async () => {
+      resolveOrgAWithAlice({
+        items: [
+          {
+            org_id: "org_a",
+            user_id: "u_alice",
+            username: "alice",
+            display_name: "AliceAlphaStale",
+            role: "MEMBER",
+            status: "active",
+            joined_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+      });
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.getByText("BobBeta")).toBeTruthy();
+    expect(screen.queryByText("AliceAlphaStale")).toBeNull();
+  });
+
+  it("persists ?invite= in sessionStorage on register with verification_required and renders shadow_task_count in InboxView (#7)", async () => {
+    window.sessionStorage.clear();
+    window.history.replaceState({}, "", "/?invite=INV_BOUND_123");
+    vi.spyOn(api, "previewInvite").mockResolvedValue({
+      scope_id: "sc_1",
+      scope_name: "DesignTeam",
+      inviter_name: "Lead",
+      shadow_user_id: "sh_1",
+      shadow_display_name: "Ghost",
+      shadow_task_count: 2,
+      expires_at: "2027-01-01T00:00:00Z",
+    });
+    vi.spyOn(api, "register").mockResolvedValue({
+      user: {
+        user_id: "u_new",
+        username: "newbie",
+        email: "newbie@example.com",
+        email_verified: false,
+        is_instance_admin: false,
+        display_name: "Newbie",
+        personal_scope_id: "personal/u_new",
+        preferences: {
+          work_preset: "STANDARD_9_18",
+          work_start_min: 540,
+          work_end_min: 1080,
+          timezone: "UTC",
+          quiet_start_min: 1320,
+          quiet_end_min: 540,
+          cooldown_minutes: 240,
+          due_soon_minutes: 120,
+          search_visibility: "exact_username",
+          direct_add_policy: "confirm_always",
+        },
+      },
+      session_token: null,
+      invite_bound: true,
+      verification_required: true,
+      verification_delivery: "smtp",
+      message: null,
+    });
+    const onAuth = vi.fn();
+    const { unmount } = render(<AuthScreen initialized onAuthenticated={onAuth} />);
+    await waitFor(() => expect(screen.getByText(/DesignTeam/)).toBeTruthy());
+    fireEvent.change(screen.getByPlaceholderText(/you@company\.com/), { target: { value: "newbie@example.com" } });
+    fireEvent.change(screen.getByPlaceholderText(/Alex Chen|林希/), { target: { value: "Newbie" } });
+    const pwInputs = document.querySelectorAll("input[type='password']");
+    fireEvent.change(pwInputs[0], { target: { value: "password123" } });
+    fireEvent.change(pwInputs[1], { target: { value: "password123" } });
+    fireEvent.click(screen.getByRole("button", { name: /Create account & bind invite|创建账号并绑定邀请/ }));
+    await waitFor(() => expect(window.sessionStorage.getItem("oncue.pending_invite_code")).toBe("INV_BOUND_123"));
+    expect(window.location.search).toContain("invite=INV_BOUND_123");
+    expect(screen.getByText(/invite bound|绑定邀请码/)).toBeTruthy();
+    unmount();
+
+    // InboxView displays shadow_task_count on bound link invites
+    render(
+      <InboxView
+        cancelledNotices={[]}
+        conflicts={[]}
+        pendingConfirm={[]}
+        slotRequests={[]}
+        myRebalances={[]}
+        teamAApprovals={[]}
+        incomingInvites={{
+          scope_invites: [
+            {
+              invite_id: "inv_l_1",
+              invite_kind: "link",
+              scope_id: "sc_1",
+              scope_name: "DesignTeam",
+              inviter_name: "Lead",
+              shadow_user_id: "sh_1",
+              shadow_display_name: "Ghost",
+              shadow_task_count: 3,
+              status: "pending",
+              expires_at: "2027-01-01T00:00:00Z",
+              created_at: "2026-12-27T00:00:00Z",
+            },
+          ],
+          org_invites: [],
+        }}
+        scopesById={{}}
+        membersMap={{}}
+        membersByScope={{}}
+        currentUserId="u_new"
+        onTaskAction={() => {}}
+        onRebalanceDecide={async () => {}}
+        onRebalanceTeamARespond={async () => {}}
+        onRebalanceWithdraw={async () => {}}
+      />
+    );
+    expect(screen.getByText(/3/)).toBeTruthy();
+    expect(screen.getByText(/Ghost/)).toBeTruthy();
+    window.history.replaceState({}, "", "/");
   });
 });
