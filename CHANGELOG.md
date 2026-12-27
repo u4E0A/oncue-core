@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - **PostgreSQL/MySQL HTTP 500 on Scope & Billing Summary Queries**: Fixed `translate_qmark_placeholders()` in `oncue/infra/sql/dialect.py` to escape literal `%` characters as `%%` everywhere (including inside single-quoted string literals like `'personal/%'` and SQL comments) while keeping `?` unchanged inside literals/comments, and updated `DBAPIConnectionAdapter.execute()` / `executemany()` to skip pyformat translation for parameterless queries. Fixes 500 errors on `GET /api/v1/billing/me`, `/api/v1/me/usage`, and peer scope membership checks (`max_member_count_for_owned_scopes`, `share_non_personal_scope`, `shared_peer_user_ids`) under PostgreSQL (`psycopg`) and MySQL (`pymysql`).
+- **Duplicate `DUE_SOON` Reminder Prevention After Preference Changes**: Added `list_pending_for_task` and deadline-aware `has_recent_notification(..., due_at=...)` (recording `due_at` on dispatched `DUE_SOON` notifications), checked for existing valid pending reminders before enqueueing in `BackgroundDispatcher._scan_due_soon_tasks` (cancelling stale past-due rows), matched dispatched reminders by `due_at` so rescheduling to a new deadline still notifies cleanly, and cancelled stale `DUE_SOON`/`UNLOCKED` pending notifications on federation bridge updates that change `due_at` or `state`.
 
 ## [0.4.1] - 2026-12-27
 

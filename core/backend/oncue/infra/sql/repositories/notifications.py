@@ -100,6 +100,50 @@ class SQLNotificationRepository(SQLRepository):
             for r in rows
         ]
 
+    def list_pending_for_task(
+        self,
+        task_id: str,
+        trigger_kind: str,
+        *,
+        user_id: str | None = None,
+    ) -> list[PendingNotification]:
+        if user_id is not None:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM pending_notifications
+                WHERE task_id = ? AND trigger_kind = ? AND user_id = ?
+                  AND cancelled_at IS NULL AND dispatched_at IS NULL
+                ORDER BY scheduled_after ASC
+                """,
+                (task_id, trigger_kind, user_id),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM pending_notifications
+                WHERE task_id = ? AND trigger_kind = ?
+                  AND cancelled_at IS NULL AND dispatched_at IS NULL
+                ORDER BY scheduled_after ASC
+                """,
+                (task_id, trigger_kind),
+            ).fetchall()
+        return [
+            PendingNotification(
+                notif_id=str(r["notif_id"]),
+                user_id=str(r["user_id"]),
+                task_id=str(r["task_id"]),
+                trigger_kind=cast(
+                    Literal["UNLOCKED", "CONFLICT", "CANCELLED", "DUE_SOON", "REBALANCE", "SLOT_REQUEST"],
+                    str(r["trigger_kind"]),
+                ),
+                title=str(r["title"]),
+                body=str(r["body"]),
+                scheduled_after=decode_required_datetime(r["scheduled_after"]),
+                created_at=decode_required_datetime(r["created_at"]),
+            )
+            for r in rows
+        ]
+
     def claim_due(
         self,
         now: datetime,
@@ -198,11 +242,13 @@ class SQLNotificationRepository(SQLRepository):
         since: datetime,
         *,
         user_id: str | None = None,
+        due_at: datetime | None = None,
     ) -> bool:
         if user_id is not None:
             rows = self._conn.execute(
                 """
-                SELECT created_at, cancelled_at FROM pending_notifications
+                SELECT notif_id, created_at, scheduled_after, dispatched_at, cancelled_at
+                FROM pending_notifications
                 WHERE task_id = ? AND trigger_kind = ? AND user_id = ? AND cancelled_at IS NULL
                 """,
                 (task_id, trigger_kind, user_id),
@@ -210,16 +256,64 @@ class SQLNotificationRepository(SQLRepository):
         else:
             rows = self._conn.execute(
                 """
-                SELECT created_at, cancelled_at FROM pending_notifications
+                SELECT notif_id, created_at, scheduled_after, dispatched_at, cancelled_at
+                FROM pending_notifications
                 WHERE task_id = ? AND trigger_kind = ? AND cancelled_at IS NULL
                 """,
                 (task_id, trigger_kind),
             ).fetchall()
+
+        target_due_utc: datetime | None = None
+        if due_at is not None and trigger_kind == "DUE_SOON" and user_id is not None:
+            target_due_utc = (
+                due_at.astimezone(UTC)
+                if due_at.tzinfo is not None
+                else due_at.replace(tzinfo=since.tzinfo).astimezone(UTC)
+            )
+        dispatched_due_by_pending_id: dict[str, datetime] | None = None
+
         for r in rows:
+            if r["dispatched_at"] is None:
+                return True
             created = decode_required_datetime(r["created_at"])
             created_cmp = created if created.tzinfo is not None else created.replace(tzinfo=since.tzinfo)
-            if created_cmp >= since:
-                return True
+            dispatched = decode_required_datetime(r["dispatched_at"])
+            dispatched_cmp = (
+                dispatched if dispatched.tzinfo is not None else dispatched.replace(tzinfo=since.tzinfo)
+            )
+            if max(created_cmp, dispatched_cmp) < since:
+                continue
+            if target_due_utc is not None and user_id is not None:
+                if dispatched_due_by_pending_id is None:
+                    dispatched_due_by_pending_id = {}
+                    u_rows = self._conn.execute(
+                        """
+                        SELECT detail_json FROM user_notifications
+                        WHERE user_id = ? AND action_target_id = ? AND kind = ?
+                        """,
+                        (user_id, task_id, trigger_kind),
+                    ).fetchall()
+                    for ur in u_rows:
+                        try:
+                            detail = json.loads(ur["detail_json"] or "{}")
+                        except Exception:
+                            continue
+                        if not isinstance(detail, dict):
+                            continue
+                        pid = detail.get("pending_notif_id")
+                        raw_due = detail.get("due_at")
+                        if pid and raw_due:
+                            parsed_due = decode_datetime(str(raw_due))
+                            if parsed_due is not None:
+                                dispatched_due_by_pending_id[str(pid)] = (
+                                    parsed_due.astimezone(UTC)
+                                    if parsed_due.tzinfo is not None
+                                    else parsed_due.replace(tzinfo=since.tzinfo).astimezone(UTC)
+                                )
+                recorded_due = dispatched_due_by_pending_id.get(str(r["notif_id"]))
+                if recorded_due is not None and recorded_due != target_due_utc:
+                    continue
+            return True
         return False
 
     def mark_dispatched(self, notif_id: str, dispatched_at: datetime) -> None:

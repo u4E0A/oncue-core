@@ -208,3 +208,148 @@ async def test_quiet_hours_shortened_or_cleared_fires_immediately(
         notifs, _ = uow.notifications.list_user_notifications(carol.user_id)
         sent = [n for n in notifs if n.kind == "DUE_SOON" and n.action_target_id == task.task_id]
         assert len(sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_preference_change_does_not_duplicate_pending_due_soon_reminder(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen: SortableIdGenerator, hasher, cipher
+) -> None:
+    tz = ZoneInfo("UTC")
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
+
+    dana, _ = auth.register_user(username="dana_dedup", display_name="Dana", password="password123")
+    auth.update_preferences(
+        dana.user_id,
+        timezone="UTC",
+        work_start_min=8 * 60,
+        work_end_min=18 * 60,
+        quiet_start_min=22 * 60,
+        quiet_end_min=9 * 60,
+        due_soon_minutes=120,
+        cooldown_minutes=30,
+    )
+    p_dana = Principal("user", dana.user_id, None, ALL_USER_PERMISSIONS)
+    task, _ = task_svc.create_task(
+        p_dana,
+        dana.personal_scope_id,
+        title="No Duplicate Reminder",
+        assignee_id=dana.user_id,
+        time_mode=TimeMode.EXACT,
+        due_at=datetime(2026, 12, 28, 10, 0, 0, tzinfo=tz),
+    )
+
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    dispatcher = BackgroundDispatcher(
+        uow_factory=sqlite_uow_factory,
+        clock=fixed_clock,
+        id_gen=id_gen,
+        cipher=cipher,
+        event_bus=bus,
+    )
+
+    # 08:00 UTC: scan enqueues DUE_SOON deferred to 09:00 UTC.
+    fixed_clock._current = datetime(2026, 12, 28, 8, 0, 0, tzinfo=tz)
+    await dispatcher.run_once(scan_due_soon=True)
+
+    # 08:57 UTC: extend quiet end to 09:30 and tighten lead time to 30 minutes.
+    fixed_clock._current = datetime(2026, 12, 28, 8, 57, 0, tzinfo=tz)
+    auth.update_preferences(
+        dana.user_id,
+        quiet_end_min=9 * 60 + 30,
+        due_soon_minutes=30,
+    )
+
+    # 09:30 UTC: must dispatch EXACTLY 1 reminder (not 2!).
+    fixed_clock._current = datetime(2026, 12, 28, 9, 30, 0, tzinfo=tz)
+    await dispatcher.run_once(scan_due_soon=True)
+    with sqlite_uow_factory() as uow:
+        notifs, _ = uow.notifications.list_user_notifications(dana.user_id)
+        sent = [n for n in notifs if n.kind == "DUE_SOON" and n.action_target_id == task.task_id]
+        assert len(sent) == 1
+        assert sent[0].detail.get("due_at") == "2026-12-28T10:00:00+00:00"
+
+    # 09:35 UTC: even with cooldown=0, re-scanning for the same deadline must NOT send again.
+    fixed_clock._current = datetime(2026, 12, 28, 9, 35, 0, tzinfo=tz)
+    auth.update_preferences(dana.user_id, cooldown_minutes=0)
+    await dispatcher.run_once(scan_due_soon=True)
+    with sqlite_uow_factory() as uow:
+        notifs, _ = uow.notifications.list_user_notifications(dana.user_id)
+        sent = [n for n in notifs if n.kind == "DUE_SOON" and n.action_target_id == task.task_id]
+        assert len(sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_reschedule_before_and_after_dispatch_still_renotifies(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen: SortableIdGenerator, hasher, cipher
+) -> None:
+    tz = ZoneInfo("UTC")
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
+
+    erin, _ = auth.register_user(username="erin_resched", display_name="Erin", password="password123")
+    auth.update_preferences(
+        erin.user_id,
+        timezone="UTC",
+        work_start_min=8 * 60,
+        work_end_min=18 * 60,
+        quiet_start_min=22 * 60,
+        quiet_end_min=9 * 60,
+        due_soon_minutes=120,
+        cooldown_minutes=30,
+    )
+    p_erin = Principal("user", erin.user_id, None, ALL_USER_PERMISSIONS)
+    task, _ = task_svc.create_task(
+        p_erin,
+        erin.personal_scope_id,
+        title="Rescheduled Deadline",
+        assignee_id=erin.user_id,
+        time_mode=TimeMode.EXACT,
+        due_at=datetime(2026, 12, 28, 10, 0, 0, tzinfo=tz),
+    )
+
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    dispatcher = BackgroundDispatcher(
+        uow_factory=sqlite_uow_factory,
+        clock=fixed_clock,
+        id_gen=id_gen,
+        cipher=cipher,
+        event_bus=bus,
+    )
+
+    # Case 1: reschedule BEFORE dispatch cancels old pending reminder and notifies for 10:30.
+    fixed_clock._current = datetime(2026, 12, 28, 8, 0, 0, tzinfo=tz)
+    await dispatcher.run_once(scan_due_soon=True)
+
+    fixed_clock._current = datetime(2026, 12, 28, 8, 30, 0, tzinfo=tz)
+    task, _ = task_svc.update_task(
+        p_erin,
+        task.task_id,
+        due_at=datetime(2026, 12, 28, 10, 30, 0, tzinfo=tz),
+    )
+
+    fixed_clock._current = datetime(2026, 12, 28, 9, 0, 0, tzinfo=tz)
+    await dispatcher.run_once(scan_due_soon=True)
+    with sqlite_uow_factory() as uow:
+        notifs, _ = uow.notifications.list_user_notifications(erin.user_id)
+        sent = [n for n in notifs if n.kind == "DUE_SOON" and n.action_target_id == task.task_id]
+        assert len(sent) == 1
+        assert sent[0].detail.get("due_at") == "2026-12-28T10:30:00+00:00"
+
+    # Case 2: reschedule AFTER dispatch to 11:00 -> after cooldown elapses, new deadline notifies again.
+    fixed_clock._current = datetime(2026, 12, 28, 9, 5, 0, tzinfo=tz)
+    task, _ = task_svc.update_task(
+        p_erin,
+        task.task_id,
+        due_at=datetime(2026, 12, 28, 11, 0, 0, tzinfo=tz),
+    )
+    fixed_clock._current = datetime(2026, 12, 28, 9, 35, 0, tzinfo=tz)
+    await dispatcher.run_once(scan_due_soon=True)
+    with sqlite_uow_factory() as uow:
+        notifs, _ = uow.notifications.list_user_notifications(erin.user_id)
+        sent = [n for n in notifs if n.kind == "DUE_SOON" and n.action_target_id == task.task_id]
+        assert len(sent) == 2
+        assert {n.detail.get("due_at") for n in sent} == {
+            "2026-12-28T10:30:00+00:00",
+            "2026-12-28T11:00:00+00:00",
+        }

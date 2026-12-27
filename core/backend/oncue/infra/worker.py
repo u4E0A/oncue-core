@@ -9,7 +9,7 @@ import hmac
 import json
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import httpx
 
@@ -182,9 +182,28 @@ class BackgroundDispatcher:
                 if remaining_min <= 0 or remaining_min > prefs.due_soon_minutes:
                     continue
 
+                active_pending = uow.notifications.list_pending_for_task(
+                    task.task_id, "DUE_SOON", user_id=uid
+                )
+                has_valid_pending = False
+                for pending_notif in active_pending:
+                    p_sched = (
+                        pending_notif.scheduled_after
+                        if pending_notif.scheduled_after.tzinfo is not None
+                        else pending_notif.scheduled_after.replace(tzinfo=now.tzinfo)
+                    )
+                    if p_sched >= due:
+                        uow.notifications.cancel_pending_by_id(pending_notif.notif_id, now)
+                    else:
+                        has_valid_pending = True
+                if has_valid_pending:
+                    continue
+
                 dedup_minutes = max(prefs.due_soon_minutes, prefs.cooldown_minutes)
                 since = now - timedelta(minutes=dedup_minutes)
-                if uow.notifications.has_recent_notification(task.task_id, "DUE_SOON", since, user_id=uid):
+                if uow.notifications.has_recent_notification(
+                    task.task_id, "DUE_SOON", since, user_id=uid, due_at=due
+                ):
                     continue
                 recipient_locale = resolve_locale(prefs.locale, default_locale)
                 if remaining_min < 60:
@@ -313,6 +332,7 @@ class BackgroundDispatcher:
                     detail_payload["remaining_minutes"] = max(
                         1, round((due_dt - now).total_seconds() / 60.0)
                     )
+                    detail_payload["due_at"] = due_dt.astimezone(UTC).isoformat()
                 user_notif_id = self._id_gen.new_id("unot")
                 uow.notifications.create_user_notification(
                     UserNotification(

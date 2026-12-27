@@ -288,6 +288,7 @@ class BridgeService:
             if task is None:
                 raise NotFoundError(t("integ.bridge_task_missing"))
             prev_ver = task.version
+            prev_due_at = task.due_at
             body_data = payload.get("payload", payload)
             if isinstance(body_data, dict):
                 if body_data.get("contract_task_title"):
@@ -307,6 +308,10 @@ class BridgeService:
             task.version += 1
             task.updated_at = now
             uow.tasks.update_task(task, expected_version=prev_ver)
+            if task.due_at != prev_due_at or task.state not in {TaskState.READY, TaskState.PENDING_CONFIRM}:
+                uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
+            if task.state != TaskState.READY:
+                uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
             evt = emit_domain_event(
                 uow,
                 self._id_gen,
