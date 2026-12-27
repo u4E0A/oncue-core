@@ -53,12 +53,12 @@
 
 ## 3. 核心领域数据模型（Canonical Schemas）
 
-**关键模型解耦**：`User`（全局人、个人私有空间、全局忙闲总线）与 `Scope`（团队/项目空间）相互独立，一人可加入多个独立团队，但时间线全局唯一（无分身）。**单人与多用户共享同一套完整账号体系与核心模型：1 个注册账号搭配未关联的 `SHADOW` 虚拟席位即为平滑个人使用，N 个注册账号通过邀请链接一键认领即演进为完整多人协作。**
+**关键模型解耦**：`User`（全局人、个人私有空间、全局忙闲总线）与 `Scope`（团队/项目空间）相互独立，一人可加入多个独立团队，但时间线全局唯一（无分身）。**单人与多用户共享同一套完整账号体系与核心模型：1 个注册账号搭配未关联的 `SHADOW` 虚拟席位即为平滑个人使用，N 个注册账号在注册或登录后通过邀请链接明确确认接受认领，即演进为完整多人协作。**
 
 ### 3.1 全局用户、偏好与忙闲总线（`User`, `UserPreference`, `UserAvailability`）
 
 * `user_id: str`：全局唯一主键。
-* `auth_identity`: 统一的账密/邮箱身份凭证（`scrypt` 密码哈希与多端会话 `AuthSession`管理），首名注册用户自动初始化 `default` 工作空间与 `personal/{user_id}`；后续新成员支持独立注册（注册接口可选携带 `invite_code` 满足 `invite_only` 准入；登录接口不再接受 `invite_code`）或登录后接受工作区邀请认领历史任务。
+* `auth_identity`: 统一的账密/邮箱身份凭证（`scrypt` 密码哈希与多端会话 `AuthSession`管理），首名注册用户自动初始化 `default` 工作空间与 `personal/{user_id}`；后续新成员支持独立注册（注册接口可选携带 `invite_code`，仅用于 `invite_only` 准入与原子账号绑定，不自动入组或认领 `SHADOW` 席位；登录接口不再接受 `invite_code`），须在注册或登录后明确确认接受工作区邀请，才加入工作区并认领历史任务。
 * `personal_scope_id: str`：每人天生自带的私有空间 `personal/{user_id}`，用于记录私事备忘，**100% 仅本人会话或本人的 PAT 可见（Bot 不可读）**。
 * `work_preset: WorkPreset`、`work_start_min` / `work_end_min`：个人显式作息档位（如 `STANDARD_9_18`、`DEV_10_20` 或自定义起止），全局生效。
 * `timezone: str`：IANA 时区（如 `Asia/Shanghai`），时间确定性换算必读。
@@ -80,7 +80,7 @@
   * `user_id: str`、`display_name: str`、`unique_aliases: list[str]`（本 Scope 内强制唯一防重名）；
   * `status: Literal["ACTIVE", "SHADOW"]`：
     * `ACTIVE`：已入驻真实用户，接收确认卡与提醒；
-    * `SHADOW`：单人或预分配场景下的影子成员（未入驻），不发外部通知、不阻塞在待确认，由创建者代管状态；一旦通过邀请链接接受认领，**原子原地无缝转为 `ACTIVE` 并接管名下所有卡片与忙碌块**。
+    * `SHADOW`：单人或预分配场景下的影子成员（未入驻），不发外部通知、不阻塞在待确认，由创建者代管状态；一旦用户通过邀请链接或定向邀请明确确认接受认领，**原子原地无缝转为 `ACTIVE` 并接管名下所有卡片与忙碌块**。
 * `Principal`（统一权限主体）：无论请求来自浏览器 Session、个人访问令牌（`oc_pat_*`）、空间机器人（`oc_bot_*`）还是联邦契约桥（`oc_brg_*`），均解析为携带 `permissions` 与 `allowed_scope_ids` 的 `Principal` 交由 `domain/` 裁剪数据。
 
 ### 3.3 三档空间隔离模型（`ScopeLink`）

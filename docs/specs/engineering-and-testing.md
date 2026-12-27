@@ -17,9 +17,9 @@
 
 | 维度 | 个人使用场景（1 个账号） | 团队协作场景（N 个账号） |
 | ----- | ----- | ----- |
-| **启动与认证** | 首次访问经 `/api/v1/auth/register` 创建首个账号（自动初始化 `personal/{uid}` 与 `default` 工作区），后续标准登录与会话续期 | 队友独立注册或携带邀请链接直达，系统自动完成账号创建/登录与入组 |
+| **启动与认证** | 首次访问经 `/api/v1/auth/register` 创建首个账号（自动初始化 `personal/{uid}` 与 `default` 工作区），后续标准登录与会话续期 | 队友独立注册或打开邀请链接预览信息（注册携带 `invite_code` 仅用于 `invite_only` 准入及原子账号绑定，不自动入组）；注册/登录后须由用户明确确认接受邀请才加入工作区 |
 | **底层数据模型** | **完全复用**同一套全局 `User`、`AuthSession`、`Scope`、`ScopeMember` 与 `ScopeLink` 表结构 | 同一套表结构与隔离规则 |
-| **影子成员（`SHADOW`）** | 个人可将任务指派给尚未注册关联的 `SHADOW` 虚拟席位（UI 清晰标识为「未关联账号」） | 生成邀请链接预览待认领信息；成员注册或登录后**零迁移原地转为 `ACTIVE`** 并自动接管全部任务 |
+| **影子成员（`SHADOW`）** | 个人可将任务指派给尚未注册关联的 `SHADOW` 虚拟席位（UI 清晰标识为「未关联账号」） | 生成邀请链接预览待认领信息；成员注册或登录并**明确确认接受邀请**后**零迁移原地转为 `ACTIVE`** 并接管全部任务 |
 | **平滑演进** | 同一数据库零迁移、零重启配置即可随时邀请多人加入协作 | — |
 
 ### 1.2 存储后端限定（首期仅 SQLite，业务零耦合）
@@ -141,7 +141,7 @@ CI 与本地测试必须自动扫描 Python AST 强制校验以下硬约束，�
 | `api_tokens` | `token_id` PK、`token_type`（`pat`/`bot`）、`user_id`、`token_prefix`、`token_hash` 唯一索引、`permissions_json`、`allowed_scope_ids_json`、`revoked_at`、`last_used_at` |
 | `scopes` | `scope_id` PK、`parent_scope_id`、`name`、`accent_color`、`liaison_user_id`、`default_work_preset`、`version`、`extensions_json` |
 | `scope_members` | `(scope_id, user_id)` PK、`display_name`、`unique_aliases_json`、`status`（`ACTIVE`/`SHADOW`）、`role` |
-| `scope_invites` | `invite_id` PK、`invite_kind`（`link`/`targeted`）、`invite_code_hash`（链接邀请哈希，可空）、`scope_id`、`target_user_id`（定向邀请可空）、`shadow_user_id`（可空，认领锚点）、`status`、`expires_at`、`accepted_by_user_id`、`accepted_at` |
+| `scope_invites` | `invite_id` PK、`invite_kind`（`link`/`targeted`）、`invite_code_hash`（链接邀请哈希，可空）、`scope_id`、`target_user_id`（定向邀请可空）、`bound_user_id`（注册准入绑定账号，可空）、`shadow_user_id`（可空，认领锚点）、`status`、`expires_at`、`accepted_by_user_id`、`accepted_at` |
 | `scope_links` | `(source_scope_id, target_scope_id)` PK、`tier`（`SHARED`/`SCOPED`/`FEDERATED`） |
 | `canonical_facts` | `fact_id` PK、`scope_id`、`label`、`definition`、`value`、`version`、`semantic_version`、`extensions_json` |
 | `tasks` | `task_id` PK、`scope_id`、`creator_id`、`assignee_id`、`pending_handoff_to`、`state`、`title`、`checklist_json`、`deliverable`、`due_at`、`duration_minutes`、`time_mode`、`flex_window_end`、`rigidity`、`locked_fields_json`、`pending_diff_json`、`source_spans_json`、`missing_slots_json`、`contract_bridge_id`、`upstream_cancelled`、`last_notified_at`、`version`、`extensions_json`、`updated_at` |

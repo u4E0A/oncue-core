@@ -222,15 +222,15 @@ class Principal:
 | `GET /healthz` | 公开 / `api/` | 进程存活探针 |
 | `GET /readyz` | 公开 / `api/` | 检查 SQLite 连通性、Schema 版本与插件注册表 |
 | `GET /api/v1/capabilities` | 公开或已认证 / `api/` | 能力发现与限额元数据 |
-| `POST /api/v1/auth/register` | 公开 / `domain/` | 统一账号注册（首位用户初始化 `default` 工作区；支持校验 `invite_code` 并自动完成 `SHADOW → ACTIVE` 认领） |
-| `POST /api/v1/auth/login` | 公开 / `domain/` | 账密或邮箱登录（v0.4.0 起不再接受 `invite_code`，请改用注册接口或登录后接受邀请），签发 30 天 Session |
+| `POST /api/v1/auth/register` | 公开 / `domain/` | 统一账号注册（首位用户初始化 `default` 工作区；可选 `invite_code` 仅用于 `invite_only` 准入与原子账号绑定，写入 `bound_user_id` 并返回 `invite_bound: true`，不会自动加入工作区或认领 `SHADOW` 席位/历史任务；加入工作区及 `SHADOW → ACTIVE` 认领须在注册后由用户调用 `POST /api/v1/invites/{code}/accept` 明确确认） |
+| `POST /api/v1/auth/login` | 公开 / `domain/` | 账密或邮箱登录（v0.4.0 起不再接受 `invite_code`；新账号注册准入绑定请用注册接口，加入工作区请登录后显式接受邀请），签发 30 天 Session |
 | `POST /api/v1/auth/logout` | 已认证 / `domain/` | 销毁当前会话 |
 | `POST /api/v1/auth/logout-all` | 已认证 / `domain/` | 注销其他或全部活跃会话 |
 | `GET /api/v1/auth/me` | 已认证 / `domain/` | 获取当前账号主信息与作息偏好 |
 | `PATCH /api/v1/auth/profile` | `user` / `domain/` | 更新显示昵称与绑定邮箱（同步更新个人私有空间花名册） |
 | `POST /api/v1/auth/change-password` | `user` / `domain/` | 校验旧密码并更换新密码，可选保留当前设备、自动注销其他会话 |
 | `GET/DELETE /api/v1/auth/sessions` | `user` / `domain/` | 列出或踢出活跃登录会话 |
-| `GET /api/v1/invites/{code}` | 公开 / `domain/` | 只读校验并预览邀请链接详情、来源团队与待认领 `SHADOW` 席位任务数 |
+| `GET /api/v1/invites/{code}` | 公开 / `domain/` | 只读校验并预览邀请链接详情、来源团队、绑定状态（`bound`）与待认领 `SHADOW` 席位任务数 |
 | `GET/POST/DELETE /api/v1/tokens` | 已认证 / `domain/` | 管理 `oc_pat_*` 与 `oc_bot_*` 令牌（仅创建响应返回明文 `token`） |
 | `GET/PATCH /api/v1/me/preferences` | `user`/`pat` / `domain/` | 管理 `work_preset`、自定义起止时段、`timezone`、免打扰时段 `quiet_hours`、冷却分钟数 `cooldown_minutes`（默认 240） |
 | `GET/PUT/DELETE /api/v1/me/llm-config` | `user` / `infra/` | 管理 BYOK 模型配置（`base_url`、`model`、角色路由、加密保存的 `api_key`） |
@@ -253,7 +253,7 @@ class Principal:
 | `GET /api/v1/scopes/{scope_id}/schedule` | `schedule:read` / `domain/` | 获取空间任务视图；`SHARED` 可按 `assignee_id` 筛选；`SCOPED` 隐藏兄弟组内部；`FEDERATED` 仅返桥接卡 |
 | `GET/POST /api/v1/scopes/{scope_id}/members` | `schedule:read` / `scopes:admin` | 列出空间花名册（含 `ACTIVE`/`SHADOW` 与 `unique_aliases`），或创建 `SHADOW` 影子成员 |
 | `POST /api/v1/scopes/{scope_id}/invites` | `scopes:admin` / `domain/` | 生成邀请链接（可指定绑定的 `shadow_user_id` 以便认领） |
-| `POST /api/v1/invites/{code}/accept` | 已认证用户 / `domain/` | 接受邀请；若绑定了 `SHADOW` 成员，**原子将名下全部任务/忙碌块原地认领并转为 `ACTIVE`** |
+| `POST /api/v1/invites/{code}/accept` | 已认证用户 / `domain/` | 用户明确确认接受邀请并加入工作区；若绑定了 `SHADOW` 成员，**原子将名下全部任务/忙碌块原地认领并转为 `ACTIVE`**（已在注册时绑定账号的邀请仅允许该绑定账号接受，否则返回 `403 INVITE_BOUND_OTHER`） |
 | `GET/POST/DELETE /api/v1/scopes/{scope_id}/links` | `scopes:admin` / `domain/` | 管理空间与目标空间的 `SHARED` / `SCOPED` / `FEDERATED` 确定性隔离边界 |
 | `GET /api/v1/scopes/{scope_id}/bot-grants` | `scopes:admin` / `domain/` | 列出当前工作区的所有 Bot 授权记录（含待审批 `pending`、已生效 `active`、已暂停 `paused` 与已撤销 `revoked`） |
 

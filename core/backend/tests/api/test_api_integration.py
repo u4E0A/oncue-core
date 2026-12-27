@@ -289,6 +289,7 @@ async def test_multi_user_auth_tokens_shadow_claim_bridge_and_sse_replay(
                 headers=hdr_chen,
             )
             assert t_sh.status_code == 201
+            t_sh_id = t_sh.json()["task"]["task_id"]
 
             inv = await client.post(
                 "/api/v1/scopes/projx/invites",
@@ -328,8 +329,10 @@ async def test_multi_user_auth_tokens_shadow_claim_bridge_and_sse_replay(
                 },
             )
             assert clean_reg.status_code == 200
+            tok_orphan = clean_reg.json()["session_token"]
+            hdr_orphan = {"Authorization": f"Bearer {tok_orphan}"}
 
-            # Register Ajie with valid invite_code -> binds account without auto-joining
+            # Register Ajie with valid invite_code -> binds account without auto-joining or auto-claiming
             reg_a = await client.post(
                 "/api/v1/auth/register",
                 json={
@@ -340,14 +343,36 @@ async def test_multi_user_auth_tokens_shadow_claim_bridge_and_sse_replay(
                 },
             )
             assert reg_a.status_code == 200
+            assert reg_a.json()["invite_bound"] is True
             assert "invite_claimed" not in reg_a.json()
+            ajie_uid = reg_a.json()["user"]["user_id"]
             tok_ajie = reg_a.json()["session_token"]
             hdr_ajie = {"Authorization": f"Bearer {tok_ajie}"}
 
-            # Explicitly accept invite post-registration -> reclaims shadow tasks
+            # Before explicit acceptance, Ajie is NOT in projx and shadow seat/task remain unclaimed
+            assert (await client.get("/api/v1/scopes/projx/schedule", headers=hdr_ajie)).status_code == 403
+            ajie_scopes = (await client.get("/api/v1/scopes", headers=hdr_ajie)).json()["items"]
+            assert "projx" not in [s["scope_id"] for s in ajie_scopes]
+            projx_mems_before = (await client.get("/api/v1/scopes/projx/members", headers=hdr_chen)).json()["items"]
+            shadow_before = next(m for m in projx_mems_before if m["user_id"] == shadow_uid)
+            assert shadow_before["status"] == "SHADOW"
+            task_before = (await client.get(f"/api/v1/tasks/{t_sh_id}", headers=hdr_chen)).json()["task"]
+            assert task_before["assignee_id"] == shadow_uid
+            bound_preview = await client.get(f"/api/v1/invites/{invite_code}")
+            assert bound_preview.status_code == 200
+            assert bound_preview.json()["bound"] is True
+            assert bound_preview.json()["shadow_task_count"] == 1
+            other_accept = await client.post(f"/api/v1/invites/{invite_code}/accept", headers=hdr_orphan)
+            assert other_accept.status_code == 403
+            assert other_accept.json()["code"] == "INVITE_BOUND_OTHER"
+
+            # Explicitly accept invite post-registration -> joins workspace and reclaims shadow tasks
             acc_a = await client.post(f"/api/v1/invites/{invite_code}/accept", headers=hdr_ajie)
             assert acc_a.status_code == 200
             assert acc_a.json()["reclaimed_tasks"] == 1
+            assert (await client.get("/api/v1/scopes/projx/schedule", headers=hdr_ajie)).status_code == 200
+            task_after = (await client.get(f"/api/v1/tasks/{t_sh_id}", headers=hdr_chen)).json()["task"]
+            assert task_after["assignee_id"] == ajie_uid
 
             # Invite cannot be reused after claim
             assert (await client.get(f"/api/v1/invites/{invite_code}")).status_code == 404
