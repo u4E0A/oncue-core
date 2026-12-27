@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-27
+
+Hardens Bot draft confirmation and run isolation, fixes multi-instance Redis and SSE replay/authorization edge cases, closes organization invite and workspace-transfer race conditions, and updates Web organization and billing quote views. No database schema migrations required; compatible with `oncue-client >= 0.4.0` and SPI v2 commercial extensions.
+
 ### Security
 - **Draft Confirmation & Run Isolation**: Restricted `list_runs`, `get_run`, and `cancel_run` for Personal Bots to explicitly granted workspaces (and Bot-initiated runs on cancel). `POST /api/v1/runs/{run_id}/resume` now requires a matching `draft_hash`, verifies caller permissions (`tasks:write` / `facts:write` / `rebalance:act`), re-checks originating Bot token and grant status with audit logging, and claims runs atomically.
 - **Full Principal Propagation in Orchestrator**: Preserved complete `Principal` fields (`bot_kind`, `organization_id`, `allow_direct_write`, `grant_version`, `bot_scope_grants`, `is_instance_admin`, `session_id`) across graph state and runtime config, and removed the dummy-user LLM fallback.
