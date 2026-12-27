@@ -942,3 +942,127 @@ async def test_sse_round3_range_cursor_beyond_50_and_resync_event(
             await asyncio.wait_for(anext(s_ov), timeout=3)
     finally:
         await s_ov.aclose()
+
+
+@pytest.mark.asyncio
+async def test_sse_mixed_user_events_preserve_gap_and_acks(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    """Regression test: filtering other users' events on /me/events preserves gaps & acks without duplicates."""
+    import json as _json
+
+    def _insert_ev(eid: int, scope_id: str | None, target_uid: str) -> DomainEvent:
+        now = fixed_clock.now()
+        uid = f"evt_mix_{eid}"
+        with sqlite_uow_factory() as uow:
+            uow._conn.execute(  # type: ignore[attr-defined]
+                """
+                INSERT INTO domain_events (
+                  event_id, event_uid, event_type, schema_version, occurred_at,
+                  scope_id, actor_id, target_user_ids_json, payload_json
+                ) VALUES (?, ?, 'task.updated', 1, ?, ?, NULL, ?, '{}')
+                """,
+                (eid, uid, now.isoformat(), scope_id, f'["{target_uid}"]'),
+            )
+            uow.commit()
+        return DomainEvent(
+            event_id=eid,
+            event_uid=uid,
+            event_type="task.updated",
+            schema_version=1,
+            occurred_at=now,
+            scope_id=scope_id,
+            actor_id=None,
+            target_user_ids=(target_uid,),
+            payload={},
+        )
+
+    def _parse_sse(frame: str) -> tuple[str | None, str, dict]:
+        cid: str | None = None
+        etype = ""
+        data: dict = {}
+        for line in frame.splitlines():
+            if line.startswith("id: "):
+                cid = line[4:]
+            elif line.startswith("event: "):
+                etype = line[7:]
+            elif line.startswith("data: "):
+                data = _json.loads(line[6:])
+        return cid, etype, data
+
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    u_me, _ = auth.register_user(username="mixme", display_name="MixMe", password="password123")
+    u_other, _ = auth.register_user(username="mixother", display_name="MixOther", password="password123")
+    _, tok_me = auth.login(username_or_email="mixme", password="password123")
+    p_me = auth.authenticate_bearer_or_session(tok_me)
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    req = SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
+    container = SimpleNamespace(event_bus=bus, auth_service=auth, uow_factory=sqlite_uow_factory, clock=fixed_clock)
+
+    # Exact repro: 100 baseline, 101 delayed, 102 belongs to u_other, 103..180 belong to u_me.
+    _insert_ev(100, None, u_me.user_id)
+    _insert_ev(102, None, u_other.user_id)
+    for eid in range(103, 181):
+        _insert_ev(eid, None, u_me.user_id)
+
+    resp1 = await stream_my_events(
+        request=req, after_event_id="100", last_event_id=None, principal=p_me, container=container
+    )
+    s1 = resp1.body_iterator
+    delivered_ids: list[int] = []
+    last_cursor = ""
+    try:
+        for _ in range(78):
+            cid, etype, data = _parse_sse(await asyncio.wait_for(anext(s1), timeout=3))
+            assert etype == "task.updated"
+            delivered_ids.append(int(data["event_id"]))
+            assert cid is not None
+            last_cursor = cid
+    finally:
+        await s1.aclose()
+
+    assert delivered_ids == list(range(103, 181))
+    assert last_cursor == "100:102-180"
+
+    # Delayed 101 commits -> reconnect with 100:102-180 replays ONLY [101] and collapses cursor to 180.
+    _insert_ev(101, None, u_me.user_id)
+    async with bus.subscribe_managed(
+        user_id=u_me.user_id, scope_id=None, after_event_id=last_cursor
+    ) as (backlog, sub_rec):
+        replayed = [ev async for ev in backlog]
+        assert [ev.event_id for ev in replayed] == [101]
+        assert bus.format_event_cursor(sub_rec, replayed[0]) == "180"
+
+    # Large mixed burst: 200 baseline, 201 delayed, 202..800 u_other, 801 u_me -> no spurious resync.
+    _insert_ev(200, None, u_me.user_id)
+    for eid in range(202, 801):
+        _insert_ev(eid, None, u_other.user_id)
+    _insert_ev(801, None, u_me.user_id)
+
+    resp2 = await stream_my_events(
+        request=req, after_event_id="200", last_event_id=None, principal=p_me, container=container
+    )
+    s2 = resp2.body_iterator
+    try:
+        cid2, etype2, data2 = _parse_sse(await asyncio.wait_for(anext(s2), timeout=3))
+        assert etype2 == "task.updated"
+        assert int(data2["event_id"]) == 801
+        assert cid2 == "200:202-801"
+    finally:
+        await s2.aclose()
+
+    _insert_ev(201, None, u_me.user_id)
+    async with bus.subscribe_managed(
+        user_id=u_me.user_id, scope_id=None, after_event_id="200:202-801"
+    ) as (backlog2, sub_rec2):
+        replayed2 = [ev async for ev in backlog2]
+        assert [ev.event_id for ev in replayed2] == [201]
+        assert bus.format_event_cursor(sub_rec2, replayed2[0]) == "801"
+
+    # Scoped stream filtering a non-matching event (track_unseen_gaps=False) preserves high_water_id.
+    async with bus.subscribe_managed(
+        user_id=u_me.user_id, scope_id="sc_mix_only", after_event_id="900"
+    ) as (_, sub_sc):
+        sub_sc.record_non_matching(902)
+        assert sub_sc.high_water_id == 900
+        assert sub_sc.safe_id == 900

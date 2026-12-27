@@ -281,18 +281,56 @@ class _Subscriber:
             if eid > self.safe_id:
                 self.delivered_above.add(eid)
 
-    def record_non_matching(self, event_id: int) -> None:
-        if self.safe_id is None or event_id <= self.safe_id or event_id in self.delivered_above:
+    def _collapse_and_bound_gaps(self, event_id: int, now: float) -> None:
+        if self.safe_id is None:
             return
-        self.gap_first_seen.pop(event_id, None)
-        self.skipped_above.add(event_id)
-        if event_id > self.high_water_id:
-            self.high_water_id = event_id
+        if event_id - self.safe_id > _MAX_TRACKED_GAP_SPAN + 1:
+            new_floor = event_id - _MAX_TRACKED_GAP_SPAN - 1
+            self._record_resync_reason("gap_window_exceeded")
+            self.safe_id = new_floor
+            self.delivered_above = {i for i in self.delivered_above if i > new_floor}
+            self.skipped_above = {i for i in self.skipped_above if i > new_floor}
+            self.gap_first_seen = {g: ts for g, ts in self.gap_first_seen.items() if g > new_floor}
+
+        # Expire stale gaps (e.g. rolled-back transactions) and cap open gap set with explicit resync.
+        expired = [gid for gid, ts in self.gap_first_seen.items() if now - ts >= _GAP_EXPIRE_SECONDS]
+        if expired:
+            self._record_resync_reason("gap_expired")
+            for gid in expired:
+                self.gap_first_seen.pop(gid, None)
+                self.skipped_above.add(gid)
+        while len(self.gap_first_seen) > _MAX_OPEN_GAPS:
+            self._record_resync_reason("gap_limit_exceeded")
+            oldest_gid = min(self.gap_first_seen)
+            self.gap_first_seen.pop(oldest_gid, None)
+            self.skipped_above.add(oldest_gid)
+
+        # Collapse only truly contiguous delivered or confirmed non-matching IDs into safe_id.
         while (self.safe_id + 1) in self.delivered_above or (self.safe_id + 1) in self.skipped_above:
             self.safe_id += 1
             self.skipped_above.discard(self.safe_id)
             self.delivered_above.discard(self.safe_id)
             self.gap_first_seen.pop(self.safe_id, None)
+        if self.safe_id > self.high_water_id:
+            self.high_water_id = self.safe_id
+
+    def record_non_matching(self, event_id: int, *, track_unseen_gaps: bool = False) -> None:
+        if self.safe_id is None or event_id <= self.safe_id or event_id in self.delivered_above:
+            return
+        now = time.monotonic()
+        if track_unseen_gaps:
+            prev_hw = max(self.safe_id, self.high_water_id)
+            if event_id > prev_hw + 1:
+                if event_id - prev_hw - 1 > _MAX_SCAN_WINDOW:
+                    self._record_resync_reason("scan_window_exceeded")
+                for missing_id in range(max(prev_hw + 1, event_id - _MAX_SCAN_WINDOW), event_id):
+                    if missing_id not in self.delivered_above and missing_id not in self.skipped_above:
+                        self.gap_first_seen.setdefault(missing_id, now)
+            if event_id > self.high_water_id:
+                self.high_water_id = event_id
+        self.gap_first_seen.pop(event_id, None)
+        self.skipped_above.add(event_id)
+        self._collapse_and_bound_gaps(event_id, now)
 
     def update_access(
         self,
@@ -384,43 +422,15 @@ class _Subscriber:
                         self.gap_first_seen.pop(gid, None)
                         self.skipped_above.add(gid)
 
-            if event_id - self.safe_id > _MAX_TRACKED_GAP_SPAN + 1:
-                new_floor = event_id - _MAX_TRACKED_GAP_SPAN - 1
-                self._record_resync_reason("gap_window_exceeded")
-                self.safe_id = new_floor
-                self.delivered_above = {i for i in self.delivered_above if i > new_floor}
-                self.skipped_above = {i for i in self.skipped_above if i > new_floor}
-                self.gap_first_seen = {g: ts for g, ts in self.gap_first_seen.items() if g > new_floor}
+            self._collapse_and_bound_gaps(event_id, now)
 
-            # Expire stale gaps (e.g. rolled-back transactions) and cap open gap set with explicit resync.
-            expired = [gid for gid, ts in self.gap_first_seen.items() if now - ts >= _GAP_EXPIRE_SECONDS]
-            if expired:
-                self._record_resync_reason("gap_expired")
-                for gid in expired:
-                    self.gap_first_seen.pop(gid, None)
-                    self.skipped_above.add(gid)
-            while len(self.gap_first_seen) > _MAX_OPEN_GAPS:
-                self._record_resync_reason("gap_limit_exceeded")
-                oldest_gid = min(self.gap_first_seen)
-                self.gap_first_seen.pop(oldest_gid, None)
-                self.skipped_above.add(oldest_gid)
-
-            # Collapse only truly contiguous delivered or confirmed non-matching IDs into safe_id.
-            while (self.safe_id + 1) in self.delivered_above or (self.safe_id + 1) in self.skipped_above:
-                self.safe_id += 1
-                self.skipped_above.discard(self.safe_id)
-                self.delivered_above.discard(self.safe_id)
-                self.gap_first_seen.pop(self.safe_id, None)
-
+        self.gap_first_seen = {g: t for g, t in self.gap_first_seen.items() if g > self.safe_id}
         if not self.gap_first_seen:
-            return str(self.safe_id)
-        min_gap = min(self.gap_first_seen)
-        if min_gap <= self.safe_id:
-            self.gap_first_seen = {g: t for g, t in self.gap_first_seen.items() if g > self.safe_id}
-            if not self.gap_first_seen:
+            if not self.delivered_above:
                 return str(self.safe_id)
-            min_gap = min(self.gap_first_seen)
-        relevant_acks = [i for i in self.delivered_above if i > self.safe_id and i > min_gap]
+            self.gap_first_seen[self.safe_id + 1] = now
+        min_gap = min(self.gap_first_seen)
+        relevant_acks = [i for i in (self.delivered_above | self.skipped_above) if i > self.safe_id and i > min_gap]
         return ReplayCursor(safe_id=self.safe_id, ack_ranges=_ranges_from_ids(relevant_acks)).format()
 
     def matches_event(self, ev: DomainEvent) -> bool:
@@ -876,8 +886,11 @@ class HybridEventBus:
                 self._record_committed_event(ev)
                 if ev.event_id in sub.delivered_above:
                     continue
-                if sub.matches_event(ev) and sub.mark_seen(ev.event_uid):
-                    yield ev
+                if sub.matches_event(ev):
+                    if sub.mark_seen(ev.event_uid):
+                        yield ev
+                else:
+                    sub.record_non_matching(ev.event_id, track_unseen_gaps=(sub.scope_id is None))
             if len(page) < _REPLAY_PAGE_SIZE:
                 return
             scan_cursor = page[-1].event_id
@@ -910,7 +923,7 @@ class HybridEventBus:
                     if sub.mark_seen(event.event_uid):
                         yield event
                 else:
-                    sub.record_non_matching(event.event_id)
+                    sub.record_non_matching(event.event_id, track_unseen_gaps=(sub.scope_id is None))
             if len(page) < _REPLAY_PAGE_SIZE:
                 return
             scan_cursor = page[-1].event_id
