@@ -116,3 +116,25 @@ class SQLEventRepository(SQLRepository):
             (low_exclusive, high_exclusive),
         ).fetchall()
         return {int(r["event_id"]) for r in rows}
+
+    def list_events_between(self, low_exclusive: int, high_exclusive: int) -> list[DomainEvent]:
+        if high_exclusive - low_exclusive <= 1:
+            return []
+        rows = self._conn.execute(
+            "SELECT * FROM domain_events WHERE event_id > ? AND event_id < ? ORDER BY event_id ASC",
+            (low_exclusive, high_exclusive),
+        ).fetchall()
+        return [
+            DomainEvent(
+                event_id=int(r["event_id"]),
+                event_uid=str(r["event_uid"]),
+                event_type=str(r["event_type"]),
+                schema_version=int(r["schema_version"]),
+                occurred_at=decode_required_datetime(r["occurred_at"]),
+                scope_id=str(r["scope_id"]) if r["scope_id"] is not None else None,
+                actor_id=str(r["actor_id"]) if r["actor_id"] is not None else None,
+                target_user_ids=tuple(json.loads(r["target_user_ids_json"])),
+                payload=json.loads(r["payload_json"]),
+            )
+            for r in rows
+        ]

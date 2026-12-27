@@ -6,6 +6,7 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Header, Query, Request, Response, UploadFile
@@ -152,6 +153,52 @@ def _sse_response(
         )
         return nxt
 
+    async def _verify_before_delivery(
+        cur_principal: Principal, sub: Any, ev: DomainEvent
+    ) -> tuple[Principal | None, bool]:
+        check_fn = getattr(container.auth_service, "check_sse_delivery", None)
+        if check_fn is None:
+            nxt = await _reverify(cur_principal, sub)
+            if nxt is None:
+                return None, False
+            return nxt, sub.matches_event(ev)
+        is_self_removal = (
+            scope_id is None
+            and ev.event_type == "scope.member_removed"
+            and ev.payload.get("user_id") == cur_principal.user_id
+        )
+        try:
+            nxt, allowed = await asyncio.to_thread(
+                check_fn,
+                cur_principal,
+                stream_scope_id=scope_id,
+                event_scope_id=ev.scope_id,
+                is_self_removal=is_self_removal,
+            )
+        except DomainError:
+            sub.closed.set()
+            return None, False
+        if not allowed:
+            if scope_id is None and ev.scope_id is not None and sub.readable_scope_ids is not None:
+                sub.update_access(
+                    allowed_scope_ids=nxt.allowed_scope_ids,
+                    readable_scope_ids=sub.readable_scope_ids - {ev.scope_id},
+                )
+            return nxt, False
+        if (
+            nxt.grant_version != cur_principal.grant_version
+            or (
+                cur_principal.principal_type == "pat"
+                and nxt.allowed_scope_ids != cur_principal.allowed_scope_ids
+            )
+        ):
+            new_readable = await asyncio.to_thread(_compute_readable_scope_ids, container, nxt, scope_id)
+            sub.update_access(
+                allowed_scope_ids=nxt.allowed_scope_ids,
+                readable_scope_ids=new_readable,
+            )
+        return nxt, True
+
     async def event_gen() -> AsyncIterator[str]:
         current_principal = refreshed
         last_verified = time.monotonic()
@@ -170,15 +217,15 @@ def _sse_response(
             async for ev in backlog:
                 if sub.closed.is_set() or await request.is_disconnected():
                     return
-                if time.monotonic() - last_verified >= _SSE_REVERIFY_INTERVAL_SECONDS:
-                    nxt = await _reverify(current_principal, sub)
-                    if nxt is None:
-                        return
-                    current_principal = nxt
-                    last_verified = time.monotonic()
-                    if not sub.matches_event(ev):
-                        continue
-                yield _format_sse(ev, container.event_bus.format_event_cursor(sub, ev))
+                nxt, allowed = await _verify_before_delivery(current_principal, sub, ev)
+                if nxt is None:
+                    return
+                current_principal = nxt
+                last_verified = time.monotonic()
+                if not allowed:
+                    continue
+                cursor_str = await asyncio.to_thread(container.event_bus.format_event_cursor, sub, ev)
+                yield _format_sse(ev, cursor_str)
 
             while not sub.closed.is_set():
                 if await request.is_disconnected():
@@ -204,7 +251,17 @@ def _sse_response(
                         async for ev in container.event_bus.resync_from_sql(sub, from_id):
                             if sub.closed.is_set() or await request.is_disconnected():
                                 return
-                            yield _format_sse(ev, container.event_bus.format_event_cursor(sub, ev))
+                            nxt, allowed = await _verify_before_delivery(current_principal, sub, ev)
+                            if nxt is None:
+                                return
+                            current_principal = nxt
+                            last_verified = time.monotonic()
+                            if not allowed:
+                                continue
+                            cursor_str = await asyncio.to_thread(
+                                container.event_bus.format_event_cursor, sub, ev
+                            )
+                            yield _format_sse(ev, cursor_str)
                     if not sub.resync_event.is_set():
                         sub.consecutive_overflows = 0
                     continue
@@ -219,14 +276,28 @@ def _sse_response(
                 )
                 for p in pending:
                     p.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await p
                 if sub.closed.is_set() or close_task in done:
                     return
+                if sub.resync_event.is_set() or resync_task in done:
+                    continue
                 if get_task in done:
                     ev = get_task.result()
+                    if ev.event_id in sub.delivered_above:
+                        continue
+                    nxt, allowed = await _verify_before_delivery(current_principal, sub, ev)
+                    if nxt is None:
+                        return
+                    current_principal = nxt
+                    last_verified = time.monotonic()
+                    if not allowed:
+                        continue
                     if sub.matches_event(ev) and sub.mark_seen(ev.event_uid):
-                        yield _format_sse(ev, container.event_bus.format_event_cursor(sub, ev))
-                elif resync_task in done:
-                    continue
+                        cursor_str = await asyncio.to_thread(
+                            container.event_bus.format_event_cursor, sub, ev
+                        )
+                        yield _format_sse(ev, cursor_str)
                 else:
                     nxt = await _reverify(current_principal, sub)
                     if nxt is None:

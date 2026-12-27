@@ -73,6 +73,97 @@ class RegisterOutcome:
     message: str | None = None
 
 
+def _check_sse_scope_read_in_uow(uow: UnitOfWork, principal: Principal, scope_id: str) -> None:
+    """Fast-path read access verification for SSE delivery, querying links only for non-member reads."""
+    if principal.principal_type == "bridge":
+        raise ForbiddenScopeError(t("privacy.bridge_endpoint_denied"))
+    if is_personal_scope(scope_id):
+        if principal.principal_type == "bot":
+            if principal.bot_kind != "personal" or principal.user_id != scope_id.split("/", 1)[1]:
+                raise ForbiddenScopeError(t("privacy.bot_personal_denied"), code="BOT_PERSONAL_DENIED")
+            return
+        if principal.user_id != scope_id.split("/", 1)[1]:
+            raise ForbiddenScopeError(t("privacy.personal_owner_only"))
+        return
+    if principal.principal_type == "bot":
+        if principal.allowed_scope_ids is None or scope_id not in principal.allowed_scope_ids:
+            raise ForbiddenScopeError(t("privacy.token_scope_denied"), code="BOT_SCOPE_DENIED")
+        scope = uow.scopes.get_scope(scope_id)
+        if scope is None:
+            raise NotFoundError(t("scope.not_found_plain"))
+        if principal.bot_kind == "personal":
+            mem = uow.scopes.get_member(scope_id, principal.user_id) if principal.user_id else None
+            if mem is None or mem.status != MemberStatus.ACTIVE:
+                raise ForbiddenScopeError(t("privacy.scope_denied"), meta={"scope_id": scope_id})
+        elif principal.bot_kind == "organization" and scope.organization_id != principal.organization_id:
+            raise ForbiddenScopeError(t("privacy.scope_denied"), meta={"scope_id": scope_id})
+        return
+    if principal.allowed_scope_ids is not None and scope_id not in principal.allowed_scope_ids:
+        raise ForbiddenScopeError(t("privacy.token_scope_denied"), meta={"scope_id": scope_id})
+    scope = uow.scopes.get_scope(scope_id)
+    if scope is None:
+        raise NotFoundError(t("scope.not_found_plain"))
+    if principal.user_id is not None and uow.scopes.get_member(scope_id, principal.user_id) is not None:
+        return
+    # Non-member path: check SHARED peer links only when necessary.
+    require_scope_access(uow, principal, scope_id, write=False, require_exists=False)
+
+
+def _refresh_bot_single_scope_in_uow(
+    uow: UnitOfWork,
+    tok: ApiToken,
+    principal: Principal,
+    target_scope: str,
+    now: datetime,
+) -> Principal | None:
+    """Fast single-grant Bot check when `grant_version` is unchanged; returns None to trigger full reload."""
+    if tok.grant_version != principal.grant_version:
+        return None
+    if tok.bot_kind not in {"personal", "workspace", "organization"}:
+        raise UnauthorizedError(t("auth.token_invalid"), code="BOT_REAUTH_REQUIRED")
+    if tok.bot_kind == "organization":
+        if not tok.organization_id:
+            raise UnauthorizedError(t("auth.token_invalid"), code="BOT_REAUTH_REQUIRED")
+        org = uow.organizations.get(tok.organization_id)
+        if org is None or org.status != "active":
+            raise ForbiddenScopeError(t("privacy.token_scope_denied"), code="BOT_SCOPE_DENIED")
+    grant = uow.tokens.get_grant_by_token_scope(tok.token_id, target_scope)
+    if grant is None or grant.status != "active" or grant.revoked_at is not None:
+        raise ForbiddenScopeError(t("privacy.token_scope_denied"), code="BOT_SCOPE_DENIED")
+    if grant.expires_at is not None and grant.expires_at <= now:
+        raise ForbiddenScopeError(t("privacy.token_scope_denied"), code="BOT_SCOPE_DENIED")
+    if tok.allowed_scope_ids is not None and grant.scope_id not in tok.allowed_scope_ids:
+        raise ForbiddenScopeError(t("privacy.token_scope_denied"), code="BOT_SCOPE_DENIED")
+    if target_scope.startswith("personal/"):
+        if tok.bot_kind != "personal" or target_scope != f"personal/{tok.user_id}":
+            raise ForbiddenScopeError(t("privacy.bot_personal_denied"), code="BOT_PERSONAL_DENIED")
+    else:
+        scope = uow.scopes.get_scope(target_scope)
+        if scope is None:
+            raise ForbiddenScopeError(t("privacy.token_scope_denied"), code="BOT_SCOPE_DENIED")
+        if tok.bot_kind == "organization" and scope.organization_id != tok.organization_id:
+            raise ForbiddenScopeError(t("privacy.token_scope_denied"), code="BOT_SCOPE_DENIED")
+        if tok.bot_kind == "personal":
+            mem = uow.scopes.get_member(target_scope, tok.user_id) if tok.user_id else None
+            if mem is None or mem.status != MemberStatus.ACTIVE:
+                raise ForbiddenScopeError(t("privacy.scope_denied"), meta={"scope_id": target_scope})
+    refreshed = Principal(
+        principal_type="bot",
+        user_id=tok.user_id if tok.bot_kind == "personal" else (tok.responsible_user_id or tok.user_id),
+        token_id=tok.token_id,
+        permissions=tok.permissions,
+        allowed_scope_ids=frozenset({target_scope}),
+        is_instance_admin=False,
+        bot_kind=tok.bot_kind,
+        organization_id=tok.organization_id,
+        allow_direct_write=bool(tok.allow_direct_write and tok.bot_kind == "personal"),
+        grant_version=tok.grant_version,
+        bot_scope_grants={target_scope: grant},
+    )
+    ensure_permission(refreshed, "schedule:read", scope_id=target_scope)
+    return refreshed
+
+
 def resolve_active_bot_principal_in_uow(
     uow: UnitOfWork,
     tok: ApiToken,
@@ -599,6 +690,87 @@ class AuthCredentialsMixin:
                 ensure_not_non_personal_bot(refreshed)
                 ensure_permission(refreshed, "schedule:read")
             return refreshed
+
+    def check_sse_delivery(
+        self,
+        principal: Principal,
+        *,
+        stream_scope_id: str | None = None,
+        event_scope_id: str | None = None,
+        is_self_removal: bool = False,
+    ) -> tuple[Principal, bool]:
+        """Single-UoW fail-closed authorization check immediately prior to delivering an SSE frame."""
+        now = self._clock.now()
+        target_scope = stream_scope_id or (None if is_self_removal else event_scope_id)
+        with self._uow_factory() as uow:
+            if principal.principal_type == "user":
+                if not principal.user_id or not principal.session_id:
+                    raise UnauthorizedError(t("auth.session_expired"))
+                sess = uow.users.get_session_by_id(principal.session_id, now)
+                if sess is None or sess.user_id != principal.user_id:
+                    raise UnauthorizedError(t("auth.session_expired"))
+                user = uow.users.get_by_id(principal.user_id)
+                if user is None or user.is_disabled:
+                    raise UnauthorizedError(t("auth.account_disabled"), code="ACCOUNT_DISABLED")
+                refreshed = Principal(
+                    principal_type="user",
+                    user_id=user.user_id,
+                    token_id=None,
+                    permissions=ALL_USER_PERMISSIONS,
+                    allowed_scope_ids=None,
+                    is_instance_admin=user.is_instance_admin,
+                    session_id=sess.session_id,
+                )
+            elif principal.principal_type in {"pat", "bot"}:
+                if not principal.token_id:
+                    raise UnauthorizedError(t("auth.token_invalid"))
+                tok = uow.tokens.get_by_id(principal.token_id)
+                if tok is None or tok.revoked_at is not None:
+                    raise UnauthorizedError(t("auth.token_invalid"))
+                if tok.expires_at is not None and tok.expires_at <= now:
+                    raise UnauthorizedError(t("auth.token_expired"))
+                if tok.user_id:
+                    owner = uow.users.get_by_id(tok.user_id)
+                    if owner is None or owner.is_disabled:
+                        raise UnauthorizedError(t("auth.account_disabled"), code="ACCOUNT_DISABLED")
+                if tok.token_type == "bot":
+                    fast: Principal | None = None
+                    if target_scope is not None:
+                        try:
+                            fast = _refresh_bot_single_scope_in_uow(uow, tok, principal, target_scope, now)
+                        except ForbiddenScopeError:
+                            if stream_scope_id is not None:
+                                raise
+                            # Personal stream (/me/events): drop only this scope's event.
+                            return principal, False
+                    refreshed = fast if fast is not None else resolve_active_bot_principal_in_uow(uow, tok, now)
+                else:
+                    refreshed = Principal(
+                        principal_type="pat",
+                        user_id=tok.user_id,
+                        token_id=tok.token_id,
+                        permissions=tok.permissions,
+                        allowed_scope_ids=tok.allowed_scope_ids,
+                        is_instance_admin=False,
+                    )
+            else:
+                raise UnauthorizedError(t("auth.token_invalid"))
+
+            if stream_scope_id is not None:
+                ensure_permission(refreshed, "schedule:read", scope_id=stream_scope_id)
+                _check_sse_scope_read_in_uow(uow, refreshed, stream_scope_id)
+                return refreshed, True
+
+            ensure_not_non_personal_bot(refreshed)
+            ensure_permission(refreshed, "schedule:read")
+            if event_scope_id is None or is_self_removal:
+                return refreshed, True
+            try:
+                ensure_permission(refreshed, "schedule:read", scope_id=event_scope_id)
+                _check_sse_scope_read_in_uow(uow, refreshed, event_scope_id)
+            except (ForbiddenScopeError, NotFoundError):
+                return refreshed, False
+            return refreshed, True
 
     def get_user_and_prefs(self, user_id: str) -> tuple[User, UserPreferences]:
         with self._uow_factory() as uow:

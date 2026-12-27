@@ -10,6 +10,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 from oncue.domain.errors import RateLimitedError
@@ -93,7 +94,7 @@ class _Subscriber:
     seen_uid_set: set[str] = field(default_factory=set)
     safe_id: int | None = None
     delivered_above: set[int] = field(default_factory=set)
-    committed_above: set[int] = field(default_factory=set)
+    skipped_above: set[int] = field(default_factory=set)
     gap_first_seen: dict[int, float] = field(default_factory=dict)
 
     def mark_seen(self, uid: str) -> bool:
@@ -109,9 +110,60 @@ class _Subscriber:
     def init_cursor(self, cursor: ReplayCursor | None) -> None:
         if cursor is None:
             return
+        now = time.monotonic()
         self.safe_id = cursor.safe_id
         self.delivered_above = set(cursor.ack_ids)
-        self.committed_above = set(cursor.ack_ids)
+        self.skipped_above = set()
+        self.gap_first_seen = {}
+        if cursor.ack_ids:
+            max_ack = max(cursor.ack_ids)
+            start_id = cursor.safe_id + 1
+            if max_ack - start_id > _MAX_OPEN_GAPS * 4:
+                start_id = max(start_id, max_ack - _LOOKBACK_WINDOW)
+            for missing_id in range(start_id, max_ack):
+                if missing_id not in self.delivered_above:
+                    self.gap_first_seen[missing_id] = now
+
+    def init_fresh_cursor(self, latest_events: Sequence[DomainEvent], now_dt: datetime) -> None:
+        """Seed a newly opened stream cursor while preserving recent uncommitted ID holes."""
+        self.delivered_above.clear()
+        self.skipped_above.clear()
+        self.gap_first_seen.clear()
+        if not latest_events:
+            self.safe_id = 0
+            return
+        now_mono = time.monotonic()
+        cutoff = now_dt - timedelta(seconds=_GAP_EXPIRE_SECONDS)
+        ordered = sorted(latest_events, key=lambda e: e.event_id)
+        latest_id = ordered[-1].event_id
+        recent_ids: list[int] = []
+        id_set = {e.event_id for e in ordered}
+        for ev in reversed(ordered):
+            if ev.occurred_at < cutoff:
+                break
+            recent_ids.append(ev.event_id)
+        if not recent_ids:
+            self.safe_id = latest_id
+            return
+        earliest_recent = min(recent_ids)
+        window_floor = max(0, latest_id - _LOOKBACK_WINDOW)
+        scan_start = max(window_floor, earliest_recent - 1) if earliest_recent > 1 else 0
+        # Walk upward from scan_start to find the earliest missing ID among recent events.
+        missing = [
+            gid
+            for gid in range(scan_start + 1, latest_id)
+            if gid not in id_set
+        ]
+        if not missing:
+            self.safe_id = latest_id
+            return
+        first_gap = missing[0]
+        self.safe_id = first_gap - 1
+        for gid in missing[:_MAX_OPEN_GAPS]:
+            self.gap_first_seen[gid] = now_mono
+        for eid in id_set:
+            if eid > self.safe_id:
+                self.delivered_above.add(eid)
 
     def update_access(
         self,
@@ -129,22 +181,42 @@ class _Subscriber:
         self.resync_event.set()
 
     def consume_resync_from_id(self) -> int | None:
-        val = self.resync_from_id
+        if not self.resync_event.is_set() and self.resync_from_id is None:
+            return None
+        min_queued_id: int | None = None
+        while True:
+            try:
+                queued_ev = self.queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if min_queued_id is None or queued_ev.event_id < min_queued_id:
+                min_queued_id = queued_ev.event_id
+        fallback = self.resync_from_id
         self.resync_from_id = None
         self.resync_event.clear()
-        return val
+        candidates = [
+            c
+            for c in (
+                self.safe_id,
+                (min_queued_id - 1) if min_queued_id is not None else None,
+                fallback,
+            )
+            if c is not None
+        ]
+        if not candidates:
+            return 0
+        return max(0, min(candidates))
 
     def advance_cursor_for_event(
         self,
         event_id: int,
         *,
-        known_committed_ids: set[int] | None = None,
+        skippable_ids: set[int] | None = None,
         track_gaps: bool = True,
     ) -> str:
         now = time.monotonic()
         if self.safe_id is None:
-            self.safe_id = event_id
-            return str(self.safe_id)
+            self.safe_id = 0
 
         if event_id <= self.safe_id:
             self.gap_first_seen.pop(event_id, None)
@@ -152,54 +224,43 @@ class _Subscriber:
             if not track_gaps:
                 self.safe_id = event_id
                 self.delivered_above.clear()
-                self.committed_above.clear()
+                self.skipped_above.clear()
                 self.gap_first_seen.clear()
                 return str(self.safe_id)
 
             self.delivered_above.add(event_id)
-            self.committed_above.add(event_id)
             self.gap_first_seen.pop(event_id, None)
             span = event_id - self.safe_id
-            if span > 1 and span <= _MAX_OPEN_GAPS * 4:
-                for missing_id in range(self.safe_id + 1, event_id):
-                    if missing_id in self.committed_above or missing_id in self.delivered_above:
-                        continue
-                    if known_committed_ids is not None and missing_id in known_committed_ids:
-                        self.committed_above.add(missing_id)
-                        continue
-                    self.gap_first_seen.setdefault(missing_id, now)
-            elif span > _MAX_OPEN_GAPS * 4:
-                # Very large jump: avoid tracking unbounded holes; advance safely.
-                self.safe_id = event_id
-                self.delivered_above.clear()
-                self.committed_above.clear()
-                self.gap_first_seen.clear()
+            if span > _LOOKBACK_WINDOW + 1:
+                new_floor = event_id - _LOOKBACK_WINDOW - 1
+                self.safe_id = new_floor
+                self.delivered_above = {i for i in self.delivered_above if i > new_floor}
+                self.skipped_above = {i for i in self.skipped_above if i > new_floor}
+                self.gap_first_seen = {g: ts for g, ts in self.gap_first_seen.items() if g > new_floor}
+            for missing_id in range(self.safe_id + 1, event_id):
+                if missing_id in self.delivered_above or missing_id in self.skipped_above:
+                    continue
+                if skippable_ids is not None and missing_id in skippable_ids:
+                    self.skipped_above.add(missing_id)
+                    continue
+                self.gap_first_seen.setdefault(missing_id, now)
 
             # Expire stale gaps (e.g. rolled-back transactions) and cap open gap set.
             expired = [gid for gid, ts in self.gap_first_seen.items() if now - ts >= _GAP_EXPIRE_SECONDS]
             for gid in expired:
                 self.gap_first_seen.pop(gid, None)
-                self.committed_above.add(gid)
+                self.skipped_above.add(gid)
             while len(self.gap_first_seen) > _MAX_OPEN_GAPS:
                 oldest_gid = min(self.gap_first_seen)
                 self.gap_first_seen.pop(oldest_gid, None)
-                self.committed_above.add(oldest_gid)
+                self.skipped_above.add(oldest_gid)
 
-            # Collapse contiguous committed prefix (both delivered and other-scope committed IDs) into safe_id.
-            while (self.safe_id + 1) in self.committed_above or (self.safe_id + 1) in self.delivered_above:
+            # Collapse only truly contiguous delivered or confirmed non-matching IDs into safe_id.
+            while (self.safe_id + 1) in self.delivered_above or (self.safe_id + 1) in self.skipped_above:
                 self.safe_id += 1
-                self.committed_above.discard(self.safe_id)
+                self.skipped_above.discard(self.safe_id)
                 self.delivered_above.discard(self.safe_id)
                 self.gap_first_seen.pop(self.safe_id, None)
-
-            if not self.gap_first_seen:
-                max_seen = max(
-                    max(self.delivered_above, default=self.safe_id),
-                    max(self.committed_above, default=self.safe_id),
-                )
-                self.safe_id = max_seen
-                self.delivered_above.clear()
-                self.committed_above.clear()
 
         if not self.gap_first_seen:
             return str(self.safe_id)
@@ -262,20 +323,24 @@ class HybridEventBus:
         self._wake_seen_uid_set: set[str] = set()
         self._known_committed_ids: deque[int] = deque(maxlen=_MAX_SEEN_UIDS)
         self._known_committed_id_set: set[int] = set()
+        self._recent_events_by_id: dict[int, DomainEvent] = {}
         if self._coordination is not None:
             self._coordination.register_handlers(
                 on_wake=self._on_remote_wake,
                 on_revocation=self._on_remote_revocation,
             )
 
-    def _record_committed_id(self, event_id: int) -> None:
-        if event_id in self._known_committed_id_set:
+    def _record_committed_event(self, ev: DomainEvent) -> None:
+        eid = ev.event_id
+        self._recent_events_by_id[eid] = ev
+        if eid in self._known_committed_id_set:
             return
         if len(self._known_committed_ids) >= _MAX_SEEN_UIDS:
             oldest = self._known_committed_ids.popleft()
             self._known_committed_id_set.discard(oldest)
-        self._known_committed_ids.append(event_id)
-        self._known_committed_id_set.add(event_id)
+            self._recent_events_by_id.pop(oldest, None)
+        self._known_committed_ids.append(eid)
+        self._known_committed_id_set.add(eid)
 
     def _mark_wake_seen(self, uid: str) -> bool:
         if uid in self._wake_seen_uid_set:
@@ -354,7 +419,7 @@ class HybridEventBus:
 
     def _deliver_local(self, events: list[DomainEvent], *, wake_dedupe: bool = False) -> None:
         for ev in events:
-            self._record_committed_id(ev.event_id)
+            self._record_committed_event(ev)
             if ev.event_id > self._last_polled_id:
                 self._last_polled_id = ev.event_id
             seen_before = not self._mark_wake_seen(ev.event_uid)
@@ -374,7 +439,7 @@ class HybridEventBus:
         if latest:
             self._last_polled_id = max(ev.event_id for ev in latest)
             for ev in latest:
-                self._record_committed_id(ev.event_id)
+                self._record_committed_event(ev)
                 self._mark_wake_seen(ev.event_uid)
         self._polled_initialized = True
 
@@ -564,9 +629,22 @@ class HybridEventBus:
             allowed_scope_ids=allowed_scope_ids,
             readable_scope_ids=readable_scope_ids,
         )
-        sub.init_cursor(parsed_cursor)
-        if not self._polled_initialized:
-            await asyncio.to_thread(self._seed_cold_start_if_needed)
+        if parsed_cursor is not None:
+            sub.init_cursor(parsed_cursor)
+            if not self._polled_initialized:
+                await asyncio.to_thread(self._seed_cold_start_if_needed)
+        else:
+            latest = await asyncio.to_thread(self._read_latest_events, limit=_LOOKBACK_WINDOW)
+            if latest:
+                max_latest = max(ev.event_id for ev in latest)
+                if max_latest > self._last_polled_id:
+                    self._last_polled_id = max_latest
+                for ev in latest:
+                    self._record_committed_event(ev)
+                    if not self._polled_initialized:
+                        self._mark_wake_seen(ev.event_uid)
+            self._polled_initialized = True
+            sub.init_fresh_cursor(latest, self._clock.now())
         self._subs.add(sub)
         renew_task: asyncio.Task[None] | None = None
         if user_id and slot_id and self._coordination is not None:
@@ -583,25 +661,46 @@ class HybridEventBus:
             if slot_id is not None:
                 self.release_connection_slot(user_id, slot_id)
 
-    def _load_existing_ids_between(self, low_exclusive: int, high_exclusive: int) -> set[int]:
+    def _load_events_between(self, low_exclusive: int, high_exclusive: int) -> list[DomainEvent]:
         with self._uow_factory() as uow:
-            return uow.events.list_existing_event_ids_between(low_exclusive, high_exclusive)
+            return uow.events.list_events_between(low_exclusive, high_exclusive)
 
     def format_event_cursor(self, sub: _Subscriber, ev: DomainEvent) -> str:
+        self._record_committed_event(ev)
+        if sub.safe_id is None:
+            if ev.event_id <= 1:
+                sub.safe_id = 0
+            else:
+                low_init = max(0, ev.event_id - _LOOKBACK_WINDOW - 1)
+                between_init = self._load_events_between(low_init, ev.event_id)
+                for row in between_init:
+                    self._record_committed_event(row)
+                existing_init = {row.event_id for row in between_init}
+                missing_init = [eid for eid in range(low_init + 1, ev.event_id) if eid not in existing_init]
+                sub.safe_id = (missing_init[0] - 1) if missing_init else low_init
         if sub.safe_id is not None and ev.event_id > sub.safe_id + 1:
             low = max(sub.safe_id, ev.event_id - _LOOKBACK_WINDOW - 1)
             missing_from_cache = any(
-                eid not in self._known_committed_id_set
-                and eid not in sub.committed_above
+                eid not in self._recent_events_by_id
                 and eid not in sub.delivered_above
+                and eid not in sub.skipped_above
                 for eid in range(low + 1, ev.event_id)
             )
             if missing_from_cache:
-                for eid in self._load_existing_ids_between(low, ev.event_id):
-                    self._record_committed_id(eid)
+                for row in self._load_events_between(low, ev.event_id):
+                    self._record_committed_event(row)
+            skippable_ids: set[int] = set()
+            for eid in range(low + 1, ev.event_id):
+                if eid in sub.delivered_above or eid in sub.skipped_above:
+                    continue
+                cached = self._recent_events_by_id.get(eid)
+                if cached is not None and not sub.matches_event(cached):
+                    skippable_ids.add(eid)
+        else:
+            skippable_ids = set()
         return sub.advance_cursor_for_event(
             ev.event_id,
-            known_committed_ids=self._known_committed_id_set,
+            skippable_ids=skippable_ids,
             track_gaps=True,
         )
 
@@ -612,7 +711,9 @@ class HybridEventBus:
             for ev in page:
                 if sub.closed.is_set():
                     return
-                self._record_committed_id(ev.event_id)
+                self._record_committed_event(ev)
+                if ev.event_id in sub.delivered_above:
+                    continue
                 if sub.matches_event(ev) and sub.mark_seen(ev.event_uid):
                     yield ev
             if len(page) < _REPLAY_PAGE_SIZE:
@@ -638,7 +739,7 @@ class HybridEventBus:
             for event in page:
                 if sub.closed.is_set():
                     return
-                self._record_committed_id(event.event_id)
+                self._record_committed_event(event)
                 if event.event_id <= cursor.safe_id:
                     continue
                 if event.event_id in cursor.ack_ids:

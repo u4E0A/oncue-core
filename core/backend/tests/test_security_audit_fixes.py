@@ -518,3 +518,273 @@ async def test_org_member_adopt_api_route_smoke(tmp_path: Path) -> None:
             assert ScopeTier.SHARED.value == "SHARED"
             assert BotScopeGrant is not None
             assert timedelta(seconds=1).total_seconds() == 1
+
+
+@pytest.mark.asyncio
+async def test_sse_round2_slow_tx_overflow_and_fail_closed_delivery(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen, hasher, cipher
+) -> None:
+    """Regression tests for residual SSE issues #3 (slow tx cursor), #4 (overflow), and #5 (fail-closed)."""
+    from oncue.api.routes.integrations import stream_scope_events
+    from oncue.domain.models import MemberStatus, Scope, ScopeMember
+
+    def _insert_event_with_id(eid: int, scope_id: str, target_uid: str) -> DomainEvent:
+        now = fixed_clock.now()
+        uid = f"evt_r2_{eid}"
+        with sqlite_uow_factory() as uow:
+            uow._conn.execute(  # type: ignore[attr-defined]
+                """
+                INSERT INTO domain_events (
+                  event_id, event_uid, event_type, schema_version, occurred_at,
+                  scope_id, actor_id, target_user_ids_json, payload_json
+                ) VALUES (?, ?, 'task.updated', 1, ?, ?, NULL, ?, '{}')
+                """,
+                (eid, uid, now.isoformat(), scope_id, f'["{target_uid}"]'),
+            )
+            uow.commit()
+        return DomainEvent(
+            event_id=eid,
+            event_uid=uid,
+            event_type="task.updated",
+            schema_version=1,
+            occurred_at=now,
+            scope_id=scope_id,
+            actor_id=None,
+            target_user_ids=(target_uid,),
+            payload={},
+        )
+
+    def _parse_frame(frame: str) -> tuple[str, int]:
+        cid = ""
+        eid = 0
+        for line in frame.splitlines():
+            if line.startswith("id: "):
+                cid = line[4:]
+            elif line.startswith("data: "):
+                import json as _json
+
+                eid = int(_json.loads(line[6:])["event_id"])
+        return cid, eid
+
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    scope_svc = ScopeService(sqlite_uow_factory, fixed_clock, id_gen)
+    u, _ = auth.register_user(username="sser2", display_name="SSE2", password="password123")
+    _, tok_raw = auth.login(username_or_email="sser2", password="password123")
+    p_user = auth.authenticate_bearer_or_session(tok_raw)
+    sc1 = scope_svc.create_scope(p_user, name="SSE Scope 1", scope_id="sc_sse_1")
+    sc2 = scope_svc.create_scope(p_user, name="SSE Scope 2", scope_id="sc_sse_2")
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    req = SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
+    container = SimpleNamespace(event_bus=bus, auth_service=auth, uow_factory=sqlite_uow_factory)
+
+    # --- Issue #3a: fresh conn receives 102 while 101 uncommitted -> cursor keeps gap -> reconnect gets 101 ---
+    _insert_event_with_id(100, sc1.scope_id, u.user_id)
+    e102 = _insert_event_with_id(102, sc1.scope_id, u.user_id)
+    async with bus.subscribe_managed(user_id=u.user_id, scope_id=sc1.scope_id) as (_, sub_fresh):
+        cur102 = bus.format_event_cursor(sub_fresh, e102)
+        assert cur102 == "100:102"
+    _insert_event_with_id(101, sc1.scope_id, u.user_id)
+    async with bus.subscribe_managed(
+        user_id=u.user_id, scope_id=sc1.scope_id, after_event_id=cur102
+    ) as (backlog, _):
+        assert [ev.event_id async for ev in backlog] == [101]
+
+    # --- Issue #3b: 101 (matching!) committed right before 102 sent, not yet delivered -> cursor stays 100:102 ---
+    async with bus.subscribe_managed(
+        user_id=u.user_id, scope_id=sc1.scope_id, after_event_id="100"
+    ) as (_, sub_match):
+        cur_with_undelivered = bus.format_event_cursor(sub_match, e102)
+        assert cur_with_undelivered == "100:102"
+
+    # Unrelated-scope committed row collapses cleanly to plain integer cursor
+    _insert_event_with_id(103, "sc_unrelated", "nobody")
+    e104 = _insert_event_with_id(104, sc1.scope_id, u.user_id)
+    async with bus.subscribe_managed(
+        user_id=u.user_id, scope_id=sc1.scope_id, after_event_id="102"
+    ) as (_, sub_unrel):
+        assert bus.format_event_cursor(sub_unrel, e104) == "104"
+
+    # Multi-gap cursor 105:108 receiving 106 while 107 uncommitted emits 106:108
+    e106 = _insert_event_with_id(106, sc1.scope_id, u.user_id)
+    async with bus.subscribe_managed(
+        user_id=u.user_id, scope_id=sc1.scope_id, after_event_id="105:108"
+    ) as (_, sub_mg):
+        assert bus.format_event_cursor(sub_mg, e106) == "106:108"
+
+    # --- Issue #4: burst 201..457 overflows 256 queue -> resync delivers 201, 202.. monotonically (never jumps!) ---
+    _insert_event_with_id(200, sc1.scope_id, u.user_id)
+    resp4 = await stream_scope_events(
+        scope_id=sc1.scope_id,
+        request=req,
+        after_event_id="200",
+        last_event_id=None,
+        principal=p_user,
+        container=container,
+    )
+    stream4 = resp4.body_iterator
+    try:
+        burst = [_insert_event_with_id(eid, sc1.scope_id, u.user_id) for eid in range(201, 458)]
+        await bus.publish(burst)
+        seen_ids: list[int] = []
+        last_cur = "200"
+        for _ in range(5):
+            frame = await asyncio.wait_for(anext(stream4), timeout=3)
+            last_cur, eid = _parse_frame(frame)
+            seen_ids.append(eid)
+        assert seen_ids == [201, 202, 203, 204, 205]
+        assert last_cur == "205"
+    finally:
+        await stream4.aclose()
+
+    # Reconnect from last_cur (205) receives 206..457 with zero gaps and zero duplicates
+    async with bus.subscribe_managed(
+        user_id=u.user_id, scope_id=sc1.scope_id, after_event_id=last_cur
+    ) as (backlog4, _):
+        rem = [ev.event_id async for ev in backlog4]
+        assert rem == list(range(206, 458))
+
+    # --- Issue #5: fail-closed delivery check closes/drops IMMEDIATELY before 15s timer (no revocation notify) ---
+    # 5a. Revoked session on /scopes/{sc}/events must NOT deliver event 501
+    _, tok_rev = auth.login(username_or_email="sser2", password="password123")
+    p_rev = auth.authenticate_bearer_or_session(tok_rev)
+    resp5a = await stream_scope_events(
+        scope_id=sc1.scope_id,
+        request=req,
+        after_event_id="457",
+        last_event_id=None,
+        principal=p_rev,
+        container=container,
+    )
+    s5a = resp5a.body_iterator
+    try:
+        # Advance generator to subscribe and wait in live loop before revoking & publishing.
+        next_5a = asyncio.create_task(anext(s5a))
+        await asyncio.sleep(0.05)
+        with sqlite_uow_factory() as uow:
+            assert p_rev.session_id is not None
+            uow.users.delete_session_by_id(p_rev.session_id, u.user_id)
+            uow.commit()
+        await bus.publish([_insert_event_with_id(501, sc1.scope_id, u.user_id)])
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(next_5a, timeout=3)
+    finally:
+        await s5a.aclose()
+
+    # 5b. Expired PAT must NOT deliver event 502
+    pat_tok, pat_raw, _ = auth.create_api_token(
+        p_user,
+        token_type="pat",
+        name="exp_pat",
+        permissions={"schedule:read"},
+        allowed_scope_ids={sc1.scope_id},
+    )
+    p_pat = auth.authenticate_bearer_or_session(pat_raw)
+    resp5b = await stream_scope_events(
+        scope_id=sc1.scope_id,
+        request=req,
+        after_event_id="501",
+        last_event_id=None,
+        principal=p_pat,
+        container=container,
+    )
+    s5b = resp5b.body_iterator
+    try:
+        next_5b = asyncio.create_task(anext(s5b))
+        await asyncio.sleep(0.05)
+        with sqlite_uow_factory() as uow:
+            uow._conn.execute(  # type: ignore[attr-defined]
+                "UPDATE api_tokens SET expires_at = ? WHERE token_id = ?",
+                ((fixed_clock.now() - timedelta(seconds=1)).isoformat(), pat_tok.token_id),
+            )
+            uow.commit()
+        await bus.publish([_insert_event_with_id(502, sc1.scope_id, u.user_id)])
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(next_5b, timeout=3)
+    finally:
+        await s5b.aclose()
+
+    # 5c. Expired Bot grant on /scopes/{sc}/events must NOT deliver event 503
+    bot_tok, bot_raw, bot_grant, bot_p = _setup_personal_bot(
+        auth, scope_svc, u, p_user, sc1.scope_id, {"schedule:read"}
+    )
+    resp5c = await stream_scope_events(
+        scope_id=sc1.scope_id,
+        request=req,
+        after_event_id="502",
+        last_event_id=None,
+        principal=bot_p,
+        container=container,
+    )
+    s5c = resp5c.body_iterator
+    try:
+        next_5c = asyncio.create_task(anext(s5c))
+        await asyncio.sleep(0.05)
+        with sqlite_uow_factory() as uow:
+            uow._conn.execute(  # type: ignore[attr-defined]
+                "UPDATE bot_scope_grants SET expires_at = ? WHERE grant_id = ?",
+                ((fixed_clock.now() - timedelta(seconds=1)).isoformat(), bot_grant.grant_id),
+            )
+            uow.commit()
+        await bus.publish([_insert_event_with_id(503, sc1.scope_id, u.user_id)])
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(next_5c, timeout=3)
+    finally:
+        await s5c.aclose()
+    assert bot_tok.token_id and bot_raw
+
+    # 5d. /me/events drops event 504 for removed sc_drop without notification, while delivering event 505 for sc2
+    owner_x, _ = auth.register_user(username="owner_x", display_name="OX", password="password123")
+    p_ox = Principal("user", owner_x.user_id, None, ALL_USER_PERMISSIONS)
+    with sqlite_uow_factory() as uow:
+        uow.scopes.save_scope(
+            Scope(
+                scope_id="sc_drop",
+                name="Drop Scope",
+                parent_scope_id=None,
+                liaison_user_id=owner_x.user_id,
+                created_at=fixed_clock.now(),
+            )
+        )
+        uow.scopes.save_member(
+            ScopeMember(
+                scope_id="sc_drop",
+                user_id=owner_x.user_id,
+                display_name="OX",
+                status=MemberStatus.ACTIVE,
+                role="OWNER",
+            )
+        )
+        uow.scopes.save_member(
+            ScopeMember(
+                scope_id="sc_drop",
+                user_id=u.user_id,
+                display_name="SSE2",
+                status=MemberStatus.ACTIVE,
+                role="MEMBER",
+            )
+        )
+        uow.commit()
+    assert p_ox.user_id
+    resp5d = await stream_my_events(
+        request=req,
+        after_event_id="503",
+        last_event_id=None,
+        principal=p_user,
+        container=container,
+    )
+    s5d = resp5d.body_iterator
+    try:
+        with sqlite_uow_factory() as uow:
+            uow.scopes.delete_member("sc_drop", u.user_id)
+            uow.commit()
+        await bus.publish(
+            [
+                _insert_event_with_id(504, "sc_drop", u.user_id),
+                _insert_event_with_id(505, sc2.scope_id, u.user_id),
+            ]
+        )
+        frame5d = await asyncio.wait_for(anext(s5d), timeout=3)
+        _, got_eid = _parse_frame(frame5d)
+        assert got_eid == 505
+    finally:
+        await s5d.aclose()
