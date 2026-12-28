@@ -57,6 +57,8 @@ export function AppShell({
   const {
     activeNav,
     setActiveNav,
+    scopeFilter,
+    selectPersonalScope,
     calMode,
     setCommandOpen,
     setShortcutsOpen,
@@ -66,6 +68,8 @@ export function AppShell({
     useShallow((s) => ({
       activeNav: s.activeNav,
       setActiveNav: s.setActiveNav,
+      scopeFilter: s.scopeFilter,
+      selectPersonalScope: s.selectPersonalScope,
       calMode: s.calMode,
       setCommandOpen: s.setCommandOpen,
       setShortcutsOpen: s.setShortcutsOpen,
@@ -78,14 +82,19 @@ export function AppShell({
   const [dismissedBanner, setDismissedBanner] = useState<string>("");
   const clockTick = useMinuteClock();
 
+  const personalScope = scopes.find((s) => s.effective_tier === "PERSONAL") ?? null;
   const teamScopes = scopes.filter((s) => s.effective_tier !== "PERSONAL");
+  const isPersonalView =
+    activeNav === "me" && !!personalScope && scopeFilter === personalScope.scope_id;
   const activeTeam = activeNav.startsWith("team:")
     ? teamScopes.find((s) => s.scope_id === activeNav.slice(5))
     : null;
 
   const pageTitle =
     activeNav === "me"
-      ? t("workspace.nav.me")
+      ? isPersonalView
+        ? t("common.personalSpace")
+        : t("workspace.nav.me")
       : activeNav === "inbox"
         ? t("workspace.nav.inbox")
         : activeNav === "facts"
@@ -106,6 +115,9 @@ export function AppShell({
         siteName={siteName}
         activeNav={activeNav}
         onSelectNav={setActiveNav}
+        personalScope={personalScope}
+        scopeFilter={scopeFilter}
+        onSelectPersonalScope={selectPersonalScope}
         myScheduledCount={myScheduledCount}
         inboxCount={inboxCount}
         factsCount={factsCount}

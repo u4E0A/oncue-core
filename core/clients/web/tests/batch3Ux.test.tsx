@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AppShell } from "../src/components/AppShell";
+import { Composer } from "../src/components/Composer";
 import { GestureDemoScene } from "../src/components/GestureCoach";
 import { ShortcutsModal } from "../src/components/ShortcutsModal";
 import { TaskCardRow } from "../src/components/TaskCardRow";
@@ -602,5 +603,104 @@ describe("Batch 3 UX enhancements", () => {
     fireEvent.click(backBtn);
     expect(screen.getByRole("button", { name: "本周" })).toBeDisabled();
     expect(screen.queryByText(/周后 ·/)).not.toBeInTheDocument();
+  });
+
+  it("10. AppShell shows Personal Space in sidebar and syncs Composer targetScope per Plan A", async () => {
+    const personal = makeScope({
+      scope_id: "personal/u_me",
+      name: "个人空间",
+      effective_tier: "PERSONAL",
+      accent_color: "#7C3AED",
+    });
+    const defaultTeam = makeScope({
+      scope_id: "default",
+      name: "默认工作区",
+      effective_tier: "SHARED",
+    });
+    const scopes = [personal, defaultTeam];
+    useUIStore.setState({
+      activeNav: "me",
+      scopeFilter: "ALL",
+      targetScope: "",
+      personalScopeId: "personal/u_me",
+      teamMemberFilter: "ALL",
+      composerDraft: "",
+    });
+    const textareaRef = { current: null as HTMLTextAreaElement | null };
+
+    render(
+      <AppShell
+        user={makeUser()}
+        scopes={scopes}
+        myScheduledCount={0}
+        inboxCount={0}
+        factsCount={0}
+        reconnecting={false}
+        headerSummary=""
+        onLogout={vi.fn(async () => {})}
+        onCreateScope={vi.fn(async () => {})}
+      >
+        <Composer
+          scopes={scopes}
+          membersByScope={{}}
+          capabilities={undefined}
+          currentUserId="u_me"
+          liveStage={null}
+          textareaRef={textareaRef}
+          onCreatedTask={vi.fn()}
+          onRunStarted={vi.fn()}
+        />
+      </AppShell>
+    );
+
+    // 1. Fresh empty targetScope resolves to Personal Space instead of "default".
+    await waitFor(() => {
+      expect(useUIStore.getState().targetScope).toBe("personal/u_me");
+    });
+
+    // 2. Sidebar lists Personal Space before team workspaces under Workspaces.
+    const sidebarPersonalBtn = screen.getByRole("button", { name: "个人空间" });
+    const sidebarTeamBtn = screen.getByRole("button", { name: /默认工作区/ });
+    expect(
+      sidebarPersonalBtn.compareDocumentPosition(sidebarTeamBtn) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    // 3. Clicking team workspace in sidebar switches targetScope to that team.
+    fireEvent.click(sidebarTeamBtn);
+    expect(useUIStore.getState().activeNav).toBe("team:default");
+    expect(useUIStore.getState().targetScope).toBe("default");
+
+    // 4. Clicking Personal Space in sidebar switches back to me + personal filter + targetScope + heading.
+    fireEvent.click(sidebarPersonalBtn);
+    expect(useUIStore.getState().activeNav).toBe("me");
+    expect(useUIStore.getState().scopeFilter).toBe("personal/u_me");
+    expect(useUIStore.getState().targetScope).toBe("personal/u_me");
+    expect(screen.getByRole("heading", { name: "个人空间" })).toBeInTheDocument();
+
+    // 5. Clicking toolbar filter updates targetScope; ALL returns to personal space.
+    act(() => {
+      useUIStore.getState().setScopeFilter("default");
+    });
+    expect(useUIStore.getState().targetScope).toBe("default");
+    act(() => {
+      useUIStore.getState().setScopeFilter("ALL");
+    });
+    expect(useUIStore.getState().targetScope).toBe("personal/u_me");
+
+    // 6. Clicking My Schedule resets scopeFilter to ALL and keeps targetScope on personal space.
+    act(() => {
+      useUIStore.getState().setScopeFilter("default");
+    });
+    fireEvent.click(screen.getByRole("button", { name: /我的排期/ }));
+    expect(useUIStore.getState().scopeFilter).toBe("ALL");
+    expect(useUIStore.getState().targetScope).toBe("personal/u_me");
+    expect(screen.getByRole("heading", { name: "我的排期" })).toBeInTheDocument();
+
+    // 7. Manual Composer targetScope override remains possible.
+    act(() => {
+      useUIStore.getState().setTargetScope("default");
+    });
+    expect(useUIStore.getState().targetScope).toBe("default");
   });
 });

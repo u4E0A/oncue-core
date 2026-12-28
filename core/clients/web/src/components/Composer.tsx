@@ -60,6 +60,8 @@ export function Composer({
 }: ComposerProps) {
   const { t, tPlural, locale } = useT();
   const {
+    activeNav,
+    scopeFilter,
     targetScope,
     setTargetScope,
     composerDraft,
@@ -72,6 +74,8 @@ export function Composer({
     pushToast,
   } = useUIStore(
     useShallow((s) => ({
+      activeNav: s.activeNav,
+      scopeFilter: s.scopeFilter,
       targetScope: s.targetScope,
       setTargetScope: s.setTargetScope,
       composerDraft: s.composerDraft,
@@ -264,16 +268,27 @@ export function Composer({
         id: s.scope_id,
         label: s.effective_tier === "PERSONAL" ? t("common.personalSpace") : s.name,
         dotColor: s.accent_color || "#0E7490",
+        isPersonal: s.effective_tier === "PERSONAL",
       })),
     [scopes, t]
   );
 
   useEffect(() => {
     if (selectableScopes.length > 0 && !selectableScopes.some((s) => s.id === targetScope)) {
-      const def = selectableScopes.find((s) => s.id === "default") ?? selectableScopes[0];
+      const teamId = activeNav.startsWith("team:") ? activeNav.slice(5) : null;
+      const fromNav = teamId ? selectableScopes.find((s) => s.id === teamId) : undefined;
+      const fromFilter =
+        !fromNav && activeNav === "me" && scopeFilter !== "ALL"
+          ? selectableScopes.find((s) => s.id === scopeFilter)
+          : undefined;
+      const def =
+        fromNav ??
+        fromFilter ??
+        selectableScopes.find((s) => s.isPersonal) ??
+        selectableScopes[0];
       setTargetScope(def.id);
     }
-  }, [selectableScopes, targetScope, setTargetScope]);
+  }, [selectableScopes, targetScope, activeNav, scopeFilter, setTargetScope]);
 
   const showPerspectiveBar = useMemo(() => {
     if (!text || text.length > 300) return false;

@@ -55,6 +55,9 @@ interface SidebarNavProps {
   siteName?: string;
   activeNav: NavTarget;
   onSelectNav: (nav: NavTarget) => void;
+  personalScope?: Scope | null;
+  scopeFilter?: string;
+  onSelectPersonalScope?: (scopeId: string) => void;
   myScheduledCount: number;
   inboxCount: number;
   factsCount: number;
@@ -66,6 +69,9 @@ export function SidebarNav({
   siteName,
   activeNav,
   onSelectNav,
+  personalScope = null,
+  scopeFilter = "ALL",
+  onSelectPersonalScope,
   myScheduledCount,
   inboxCount,
   factsCount,
@@ -103,7 +109,10 @@ export function SidebarNav({
 
       <nav aria-label={t("workspace.nav.aria")} className="flex flex-col gap-0.5">
         <NavButton
-          active={activeNav === "me"}
+          active={
+            activeNav === "me" &&
+            (!personalScope || scopeFilter !== personalScope.scope_id)
+          }
           onClick={() => onSelectNav("me")}
           icon={<CalendarDays className="h-[15px] w-[15px]" />}
           label={t("workspace.nav.me")}
@@ -185,6 +194,20 @@ export function SidebarNav({
             </motion.div>
           )}
         </AnimatePresence>
+
+        {personalScope && (
+          <NavButton
+            active={activeNav === "me" && scopeFilter === personalScope.scope_id}
+            onClick={() => onSelectPersonalScope?.(personalScope.scope_id)}
+            icon={
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{ backgroundColor: personalScope.accent_color || "#7C3AED" }}
+              />
+            }
+            label={t("common.personalSpace")}
+          />
+        )}
 
         {teamScopes.map((sc) => {
           const navKey: NavTarget = `team:${sc.scope_id}`;

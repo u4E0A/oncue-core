@@ -210,6 +210,12 @@ function AuthenticatedWorkspace({
     teamMemberFilter,
   });
 
+  useEffect(() => {
+    const personalId =
+      scopes.find((s) => s.effective_tier === "PERSONAL")?.scope_id ?? null;
+    useUIStore.getState().setPersonalScopeId(personalId);
+  }, [scopes]);
+
   const myInvitesQuery = useQuery({
     queryKey: ["my-invites"],
     queryFn: api.getMyInvites,
@@ -339,6 +345,11 @@ function AuthenticatedWorkspace({
           await api.logout().catch(() => {});
           clearInMemoryAdminToken();
           setStoredToken(null);
+          useUIStore.setState({
+            personalScopeId: null,
+            targetScope: "",
+            scopeFilter: "ALL",
+          });
           closeInspector();
           if (typeof window !== "undefined" && window.location.pathname === "/") {
             window.history.replaceState({}, "", "/");

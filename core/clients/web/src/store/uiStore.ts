@@ -38,6 +38,7 @@ interface UIState {
   showCompletedBoard: boolean;
   teamMemberFilter: string;
   targetScope: string;
+  personalScopeId: string | null;
   inspectedTaskId: string | null;
   focusedTaskId: string | null;
   activeRun: RunRecord | null;
@@ -69,6 +70,8 @@ interface UIState {
   toggleShowCompletedBoard: () => void;
   setTeamMemberFilter: (uid: string) => void;
   setTargetScope: (sid: string) => void;
+  setPersonalScopeId: (sid: string | null) => void;
+  selectPersonalScope: (sid: string) => void;
   openInspector: (taskId: string) => void;
   closeInspector: () => void;
   setFocusedTaskId: (taskId: string | null) => void;
@@ -101,7 +104,8 @@ export const useUIStore = create<UIState>((set) => ({
   hideWaiting: false,
   showCompletedBoard: false,
   teamMemberFilter: "ALL",
-  targetScope: "default",
+  targetScope: "",
+  personalScopeId: null,
   inspectedTaskId: null,
   focusedTaskId: null,
   activeRun: null,
@@ -126,19 +130,40 @@ export const useUIStore = create<UIState>((set) => ({
   setActiveNav: (nav) =>
     set((s) => ({
       activeNav: nav,
+      scopeFilter: nav === "me" ? "ALL" : s.scopeFilter,
       teamMemberFilter: "ALL",
       mobileSidebarOpen: false,
-      targetScope: nav.startsWith("team:") ? nav.slice(5) : s.targetScope,
+      targetScope: nav.startsWith("team:")
+        ? nav.slice(5)
+        : nav === "me"
+          ? s.personalScopeId || s.targetScope
+          : s.targetScope,
     })),
   setCalMode: (calMode) => set({ calMode }),
   shiftWeek: (delta) => set((s) => ({ weekOffset: s.weekOffset + delta })),
   resetWeek: () => set({ weekOffset: 0 }),
   setWeekOffset: (weekOffset) => set({ weekOffset }),
-  setScopeFilter: (scopeFilter) => set({ scopeFilter }),
+  setScopeFilter: (scopeFilter) =>
+    set((s) => ({
+      scopeFilter,
+      targetScope:
+        scopeFilter !== "ALL"
+          ? scopeFilter
+          : s.personalScopeId || s.targetScope,
+    })),
   toggleHideWaiting: () => set((s) => ({ hideWaiting: !s.hideWaiting })),
   toggleShowCompletedBoard: () => set((s) => ({ showCompletedBoard: !s.showCompletedBoard })),
   setTeamMemberFilter: (teamMemberFilter) => set({ teamMemberFilter }),
   setTargetScope: (targetScope) => set({ targetScope }),
+  setPersonalScopeId: (personalScopeId) => set({ personalScopeId }),
+  selectPersonalScope: (scopeId) =>
+    set({
+      activeNav: "me",
+      scopeFilter: scopeId,
+      targetScope: scopeId,
+      teamMemberFilter: "ALL",
+      mobileSidebarOpen: false,
+    }),
   openInspector: (inspectedTaskId) => set({ inspectedTaskId, focusedTaskId: inspectedTaskId }),
   closeInspector: () => set({ inspectedTaskId: null, focusedTaskId: null }),
   setFocusedTaskId: (focusedTaskId) => set({ focusedTaskId }),
