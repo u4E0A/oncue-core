@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-28
+
+Fixes PostgreSQL/MySQL HTTP 500 errors on scope and billing summary queries, prevents duplicate `DUE_SOON` reminders after preference changes, and refreshes deferred `DUE_SOON` copy at dispatch time with `due_at` metadata for client deduplication. No database schema migrations required; compatible with `oncue-client >= 0.4.0` and SPI v2 commercial extensions.
+
 ### Fixed
 - **PostgreSQL/MySQL HTTP 500 on Scope & Billing Summary Queries**: Fixed `translate_qmark_placeholders()` in `oncue/infra/sql/dialect.py` to escape literal `%` characters as `%%` everywhere (including inside single-quoted string literals like `'personal/%'` and SQL comments) while keeping `?` unchanged inside literals/comments, and updated `DBAPIConnectionAdapter.execute()` / `executemany()` to skip pyformat translation for parameterless queries. Fixes 500 errors on `GET /api/v1/billing/me`, `/api/v1/me/usage`, and peer scope membership checks (`max_member_count_for_owned_scopes`, `share_non_personal_scope`, `shared_peer_user_ids`) under PostgreSQL (`psycopg`) and MySQL (`pymysql`).
 - **Duplicate `DUE_SOON` Reminder Prevention After Preference Changes**: Added `list_pending_for_task` and deadline-aware `has_recent_notification(..., due_at=...)` (recording `due_at` on dispatched `DUE_SOON` notifications), checked for existing valid pending reminders before enqueueing in `BackgroundDispatcher._scan_due_soon_tasks` (cancelling stale past-due rows), matched dispatched reminders by `due_at` before applying the recency cutoff so each `(task_id, user_id, due_at)` receives at most one `DUE_SOON` reminder even if `due_soon_minutes` or `cooldown_minutes` changes (while rescheduling to a new deadline still notifies cleanly), and cancelled stale `DUE_SOON`/`UNLOCKED` pending notifications on federation bridge updates that change `due_at` or `state`.
