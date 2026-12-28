@@ -6,7 +6,7 @@ OnCue packages the FastAPI HTTP/SSE/MCP server, LangGraph checkpoint runtime, mu
 
 ## 1. Docker Compose Quick Start (Recommended)
 
-The repository root provides [`Dockerfile`](../../Dockerfile), [`.dockerignore`](../../.dockerignore), [`docker-compose.yml`](../../docker-compose.yml), and optional Compose files for PostgreSQL, MySQL, MinIO, and Redis multi-instance deployments.
+The repository root provides [`Dockerfile`](../../Dockerfile), [`.dockerignore`](../../.dockerignore), [`docker-compose.yml`](../../docker-compose.yml), and optional Compose files for PostgreSQL, MySQL, RustFS, and Redis multi-instance deployments.
 
 ### Multi-Stage Image Layout
 
@@ -129,7 +129,7 @@ OnCue defaults to zero-config local **SQLite WAL** (`ONCUE_DATABASE_URL=""`), an
 
 ### Docker Compose Stacks for PostgreSQL & MySQL
 
-The default Docker image installs `"core/backend[all]"` (`psycopg[binary]`, `psycopg_pool`, `pymysql`, `boto3`, and `redis`), so PostgreSQL, MySQL, S3/MinIO, and Redis work out of the box.
+The default Docker image installs `"core/backend[all]"` (`psycopg[binary]`, `psycopg_pool`, `pymysql`, `boto3`, and `redis`), so PostgreSQL, MySQL, S3/RustFS, and Redis work out of the box.
 
 > [!WARNING]
 > Before running in production, override the default development passwords (`oncue_change_me` / `root_change_me`) via `ONCUE_PG_PASSWORD`, `ONCUE_MYSQL_PASSWORD`, and `ONCUE_MYSQL_ROOT_PASSWORD`.
@@ -163,7 +163,7 @@ Setting `ONCUE_REDIS_URL` switches OnCue from single-process memory mode to mult
 - **Shared runtime state**: AI run records persist in the `ai_runs` SQL table, `DELETE /api/v1/runs/{run_id}` broadcasts cancellation signals via Redis, and SSE revocation events disconnect affected streams across every replica.
 - **No silent fallback**: If Redis becomes unreachable after explicit opt-in, `/readyz` reports `"redis_healthy": false` and coordination-backed operations return `503 COORDINATION_UNAVAILABLE`.
 
-Use [`docker-compose.redis.yml`](../../docker-compose.redis.yml) to launch PostgreSQL, MinIO (S3), Redis, and two OnCue replicas behind your reverse proxy:
+Use [`docker-compose.redis.yml`](../../docker-compose.redis.yml) to launch PostgreSQL, RustFS (S3), Redis, and two OnCue replicas behind your reverse proxy:
 
 ```bash
 ONCUE_PG_PASSWORD=strong_pg_pw \
@@ -188,22 +188,22 @@ Verify readiness (`coordination_mode` and `redis_healthy`) on each node via `GET
 
 ---
 
-## 3. Task Attachment Storage (Local Filesystem / AWS S3 / MinIO)
+## 3. Task Attachment Storage (Local Filesystem / AWS S3 / RustFS)
 
 Task cards support persistent file attachments (`POST /api/v1/tasks/{task_id}/attachments`, `GET /api/v1/attachments/{attachment_id}/download`, `DELETE /api/v1/attachments/{attachment_id}`), backed by `oncue.storage.blob` (`local` and `s3`). Metadata (`task_attachments`) lives in the configured SQL database while binary objects are stored on disk or in S3-compatible object storage via `boto3`.
 
-### Docker Compose with MinIO
+### Docker Compose with RustFS
 
 > [!WARNING]
-> Always set strong `ONCUE_S3_ACCESS_KEY_ID` and `ONCUE_S3_SECRET_ACCESS_KEY` values rather than keeping the sample MinIO password (`oncue_minio_change_me`).
+> Always set strong `ONCUE_S3_ACCESS_KEY_ID` and `ONCUE_S3_SECRET_ACCESS_KEY` values rather than keeping the sample RustFS password (`oncue_rustfs_change_me`).
 
 ```bash
 ONCUE_S3_ACCESS_KEY_ID=oncueadmin \
-ONCUE_S3_SECRET_ACCESS_KEY=strong_minio_password \
-docker compose -f docker-compose.minio.yml pull
+ONCUE_S3_SECRET_ACCESS_KEY=strong_rustfs_password \
+docker compose -f docker-compose.rustfs.yml pull
 ONCUE_S3_ACCESS_KEY_ID=oncueadmin \
-ONCUE_S3_SECRET_ACCESS_KEY=strong_minio_password \
-docker compose -f docker-compose.minio.yml up -d
+ONCUE_S3_SECRET_ACCESS_KEY=strong_rustfs_password \
+docker compose -f docker-compose.rustfs.yml up -d
 ```
 
 For source installs in `.venv/`, include the `s3` (or `all`) extra:
@@ -212,10 +212,10 @@ For source installs in `.venv/`, include the `s3` (or `all`) extra:
 ./.venv/bin/python -m pip install -e "core/backend[s3]"
 ```
 
-Configure `ONCUE_BLOB_BACKEND=s3`, bucket, credentials, path style, and presigned download settings as listed in [Configuration & CLI Reference](configuration.md#task-attachments--s3--minio-storage).
+Configure `ONCUE_BLOB_BACKEND=s3`, bucket, credentials, path style, and presigned download settings as listed in [Configuration & CLI Reference](configuration.md#task-attachments--s3--rustfs-storage).
 
 > [!NOTE]
-> When raising `ONCUE_ATTACHMENT_MAX_BYTES` above `20 MiB` behind Nginx, raise `client_max_body_size` in `/etc/nginx/conf.d/oncue.conf` to match. When enabling `ONCUE_S3_PRESIGN_DOWNLOAD=true`, configure bucket CORS for browser XHR/fetch downloads.
+> `rustfs/rustfs` runs as non-root `rustfs` (`10001:10001`). Docker named volumes inherit this ownership automatically; if you switch to a host bind mount for `/data`, run `chown -R 10001:10001 <host-dir>` first. When raising `ONCUE_ATTACHMENT_MAX_BYTES` above `20 MiB` behind Nginx, raise `client_max_body_size` in `/etc/nginx/conf.d/oncue.conf` to match. When enabling `ONCUE_S3_PRESIGN_DOWNLOAD=true`, configure bucket CORS for browser XHR/fetch downloads.
 
 ---
 

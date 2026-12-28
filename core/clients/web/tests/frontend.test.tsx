@@ -3186,7 +3186,7 @@ describe("Smart suggestions & formal default subtitle", () => {
 
     expect(await screen.findByText("测试计划.pdf")).toBeInTheDocument();
     expect(screen.getByText("2.0 KB")).toBeInTheDocument();
-    expect(screen.getByText("S3 / MinIO · 5 个（3.00 MB）")).toBeInTheDocument();
+    expect(screen.getByText("S3 / RustFS · 5 个（3.00 MB）")).toBeInTheDocument();
     expect(listSpy).toHaveBeenCalledWith("t_att");
 
     const fileInput = screen.getByLabelText("上传任务附件") as HTMLInputElement;

@@ -50,7 +50,7 @@
 - **确定性内核，AI 按需开启**：不配置大模型、也没有演示兜底数据时，建卡、排期、拖拽改期、转派和状态流转均可完整使用。需要拆解长聊天记录或生成改期方案时，再接入 DeepSeek、OpenAI 或本地 Ollama。
 - **跨团队保密协调**：多个工作区出现时段重叠时，系统仅交换脱敏后的忙闲时段。外部团队看不到你的任务标题、负责人和内部说明。
 - **依赖与冲突校验**：自动拦截环形前置依赖，只有前序全部完成后才解锁后续任务；保存改期前可预览下游影响，误点完成支持 5 秒内撤销。
-- **单机即可运行，按需扩展存储**：默认单容器 + SQLite + 本地附件目录，团队扩大后可切换 PostgreSQL、MySQL、Amazon S3 或 MinIO。
+- **单机即可运行，按需扩展存储**：默认单容器 + SQLite + 本地附件目录，团队扩大后可切换 PostgreSQL、MySQL、Amazon S3 或 RustFS。
 
 ---
 
@@ -94,7 +94,7 @@ curl -s http://127.0.0.1:8000/readyz
 
 可通过 `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.4.0` 锁定版本或切换镜像源；本地源码构建时追加 `--build`（`docker compose up -d --build`）。
 
-访问 `http://127.0.0.1:8000` 创建首个管理员账号即可开始使用。PostgreSQL / MySQL / MinIO 与 Redis 多实例编排文件（`docker-compose.*.yml`）和 Nginx/Caddy HTTPS 反向代理示例见 [容器部署与反向代理指南](docs/guides/deployment.md)。
+访问 `http://127.0.0.1:8000` 创建首个管理员账号即可开始使用。PostgreSQL / MySQL / RustFS 与 Redis 多实例编排文件（`docker-compose.*.yml`）和 Nginx/Caddy HTTPS 反向代理示例见 [容器部署与反向代理指南](docs/guides/deployment.md)。
 
 ### 源码安装与运行
 
@@ -152,7 +152,7 @@ npm --prefix core/clients/web run build
 
 - [快速入门与团队协作](docs/guides/getting-started.md) — 本地安装、成员邀请、作息设置、主题切换与可选模型接入
 - [配置与命令行参考](docs/guides/configuration.md) — 完整 `ONCUE_*` 参数、限流阈值、模型示例与 `oncue` CLI 命令
-- [容器部署与反向代理指南](docs/guides/deployment.md) — Docker Compose、PostgreSQL / MySQL / MinIO、备份与 Nginx/Caddy SSE 配置
+- [容器部署与反向代理指南](docs/guides/deployment.md) — Docker Compose、PostgreSQL / MySQL / RustFS、备份与 Nginx/Caddy SSE 配置
 - [系统架构与确定性内核](docs/guides/architecture.md) — 四层依赖边界、任务状态机、跨团队腾挪与多库持久化
 - [REST API、Webhook 与 MCP 指南](docs/guides/api-and-integrations.md) — OpenAPI、鉴权令牌、事件订阅、Webhook、日历订阅与 MCP 服务
 - [Python 插件开发（SPI）](docs/guides/plugin-development.md) — 基于 8 组 `importlib.metadata` 扩展点开发插件

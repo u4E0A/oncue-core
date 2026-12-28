@@ -97,7 +97,7 @@ const adminEn = {
   "admin.overview.scopesCount_other": "{count} workspaces",
   "admin.overview.dbSize": "Database size",
   "admin.overview.blobLocal": "Local storage",
-  "admin.overview.blobS3": "S3 / MinIO",
+  "admin.overview.blobS3": "S3 / RustFS",
   "admin.overview.statusHeading": "System status",
   "admin.overview.siteLabel": "Site name & URL",
   "admin.overview.followCurrentOrigin": "Follow current origin",

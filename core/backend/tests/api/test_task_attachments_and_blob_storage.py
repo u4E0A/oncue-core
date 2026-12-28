@@ -1,4 +1,4 @@
-"""Tests for Task Card binary attachments, LocalBlobStorage, and boto3 S3/MinIO BlobStorage."""
+"""Tests for Task Card binary attachments, LocalBlobStorage, and boto3 S3/RustFS BlobStorage."""
 
 from __future__ import annotations
 
@@ -466,7 +466,7 @@ async def test_download_endpoint_returns_302_redirect_when_presign_enabled(tmp_p
 
 
 @pytest.mark.live_s3
-def test_live_s3_or_minio_roundtrip() -> None:
+def test_live_s3_or_rustfs_roundtrip() -> None:
     endpoint = os.environ.get("ONCUE_TEST_S3_ENDPOINT", "").strip()
     bucket = os.environ.get("ONCUE_TEST_S3_BUCKET", "").strip()
     if not endpoint or not bucket:
@@ -476,20 +476,24 @@ def test_live_s3_or_minio_roundtrip() -> None:
         bucket=bucket,
         endpoint_url=endpoint,
         region=os.environ.get("ONCUE_TEST_S3_REGION", "us-east-1"),
-        access_key_id=os.environ.get("ONCUE_TEST_S3_ACCESS_KEY", "minioadmin"),
-        secret_access_key=os.environ.get("ONCUE_TEST_S3_SECRET_KEY", "minioadmin"),
+        access_key_id=os.environ.get("ONCUE_TEST_S3_ACCESS_KEY", "rustfsadmin"),
+        secret_access_key=os.environ.get("ONCUE_TEST_S3_SECRET_KEY", "rustfsadmin"),
         key_prefix="oncue-live-test",
         force_path_style=True,
         auto_create_bucket=True,
     )
     key = "tasks/live/smoke"
-    payload = b"oncue-minio-live-smoke"
+    payload = b"oncue-rustfs-live-smoke"
     storage.put(key, payload, content_type="text/plain")
     try:
         assert storage.exists(key) is True
         assert storage.get(key) == payload
         url = storage.presign_get_url(key, filename="smoke.txt", content_type="text/plain")
         assert url and bucket in url
+        resp = httpx.get(url, timeout=10.0)
+        assert resp.status_code == 200
+        assert resp.content == payload
+        assert "smoke.txt" in resp.headers.get("content-disposition", "")
     finally:
         storage.delete(key)
         assert storage.exists(key) is False

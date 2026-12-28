@@ -142,6 +142,6 @@ filterwarnings = [
 markers = [
   "live_llm: end-to-end tests requiring a live BYOK LLM endpoint configured via ONCUE_TEST_LLM_* env vars",
   "live_db: end-to-end tests requiring a live PostgreSQL or MySQL instance via ONCUE_TEST_POSTGRES_URL / ONCUE_TEST_MYSQL_URL env vars",
-  "live_s3: end-to-end tests requiring a live S3 or MinIO endpoint configured via ONCUE_TEST_S3_ENDPOINT and ONCUE_TEST_S3_BUCKET env vars",
+  "live_s3: end-to-end tests requiring a live S3 or RustFS endpoint configured via ONCUE_TEST_S3_ENDPOINT and ONCUE_TEST_S3_BUCKET env vars",
   "live_redis: end-to-end tests requiring a live Redis instance via ONCUE_TEST_REDIS_URL env var",
 ]

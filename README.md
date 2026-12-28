@@ -50,7 +50,7 @@
 - **Deterministic core, optional AI**: Create, schedule, drag, reassign, and track tasks with no LLM configured and no mock fallbacks. Connect DeepSeek, OpenAI, or local Ollama when you want to parse long threads or generate reschedule suggestions.
 - **Privacy across teams**: Resolve overlapping deadlines between workspaces using shared busy/free availability blocks. Other teams never see your task titles, assignees, or internal notes.
 - **Dependency and conflict checks**: Block circular prerequisites automatically, unlock downstream tasks only when upstream work finishes, preview schedule impact before saving, and undo accidental completions within 5 seconds.
-- **Self-hosted and flexible**: Start in one container with SQLite and local disk storage, then switch to PostgreSQL, MySQL, Amazon S3, or MinIO as your team grows.
+- **Self-hosted and flexible**: Start in one container with SQLite and local disk storage, then switch to PostgreSQL, MySQL, Amazon S3, or RustFS as your team grows.
 
 ---
 
@@ -94,7 +94,7 @@ curl -s http://127.0.0.1:8000/readyz
 
 Pin a specific tag or GHCR mirror with `ONCUE_IMAGE=ghcr.io/u4e0a/oncue:v0.4.0`, or add `--build` (`docker compose up -d --build`) to build from source.
 
-Open `http://127.0.0.1:8000` to create your first admin account and start your personal and default team workspaces. PostgreSQL, MySQL, MinIO, and Redis multi-instance stacks (`docker-compose.*.yml`) plus Nginx/Caddy HTTPS proxy examples live in [Container Deployment & Reverse Proxy](docs/guides/deployment.md).
+Open `http://127.0.0.1:8000` to create your first admin account and start your personal and default team workspaces. PostgreSQL, MySQL, RustFS, and Redis multi-instance stacks (`docker-compose.*.yml`) plus Nginx/Caddy HTTPS proxy examples live in [Container Deployment & Reverse Proxy](docs/guides/deployment.md).
 
 ### Local Source Install
 
@@ -152,7 +152,7 @@ Full index: [docs/README.md](docs/README.md)
 
 - [Getting Started & Team Workflows](docs/guides/getting-started.md) — Local setup, invites, schedules, themes, and optional LLM setup
 - [Configuration & CLI Reference](docs/guides/configuration.md) — All `ONCUE_*` variables, limits, provider examples, and `oncue` CLI commands
-- [Container Deployment & Reverse Proxy](docs/guides/deployment.md) — Docker Compose, PostgreSQL / MySQL / MinIO, backups, and Nginx/Caddy SSE config
+- [Container Deployment & Reverse Proxy](docs/guides/deployment.md) — Docker Compose, PostgreSQL / MySQL / RustFS, backups, and Nginx/Caddy SSE config
 - [Architecture & Deterministic Core](docs/guides/architecture.md) — Layer boundaries, task lifecycle, cross-team rebalancing, and multi-DB storage
 - [REST API, Webhooks & MCP](docs/guides/api-and-integrations.md) — OpenAPI, auth tokens, SSE sync, webhooks, `.ics` feeds, and MCP server
 - [Python Plugin Development](docs/guides/plugin-development.md) — Writing extensions across the 8 `importlib.metadata` SPI groups

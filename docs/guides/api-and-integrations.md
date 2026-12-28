@@ -123,7 +123,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/tasks/t_123/actions \
 - `GET /api/v1/tasks/{task_id}/negotiations`: List task negotiation and decline history.
 - `POST /api/v1/tasks/{task_id}/negotiations/{negotiation_id}/resolve`: Resolve an open negotiation or direct decline (`decision`: `accept` | `counter` | `reject` | `reassign` | `release_unassigned` | `cancel_task`).
 
-### Task Card Binary Attachments (`local` / `boto3` S3 / MinIO)
+### Task Card Binary Attachments (`local` / `boto3` S3 / RustFS)
 
 - `GET /api/v1/tasks/{task_id}/attachments`: List attachments (`attachment_id`, `filename`, `content_type`, `size_bytes`, `sha256`, `storage_backend`, `uploader_id`, `resource_owner_type`, `resource_owner_id`, `download_url`, `created_at`).
 - `POST /api/v1/tasks/{task_id}/attachments`: Multipart `file` upload (`tasks:write`). Rejects empty payloads (`422`), payloads exceeding `ONCUE_ATTACHMENT_MAX_BYTES` (`413 ATTACHMENT_TOO_LARGE`), and tasks exceeding `ONCUE_ATTACHMENT_MAX_PER_TASK` (`422`).

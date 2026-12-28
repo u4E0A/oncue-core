@@ -84,7 +84,7 @@ OnCue runs all core scheduling, dependency checks, inbox triage, attachments, an
 | **Ollama (Local)** | `http://127.0.0.1:11434/v1` | `qwen2.5:14b`, `llama3.1` | No API key needed on loopback hosts (`127.0.0.1`, `localhost`, `::1`); allowed by default for admin/`.env` config only (user BYOK blocks loopback unless `ONCUE_ALLOW_PRIVATE_OUTBOUND_URLS=true`) |
 | **OpenRouter / vLLM** | OpenAI-compatible URL | Provider model ID | Standard Chat Completions with structured JSON output |
 
-### Task Attachments & S3 / MinIO Storage
+### Task Attachments & S3 / RustFS Storage
 
 | Variable | Default | Description |
 | -------- | ------- | ----------- |
@@ -92,14 +92,14 @@ OnCue runs all core scheduling, dependency checks, inbox triage, attachments, an
 | `ONCUE_BLOB_LOCAL_DIR` | `""` (`<ONCUE_DATA_DIR>/blobs`) | Local attachment storage directory when `ONCUE_BLOB_BACKEND=local` |
 | `ONCUE_ATTACHMENT_MAX_BYTES` | `20971520` (`20 MiB`) | Max single attachment size in bytes (`1024`–`536870912`) |
 | `ONCUE_ATTACHMENT_MAX_PER_TASK` | `20` | Max attachments per task card (`1`–`200`) |
-| `ONCUE_S3_ENDPOINT_URL` | `""` | Custom S3 endpoint (for example `http://127.0.0.1:9000` for MinIO; empty for AWS S3) |
+| `ONCUE_S3_ENDPOINT_URL` | `""` | Custom S3 endpoint (for example `http://127.0.0.1:9000` for RustFS; empty for AWS S3) |
 | `ONCUE_S3_PUBLIC_ENDPOINT_URL` | `""` | Public/browser-reachable endpoint used when signing `302` presigned download URLs |
 | `ONCUE_S3_BUCKET` | `""` | Target bucket name (`ONCUE_BLOB_BACKEND=s3`) |
 | `ONCUE_S3_REGION` | `us-east-1` | Bucket region (`s3v4` signing) |
 | `ONCUE_S3_ACCESS_KEY_ID` | `""` | S3 access key (optional when using IAM instance roles) |
 | `ONCUE_S3_SECRET_ACCESS_KEY` | `""` | S3 secret key (optional when using IAM instance roles) |
 | `ONCUE_S3_KEY_PREFIX` | `oncue` | Object key prefix (`<prefix>/tasks/<scope_hash>/YYYY/MM/<att_id>`) |
-| `ONCUE_S3_FORCE_PATH_STYLE` | `true` | Path-style addressing (`true` for MinIO, `false` for AWS virtual-hosted buckets) |
+| `ONCUE_S3_FORCE_PATH_STYLE` | `true` | Path-style addressing (`true` for RustFS, `false` for AWS virtual-hosted buckets) |
 | `ONCUE_S3_PRESIGN_DOWNLOAD` | `false` | Stream proxy via backend (`false`) or `302` presigned URL redirect (`true`) |
 | `ONCUE_S3_PRESIGN_TTL_SECONDS` | `300` | Presigned URL validity in seconds (`30`–`3600`) |
 | `ONCUE_S3_AUTO_CREATE_BUCKET` | `false` | Automatically create missing bucket on startup |

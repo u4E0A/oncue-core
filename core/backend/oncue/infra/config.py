@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     database_pool_size: int = Field(default=10, ge=1, le=200)
     database_pool_timeout: float = Field(default=30.0, ge=1.0, le=300.0)
 
-    # Task attachment blob storage (`local` filesystem or `s3` for AWS S3 / MinIO / R2 / OSS)
+    # Task attachment blob storage (`local` filesystem or `s3` for AWS S3 / RustFS / R2 / OSS)
     blob_backend: Literal["local", "s3"] = Field(default="local")
     blob_local_dir: str = Field(default="")
     attachment_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=512 * 1024 * 1024)

@@ -1049,7 +1049,7 @@ async def test_live_redis_multi_instance_coordination(tmp_path: Path) -> None:
         bad_coord.check_rate_limit("auth", "ip", limit=5)
     assert exc_info.value.http_status == 503
 
-    # 5. Full app boot with PostgreSQL + S3/MinIO + Redis when env vars are set
+    # 5. Full app boot with PostgreSQL + S3/RustFS + Redis when env vars are set
     pg_redis_url = os.environ.get("ONCUE_TEST_POSTGRES_REDIS_URL", "").strip()
     s3_endpoint = os.environ.get("ONCUE_TEST_S3_ENDPOINT", "").strip()
     s3_bucket = os.environ.get("ONCUE_TEST_S3_BUCKET", "").strip()
@@ -1061,8 +1061,8 @@ async def test_live_redis_multi_instance_coordination(tmp_path: Path) -> None:
                 blob_backend="s3",
                 s3_bucket=s3_bucket,
                 s3_endpoint_url=s3_endpoint,
-                s3_access_key_id=os.environ.get("ONCUE_TEST_S3_ACCESS_KEY", "minioadmin"),
-                s3_secret_access_key=os.environ.get("ONCUE_TEST_S3_SECRET_KEY", "minioadmin"),
+                s3_access_key_id=os.environ.get("ONCUE_TEST_S3_ACCESS_KEY", "rustfsadmin"),
+                s3_secret_access_key=os.environ.get("ONCUE_TEST_S3_SECRET_KEY", "rustfsadmin"),
                 s3_auto_create_bucket=True,
                 redis_url=redis_url,
                 redis_key_prefix=f"{prefix}_app",
@@ -1088,8 +1088,8 @@ async def test_live_redis_multi_instance_coordination(tmp_path: Path) -> None:
                 blob_backend="s3",
                 s3_bucket=s3_bucket,
                 s3_endpoint_url=s3_endpoint,
-                s3_access_key_id=os.environ.get("ONCUE_TEST_S3_ACCESS_KEY", "minioadmin"),
-                s3_secret_access_key=os.environ.get("ONCUE_TEST_S3_SECRET_KEY", "minioadmin"),
+                s3_access_key_id=os.environ.get("ONCUE_TEST_S3_ACCESS_KEY", "rustfsadmin"),
+                s3_secret_access_key=os.environ.get("ONCUE_TEST_S3_SECRET_KEY", "rustfsadmin"),
                 s3_auto_create_bucket=False,
                 redis_url="redis://127.0.0.1:16399/0",
                 redis_key_prefix=f"{prefix}_down",

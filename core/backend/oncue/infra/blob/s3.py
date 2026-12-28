@@ -1,4 +1,4 @@
-"""S3-compatible BlobStorage backed by standard boto3 (AWS S3, MinIO, R2, OSS, COS)."""
+"""S3-compatible BlobStorage backed by standard boto3 (AWS S3, RustFS, R2, OSS, COS)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def _import_boto3() -> tuple[Any, Any, Any]:
         botocore_exc = importlib.import_module("botocore.exceptions")
     except ImportError as exc:
         raise RuntimeError(
-            "S3/MinIO blob storage requires boto3. Install with: pip install 'oncue[s3]'"
+            "S3/RustFS blob storage requires boto3. Install with: pip install 'oncue[s3]'"
         ) from exc
     return boto3, botocore_config.Config, botocore_exc.ClientError
 

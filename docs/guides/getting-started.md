@@ -13,7 +13,7 @@ This guide walks through local setup inside an isolated environment, onboarding 
 
 ### Environment Setup (Project-Isolated)
 
-OnCue keeps its Python environment in `.venv/` and local SQLite/blob data in `.data/`. Optional PostgreSQL, MySQL, S3/MinIO, and Redis drivers install inside `.venv/` via package extras (`[databases]`, `[s3]`, `[redis]`, `[all]`).
+OnCue keeps its Python environment in `.venv/` and local SQLite/blob data in `.data/`. Optional PostgreSQL, MySQL, S3/RustFS, and Redis drivers install inside `.venv/` via package extras (`[databases]`, `[s3]`, `[redis]`, `[all]`).
 
 <details open>
 <summary><b>macOS / Linux (bash / zsh)</b></summary>

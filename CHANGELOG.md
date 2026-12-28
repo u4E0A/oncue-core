@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **Self-Hosted S3 Compose Stack Switched to RustFS**: Replaced `docker-compose.minio.yml` with `docker-compose.rustfs.yml` (`rustfs/rustfs:latest`, Apache 2.0, `/health` check) and updated `docker-compose.redis.yml`, `.env.example`, docs, Web admin storage labels (`S3 / RustFS`), and backend S3 comments/markers from MinIO to RustFS while keeping full compatibility with any S3-compatible endpoint (AWS S3, Cloudflare R2, Aliyun OSS, existing MinIO instances, etc.).
+
 ## [0.4.2] - 2026-12-28
 
 Fixes PostgreSQL/MySQL HTTP 500 errors on scope and billing summary queries, prevents duplicate `DUE_SOON` reminders after preference changes, and refreshes deferred `DUE_SOON` copy at dispatch time with `due_at` metadata for client deduplication. No database schema migrations required; compatible with `oncue-client >= 0.4.0` and SPI v2 commercial extensions.

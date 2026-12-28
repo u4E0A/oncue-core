@@ -100,7 +100,7 @@ const adminZh = {
   "admin.overview.scopesCount_other": "{count} 个工作空间",
   "admin.overview.dbSize": "数据库体积",
   "admin.overview.blobLocal": "本地存储",
-  "admin.overview.blobS3": "S3 / MinIO",
+  "admin.overview.blobS3": "S3 / RustFS",
   "admin.overview.statusHeading": "系统配置状态",
   "admin.overview.siteLabel": "站点名称与公开域名",
   "admin.overview.followCurrentOrigin": "跟随当前访问地址",

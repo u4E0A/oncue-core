@@ -1,4 +1,4 @@
-# Multi-instance OnCue deployment with PostgreSQL, MinIO (S3), and Redis coordination.
+# Multi-instance OnCue deployment with PostgreSQL, RustFS (S3), and Redis coordination.
 # Do NOT use SQLite or local attachment storage when ONCUE_REDIS_URL is configured.
 #
 # Usage:
@@ -23,17 +23,20 @@ services:
       timeout: 5s
       retries: 10
 
-  minio:
-    image: minio/minio:latest
+  rustfs:
+    image: rustfs/rustfs:latest
     restart: unless-stopped
-    command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${ONCUE_S3_ACCESS_KEY_ID:-oncueadmin}
-      MINIO_ROOT_PASSWORD: ${ONCUE_S3_SECRET_ACCESS_KEY:-oncue_minio_change_me}
+      RUSTFS_ACCESS_KEY: ${ONCUE_S3_ACCESS_KEY_ID:-oncueadmin}
+      RUSTFS_SECRET_KEY: ${ONCUE_S3_SECRET_ACCESS_KEY:-oncue_rustfs_change_me}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: "0.0.0.0:9000"
+      RUSTFS_CONSOLE_ADDRESS: "0.0.0.0:9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
     volumes:
-      - oncue_minio_data:/data
+      - oncue_rustfs_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -57,7 +60,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      minio:
+      rustfs:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -67,10 +70,10 @@ services:
       ONCUE_SECRET_KEY: ${ONCUE_SECRET_KEY:-replace_with_shared_fernet_key}
       ONCUE_DATABASE_URL: postgresql://oncue:${ONCUE_PG_PASSWORD:-oncue_change_me}@postgres:5432/oncue
       ONCUE_BLOB_BACKEND: s3
-      ONCUE_S3_ENDPOINT_URL: http://minio:9000
+      ONCUE_S3_ENDPOINT_URL: http://rustfs:9000
       ONCUE_S3_BUCKET: ${ONCUE_S3_BUCKET:-oncue-attachments}
       ONCUE_S3_ACCESS_KEY_ID: ${ONCUE_S3_ACCESS_KEY_ID:-oncueadmin}
-      ONCUE_S3_SECRET_ACCESS_KEY: ${ONCUE_S3_SECRET_ACCESS_KEY:-oncue_minio_change_me}
+      ONCUE_S3_SECRET_ACCESS_KEY: ${ONCUE_S3_SECRET_ACCESS_KEY:-oncue_rustfs_change_me}
       ONCUE_S3_AUTO_CREATE_BUCKET: "true"
       ONCUE_REDIS_URL: redis://redis:6379/0
       ONCUE_REDIS_KEY_PREFIX: ${ONCUE_REDIS_KEY_PREFIX:-oncue}
@@ -80,4 +83,4 @@ services:
 
 volumes:
   oncue_pg_data:
-  oncue_minio_data:
+  oncue_rustfs_data:
