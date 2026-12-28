@@ -353,3 +353,206 @@ async def test_reschedule_before_and_after_dispatch_still_renotifies(
             "2026-12-28T10:30:00+00:00",
             "2026-12-28T11:00:00+00:00",
         }
+
+
+@pytest.mark.asyncio
+async def test_deferred_due_soon_regenerates_title_body_and_locale_at_dispatch(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen: SortableIdGenerator, hasher, cipher
+) -> None:
+    tz = ZoneInfo("UTC")
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
+
+    frank, _ = auth.register_user(username="frank_copy", display_name="Frank", password="password123")
+    auth.update_preferences(
+        frank.user_id,
+        locale="en",
+        timezone="UTC",
+        work_start_min=8 * 60,
+        work_end_min=18 * 60,
+        quiet_start_min=22 * 60,
+        quiet_end_min=9 * 60 + 30,
+        due_soon_minutes=120,
+    )
+    p_frank = Principal("user", frank.user_id, None, ALL_USER_PERMISSIONS)
+    task, _ = task_svc.create_task(
+        p_frank,
+        frank.personal_scope_id,
+        title="Original Title",
+        assignee_id=frank.user_id,
+        time_mode=TimeMode.EXACT,
+        due_at=datetime(2026, 12, 28, 10, 0, 0, tzinfo=tz),
+    )
+
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    dispatcher = BackgroundDispatcher(
+        uow_factory=sqlite_uow_factory,
+        clock=fixed_clock,
+        id_gen=id_gen,
+        cipher=cipher,
+        event_bus=bus,
+    )
+
+    # 08:00 UTC: enqueued with English copy saying "about 2.0 hr" and deferred to 09:30.
+    fixed_clock._current = datetime(2026, 12, 28, 8, 0, 0, tzinfo=tz)
+    await dispatcher.run_once(scan_due_soon=True)
+
+    # Before dispatch: rename task and switch user locale to zh-CN.
+    fixed_clock._current = datetime(2026, 12, 28, 8, 45, 0, tzinfo=tz)
+    task_svc.update_task(p_frank, task.task_id, title="Updated Title")
+    auth.update_preferences(frank.user_id, locale="zh-CN")
+
+    # 09:30 UTC: dispatched copy must use updated title, actual 30 min remaining, and zh-CN locale.
+    fixed_clock._current = datetime(2026, 12, 28, 9, 30, 0, tzinfo=tz)
+    await dispatcher.run_once(scan_due_soon=False)
+
+    with sqlite_uow_factory() as uow:
+        notifs, _ = uow.notifications.list_user_notifications(frank.user_id)
+        sent = [n for n in notifs if n.kind == "DUE_SOON" and n.action_target_id == task.task_id]
+        assert len(sent) == 1
+        assert sent[0].detail["remaining_minutes"] == 30
+        assert sent[0].detail["due_at"] == "2026-12-28T10:00:00+00:00"
+        assert sent[0].title == "即将开始：Updated Title"
+        assert "30 分钟" in sent[0].body
+        assert "2.0" not in sent[0].body
+
+        events = [
+            ev
+            for ev in uow.events.list_events_after(0)
+            if ev.event_type == "notification.dispatched" and ev.payload.get("task_id") == task.task_id
+        ]
+        assert len(events) == 1
+        assert events[0].payload["title"] == sent[0].title
+        assert events[0].payload["body"] == sent[0].body
+        assert events[0].payload["due_at"] == "2026-12-28T10:00:00+00:00"
+
+
+@pytest.mark.asyncio
+async def test_deferred_due_soon_english_copy_uses_actual_remaining_minutes(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen: SortableIdGenerator, hasher, cipher
+) -> None:
+    tz = ZoneInfo("UTC")
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
+
+    grace, _ = auth.register_user(username="grace_copy_en", display_name="Grace", password="password123")
+    auth.update_preferences(
+        grace.user_id,
+        locale="en",
+        timezone="UTC",
+        work_start_min=8 * 60,
+        work_end_min=18 * 60,
+        quiet_start_min=22 * 60,
+        quiet_end_min=9 * 60 + 30,
+        due_soon_minutes=120,
+    )
+    p_grace = Principal("user", grace.user_id, None, ALL_USER_PERMISSIONS)
+    task, _ = task_svc.create_task(
+        p_grace,
+        grace.personal_scope_id,
+        title="Launch Check",
+        assignee_id=grace.user_id,
+        time_mode=TimeMode.EXACT,
+        due_at=datetime(2026, 12, 28, 10, 0, 0, tzinfo=tz),
+    )
+
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    dispatcher = BackgroundDispatcher(
+        uow_factory=sqlite_uow_factory,
+        clock=fixed_clock,
+        id_gen=id_gen,
+        cipher=cipher,
+        event_bus=bus,
+    )
+
+    fixed_clock._current = datetime(2026, 12, 28, 8, 0, 0, tzinfo=tz)
+    await dispatcher.run_once(scan_due_soon=True)
+    fixed_clock._current = datetime(2026, 12, 28, 9, 30, 0, tzinfo=tz)
+    await dispatcher.run_once(scan_due_soon=False)
+
+    with sqlite_uow_factory() as uow:
+        notifs, _ = uow.notifications.list_user_notifications(grace.user_id)
+        sent = [n for n in notifs if n.kind == "DUE_SOON" and n.action_target_id == task.task_id]
+        assert len(sent) == 1
+        assert sent[0].title == "Starting soon: Launch Check"
+        assert "30 min" in sent[0].body
+        assert "2.0" not in sent[0].body
+
+
+@pytest.mark.asyncio
+async def test_changing_due_soon_minutes_after_dispatch_does_not_duplicate(
+    sqlite_uow_factory, fixed_clock: FixedClock, id_gen: SortableIdGenerator, hasher, cipher
+) -> None:
+    tz = ZoneInfo("UTC")
+    auth = AuthService(sqlite_uow_factory, fixed_clock, id_gen, hasher, cipher)
+    task_svc = TaskService(sqlite_uow_factory, fixed_clock, id_gen)
+
+    henry, _ = auth.register_user(username="henry_once", display_name="Henry", password="password123")
+    auth.update_preferences(
+        henry.user_id,
+        timezone="UTC",
+        work_start_min=8 * 60,
+        work_end_min=18 * 60,
+        clear_quiet_hours=True,
+        due_soon_minutes=120,
+        cooldown_minutes=30,
+    )
+    p_henry = Principal("user", henry.user_id, None, ALL_USER_PERMISSIONS)
+    task, _ = task_svc.create_task(
+        p_henry,
+        henry.personal_scope_id,
+        title="Once Per Deadline",
+        assignee_id=henry.user_id,
+        time_mode=TimeMode.EXACT,
+        due_at=datetime(2026, 12, 28, 10, 0, 0, tzinfo=tz),
+    )
+
+    bus = HybridEventBus(sqlite_uow_factory, fixed_clock, id_gen)
+    dispatcher = BackgroundDispatcher(
+        uow_factory=sqlite_uow_factory,
+        clock=fixed_clock,
+        id_gen=id_gen,
+        cipher=cipher,
+        event_bus=bus,
+    )
+
+    # 08:00 UTC: dispatches once for 10:00 deadline.
+    fixed_clock._current = datetime(2026, 12, 28, 8, 0, 0, tzinfo=tz)
+    await dispatcher.run_once(scan_due_soon=True)
+    with sqlite_uow_factory() as uow:
+        notifs, _ = uow.notifications.list_user_notifications(henry.user_id)
+        assert len([n for n in notifs if n.kind == "DUE_SOON" and n.action_target_id == task.task_id]) == 1
+
+    # 08:57 UTC: tighten due_soon_minutes from 120 -> 30.
+    fixed_clock._current = datetime(2026, 12, 28, 8, 57, 0, tzinfo=tz)
+    auth.update_preferences(henry.user_id, due_soon_minutes=30)
+
+    # 09:30 UTC: must NOT send a second reminder for the same 10:00 deadline.
+    fixed_clock._current = datetime(2026, 12, 28, 9, 30, 0, tzinfo=tz)
+    await dispatcher.run_once(scan_due_soon=True)
+    with sqlite_uow_factory() as uow:
+        notifs, _ = uow.notifications.list_user_notifications(henry.user_id)
+        sent = [n for n in notifs if n.kind == "DUE_SOON" and n.action_target_id == task.task_id]
+        assert len(sent) == 1
+
+    # Changing due_soon_minutes to 60 and cooldown_minutes to 0 still must NOT send again.
+    auth.update_preferences(henry.user_id, due_soon_minutes=60, cooldown_minutes=0)
+    await dispatcher.run_once(scan_due_soon=True)
+    with sqlite_uow_factory() as uow:
+        notifs, _ = uow.notifications.list_user_notifications(henry.user_id)
+        sent = [n for n in notifs if n.kind == "DUE_SOON" and n.action_target_id == task.task_id]
+        assert len(sent) == 1
+
+    # Rescheduling to 11:00 UTC allows a fresh reminder for the new deadline.
+    fixed_clock._current = datetime(2026, 12, 28, 9, 35, 0, tzinfo=tz)
+    task_svc.update_task(p_henry, task.task_id, due_at=datetime(2026, 12, 28, 11, 0, 0, tzinfo=tz))
+    auth.update_preferences(henry.user_id, due_soon_minutes=120)
+    await dispatcher.run_once(scan_due_soon=True)
+    with sqlite_uow_factory() as uow:
+        notifs, _ = uow.notifications.list_user_notifications(henry.user_id)
+        sent = [n for n in notifs if n.kind == "DUE_SOON" and n.action_target_id == task.task_id]
+        assert len(sent) == 2
+        assert {n.detail.get("due_at") for n in sent} == {
+            "2026-12-28T10:00:00+00:00",
+            "2026-12-28T11:00:00+00:00",
+        }

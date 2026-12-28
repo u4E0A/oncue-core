@@ -33,6 +33,26 @@ from oncue.infra.event_bus import HybridEventBus
 RETRY_BACKOFF_SECONDS = (10, 30, 120, 600, 1800)
 
 
+def _format_due_soon_copy(task_title: str, remaining_min: float, locale: str) -> tuple[str, str]:
+    rounded_min = max(1, round(remaining_min))
+    if rounded_min < 60:
+        mins_text = t(
+            "notif.due_soon.mins",
+            locale=locale,
+            count=rounded_min,
+        )
+    else:
+        mins_text = t(
+            "notif.due_soon.hours",
+            locale=locale,
+            hours=round(remaining_min / 60, 1),
+        )
+    return (
+        t("notif.due_soon.title", locale=locale, title=task_title),
+        t("notif.due_soon.body", locale=locale, remaining=mins_text),
+    )
+
+
 class BackgroundDispatcher:
     def __init__(
         self,
@@ -206,24 +226,15 @@ class BackgroundDispatcher:
                 ):
                     continue
                 recipient_locale = resolve_locale(prefs.locale, default_locale)
-                if remaining_min < 60:
-                    mins_text = t(
-                        "notif.due_soon.mins",
-                        locale=recipient_locale,
-                        count=max(1, round(remaining_min)),
-                    )
-                else:
-                    mins_text = t(
-                        "notif.due_soon.hours",
-                        locale=recipient_locale,
-                        hours=round(remaining_min / 60, 1),
-                    )
+                title_text, body_text = _format_due_soon_copy(
+                    task.title, remaining_min, recipient_locale
+                )
                 notif = build_notification_if_eligible(
                     notif_id=self._id_gen.new_id("ntf"),
                     task=task,
                     trigger_kind="DUE_SOON",
-                    title=t("notif.due_soon.title", locale=recipient_locale, title=task.title),
-                    body=t("notif.due_soon.body", locale=recipient_locale, remaining=mins_text),
+                    title=title_text,
+                    body=body_text,
                     now=now,
                     prefs=prefs,
                     scope=scope,
@@ -285,6 +296,7 @@ class BackgroundDispatcher:
         emitted: list[DomainEvent] = []
         with self._uow_factory() as uow:
             due = uow.notifications.claim_due(now, holder_id=self._node_id, lease_seconds=60, limit=50)
+            default_locale = uow.admin.get_settings().default_locale if due else "en"
             for n in due:
                 task = uow.tasks.get_task(n.task_id)
                 if not self._is_pending_notification_still_valid(uow, n, task, now):
@@ -323,16 +335,21 @@ class BackgroundDispatcher:
                     "scope_id": task.scope_id,
                     "task_title": task.title,
                 }
+                dispatch_title = n.title
+                dispatch_body = n.body
                 if n.trigger_kind == "DUE_SOON" and task.due_at is not None:
                     due_dt = (
                         task.due_at
                         if task.due_at.tzinfo is not None
                         else task.due_at.replace(tzinfo=now.tzinfo)
                     )
-                    detail_payload["remaining_minutes"] = max(
-                        1, round((due_dt - now).total_seconds() / 60.0)
-                    )
+                    remaining_min = (due_dt - now).total_seconds() / 60.0
+                    detail_payload["remaining_minutes"] = max(1, round(remaining_min))
                     detail_payload["due_at"] = due_dt.astimezone(UTC).isoformat()
+                    recipient_locale = resolve_locale(prefs.locale, default_locale)
+                    dispatch_title, dispatch_body = _format_due_soon_copy(
+                        task.title, remaining_min, recipient_locale
+                    )
                 user_notif_id = self._id_gen.new_id("unot")
                 uow.notifications.create_user_notification(
                     UserNotification(
@@ -340,14 +357,24 @@ class BackgroundDispatcher:
                         user_id=n.user_id,
                         category="schedule",
                         kind=n.trigger_kind,
-                        title=n.title,
-                        body=n.body,
+                        title=dispatch_title,
+                        body=dispatch_body,
                         detail=detail_payload,
                         action_type="task",
                         action_target_id=n.task_id,
                         created_at=now,
                     )
                 )
+                event_payload: dict[str, object] = {
+                    "notif_id": user_notif_id,
+                    "pending_notif_id": n.notif_id,
+                    "task_id": n.task_id,
+                    "trigger_kind": n.trigger_kind,
+                    "title": dispatch_title,
+                    "body": dispatch_body,
+                }
+                if "due_at" in detail_payload:
+                    event_payload["due_at"] = detail_payload["due_at"]
                 emitted.append(
                     uow.events.append_event(
                         event_uid=self._id_gen.new_id("evt"),
@@ -356,14 +383,7 @@ class BackgroundDispatcher:
                         scope_id=task.scope_id,
                         actor_id=None,
                         target_user_ids=(n.user_id,),
-                        payload={
-                            "notif_id": user_notif_id,
-                            "pending_notif_id": n.notif_id,
-                            "task_id": n.task_id,
-                            "trigger_kind": n.trigger_kind,
-                            "title": n.title,
-                            "body": n.body,
-                        },
+                        payload=event_payload,
                     )
                 )
             uow.commit()

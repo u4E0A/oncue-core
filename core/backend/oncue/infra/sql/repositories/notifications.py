@@ -275,14 +275,6 @@ class SQLNotificationRepository(SQLRepository):
         for r in rows:
             if r["dispatched_at"] is None:
                 return True
-            created = decode_required_datetime(r["created_at"])
-            created_cmp = created if created.tzinfo is not None else created.replace(tzinfo=since.tzinfo)
-            dispatched = decode_required_datetime(r["dispatched_at"])
-            dispatched_cmp = (
-                dispatched if dispatched.tzinfo is not None else dispatched.replace(tzinfo=since.tzinfo)
-            )
-            if max(created_cmp, dispatched_cmp) < since:
-                continue
             if target_due_utc is not None and user_id is not None:
                 if dispatched_due_by_pending_id is None:
                     dispatched_due_by_pending_id = {}
@@ -311,8 +303,18 @@ class SQLNotificationRepository(SQLRepository):
                                     else parsed_due.replace(tzinfo=since.tzinfo).astimezone(UTC)
                                 )
                 recorded_due = dispatched_due_by_pending_id.get(str(r["notif_id"]))
-                if recorded_due is not None and recorded_due != target_due_utc:
+                if recorded_due is not None:
+                    if recorded_due == target_due_utc:
+                        return True
                     continue
+            created = decode_required_datetime(r["created_at"])
+            created_cmp = created if created.tzinfo is not None else created.replace(tzinfo=since.tzinfo)
+            dispatched = decode_required_datetime(r["dispatched_at"])
+            dispatched_cmp = (
+                dispatched if dispatched.tzinfo is not None else dispatched.replace(tzinfo=since.tzinfo)
+            )
+            if max(created_cmp, dispatched_cmp) < since:
+                continue
             return True
         return False
 
