@@ -2,7 +2,13 @@ import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n";
-import { computeDayLanes, getWeekDays, toLocalDateKey } from "../lib/dateUtils";
+import {
+  computeSegmentLanes,
+  getWeekDays,
+  projectIntervalToDaySegments,
+  projectTasksToWeekSegments,
+  type DayTimeSegment,
+} from "../lib/dateUtils";
 import type { Scope, ScopeMember, TaskCard } from "../lib/types";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useMinuteClock } from "../hooks/useMinuteClock";
@@ -106,18 +112,19 @@ export function WeekGridView({
     );
   }, [tasks, pendingMove]);
 
-  const { startHour, hours } = useMemo(() => {
+  const segmentsByDay = useMemo(() => {
     const visibleDates = new Set(days.map((d) => d.isoDate));
+    return projectTasksToWeekSegments(effectiveTasks, visibleDates);
+  }, [days, effectiveTasks]);
+
+  const { startHour, hours } = useMemo(() => {
     let minHour = DEFAULT_START_HOUR;
     let maxHour = DEFAULT_END_HOUR;
-    for (const t of effectiveTasks) {
-      if (!t.due_at || t.time_mode === "FLEXIBLE") continue;
-      const dt = new Date(t.due_at);
-      if (!visibleDates.has(toLocalDateKey(dt))) continue;
-      const startMin = dt.getHours() * 60 + dt.getMinutes();
-      const endMin = startMin + Math.max(15, t.duration_minutes);
-      minHour = Math.min(minHour, Math.floor(startMin / 60));
-      maxHour = Math.max(maxHour, Math.floor(Math.max(0, endMin - 1) / 60));
+    for (const daySegments of segmentsByDay.values()) {
+      for (const seg of daySegments) {
+        minHour = Math.min(minHour, Math.floor(seg.startMin / 60));
+        maxHour = Math.max(maxHour, Math.floor(Math.max(0, seg.endMin - 1) / 60));
+      }
     }
     const clampedMin = Math.max(0, minHour);
     const clampedMax = Math.min(23, Math.max(clampedMin, maxHour));
@@ -133,7 +140,38 @@ export function WeekGridView({
       setPrelimHours(computedHours);
     }
     return { startHour: clampedMin, hours: computedHours };
-  }, [days, effectiveTasks, prelimStartHour, prelimHours]);
+  }, [segmentsByDay, prelimStartHour, prelimHours]);
+
+  const dragSegmentsByDay = useMemo(() => {
+    const map = new Map<string, DayTimeSegment<null>>();
+    if (!drag?.moved) return map;
+    const dragStart =
+      drag.mode === "resize"
+        ? new Date(drag.initialDueAtIso)
+        : (() => {
+            const base = days[drag.currentDayIdx]?.dateObj;
+            if (!base) return null;
+            const d = new Date(base);
+            d.setHours(
+              Math.floor(drag.currentStartMin / 60),
+              drag.currentStartMin % 60,
+              0,
+              0
+            );
+            return d;
+          })();
+    if (!dragStart || Number.isNaN(dragStart.getTime())) return map;
+    const dragEnd = new Date(dragStart.getTime() + drag.currentDurationMin * 60_000);
+    for (const seg of projectIntervalToDaySegments({
+      id: drag.task.task_id,
+      item: null,
+      start: dragStart,
+      end: dragEnd,
+    })) {
+      map.set(seg.dayKey, seg);
+    }
+    return map;
+  }, [drag, days]);
 
   const totalH = hours.length * PX_PER_HOUR;
   const weekRangeLabel = `${days[0].dateLabel} – ${days[6].dateLabel}`;
@@ -214,7 +252,7 @@ export function WeekGridView({
         <div className={isNarrow && mobileSpan < 7 ? "min-w-0" : "min-w-[680px] md:min-w-0"}>
           <WeekDayHeader
             visibleDays={visibleDays}
-            dragMovedDayIdx={drag?.moved ? drag.currentDayIdx : null}
+            dragMovedDayIdx={drag?.moved && drag.mode === "move" ? drag.currentDayIdx : null}
           />
 
           <div className="relative grid grid-cols-[52px_1fr]" style={{ height: totalH }}>
@@ -236,14 +274,12 @@ export function WeekGridView({
               style={{ gridTemplateColumns: `repeat(${visibleDays.length}, minmax(0, 1fr))` }}
             >
               {visibleDays.map(({ day: d, dayIdx }) => {
-                const dayTasks = effectiveTasks.filter(
-                  (t) =>
-                    t.due_at &&
-                    t.time_mode !== "FLEXIBLE" &&
-                    toLocalDateKey(new Date(t.due_at)) === d.isoDate
+                const daySegments = segmentsByDay.get(d.isoDate) ?? [];
+                const lanesMap = computeSegmentLanes(daySegments, Math.ceil((48 * 60) / PX_PER_HOUR));
+                const isDragTargetCol = Boolean(
+                  drag?.moved && drag.mode === "move" && drag.currentDayIdx === dayIdx
                 );
-                const lanesMap = computeDayLanes(dayTasks, Math.ceil((48 * 60) / PX_PER_HOUR));
-                const isDragTargetCol = Boolean(drag?.moved && drag.currentDayIdx === dayIdx);
+                const dragSeg = dragSegmentsByDay.get(d.isoDate);
 
                 return (
                   <div
@@ -294,22 +330,24 @@ export function WeekGridView({
                       </div>
                     )}
 
-                    {dayTasks.map((t) => {
-                      const laneInfo = lanesMap.get(t.task_id) ?? { lane: 0, laneCount: 1 };
+                    {daySegments.map((seg) => {
+                      const t = seg.item;
+                      const laneInfo = lanesMap.get(seg.segmentKey) ?? { lane: 0, laneCount: 1 };
                       const isBeingDragged = Boolean(drag?.moved && drag.task.task_id === t.task_id);
                       const rippleImpact = ripple?.downstream_impacts.find(
                         (imp) => imp.task_id === t.task_id && imp.requires_shift
                       );
                       return (
                         <WeekTaskBlock
-                          key={t.task_id}
-                          task={t}
+                          key={seg.segmentKey}
+                          segment={seg}
                           scope={scopesById[t.scope_id]}
                           membersMap={membersMap}
                           currentUserId={currentUserId}
                           showAssignee={showAssignee}
                           dayIdx={dayIdx}
                           startHour={startHour}
+                          totalHours={hours.length}
                           lane={laneInfo.lane}
                           laneCount={laneInfo.laneCount}
                           isBeingDragged={isBeingDragged}
@@ -323,12 +361,17 @@ export function WeekGridView({
                       );
                     })}
 
-                    {drag?.moved && drag.currentDayIdx === dayIdx && (
+                    {dragSeg && drag && (
                       <WeekDragGhost
                         title={drag.task.title}
-                        startMin={drag.currentStartMin}
+                        startMin={dragSeg.startMin}
+                        endMin={dragSeg.endMin}
+                        totalStartMin={drag.currentStartMin}
                         durationMin={drag.currentDurationMin}
                         startHour={startHour}
+                        totalHours={hours.length}
+                        continuesBefore={dragSeg.continuesBefore}
+                        continuesAfter={dragSeg.continuesAfter}
                         ripple={ripple}
                       />
                     )}

@@ -28,7 +28,7 @@ from oncue.api.schemas import (
     task_to_dto,
 )
 from oncue.domain.i18n import t
-from oncue.domain.models import Principal
+from oncue.domain.models import MAX_TASK_DURATION_MINUTES, Principal
 from oncue.orchestrator.task_suggestions import generate_ai_task_suggestions
 
 router = APIRouter(prefix="/api/v1")
@@ -138,7 +138,7 @@ async def get_member_radar(
     uid: str,
     from_at: datetime | None = Query(default=None, alias="from"),
     to_at: datetime | None = Query(default=None, alias="to"),
-    duration_minutes: int = Query(default=60, ge=15, le=480),
+    duration_minutes: int = Query(default=60, ge=15, le=MAX_TASK_DURATION_MINUTES),
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:

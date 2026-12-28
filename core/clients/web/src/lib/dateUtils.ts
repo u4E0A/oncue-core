@@ -125,16 +125,117 @@ export function formatDayHeading(isoDateKey: string): { title: string; isToday: 
   return { title: `${weekday} · ${md}`, isToday: false };
 }
 
+export const MAX_TASK_DURATION_MINUTES = 24 * 60;
+
+export function formatMinutesHHMM(minutesOfDay: number): string {
+  const clamped = Math.max(0, Math.min(1440, Math.round(minutesOfDay)));
+  if (clamped === 1440) return "24:00";
+  const hh = String(Math.floor(clamped / 60)).padStart(2, "0");
+  const mm = String(clamped % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+export function getNextLocalMidnight(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0);
+}
+
+export function taskCrossesLocalMidnight(dueAt: string | null, durationMin: number): boolean {
+  if (!dueAt || durationMin <= 0) return false;
+  const start = new Date(dueAt);
+  if (Number.isNaN(start.getTime())) return false;
+  const end = new Date(start.getTime() + durationMin * 60_000);
+  return end.getTime() > getNextLocalMidnight(start).getTime();
+}
+
+export function formatClockRangeFromMinutes(startMin: number, durationMin: number): string {
+  const safeStart = Math.max(0, Math.round(startMin));
+  const safeDur = Math.max(1, Math.round(durationMin));
+  const endTotal = safeStart + safeDur;
+  const sh = formatMinutesHHMM(safeStart % 1440);
+  if (endTotal === 1440) return `${sh}–24:00`;
+  if (endTotal > 1440) {
+    return `${sh}–${t("common.day.nextDayShort")} ${formatMinutesHHMM(endTotal % 1440)}`;
+  }
+  return `${sh}–${formatMinutesHHMM(endTotal)}`;
+}
+
+export function computeEndDatetimeLocal(dueLocal: string, durationMin: number): string {
+  if (!dueLocal) return "";
+  const start = new Date(dueLocal);
+  if (Number.isNaN(start.getTime())) return "";
+  const end = new Date(start.getTime() + Math.max(1, durationMin) * 60_000);
+  return formatDatetimeLocalFromDate(end);
+}
+
+export function computeDurationFromLocalRange(dueLocal: string, endLocal: string): number | null {
+  if (!dueLocal || !endLocal) return null;
+  const start = new Date(dueLocal);
+  const end = new Date(endLocal);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+  const diffMin = Math.round((end.getTime() - start.getTime()) / 60_000);
+  if (diffMin < 1 || diffMin > MAX_TASK_DURATION_MINUTES) return null;
+  return diffMin;
+}
+
+const DURATION_PRESET_MINUTES = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720] as const;
+
+export function formatDurationLabel(minutes: number): string {
+  switch (minutes) {
+    case 15:
+      return t("workspace.composer.dur15");
+    case 30:
+      return t("workspace.composer.dur30");
+    case 45:
+      return t("workspace.composer.dur45");
+    case 60:
+      return t("workspace.composer.dur60");
+    case 90:
+      return t("workspace.composer.dur90");
+    case 120:
+      return t("workspace.composer.dur120");
+    case 180:
+      return t("workspace.composer.dur180");
+    case 240:
+      return t("workspace.composer.dur240");
+    case 360:
+      return t("workspace.composer.dur360");
+    case 480:
+      return t("workspace.composer.dur480");
+    case 720:
+      return t("workspace.composer.dur720");
+    default:
+      return t("common.unit.minutes", { count: minutes });
+  }
+}
+
+export function buildDurationOptions(currentDuration: number): Array<{ value: string; label: string }> {
+  const values = new Set<number>(DURATION_PRESET_MINUTES);
+  if (currentDuration > 0 && currentDuration <= MAX_TASK_DURATION_MINUTES) {
+    values.add(currentDuration);
+  }
+  return Array.from(values)
+    .sort((a, b) => a - b)
+    .map((m) => ({ value: String(m), label: formatDurationLabel(m) }));
+}
+
 export function formatTimeRange(dueAt: string | null, durationMin: number, timeMode: string): string {
   if (timeMode === "FLEXIBLE") return t("common.day.flexibleShort");
   if (!dueAt || timeMode === "TBD") return t("common.day.tbd");
   const start = new Date(dueAt);
+  if (Number.isNaN(start.getTime())) return t("common.day.tbd");
   const sh = String(start.getHours()).padStart(2, "0");
   const sm = String(start.getMinutes()).padStart(2, "0");
-  if (durationMin === 60) return `${sh}:${sm}`;
-  const end = new Date(start.getTime() + durationMin * 60000);
+  const end = new Date(start.getTime() + Math.max(0, durationMin) * 60_000);
+  const nextMidnight = getNextLocalMidnight(start);
+  if (end.getTime() === nextMidnight.getTime()) {
+    return `${sh}:${sm}–24:00`;
+  }
   const eh = String(end.getHours()).padStart(2, "0");
   const em = String(end.getMinutes()).padStart(2, "0");
+  if (end.getTime() > nextMidnight.getTime()) {
+    return `${sh}:${sm}–${t("common.day.nextDayShort")} ${eh}:${em}`;
+  }
+  if (durationMin === 60) return `${sh}:${sm}`;
   return `${sh}:${sm}–${eh}:${em}`;
 }
 
@@ -281,20 +382,125 @@ export interface DayLaneInfo {
   laneCount: number;
 }
 
+export interface DayTimeSegment<T = TaskCard> {
+  segmentKey: string;
+  itemId: string;
+  dayKey: string;
+  startMin: number;
+  endMin: number;
+  continuesBefore: boolean;
+  continuesAfter: boolean;
+  item: T;
+}
+
 /**
- * Computes side-by-side visual lanes for overlapping tasks within one calendar day.
+ * Projects a local time interval `[start, end)` into per-day segments,
+ * walking local midnight boundaries safely across DST transitions.
  */
-export function computeDayLanes(dayTasks: TaskCard[], minVisualMinutes = 15): Map<string, DayLaneInfo> {
+export function projectIntervalToDaySegments<T>(params: {
+  id: string;
+  item: T;
+  start: Date;
+  end: Date;
+}): DayTimeSegment<T>[] {
+  const { id, item, start, end } = params;
+  const startMs = start.getTime();
+  const endMs = end.getTime();
+  if (Number.isNaN(startMs)) return [];
+  const startMin0 = start.getHours() * 60 + start.getMinutes();
+  if (Number.isNaN(endMs) || endMs <= startMs) {
+    const dayKey = toLocalDateKey(start);
+    return [
+      {
+        segmentKey: `${id}@${dayKey}`,
+        itemId: id,
+        dayKey,
+        startMin: startMin0,
+        endMin: Math.min(1440, startMin0 + 1),
+        continuesBefore: false,
+        continuesAfter: false,
+        item,
+      },
+    ];
+  }
+
+  const out: DayTimeSegment<T>[] = [];
+  let cursor = new Date(startMs);
+  while (cursor.getTime() < endMs) {
+    const dayKey = toLocalDateKey(cursor);
+    const nextMidnight = getNextLocalMidnight(cursor);
+    const continuesBefore = cursor.getTime() > startMs;
+    const continuesAfter = endMs > nextMidnight.getTime();
+    const startMin = continuesBefore ? 0 : cursor.getHours() * 60 + cursor.getMinutes();
+    const segEndDate = continuesAfter ? nextMidnight : end;
+    const endMin = continuesAfter
+      ? 1440
+      : Math.max(
+          startMin + 1,
+          segEndDate.getTime() === nextMidnight.getTime()
+            ? 1440
+            : segEndDate.getHours() * 60 + segEndDate.getMinutes()
+        );
+    out.push({
+      segmentKey: `${id}@${dayKey}`,
+      itemId: id,
+      dayKey,
+      startMin: Math.min(1439, Math.max(0, startMin)),
+      endMin: Math.min(1440, Math.max(1, endMin)),
+      continuesBefore,
+      continuesAfter,
+      item,
+    });
+    if (!continuesAfter) break;
+    cursor = nextMidnight;
+  }
+  return out;
+}
+
+export function projectTaskToDaySegments(task: TaskCard): DayTimeSegment<TaskCard>[] {
+  if (!task.due_at || task.time_mode === "FLEXIBLE") return [];
+  const start = new Date(task.due_at);
+  if (Number.isNaN(start.getTime())) return [];
+  const end = new Date(start.getTime() + Math.max(1, task.duration_minutes) * 60_000);
+  return projectIntervalToDaySegments({ id: task.task_id, item: task, start, end });
+}
+
+export function projectTasksToWeekSegments(
+  tasks: TaskCard[],
+  visibleDateKeys: Set<string>
+): Map<string, DayTimeSegment<TaskCard>[]> {
+  const byDay = new Map<string, DayTimeSegment<TaskCard>[]>();
+  for (const task of tasks) {
+    for (const seg of projectTaskToDaySegments(task)) {
+      if (!visibleDateKeys.has(seg.dayKey)) continue;
+      const list = byDay.get(seg.dayKey) ?? [];
+      list.push(seg);
+      byDay.set(seg.dayKey, list);
+    }
+  }
+  return byDay;
+}
+
+/**
+ * Computes side-by-side visual lanes for overlapping day segments within one calendar day.
+ */
+export function computeSegmentLanes<T>(
+  segments: DayTimeSegment<T>[],
+  minVisualMinutes = 15
+): Map<string, DayLaneInfo> {
   const result = new Map<string, DayLaneInfo>();
-  const intervals = dayTasks
-    .filter((t) => !!t.due_at)
-    .map((t) => {
-      const dt = new Date(t.due_at!);
-      const startMin = dt.getHours() * 60 + dt.getMinutes();
-      const endMin = Math.max(startMin + minVisualMinutes, startMin + Math.max(15, t.duration_minutes));
-      return { taskId: t.task_id, startMin, endMin };
-    })
-    .sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin || a.taskId.localeCompare(b.taskId));
+  const intervals = segments
+    .map((seg) => ({
+      segmentKey: seg.segmentKey,
+      startMin: seg.startMin,
+      endMin: Math.min(1440, Math.max(seg.startMin + minVisualMinutes, seg.endMin)),
+    }))
+    .sort(
+      (a, b) =>
+        a.startMin - b.startMin ||
+        b.endMin - a.endMin ||
+        a.segmentKey.localeCompare(b.segmentKey)
+    );
 
   if (intervals.length === 0) return result;
 
@@ -318,7 +524,7 @@ export function computeDayLanes(dayTasks: TaskCard[], minVisualMinutes = 15): Ma
 
   for (const cluster of clusters) {
     const laneEnds: number[] = [];
-    const assigned: Array<{ taskId: string; lane: number }> = [];
+    const assigned: Array<{ segmentKey: string; lane: number }> = [];
 
     for (const item of cluster) {
       let laneIdx = laneEnds.findIndex((end) => end <= item.startMin);
@@ -328,15 +534,43 @@ export function computeDayLanes(dayTasks: TaskCard[], minVisualMinutes = 15): Ma
       } else {
         laneEnds[laneIdx] = item.endMin;
       }
-      assigned.push({ taskId: item.taskId, lane: laneIdx });
+      assigned.push({ segmentKey: item.segmentKey, lane: laneIdx });
     }
 
     const laneCount = Math.max(1, laneEnds.length);
     for (const a of assigned) {
-      result.set(a.taskId, { lane: a.lane, laneCount });
+      result.set(a.segmentKey, { lane: a.lane, laneCount });
     }
   }
 
+  return result;
+}
+
+/**
+ * Computes side-by-side visual lanes for overlapping tasks within one calendar day.
+ */
+export function computeDayLanes(dayTasks: TaskCard[], minVisualMinutes = 15): Map<string, DayLaneInfo> {
+  const result = new Map<string, DayLaneInfo>();
+  const segments = dayTasks
+    .filter((t) => !!t.due_at)
+    .map((t) => {
+      const dt = new Date(t.due_at!);
+      const startMin = dt.getHours() * 60 + dt.getMinutes();
+      const endMin = Math.min(1440, Math.max(startMin + 1, startMin + Math.max(15, t.duration_minutes)));
+      return {
+        segmentKey: t.task_id,
+        itemId: t.task_id,
+        dayKey: toLocalDateKey(dt),
+        startMin,
+        endMin,
+        continuesBefore: false,
+        continuesAfter: false,
+        item: t,
+      } satisfies DayTimeSegment<TaskCard>;
+    });
+  for (const [key, info] of computeSegmentLanes(segments, minVisualMinutes)) {
+    result.set(key, info);
+  }
   return result;
 }
 

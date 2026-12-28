@@ -177,6 +177,8 @@ const workspaceZh = {
   "workspace.week.cascadeCount_other": "顺延 {count} 项",
   "workspace.week.noConflict": "无冲突",
   "workspace.week.hardConflictToast": "目标时段已被锁定，已恢复原位",
+  "workspace.week.continuedFromPrev": "接前日",
+  "workspace.week.continuesNextDay": "跨至次日 {time}",
 
   // --- Status Board ---
   "workspace.board.empty": "暂无任务",
@@ -268,6 +270,14 @@ const workspaceZh = {
   "workspace.composer.dur90": "1.5 小时",
   "workspace.composer.dur120": "2 小时",
   "workspace.composer.dur180": "3 小时",
+  "workspace.composer.dur240": "4 小时",
+  "workspace.composer.dur360": "6 小时",
+  "workspace.composer.dur480": "8 小时",
+  "workspace.composer.dur720": "12 小时",
+  "workspace.composer.endTimeAria": "结束时间",
+  "workspace.composer.endTimeLabel": "结束",
+  "workspace.composer.overnightBadge": "跨天 · 次日 {time}",
+  "workspace.composer.endTimeRangeErr": "结束时间需晚于开始时间且不超过 24 小时",
   "workspace.composer.quickSlots": "快捷填充：",
   "workspace.composer.assigneeAria": "负责人",
   "workspace.composer.assignToSelf": "指派给自己",

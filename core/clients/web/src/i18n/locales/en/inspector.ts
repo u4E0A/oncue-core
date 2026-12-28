@@ -66,6 +66,8 @@ const inspectorEn = {
   "inspector.schedule.heading": "Schedule",
   "inspector.schedule.timeModeAria": "Time mode",
   "inspector.schedule.startTimeAria": "Start time",
+  "inspector.schedule.endTimeAria": "End time",
+  "inspector.schedule.endTimeLabel": "Ends",
   "inspector.schedule.durationAria": "Duration",
   "inspector.schedule.quickLabel": "Quick:",
   "inspector.schedule.plusOneHour": "Push +1h",

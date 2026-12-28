@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from oncue.domain.models import Rigidity
+from oncue.domain.models import MAX_TASK_DURATION_MINUTES, Rigidity
 
 
 class PerspectivePayload(BaseModel):
@@ -35,7 +35,7 @@ class InitiateRebalanceRequest(BaseModel):
     team_b_title: str = Field(min_length=1, max_length=30)
     team_b_checklist: list[str] = Field(default_factory=list, max_length=3)
     team_b_start_at: datetime
-    team_b_duration_minutes: int = Field(default=60, ge=15, le=480)
+    team_b_duration_minutes: int = Field(default=60, ge=15, le=MAX_TASK_DURATION_MINUTES)
 
 
 class RebalanceDecideRequest(BaseModel):

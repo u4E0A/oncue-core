@@ -119,6 +119,7 @@ const commonEn = {
 
   "common.day.today": "Today",
   "common.day.tomorrow": "Tomorrow",
+  "common.day.nextDayShort": "+1d",
   "common.day.tbd": "TBD",
   "common.day.flexibleShort": "Flexible",
   "common.unit.minutes": "{count} min",

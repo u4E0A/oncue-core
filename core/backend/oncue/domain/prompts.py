@@ -110,6 +110,8 @@ PROMPT_SPECS: dict[PromptKey, PromptSpec] = {
             "     `flex_window_end=null`.\n"
             "   - Only set `exact_iso` (ISO8601 WITH timezone offset matching Current datetime) for explicit\n"
             "     clock hours (e.g. `15:00`, `3:30 PM`, `14時`).\n"
+            "   - Overnight spans (e.g. '23:00 to 02:00 next day', '22:00-次日06:00'): set `exact_iso` to the\n"
+            "     start time and `duration_minutes` to the full elapsed minutes (up to 1440).\n"
             "   - Flexible deadlines/errands without exact clock time or anchor ('这周内', '月底前', '有空',\n"
             "     '顺便', 'this week', 'by end of month', 'whenever free', '今月中', '空いた時に'):\n"
             "     MUST set `time_mode='FLEXIBLE'`, `exact_iso=null`, `anchor_date=null`, `anchor=null`, and\n"

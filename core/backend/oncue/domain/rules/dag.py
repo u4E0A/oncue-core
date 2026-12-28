@@ -151,7 +151,9 @@ def simulate_ripple(
             if dep_end is None:
                 dep_task = tasks_by_id.get(dep_id)
                 if dep_task and dep_task.due_at is not None and dep_task.state != TaskState.DONE:
-                    dep_end = dep_task.due_at + timedelta(minutes=dep_task.duration_minutes)
+                    dep_end = dep_task.end_at or (
+                        dep_task.due_at + timedelta(minutes=dep_task.duration_minutes)
+                    )
             if dep_end is not None and (earliest_dep_end is None or dep_end > earliest_dep_end):
                 earliest_dep_end = dep_end
 

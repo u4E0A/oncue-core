@@ -12,6 +12,7 @@ from oncue.domain.models import (
     MAX_CHECKLIST_ITEMS,
     MAX_EXTENSIONS_BYTES,
     MAX_MISSING_SLOTS,
+    MAX_TASK_DURATION_MINUTES,
     MAX_TITLE_VISUAL_UNITS,
     SUBSTANTIVE_FIELDS,
     SubstantiveFieldDiff,
@@ -103,7 +104,7 @@ def validate_task_invariants(task: TaskCard) -> None:
     if len(task.missing_slots) > MAX_MISSING_SLOTS:
         field_errors["missing_slots"] = t("task.val.missing_slots_too_many", max_slots=MAX_MISSING_SLOTS)
 
-    if task.duration_minutes <= 0 or task.duration_minutes > 24 * 60:
+    if task.duration_minutes <= 0 or task.duration_minutes > MAX_TASK_DURATION_MINUTES:
         field_errors["duration_minutes"] = t("task.val.duration_range")
 
     ext_bytes = len(json.dumps(task.extensions, ensure_ascii=False).encode("utf-8"))

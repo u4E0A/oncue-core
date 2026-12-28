@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any, Literal
 
@@ -84,6 +84,7 @@ MAX_CHECKLIST_ITEMS = 3
 MAX_CHECKLIST_ITEM_CHARS = 25
 MAX_CHECKLIST_ITEM_VISUAL_UNITS = 50
 MAX_MISSING_SLOTS = 2
+MAX_TASK_DURATION_MINUTES = 24 * 60
 MAX_EXTENSIONS_BYTES = 16384
 UNDO_GRACE_SECONDS = 5
 DEFAULT_COOLDOWN_MINUTES = 240
@@ -523,6 +524,12 @@ class TaskCard:
     external_refs: dict[str, str] = field(default_factory=dict)
     extensions: dict[str, dict[str, Any]] = field(default_factory=dict)
     version: int = 1
+
+    @property
+    def end_at(self) -> datetime | None:
+        if self.due_at is None or self.time_mode != TimeMode.EXACT:
+            return None
+        return self.due_at + timedelta(minutes=self.duration_minutes)
     created_at: datetime | None = None
     updated_at: datetime | None = None
 

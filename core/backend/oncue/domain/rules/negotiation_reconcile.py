@@ -10,6 +10,7 @@ from oncue.domain.i18n import t
 from oncue.domain.models import (
     MAX_CHECKLIST_ITEM_VISUAL_UNITS,
     MAX_CHECKLIST_ITEMS,
+    MAX_TASK_DURATION_MINUTES,
     Scope,
     ScopeMember,
     TaskCard,
@@ -147,7 +148,7 @@ def reconcile_negotiation_proposal(
 
     resolved_duration: int | None = None
     if proposed_duration_minutes is not None:
-        resolved_duration = max(15, min(480, int(proposed_duration_minutes)))
+        resolved_duration = max(15, min(MAX_TASK_DURATION_MINUTES, int(proposed_duration_minutes)))
 
     resolved_deliverable: str | None = None
     if proposed_deliverable is not None:

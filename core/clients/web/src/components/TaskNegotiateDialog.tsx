@@ -3,7 +3,11 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, CheckCircle2, MessageSquare, Sparkles, X } from "lucide-react";
 import { formatIntlList, useT } from "../i18n";
 import { api, formatFriendlyError } from "../lib/api";
-import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../lib/dateUtils";
+import {
+  fromDatetimeLocalValue,
+  MAX_TASK_DURATION_MINUTES,
+  toDatetimeLocalValue,
+} from "../lib/dateUtils";
 import { getTaskLimits, normalizeChecklistLines } from "../lib/taskValidation";
 import type {
   RippleImpact,
@@ -238,7 +242,7 @@ export function TaskNegotiateDialog({
       }
       const parsedDur = Number(durationMin);
       if (durationMin && !Number.isNaN(parsedDur) && parsedDur !== task.duration_minutes) {
-        changes.duration_minutes = Math.max(15, Math.min(480, Math.round(parsedDur)));
+        changes.duration_minutes = Math.max(15, Math.min(MAX_TASK_DURATION_MINUTES, Math.round(parsedDur)));
       }
       const limits = getTaskLimits();
       const cleanDeliv = deliverable.trim();
@@ -536,7 +540,7 @@ export function TaskNegotiateDialog({
                         <input
                           type="number"
                           min={15}
-                          max={480}
+                          max={MAX_TASK_DURATION_MINUTES}
                           step={15}
                           value={durationMin}
                           onChange={(e) => setDurationMin(e.target.value)}

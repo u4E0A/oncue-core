@@ -4,6 +4,11 @@ All notable changes to **OnCue (`oncue-core`)** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Cross-Midnight (Overnight) Timed Tasks & Day-Segment Calendar Projection**: Added `TaskCard.end_at` and unified `MAX_TASK_DURATION_MINUTES` (`1440`) across create, update, negotiation, AI extraction/planning reconciliation, rebalance, and radar APIs (raising prior `480`-minute caps and adding overnight guidance to the `ingest_extract` prompt). Refactored Web `WeekGridView` and `dateUtils` onto reusable `DayTimeSegment` / `computeSegmentLanes` helpers to split overnight tasks cleanly across local midnight boundaries (including Sunday-to-Monday week transitions and day-2 lane collisions) without emitting zero-length tail segments when ending at `24:00`, clamped drag/resize ghosts cleanly inside columns, preserved original `due_at` when resizing from continuation segments, added synced End Time (`datetime-local`) inputs, `4h`/`6h`/`8h`/`12h` presets, and overnight badges in Web Quick Create and Inspector, and always displayed `次日` / `+1d` (or `24:00`) for cross-midnight time ranges.
+
 ## [0.4.3] - 2026-12-28
 
 Switches the self-hosted S3 Compose stack from MinIO to RustFS, fixes PostgreSQL cold-start TCP healthchecks, syncs the Web composer target workspace with sidebar navigation and filter pills, and displays Personal Space in the Web sidebar. No database schema migrations required; compatible with `oncue-client >= 0.4.0` and SPI v2 commercial extensions.

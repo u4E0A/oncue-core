@@ -1,9 +1,15 @@
 import { AlertTriangle, Calendar, CheckCircle2, Clock } from "lucide-react";
+import { useState } from "react";
 import { useT } from "../../i18n";
 import {
+  buildDurationOptions,
+  computeDurationFromLocalRange,
+  computeEndDatetimeLocal,
+  formatMinutesHHMM,
   fromDatetimeLocalValue,
   getNextWholeHourLocal,
   getQuickTimePresetDates,
+  taskCrossesLocalMidnight,
   toDatetimeLocalValue,
 } from "../../lib/dateUtils";
 import type { RippleImpact, TaskCard } from "../../lib/types";
@@ -32,17 +38,20 @@ export function InspectorScheduleSection({
   ripple,
 }: InspectorScheduleSectionProps) {
   const { t, tPlural } = useT();
-  const durationOptions = [
-    { value: "30", label: t("workspace.composer.dur30") },
-    { value: "60", label: t("workspace.composer.dur60") },
-    { value: "90", label: t("workspace.composer.dur90") },
-    { value: "120", label: t("workspace.composer.dur120") },
-    { value: "180", label: t("workspace.composer.dur180") },
-  ];
+  const [endTimeErr, setEndTimeErr] = useState<string | null>(null);
+  const durationOptions = buildDurationOptions(durationMin);
   const presets =
     timeMode === "EXACT"
       ? getQuickTimePresetDates(fromDatetimeLocalValue(dueLocal) || task.due_at)
       : null;
+  const endLocal = timeMode === "EXACT" ? computeEndDatetimeLocal(dueLocal, durationMin) : "";
+  const dueIso = fromDatetimeLocalValue(dueLocal);
+  const isOvernight = timeMode === "EXACT" && taskCrossesLocalMidnight(dueIso, durationMin);
+  const endDateObj = endLocal ? new Date(endLocal) : null;
+  const endClock =
+    endDateObj && !Number.isNaN(endDateObj.getTime())
+      ? formatMinutesHHMM(endDateObj.getHours() * 60 + endDateObj.getMinutes())
+      : "";
 
   return (
     <div className="flex flex-col gap-2.5 border-t border-[#E2E8F0] pt-3.5 text-xs">
@@ -54,6 +63,7 @@ export function InspectorScheduleSection({
         onValueChange={(next) => {
           const nextMode = next as "EXACT" | "FLEXIBLE" | "TBD";
           setTimeMode(nextMode);
+          setEndTimeErr(null);
           if (nextMode === "EXACT" && !dueLocal) {
             setDueLocal(getNextWholeHourLocal());
           }
@@ -74,7 +84,10 @@ export function InspectorScheduleSection({
                 type="datetime-local"
                 aria-label={t("inspector.schedule.startTimeAria")}
                 value={dueLocal}
-                onChange={(e) => setDueLocal(e.target.value)}
+                onChange={(e) => {
+                  setEndTimeErr(null);
+                  setDueLocal(e.target.value);
+                }}
                 className="font-mono-num min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] outline-none"
               />
             </div>
@@ -82,11 +95,47 @@ export function InspectorScheduleSection({
               ariaLabel={t("inspector.schedule.durationAria")}
               leadingIcon={<Clock className="h-3.5 w-3.5" />}
               value={String(durationMin)}
-              onValueChange={(v) => setDurationMin(Number(v))}
+              onValueChange={(v) => {
+                setEndTimeErr(null);
+                setDurationMin(Number(v));
+              }}
               options={durationOptions}
               align="end"
             />
           </div>
+
+          {dueLocal && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="cue-field flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5">
+                <span className="shrink-0 text-[11px] text-[#64748B]">
+                  {t("inspector.schedule.endTimeLabel")}
+                </span>
+                <input
+                  type="datetime-local"
+                  aria-label={t("inspector.schedule.endTimeAria")}
+                  value={endLocal}
+                  onChange={(e) => {
+                    const nextDur = computeDurationFromLocalRange(dueLocal, e.target.value);
+                    if (nextDur === null) {
+                      setEndTimeErr(t("workspace.composer.endTimeRangeErr"));
+                      return;
+                    }
+                    setEndTimeErr(null);
+                    setDurationMin(nextDur);
+                  }}
+                  className="font-mono-num min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] outline-none"
+                />
+              </div>
+              {isOvernight && endClock && (
+                <span className="rounded-md border border-[#A5F3FC] bg-[#ECFEFF] px-2 py-1 text-[11px] font-medium text-[#0E7490]">
+                  {t("workspace.composer.overnightBadge", { time: endClock })}
+                </span>
+              )}
+            </div>
+          )}
+          {endTimeErr && (
+            <p className="text-[11px] text-[#BE123C]">{endTimeErr}</p>
+          )}
 
           {presets && (
             <div className="flex items-center gap-2 px-0.5 text-[11px] text-[#64748B]">

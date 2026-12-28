@@ -8,6 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from oncue.domain.models import (
+    MAX_TASK_DURATION_MINUTES,
     Rigidity,
     TaskAction,
     TaskNegotiationLeaderDecision,
@@ -23,7 +24,7 @@ class CreateTaskRequest(BaseModel):
     deliverable: str | None = Field(default=None, max_length=500)
     assignee_id: str | None = None
     due_at: datetime | None = None
-    duration_minutes: int = Field(default=60, ge=1, le=1440)
+    duration_minutes: int = Field(default=60, ge=1, le=MAX_TASK_DURATION_MINUTES)
     time_mode: TimeMode = TimeMode.TBD
     flex_window_end: datetime | None = None
     rigidity: Rigidity = Rigidity.NEGOTIABLE
@@ -72,7 +73,7 @@ class ResolveTaskNegotiationRequest(BaseModel):
     reply: str = Field(default="", max_length=400)
     assignee_id: str | None = None
     due_at: datetime | None = None
-    duration_minutes: int | None = Field(default=None, ge=15, le=480)
+    duration_minutes: int | None = Field(default=None, ge=15, le=MAX_TASK_DURATION_MINUTES)
     time_mode: TimeMode | None = None
     deliverable: str | None = None
     checklist: list[str] | None = Field(default=None, max_length=3)

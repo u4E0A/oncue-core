@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from oncue.domain.errors import ForbiddenScopeError, NotFoundError
 from oncue.domain.i18n import t as tr
 from oncue.domain.models import (
+    MAX_TASK_DURATION_MINUTES,
     Principal,
     RadarSnapshot,
     ScopeMember,
@@ -507,7 +508,7 @@ class ScheduleService:
                     mode_raw = TimeMode.EXACT.value if due_iso else TimeMode.FLEXIBLE.value
                 if mode_raw == TimeMode.EXACT.value and due_iso is None:
                     mode_raw = TimeMode.FLEXIBLE.value
-                dur = max(15, min(480, int(raw.get("duration_minutes") or 60)))
+                dur = max(15, min(MAX_TASK_DURATION_MINUTES, int(raw.get("duration_minutes") or 60)))
                 checklist = clamp_suggestion_checklist(
                     list(raw.get("checklist") or [])
                 )

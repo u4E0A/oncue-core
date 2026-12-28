@@ -1,10 +1,16 @@
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { PlusCircle, X } from "lucide-react";
 import { useT } from "../../i18n";
 import {
+  buildDurationOptions,
+  computeDurationFromLocalRange,
+  computeEndDatetimeLocal,
+  formatMinutesHHMM,
+  fromDatetimeLocalValue,
   getTodayAtHourLocal,
   getTomorrowAtHourLocal,
+  taskCrossesLocalMidnight,
   toDatetimeLocalValue,
 } from "../../lib/dateUtils";
 import { normalizeChecklistLines } from "../../lib/taskValidation";
@@ -87,6 +93,15 @@ export function QuickCreatePopover({
   onSubmit,
 }: QuickCreatePopoverProps) {
   const { t } = useT();
+  const [endTimeErr, setEndTimeErr] = useState<string | null>(null);
+  const qEndLocal = qTimeMode === "EXACT" ? computeEndDatetimeLocal(qDueLocal, qDuration) : "";
+  const qDueIso = fromDatetimeLocalValue(qDueLocal);
+  const qIsOvernight = qTimeMode === "EXACT" && taskCrossesLocalMidnight(qDueIso, qDuration);
+  const qEndDate = qEndLocal ? new Date(qEndLocal) : null;
+  const qEndClock =
+    qEndDate && !Number.isNaN(qEndDate.getTime())
+      ? formatMinutesHHMM(qEndDate.getHours() * 60 + qEndDate.getMinutes())
+      : "";
   const qChecklistLines = normalizeChecklistLines(qChecklist);
   const qHasChecklistErr =
     qChecklistLines.length > maxChecklistItems ||
@@ -233,6 +248,7 @@ export function QuickCreatePopover({
                 value={qTimeMode}
                 onValueChange={(nextMode) => {
                   setQTimeMode(nextMode);
+                  setEndTimeErr(null);
                   if (nextMode === "EXACT" && !qDueLocal) {
                     setQDueLocal(getTomorrowAtHourLocal(10, 0));
                   }
@@ -250,24 +266,55 @@ export function QuickCreatePopover({
                       type="datetime-local"
                       aria-label={t("workspace.composer.startTimeAria")}
                       value={qDueLocal}
-                      onChange={(e) => setQDueLocal(e.target.value)}
+                      onChange={(e) => {
+                        setEndTimeErr(null);
+                        setQDueLocal(e.target.value);
+                      }}
                       className="cue-field font-mono-num min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs"
                     />
                     <CueSelect
                       ariaLabel={t("workspace.composer.durationAria")}
                       size="sm"
                       value={String(qDuration)}
-                      onValueChange={(v) => setQDuration(Number(v))}
-                      options={[
-                        { value: "15", label: t("workspace.composer.dur15") },
-                        { value: "30", label: t("workspace.composer.dur30") },
-                        { value: "45", label: t("workspace.composer.dur45") },
-                        { value: "60", label: t("workspace.composer.dur60") },
-                        { value: "90", label: t("workspace.composer.dur90") },
-                        { value: "120", label: t("workspace.composer.dur120") },
-                      ]}
+                      onValueChange={(v) => {
+                        setEndTimeErr(null);
+                        setQDuration(Number(v));
+                      }}
+                      options={buildDurationOptions(qDuration)}
                     />
                   </div>
+                  {qDueLocal && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="cue-field flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 py-1.5">
+                        <span className="shrink-0 text-[11px] text-[#64748B]">
+                          {t("workspace.composer.endTimeLabel")}
+                        </span>
+                        <input
+                          type="datetime-local"
+                          aria-label={t("workspace.composer.endTimeAria")}
+                          value={qEndLocal}
+                          onChange={(e) => {
+                            const nextDur = computeDurationFromLocalRange(qDueLocal, e.target.value);
+                            if (nextDur === null) {
+                              setEndTimeErr(t("workspace.composer.endTimeRangeErr"));
+                              return;
+                            }
+                            setEndTimeErr(null);
+                            setQDuration(nextDur);
+                          }}
+                          className="font-mono-num min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] outline-none"
+                        />
+                      </div>
+                      {qIsOvernight && qEndClock && (
+                        <span className="rounded-md border border-[#A5F3FC] bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
+                          {t("workspace.composer.overnightBadge", { time: qEndClock })}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {endTimeErr && (
+                    <p className="text-[10px] text-[#BE123C]">{endTimeErr}</p>
+                  )}
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#64748B]">
                     <span>{t("workspace.composer.quickSlots")}</span>
                     {(scopeSuggestions?.assignee_free_slots ?? []).map((slot) => (

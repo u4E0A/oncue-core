@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api } from "../../lib/api";
-import type { WeekDayInfo } from "../../lib/dateUtils";
+import { MAX_TASK_DURATION_MINUTES, type WeekDayInfo } from "../../lib/dateUtils";
 import { useGestureCoach } from "../../lib/gestureCoach";
 import type { RippleImpact, TaskCard } from "../../lib/types";
 import type { ToastItem } from "../../store/uiStore";
@@ -17,6 +17,7 @@ export interface DragSession {
   initialStartMin: number;
   initialDurationMin: number;
   initialDayIdx: number;
+  initialDueAtIso: string;
   currentStartMin: number;
   currentDurationMin: number;
   currentDayIdx: number;
@@ -104,6 +105,7 @@ export function useWeekGridDrag({
 
   const dragProposedIso = useMemo(() => {
     if (!drag || !drag.moved) return null;
+    if (drag.mode === "resize") return drag.initialDueAtIso;
     const dayInfo = days[drag.currentDayIdx];
     if (!dayInfo) return null;
     const d = new Date(dayInfo.dateObj);
@@ -153,6 +155,7 @@ export function useWeekGridDrag({
       initialStartMin: startMin,
       initialDurationMin: task.duration_minutes,
       initialDayIdx: dayIdx,
+      initialDueAtIso: task.due_at!,
       currentStartMin: startMin,
       currentDurationMin: task.duration_minutes,
       currentDayIdx: dayIdx,
@@ -185,7 +188,7 @@ export function useWeekGridDrag({
         const nextDayIdx =
           curVisible[nextPos]?.dayIdx ?? Math.max(0, Math.min(6, cur.initialDayIdx + colDelta));
         const curHours = hoursRef.current;
-        const maxStart = (curHours[curHours.length - 1] + 1) * 60 - cur.initialDurationMin;
+        const maxStart = Math.min(23 * 60 + 45, (curHours[curHours.length - 1] + 1) * 60 - 15);
         const nextStart = Math.max(
           startHourRef.current * 60,
           Math.min(maxStart, cur.initialStartMin + deltaMinSnap)
@@ -197,7 +200,10 @@ export function useWeekGridDrag({
           currentStartMin: nextStart,
         };
       } else {
-        const nextDur = Math.max(15, Math.min(8 * 60, cur.initialDurationMin + deltaMinSnap));
+        const nextDur = Math.max(
+          15,
+          Math.min(MAX_TASK_DURATION_MINUTES, cur.initialDurationMin + deltaMinSnap)
+        );
         nextSession = { ...cur, moved, currentDurationMin: nextDur };
       }
       dragRef.current = nextSession;
@@ -272,11 +278,16 @@ export function useWeekGridDrag({
         return;
       }
 
-      const dayInfo = days[active.currentDayIdx];
-      if (!dayInfo) return;
-      const d = new Date(dayInfo.dateObj);
-      d.setHours(Math.floor(active.currentStartMin / 60), active.currentStartMin % 60, 0, 0);
-      const nextIso = d.toISOString();
+      let nextIso: string;
+      if (active.mode === "resize") {
+        nextIso = active.initialDueAtIso;
+      } else {
+        const dayInfo = days[active.currentDayIdx];
+        if (!dayInfo) return;
+        const d = new Date(dayInfo.dateObj);
+        d.setHours(Math.floor(active.currentStartMin / 60), active.currentStartMin % 60, 0, 0);
+        nextIso = d.toISOString();
+      }
       setPendingMove({
         taskId: active.task.task_id,
         dueAt: nextIso,

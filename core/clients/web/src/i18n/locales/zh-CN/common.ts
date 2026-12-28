@@ -122,6 +122,7 @@ const commonZh = {
 
   "common.day.today": "今天",
   "common.day.tomorrow": "明天",
+  "common.day.nextDayShort": "次日",
   "common.day.tbd": "待定时间",
   "common.day.flexibleShort": "本周弹性",
   "common.unit.minutes": "{count} 分钟",

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from oncue.domain.errors import (
@@ -392,12 +392,11 @@ class CalendarService:
                 "X-WR-CALNAME:OnCue Schedule",
             ]
             for task in tasks:
-                if task.due_at is None or task.time_mode != TimeMode.EXACT:
+                end_dt = task.end_at
+                if task.due_at is None or end_dt is None:
                     continue
                 start_utc = task.due_at.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
-                end_utc = (
-                    (task.due_at + timedelta(minutes=task.duration_minutes)).astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
-                )
+                end_utc = end_dt.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
                 is_masked = privacy == "busy_only" or is_personal_scope(task.scope_id)
                 raw_summary = "BUSY" if is_masked else task.title
                 summary = _escape_ics_text(raw_summary)

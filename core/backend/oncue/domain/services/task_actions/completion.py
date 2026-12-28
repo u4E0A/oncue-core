@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from oncue.domain.errors import ValidationError
 from oncue.domain.i18n import t
 from oncue.domain.models import (
+    MAX_TASK_DURATION_MINUTES,
     UNDO_GRACE_SECONDS,
     MemberStatus,
     TaskCard,
@@ -98,7 +99,7 @@ def complete_and_relay(ctx: ActionContext) -> None:
         next_dur = int(data.get("next_duration_minutes", 60))
     except (TypeError, ValueError) as exc:
         raise ValidationError(t("task.relay_duration_int")) from exc
-    if next_dur < 1 or next_dur > 1440:
+    if next_dur < 1 or next_dur > MAX_TASK_DURATION_MINUTES:
         raise ValidationError(t("task.relay_duration_range"))
 
     next_due: datetime | None = None

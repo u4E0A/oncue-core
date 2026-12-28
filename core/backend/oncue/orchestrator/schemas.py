@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from oncue.domain.models import MAX_TASK_DURATION_MINUTES
+
 
 class ArchiveQueryPlan(BaseModel):
     needs_archive_lookup: bool = False
@@ -43,7 +45,7 @@ class ExtractedTaskItem(BaseModel):
     flex_window_end: str | None = Field(
         default=None, description="YYYY-MM-DD deadline window end ONLY for time_mode='FLEXIBLE', null otherwise"
     )
-    duration_minutes: int = Field(default=60, ge=15, le=480)
+    duration_minutes: int = Field(default=60, ge=15, le=MAX_TASK_DURATION_MINUTES)
     depends_on_draft_ids: list[str] = Field(default_factory=list)
     fact_refs: list[str] = Field(default_factory=list)
     missing_slots: list[str] = Field(default_factory=list, max_length=2)
@@ -99,7 +101,7 @@ class TaskNegotiationParseOutput(BaseModel):
         description="YYYY-MM-DD when using an explicit work schedule anchor instead of exact hour, else null",
     )
     proposed_anchor: Literal["WORK_START", "NOON", "WORK_END", "EVENING"] | None = None
-    proposed_duration_minutes: int | None = Field(default=None, ge=15, le=480)
+    proposed_duration_minutes: int | None = Field(default=None, ge=15, le=MAX_TASK_DURATION_MINUTES)
     proposed_time_mode: Literal["EXACT", "FLEXIBLE", "TBD"] | None = None
     proposed_deliverable: str | None = None
     proposed_checklist: list[str] | None = Field(default=None, max_length=3)
@@ -120,7 +122,7 @@ class AINegotiationSuggestionItem(BaseModel):
     proposed_due_at: str | None = None
     proposed_anchor_date: str | None = None
     proposed_anchor: Literal["WORK_START", "NOON", "WORK_END", "EVENING"] | None = None
-    proposed_duration_minutes: int | None = Field(default=None, ge=15, le=480)
+    proposed_duration_minutes: int | None = Field(default=None, ge=15, le=MAX_TASK_DURATION_MINUTES)
     proposed_time_mode: Literal["EXACT", "FLEXIBLE", "TBD"] | None = None
     proposed_deliverable: str | None = None
     proposed_checklist: list[str] | None = Field(default=None, max_length=3)
@@ -140,7 +142,7 @@ class AITaskSuggestionItem(BaseModel):
     suggested_assignee_id: str | None = None
     time_mode: Literal["EXACT", "FLEXIBLE", "TBD"] = "FLEXIBLE"
     proposed_due_at: str | None = None
-    duration_minutes: int = Field(default=60, ge=15, le=480)
+    duration_minutes: int = Field(default=60, ge=15, le=MAX_TASK_DURATION_MINUTES)
     description: str = Field(default="", max_length=80)
 
 

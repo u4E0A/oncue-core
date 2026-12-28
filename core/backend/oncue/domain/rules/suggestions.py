@@ -9,6 +9,7 @@ from oncue.domain.i18n import t, t_plural
 from oncue.domain.models import (
     MAX_CHECKLIST_ITEM_VISUAL_UNITS,
     MAX_CHECKLIST_ITEMS,
+    MAX_TASK_DURATION_MINUTES,
     MAX_TITLE_VISUAL_UNITS,
     FreeSlotSuggestion,
     MemberStatus,
@@ -120,7 +121,7 @@ def build_deterministic_negotiation_suggestions(
             }
         )
     else:
-        bumped = min(480, task.duration_minutes + 30)
+        bumped = min(MAX_TASK_DURATION_MINUTES, task.duration_minutes + 30)
         suggestions.append(
             {
                 "suggestion_id": "det_extend_duration",

@@ -69,6 +69,8 @@ const inspectorZh = {
   "inspector.schedule.heading": "时间与排期",
   "inspector.schedule.timeModeAria": "时间模式",
   "inspector.schedule.startTimeAria": "开始时间",
+  "inspector.schedule.endTimeAria": "结束时间",
+  "inspector.schedule.endTimeLabel": "结束",
   "inspector.schedule.durationAria": "预计时长",
   "inspector.schedule.quickLabel": "快捷调整：",
   "inspector.schedule.plusOneHour": "推迟 1 小时",

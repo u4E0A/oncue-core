@@ -174,6 +174,8 @@ const workspaceEn = {
   "workspace.week.cascadeCount_other": "Shifts {count} tasks",
   "workspace.week.noConflict": "No conflict",
   "workspace.week.hardConflictToast": "Target slot is locked. Reverted to original time.",
+  "workspace.week.continuedFromPrev": "Cont.",
+  "workspace.week.continuesNextDay": "Until +1d {time}",
 
   // --- Status Board ---
   "workspace.board.empty": "No tasks",
@@ -265,6 +267,14 @@ const workspaceEn = {
   "workspace.composer.dur90": "1.5h",
   "workspace.composer.dur120": "2h",
   "workspace.composer.dur180": "3h",
+  "workspace.composer.dur240": "4h",
+  "workspace.composer.dur360": "6h",
+  "workspace.composer.dur480": "8h",
+  "workspace.composer.dur720": "12h",
+  "workspace.composer.endTimeAria": "End time",
+  "workspace.composer.endTimeLabel": "Ends",
+  "workspace.composer.overnightBadge": "Overnight · +1d {time}",
+  "workspace.composer.endTimeRangeErr": "End time must be after start time and within 24 hours.",
   "workspace.composer.quickSlots": "Quick:",
   "workspace.composer.assigneeAria": "Assignee",
   "workspace.composer.assignToSelf": "Assigned to you",
