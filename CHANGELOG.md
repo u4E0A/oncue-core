@@ -4,7 +4,9 @@ All notable changes to **OnCue (`oncue-core`)** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.3] - 2026-12-28
+
+Switches the self-hosted S3 Compose stack from MinIO to RustFS, fixes PostgreSQL cold-start TCP healthchecks, syncs the Web composer target workspace with sidebar navigation and filter pills, and displays Personal Space in the Web sidebar. No database schema migrations required; compatible with `oncue-client >= 0.4.0` and SPI v2 commercial extensions.
 
 ### Changed
 - **Self-Hosted S3 Compose Stack Switched to RustFS**: Replaced `docker-compose.minio.yml` with `docker-compose.rustfs.yml` (`rustfs/rustfs:latest`, Apache 2.0, `/health` check) and updated `docker-compose.redis.yml`, `.env.example`, docs, Web admin storage labels (`S3 / RustFS`), and backend S3 comments/markers from MinIO to RustFS while keeping full compatibility with any S3-compatible endpoint (AWS S3, Cloudflare R2, Aliyun OSS, existing MinIO instances, etc.).
