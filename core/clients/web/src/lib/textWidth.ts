@@ -1,4 +1,5 @@
 export const MAX_TITLE_VISUAL_UNITS = 30;
+export const MAX_CHECKLIST_ITEM_VISUAL_UNITS = 50;
 
 export function charVisualWidth(ch: string): number {
   const cp = ch.codePointAt(0) ?? 0;

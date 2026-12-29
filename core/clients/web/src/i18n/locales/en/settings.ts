@@ -213,7 +213,8 @@ const settingsEn = {
   "settings.links.saveFailed": "Couldn't update sharing rule.",
   "settings.links.bridgesHeading": "External collaboration links",
   "settings.links.bridgePlaceholder": "e.g. Design agency - final handoff",
-  "settings.links.errBridgeLen": "Link title must be 80 characters or fewer.",
+  "settings.links.errBridgeLen": "Link title must be 30 characters/units or fewer.",
+  "settings.links.bridgeDeliverablePlaceholder": "Deliverable (optional)",
   "settings.links.bridgeSecretFmt": "Bridge ID: {id} | Token: {token}",
   "settings.links.bridgeCreated": "External collaboration token created.",
   "settings.links.bridgeFailed": "Couldn't create collaboration token.",
@@ -263,6 +264,8 @@ const settingsEn = {
   "settings.dev.perm.webhooks:manage": "Manage webhooks",
 
   "settings.dev.webhooksHeading": "Outbound webhooks (HMAC-SHA256)",
+  "settings.dev.webhookScopeAria": "Webhook workspace scope",
+  "settings.dev.webhookScopeAll": "All accessible workspaces",
   "settings.dev.webhookUrlLabel": "Webhook URL",
   "settings.dev.webhookAdd": "Add webhook",
   "settings.dev.webhookAdded": "Webhook added.",

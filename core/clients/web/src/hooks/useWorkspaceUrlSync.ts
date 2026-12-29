@@ -8,12 +8,20 @@ import { useUIStore } from "../store/uiStore";
 interface UseWorkspaceUrlSyncOptions {
   authenticated: boolean;
   siteName?: string;
+  personalScopeId?: string | null;
 }
 
-export function useWorkspaceUrlSync({ authenticated, siteName }: UseWorkspaceUrlSyncOptions) {
+export function useWorkspaceUrlSync({
+  authenticated,
+  siteName,
+  personalScopeId,
+}: UseWorkspaceUrlSyncOptions) {
   const {
     activeNav,
     setActiveNav,
+    scopeFilter,
+    setScopeFilter,
+    selectPersonalScope,
     calMode,
     setCalMode,
     weekOffset,
@@ -25,6 +33,9 @@ export function useWorkspaceUrlSync({ authenticated, siteName }: UseWorkspaceUrl
     useShallow((s) => ({
       activeNav: s.activeNav,
       setActiveNav: s.setActiveNav,
+      scopeFilter: s.scopeFilter,
+      setScopeFilter: s.setScopeFilter,
+      selectPersonalScope: s.selectPersonalScope,
       calMode: s.calMode,
       setCalMode: s.setCalMode,
       weekOffset: s.weekOffset,
@@ -44,7 +55,13 @@ export function useWorkspaceUrlSync({ authenticated, siteName }: UseWorkspaceUrl
       : null
   );
   const applyingPopStateRef = useRef(false);
+  const pendingPersonalScopeRef = useRef(
+    typeof window !== "undefined" && window.location.pathname === "/"
+      ? parseWorkspaceUrl(window.location.search).scope === "personal"
+      : false
+  );
   const prevNavForUrlRef = useRef<NavTarget>(activeNav);
+  const prevScopeForUrlRef = useRef<string>(scopeFilter);
   const prevTaskForUrlRef = useRef<string | null>(inspectedTaskId);
 
   const navigateTo = useCallback((nextPath: string) => {
@@ -58,10 +75,25 @@ export function useWorkspaceUrlSync({ authenticated, siteName }: UseWorkspaceUrl
     const initialUrl = pendingInitialUrlRef.current;
     if (initialUrl) {
       if (initialUrl.nav) setActiveNav(initialUrl.nav);
+      if (initialUrl.scope && (!initialUrl.nav || initialUrl.nav === "me")) {
+        if (initialUrl.scope === "personal") {
+          pendingPersonalScopeRef.current = true;
+          if (personalScopeId) {
+            selectPersonalScope(personalScopeId);
+            pendingPersonalScopeRef.current = false;
+          }
+        } else {
+          setScopeFilter(initialUrl.scope);
+        }
+      }
       if (initialUrl.view) setCalMode(initialUrl.view);
       if (initialUrl.week !== undefined) setWeekOffset(initialUrl.week);
       if (initialUrl.task) openInspector(initialUrl.task);
       prevNavForUrlRef.current = initialUrl.nav || activeNav;
+      prevScopeForUrlRef.current =
+        initialUrl.scope === "personal"
+          ? personalScopeId || scopeFilter
+          : initialUrl.scope || scopeFilter;
       prevTaskForUrlRef.current = initialUrl.task ?? inspectedTaskId;
       pendingInitialUrlRef.current = null;
     }
@@ -71,7 +103,18 @@ export function useWorkspaceUrlSync({ authenticated, siteName }: UseWorkspaceUrl
       if (nextPath === "/") {
         applyingPopStateRef.current = true;
         const parsed = parseWorkspaceUrl(window.location.search);
-        setActiveNav(parsed.nav || "me");
+        const nextNav = parsed.nav || "me";
+        setActiveNav(nextNav);
+        if (nextNav === "me") {
+          if (parsed.scope === "personal") {
+            const pId = personalScopeIdRef.current;
+            if (pId) selectPersonalScope(pId);
+            else pendingPersonalScopeRef.current = true;
+          } else {
+            pendingPersonalScopeRef.current = false;
+            setScopeFilter(parsed.scope || "ALL");
+          }
+        }
         setCalMode(parsed.view || "timeline");
         setWeekOffset(parsed.week ?? 0);
         if (parsed.task) openInspector(parsed.task);
@@ -84,11 +127,21 @@ export function useWorkspaceUrlSync({ authenticated, siteName }: UseWorkspaceUrl
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const personalScopeIdRef = useRef<string | null>(personalScopeId ?? null);
+  personalScopeIdRef.current = personalScopeId ?? null;
+
+  useEffect(() => {
+    if (pendingPersonalScopeRef.current && personalScopeId) {
+      pendingPersonalScopeRef.current = false;
+      selectPersonalScope(personalScopeId);
+    }
+  }, [personalScopeId, selectPersonalScope]);
+
   useEffect(() => {
     if (!authenticated || pathname !== "/" || typeof window === "undefined") return;
-    if (pendingInitialUrlRef.current !== null) return;
+    if (pendingInitialUrlRef.current !== null || pendingPersonalScopeRef.current) return;
     const nextSearch = buildWorkspaceSearch(
-      { activeNav, calMode, weekOffset, inspectedTaskId },
+      { activeNav, scopeFilter, calMode, weekOffset, inspectedTaskId },
       window.location.search
     );
     const nextUrl = `/${nextSearch}`;
@@ -100,6 +153,7 @@ export function useWorkspaceUrlSync({ authenticated, siteName }: UseWorkspaceUrl
     if (nextUrl !== curUrl && !wasPopState) {
       if (
         prevNavForUrlRef.current !== activeNav ||
+        prevScopeForUrlRef.current !== scopeFilter ||
         prevTaskForUrlRef.current !== inspectedTaskId
       ) {
         window.history.pushState({}, "", nextUrl);
@@ -108,8 +162,9 @@ export function useWorkspaceUrlSync({ authenticated, siteName }: UseWorkspaceUrl
       }
     }
     prevNavForUrlRef.current = activeNav;
+    prevScopeForUrlRef.current = scopeFilter;
     prevTaskForUrlRef.current = inspectedTaskId;
-  }, [authenticated, pathname, activeNav, calMode, weekOffset, inspectedTaskId]);
+  }, [authenticated, pathname, activeNav, scopeFilter, calMode, weekOffset, inspectedTaskId]);
 
   const { t, locale } = useT();
   useEffect(() => {

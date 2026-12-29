@@ -190,8 +190,8 @@ describe("Overnight scheduling helpers & day-segment projection", () => {
       />
     );
 
-    expect(screen.getByText("00:00")).toBeTruthy();
-    expect(screen.getByText("23:00")).toBeTruthy();
+    expect(screen.getAllByText("00:00").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("23:00").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/接前日/)).toBeTruthy();
     const contBlock = container.querySelector(
       `[data-segment-key="t_grid_night@${tuesdayKey}"]`
@@ -219,6 +219,8 @@ describe("Overnight scheduling helpers & day-segment projection", () => {
             setTimeMode={setMode}
             dueLocal={due}
             setDueLocal={setDue}
+            flexWindowEndLocal=""
+            setFlexWindowEndLocal={() => {}}
             durationMin={dur}
             setDurationMin={setDur}
             ripple={null}

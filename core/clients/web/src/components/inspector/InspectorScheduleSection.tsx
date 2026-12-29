@@ -1,10 +1,9 @@
+import { useEffect } from "react";
 import { AlertTriangle, Calendar, CheckCircle2, Clock } from "lucide-react";
-import { useState } from "react";
 import { useT } from "../../i18n";
+import { useEndTimeDraft } from "../../hooks/useEndTimeDraft";
 import {
   buildDurationOptions,
-  computeDurationFromLocalRange,
-  computeEndDatetimeLocal,
   formatMinutesHHMM,
   fromDatetimeLocalValue,
   getNextWholeHourLocal,
@@ -22,8 +21,11 @@ interface InspectorScheduleSectionProps {
   setTimeMode: (m: "EXACT" | "FLEXIBLE" | "TBD") => void;
   dueLocal: string;
   setDueLocal: (v: string) => void;
+  flexWindowEndLocal: string;
+  setFlexWindowEndLocal: (v: string) => void;
   durationMin: number;
   setDurationMin: (v: number) => void;
+  onEndTimeErrorChange?: (hasError: boolean) => void;
   ripple: RippleImpact | null;
 }
 
@@ -33,18 +35,31 @@ export function InspectorScheduleSection({
   setTimeMode,
   dueLocal,
   setDueLocal,
+  flexWindowEndLocal,
+  setFlexWindowEndLocal,
   durationMin,
   setDurationMin,
+  onEndTimeErrorChange,
   ripple,
 }: InspectorScheduleSectionProps) {
   const { t, tPlural } = useT();
-  const [endTimeErr, setEndTimeErr] = useState<string | null>(null);
+  const endDraft = useEndTimeDraft({
+    dueLocal,
+    durationMin,
+    active: timeMode === "EXACT",
+    onDurationChange: setDurationMin,
+    rangeErrorText: t("workspace.composer.endTimeRangeErr"),
+    resetKey: task.task_id,
+  });
+  useEffect(() => {
+    onEndTimeErrorChange?.(Boolean(endDraft.error));
+  }, [endDraft.error, onEndTimeErrorChange]);
   const durationOptions = buildDurationOptions(durationMin);
   const presets =
     timeMode === "EXACT"
       ? getQuickTimePresetDates(fromDatetimeLocalValue(dueLocal) || task.due_at)
       : null;
-  const endLocal = timeMode === "EXACT" ? computeEndDatetimeLocal(dueLocal, durationMin) : "";
+  const endLocal = endDraft.derived;
   const dueIso = fromDatetimeLocalValue(dueLocal);
   const isOvernight = timeMode === "EXACT" && taskCrossesLocalMidnight(dueIso, durationMin);
   const endDateObj = endLocal ? new Date(endLocal) : null;
@@ -63,7 +78,7 @@ export function InspectorScheduleSection({
         onValueChange={(next) => {
           const nextMode = next as "EXACT" | "FLEXIBLE" | "TBD";
           setTimeMode(nextMode);
-          setEndTimeErr(null);
+          endDraft.reset();
           if (nextMode === "EXACT" && !dueLocal) {
             setDueLocal(getNextWholeHourLocal());
           }
@@ -75,6 +90,32 @@ export function InspectorScheduleSection({
         ]}
       />
 
+      {timeMode === "FLEXIBLE" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="cue-field flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5">
+            <span className="shrink-0 text-[11px] text-[#64748B]">
+              {t("inspector.schedule.endTimeLabel")}
+            </span>
+            <input
+              type="datetime-local"
+              aria-label={t("inspector.schedule.endTimeAria")}
+              value={flexWindowEndLocal}
+              onChange={(e) => setFlexWindowEndLocal(e.target.value)}
+              className="font-mono-num min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] outline-none"
+            />
+          </div>
+          {flexWindowEndLocal && (
+            <button
+              type="button"
+              onClick={() => setFlexWindowEndLocal("")}
+              className="rounded px-2 py-1 text-[11px] text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A]"
+            >
+              {t("common.action.clear")}
+            </button>
+          )}
+        </div>
+      )}
+
       {timeMode === "EXACT" && (
         <>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_118px]">
@@ -85,7 +126,7 @@ export function InspectorScheduleSection({
                 aria-label={t("inspector.schedule.startTimeAria")}
                 value={dueLocal}
                 onChange={(e) => {
-                  setEndTimeErr(null);
+                  endDraft.reset();
                   setDueLocal(e.target.value);
                 }}
                 className="font-mono-num min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] outline-none"
@@ -96,7 +137,7 @@ export function InspectorScheduleSection({
               leadingIcon={<Clock className="h-3.5 w-3.5" />}
               value={String(durationMin)}
               onValueChange={(v) => {
-                setEndTimeErr(null);
+                endDraft.reset();
                 setDurationMin(Number(v));
               }}
               options={durationOptions}
@@ -113,16 +154,8 @@ export function InspectorScheduleSection({
                 <input
                   type="datetime-local"
                   aria-label={t("inspector.schedule.endTimeAria")}
-                  value={endLocal}
-                  onChange={(e) => {
-                    const nextDur = computeDurationFromLocalRange(dueLocal, e.target.value);
-                    if (nextDur === null) {
-                      setEndTimeErr(t("workspace.composer.endTimeRangeErr"));
-                      return;
-                    }
-                    setEndTimeErr(null);
-                    setDurationMin(nextDur);
-                  }}
+                  value={endDraft.value}
+                  onChange={(e) => endDraft.onChange(e.target.value)}
                   className="font-mono-num min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] outline-none"
                 />
               </div>
@@ -133,8 +166,8 @@ export function InspectorScheduleSection({
               )}
             </div>
           )}
-          {endTimeErr && (
-            <p className="text-[11px] text-[#BE123C]">{endTimeErr}</p>
+          {endDraft.error && (
+            <p className="text-[11px] text-[#BE123C]">{endDraft.error}</p>
           )}
 
           {presets && (
@@ -142,7 +175,10 @@ export function InspectorScheduleSection({
               <span>{t("inspector.schedule.quickLabel")}</span>
               <button
                 type="button"
-                onClick={() => setDueLocal(toDatetimeLocalValue(presets.plusOneHour.toISOString()))}
+                onClick={() => {
+                  endDraft.reset();
+                  setDueLocal(toDatetimeLocalValue(presets.plusOneHour.toISOString()));
+                }}
                 className="text-[#0E7490] hover:underline"
               >
                 {t("inspector.schedule.plusOneHour")}
@@ -150,9 +186,10 @@ export function InspectorScheduleSection({
               <span className="text-[#CBD5E1]">·</span>
               <button
                 type="button"
-                onClick={() =>
-                  setDueLocal(toDatetimeLocalValue(presets.tomorrowMorning.toISOString()))
-                }
+                onClick={() => {
+                  endDraft.reset();
+                  setDueLocal(toDatetimeLocalValue(presets.tomorrowMorning.toISOString()));
+                }}
                 className="text-[#0E7490] hover:underline"
               >
                 {t("inspector.schedule.tomorrow10")}

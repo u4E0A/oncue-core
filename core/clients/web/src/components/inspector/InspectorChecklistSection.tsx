@@ -15,7 +15,7 @@ interface InspectorChecklistSectionProps {
   setDraftStep: (v: string) => void;
   effectiveChecklistCount: number;
   maxChecklistItems: number;
-  maxChecklistItemChars: number;
+  maxChecklistItemVisualUnits: number;
   ghostInputRef: RefObject<HTMLInputElement | null>;
   onCommitDraftStep: () => void;
   deliverable: string;
@@ -34,7 +34,7 @@ export function InspectorChecklistSection({
   setDraftStep,
   effectiveChecklistCount,
   maxChecklistItems,
-  maxChecklistItemChars,
+  maxChecklistItemVisualUnits,
   ghostInputRef,
   onCommitDraftStep,
   deliverable,
@@ -65,7 +65,7 @@ export function InspectorChecklistSection({
               disabled={closed}
               type="text"
               aria-label={t("inspector.checklist.itemAria", { index: idx + 1 })}
-              maxLength={maxChecklistItemChars}
+              maxLength={maxChecklistItemVisualUnits}
               value={item}
               placeholder={t("inspector.checklist.itemPlaceholder")}
               onChange={(e) => {
@@ -108,7 +108,7 @@ export function InspectorChecklistSection({
               disabled={closed}
               type="text"
               aria-label={t("inspector.checklist.addAria")}
-              maxLength={maxChecklistItemChars}
+              maxLength={maxChecklistItemVisualUnits}
               value={draftStep}
               onChange={(e) => setDraftStep(e.target.value)}
               onBlur={onCommitDraftStep}

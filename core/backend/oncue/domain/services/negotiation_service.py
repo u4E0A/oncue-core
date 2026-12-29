@@ -403,7 +403,7 @@ class TaskNegotiationService:
         if checklist is not None:
             task.checklist = [c.strip() for c in checklist if c.strip()]
         if duration_minutes is not None:
-            task.duration_minutes = max(15, min(MAX_TASK_DURATION_MINUTES, duration_minutes))
+            task.duration_minutes = max(1, min(MAX_TASK_DURATION_MINUTES, duration_minutes))
         if time_mode is not None:
             task.time_mode = time_mode
         if due_at is not None:
@@ -525,7 +525,7 @@ class TaskNegotiationService:
         if "checklist" in changes and isinstance(changes["checklist"], list):
             task.checklist = [str(c).strip() for c in changes["checklist"] if str(c).strip()]
         if "duration_minutes" in changes and changes["duration_minutes"] is not None:
-            task.duration_minutes = max(15, min(MAX_TASK_DURATION_MINUTES, int(changes["duration_minutes"])))
+            task.duration_minutes = max(1, min(MAX_TASK_DURATION_MINUTES, int(changes["duration_minutes"])))
         if "time_mode" in changes and changes["time_mode"]:
             task.time_mode = TimeMode(str(changes["time_mode"]))
         if "due_at" in changes and changes["due_at"]:

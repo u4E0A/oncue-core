@@ -80,7 +80,7 @@ class RebalanceService:
             all_user_blocks = uow.availability.list_blocks_for_user(
                 target_user_id,
                 from_at=team_b_start_at - timedelta(days=1),
-                to_at=max(end_b + timedelta(days=1), team_b_start_at + timedelta(days=7)),
+                to_at=max(end_b + timedelta(days=8), team_b_start_at + timedelta(days=8)),
             )
             overlaps = find_overlapping_blocks(team_b_start_at, end_b, all_user_blocks)
             if any(b.rigidity == Rigidity.HARD_LOCK for b in overlaps):
@@ -118,22 +118,76 @@ class RebalanceService:
                 blocks=hypothetical_blocks,
                 prefs=prefs,
                 scope=scope_a,
-                max_suggestions=3,
+                max_suggestions=5,
             )
-            if suggestions:
-                prop_start = suggestions[0].start_at
-                prop_end = suggestions[0].end_at
-            else:
-                prop_start = end_b + timedelta(hours=1)
-                prop_end = prop_start + timedelta(minutes=team_a_task.duration_minutes)
+            prop_start: datetime | None = None
+            prop_end: datetime | None = None
+            ripple = None
+            for cand in suggestions:
+                cand_ripple = simulate_ripple(
+                    root_task=team_a_task,
+                    proposed_due_at=cand.start_at,
+                    proposed_duration_minutes=team_a_task.duration_minutes,
+                    tasks_by_id=all_a_tasks,
+                    assignee_blocks=hypothetical_blocks,
+                )
+                if not cand_ripple.has_hard_conflict:
+                    prop_start = cand.start_at
+                    prop_end = cand.end_at
+                    ripple = cand_ripple
+                    break
 
-            ripple = simulate_ripple(
-                root_task=team_a_task,
-                proposed_due_at=prop_start,
-                proposed_duration_minutes=team_a_task.duration_minutes,
-                tasks_by_id=all_a_tasks,
-                assignee_blocks=hypothetical_blocks,
-            )
+            if prop_start is None or prop_end is None or ripple is None:
+                fallback_blocks = [
+                    *uow.availability.list_blocks_for_user(
+                        target_user_id,
+                        from_at=end_b,
+                        to_at=end_b + timedelta(days=15),
+                    ),
+                    TimeBlock(
+                        block_id="hyp_b",
+                        user_id=target_user_id,
+                        source_type="rebalance_hold",
+                        source_id="hyp_b",
+                        start_at=team_b_start_at,
+                        end_at=end_b,
+                        rigidity=Rigidity.HARD_LOCK,
+                    ),
+                ]
+                dur_td = timedelta(minutes=team_a_task.duration_minutes)
+                cursor = end_b + timedelta(hours=1)
+                deadline = end_b + timedelta(days=14)
+                while cursor <= deadline:
+                    cand_end = cursor + dur_td
+                    hard_hits = [
+                        b
+                        for b in find_overlapping_blocks(cursor, cand_end, fallback_blocks)
+                        if b.rigidity == Rigidity.HARD_LOCK
+                    ]
+                    if hard_hits:
+                        latest_end = max(b.end_at for b in hard_hits)
+                        rem = latest_end.minute % 30
+                        if rem != 0 or latest_end.second != 0 or latest_end.microsecond != 0:
+                            cursor = latest_end.replace(second=0, microsecond=0) + timedelta(minutes=(30 - rem))
+                        else:
+                            cursor = latest_end
+                        continue
+                    cand_ripple = simulate_ripple(
+                        root_task=team_a_task,
+                        proposed_due_at=cursor,
+                        proposed_duration_minutes=team_a_task.duration_minutes,
+                        tasks_by_id=all_a_tasks,
+                        assignee_blocks=fallback_blocks,
+                    )
+                    if not cand_ripple.has_hard_conflict:
+                        prop_start = cursor
+                        prop_end = cand_end
+                        ripple = cand_ripple
+                        break
+                    cursor += timedelta(minutes=30)
+
+            if prop_start is None or prop_end is None or ripple is None or ripple.has_hard_conflict:
+                raise HardLockConflictError(t("rb.slot_locked"))
             if not ripple.downstream_impacts:
                 slack_summary = t("rb.slack_none")
             elif not ripple.causes_cascade:

@@ -166,6 +166,8 @@ Setting `ONCUE_REDIS_URL` switches OnCue from single-process memory mode to mult
 Use [`docker-compose.redis.yml`](../../docker-compose.redis.yml) to launch PostgreSQL, RustFS (S3), Redis, and two OnCue replicas behind your reverse proxy:
 
 ```bash
+# Generate once and share across all replicas (do not rotate without re-encrypting stored secrets):
+ONCUE_SECRET_KEY="$(python3 -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" \
 ONCUE_PG_PASSWORD=strong_pg_pw \
 ONCUE_S3_ACCESS_KEY_ID=oncueadmin \
 ONCUE_S3_SECRET_ACCESS_KEY=strong_s3_pw \

@@ -19,6 +19,11 @@ export type ResolveNegotiation = (
     decision: TaskNegotiationLeaderDecision;
     reply?: string;
     assignee_id?: string;
+    due_at?: string;
+    duration_minutes?: number;
+    time_mode?: "EXACT" | "FLEXIBLE" | "TBD";
+    deliverable?: string;
+    checklist?: string[];
   }
 ) => Promise<boolean | void> | void;
 
@@ -49,7 +54,14 @@ export function TaskNegotiations({
   async function decide(
     neg: TaskNegotiationItem,
     decision: TaskNegotiationLeaderDecision,
-    assigneeId?: string
+    assigneeId?: string,
+    counterTerms?: {
+      due_at?: string;
+      duration_minutes?: number;
+      time_mode?: "EXACT" | "FLEXIBLE" | "TBD";
+      deliverable?: string;
+      checklist?: string[];
+    }
   ): Promise<boolean | void> {
     if (!onResolveNegotiation || busy) return false;
     setBusy(true);
@@ -58,6 +70,7 @@ export function TaskNegotiations({
         decision,
         reply: replies[neg.negotiation_id] || undefined,
         assignee_id: assigneeId,
+        ...(counterTerms ?? {}),
       });
       if (result !== false) {
         setConfirmCancelId(null);
@@ -127,6 +140,7 @@ export function TaskNegotiations({
             {canDecide && (
               <NegotiationLeaderActions
                 negotiation={neg}
+                task={task}
                 candidateMembers={candidateMembers}
                 reply={replies[neg.negotiation_id] || ""}
                 onReplyChange={(val) =>
@@ -141,7 +155,9 @@ export function TaskNegotiations({
                 onConfirmCancelChange={(next) =>
                   setConfirmCancelId(next ? neg.negotiation_id : null)
                 }
-                onDecide={(decision, assigneeId) => decide(neg, decision, assigneeId)}
+                onDecide={(decision, assigneeId, counterTerms) =>
+                  decide(neg, decision, assigneeId, counterTerms)
+                }
                 showReassign={neg.kind === "direct_decline" && candidateMembers.length > 0}
                 selectAriaLabel={t("inspector.neg.reassignAria")}
                 compact

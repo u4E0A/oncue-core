@@ -2,7 +2,15 @@ import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useT } from "../i18n";
-import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../lib/dateUtils";
+import {
+  buildDurationOptions,
+  computeDurationFromLocalRange,
+  computeEndDatetimeLocal,
+  formatMinutesHHMM,
+  fromDatetimeLocalValue,
+  taskCrossesLocalMidnight,
+  toDatetimeLocalValue,
+} from "../lib/dateUtils";
 import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
 import { validateTaskFields } from "../lib/taskValidation";
 import type { DraftProposal, RunRecord, ScopeMember } from "../lib/types";
@@ -36,6 +44,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
     () => new Set(facts.map((_, i) => i))
   );
   const [expandedExcerpts, setExpandedExcerpts] = useState<Set<string>>(() => new Set());
+  const [endDrafts, setEndDrafts] = useState<Record<string, { value: string; error: string | null }>>({});
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const { busy: submitting, run: runCommit } = useAsyncRunner(t("workspace.staging.commitFailed"));
 
@@ -81,7 +90,9 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
 
   const selectedDrafts = draftItems.filter((d) => selectedDraftIds.has(d.draft_id));
   const hasInvalidTitle = selectedDrafts.some(
-    (d) => validateTaskFields({ title: d.title }) !== null
+    (d) =>
+      validateTaskFields({ title: d.title, checklist: d.checklist }) !== null ||
+      Boolean(endDrafts[d.draft_id]?.error)
   );
   const nothingSelected = selectedDraftIds.size === 0 && selectedFactIdx.size === 0;
   const allDraftsSelected = draftItems.length > 0 && selectedDraftIds.size === draftItems.length;
@@ -221,23 +232,102 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                                 { value: "TBD", label: t("common.timeMode.TBD") },
                               ]}
                             />
-                            {d.time_mode === "EXACT" && (
+                            {d.time_mode === "EXACT" && (() => {
+                              const dueLocal = toDatetimeLocalValue(d.exact_datetime);
+                              const dur = d.duration_minutes > 0 ? d.duration_minutes : 60;
+                              const derivedEnd = computeEndDatetimeLocal(dueLocal, dur);
+                              const endState = endDrafts[d.draft_id];
+                              const endValue = endState?.value ?? derivedEnd;
+                              const isOvernight = taskCrossesLocalMidnight(d.exact_datetime, dur);
+                              const endObj = derivedEnd ? new Date(derivedEnd) : null;
+                              const endClock =
+                                endObj && !Number.isNaN(endObj.getTime())
+                                  ? formatMinutesHHMM(endObj.getHours() * 60 + endObj.getMinutes())
+                                  : "";
+                              return (
+                                <>
+                                  <input
+                                    type="datetime-local"
+                                    aria-label={t("workspace.staging.timeAria", { title: d.title })}
+                                    value={dueLocal}
+                                    onChange={(e) => {
+                                      setEndDrafts((prev) => {
+                                        const next = { ...prev };
+                                        delete next[d.draft_id];
+                                        return next;
+                                      });
+                                      updateDraftItem(d.draft_id, {
+                                        exact_datetime: fromDatetimeLocalValue(e.target.value),
+                                      });
+                                    }}
+                                    className="cue-field font-mono-num rounded px-2 py-0.5 text-[11px]"
+                                  />
+                                  <CueSelect
+                                    ariaLabel={t("workspace.composer.durationAria")}
+                                    size="sm"
+                                    variant="subtle"
+                                    value={String(dur)}
+                                    onValueChange={(v) => {
+                                      setEndDrafts((prev) => {
+                                        const next = { ...prev };
+                                        delete next[d.draft_id];
+                                        return next;
+                                      });
+                                      updateDraftItem(d.draft_id, { duration_minutes: Number(v) });
+                                    }}
+                                    options={buildDurationOptions(dur)}
+                                  />
+                                  {dueLocal && (
+                                    <input
+                                      type="datetime-local"
+                                      aria-label={t("workspace.composer.endTimeAria")}
+                                      value={endValue}
+                                      onChange={(e) => {
+                                        const nextVal = e.target.value;
+                                        const nextDur = computeDurationFromLocalRange(dueLocal, nextVal);
+                                        if (nextDur === null) {
+                                          setEndDrafts((prev) => ({
+                                            ...prev,
+                                            [d.draft_id]: {
+                                              value: nextVal,
+                                              error: t("workspace.composer.endTimeRangeErr"),
+                                            },
+                                          }));
+                                          return;
+                                        }
+                                        setEndDrafts((prev) => {
+                                          const next = { ...prev };
+                                          delete next[d.draft_id];
+                                          return next;
+                                        });
+                                        updateDraftItem(d.draft_id, { duration_minutes: nextDur });
+                                      }}
+                                      className="cue-field font-mono-num rounded px-2 py-0.5 text-[11px]"
+                                    />
+                                  )}
+                                  {isOvernight && endClock && (
+                                    <span className="rounded border border-[#A5F3FC] bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
+                                      {t("workspace.composer.overnightBadge", { time: endClock })}
+                                    </span>
+                                  )}
+                                  {endState?.error && (
+                                    <span className="text-[10px] text-[#BE123C]">{endState.error}</span>
+                                  )}
+                                </>
+                              );
+                            })()}
+                            {d.time_mode === "FLEXIBLE" && (
                               <input
                                 type="datetime-local"
-                                aria-label={t("workspace.staging.timeAria", { title: d.title })}
-                                value={toDatetimeLocalValue(d.exact_datetime)}
+                                aria-label={t("workspace.composer.endTimeAria")}
+                                value={toDatetimeLocalValue(d.flex_window_end ?? null)}
                                 onChange={(e) =>
                                   updateDraftItem(d.draft_id, {
-                                    exact_datetime: fromDatetimeLocalValue(e.target.value),
+                                    flex_window_end: fromDatetimeLocalValue(e.target.value),
                                   })
                                 }
                                 className="cue-field font-mono-num rounded px-2 py-0.5 text-[11px]"
                               />
-                            )}
-                            {d.time_mode === "FLEXIBLE" && d.flex_window_end && (
-                              <span className="font-mono-num text-[11px] text-[#64748B]">
-                                {t("workspace.staging.flexDue", { date: d.flex_window_end })}
-                              </span>
                             )}
                           </div>
 

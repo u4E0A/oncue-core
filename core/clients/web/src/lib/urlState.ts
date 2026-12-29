@@ -11,6 +11,7 @@ const PRESERVED_PARAMS = [
 
 export interface ParsedWorkspaceUrl {
   nav?: NavTarget;
+  scope?: string | null;
   view?: CalMode;
   week?: number;
   task?: string | null;
@@ -21,10 +22,15 @@ export function parseWorkspaceUrl(search: string): ParsedWorkspaceUrl {
   const out: ParsedWorkspaceUrl = {};
 
   const navRaw = params.get("nav")?.trim();
-  if (navRaw === "me" || navRaw === "inbox" || navRaw === "facts") {
+  if (navRaw === "me" || navRaw === "inbox" || navRaw === "facts" || navRaw === "orgs") {
     out.nav = navRaw;
   } else if (navRaw && navRaw.startsWith("team:") && navRaw.length > 5) {
     out.nav = `team:${navRaw.slice(5)}`;
+  }
+
+  const scopeRaw = params.get("scope")?.trim();
+  if (scopeRaw) {
+    out.scope = scopeRaw;
   }
 
   const viewRaw = params.get("view")?.trim();
@@ -53,6 +59,7 @@ export function parseWorkspaceUrl(search: string): ParsedWorkspaceUrl {
 export function buildWorkspaceSearch(
   state: {
     activeNav: NavTarget;
+    scopeFilter?: string;
     calMode: CalMode;
     weekOffset: number;
     inspectedTaskId: string | null;
@@ -69,6 +76,16 @@ export function buildWorkspaceSearch(
 
   if (state.activeNav && state.activeNav !== "me") {
     next.set("nav", state.activeNav);
+  }
+  if (
+    state.activeNav === "me" &&
+    state.scopeFilter &&
+    state.scopeFilter !== "ALL"
+  ) {
+    next.set(
+      "scope",
+      state.scopeFilter.startsWith("personal/") ? "personal" : state.scopeFilter
+    );
   }
   if (state.calMode && state.calMode !== "timeline") {
     next.set("view", state.calMode);

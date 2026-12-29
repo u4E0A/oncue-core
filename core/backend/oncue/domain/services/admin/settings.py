@@ -273,7 +273,7 @@ class AdminSettingsMixin:
 
     def create_admin_session(self, *, user_id: str, password: str) -> tuple[User, str, datetime]:
         if not password:
-            raise UnauthorizedError(t("admin.password_required_step_up"))
+            raise UnauthorizedError(t("admin.password_required_step_up"), code="PASSWORD_CONFIRM_REQUIRED")
         with self._uow_factory() as uow:
             user = uow.users.get_by_id(user_id)
             if user is None or not user.password_hash:
@@ -283,7 +283,7 @@ class AdminSettingsMixin:
             if not user.is_instance_admin:
                 raise ForbiddenScopeError(t("admin.not_admin"), code="ADMIN_REQUIRED")
             if not self._hasher.verify_password(password, user.password_hash):
-                raise UnauthorizedError(t("admin.step_up_wrong_password"))
+                raise UnauthorizedError(t("admin.step_up_wrong_password"), code="INVALID_PASSWORD")
 
             now = self._clock.now()
             expires_at = now + timedelta(minutes=self._session_ttl_minutes)

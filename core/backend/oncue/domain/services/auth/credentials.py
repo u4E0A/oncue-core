@@ -917,8 +917,10 @@ class AuthCredentialsMixin:
             user = uow.users.get_by_id(user_id)
             if user is None or not user.password_hash:
                 raise NotFoundError(t("auth.user_not_found"))
+            if not current_password:
+                raise UnauthorizedError(t("auth.current_password_wrong"), code="PASSWORD_CONFIRM_REQUIRED")
             if not self._hasher.verify_password(current_password, user.password_hash):
-                raise UnauthorizedError(t("auth.current_password_wrong"))
+                raise UnauthorizedError(t("auth.current_password_wrong"), code="INVALID_PASSWORD")
             user.password_hash = self._hasher.hash_password(new_password)
             uow.users.save(user)
 

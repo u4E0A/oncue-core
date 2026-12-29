@@ -219,6 +219,14 @@ class ScheduleService:
 
             raw_blocks = uow.availability.list_blocks_for_user(member_uid, from_at=start, to_at=end)
             sanitized = sanitize_time_blocks(raw_blocks)
+            slot_end = max(end, start + timedelta(days=8))
+            slot_blocks = (
+                raw_blocks
+                if slot_end <= end
+                else uow.availability.list_blocks_for_user(
+                    member_uid, from_at=start - timedelta(days=1), to_at=slot_end
+                )
+            )
             active_count = len(
                 [
                     t
@@ -230,7 +238,7 @@ class ScheduleService:
             suggestions = suggest_free_slots(
                 search_from=start,
                 duration_minutes=duration_minutes,
-                blocks=raw_blocks,
+                blocks=slot_blocks,
                 prefs=prefs,
                 scope=scope,
             )
@@ -508,7 +516,7 @@ class ScheduleService:
                     mode_raw = TimeMode.EXACT.value if due_iso else TimeMode.FLEXIBLE.value
                 if mode_raw == TimeMode.EXACT.value and due_iso is None:
                     mode_raw = TimeMode.FLEXIBLE.value
-                dur = max(15, min(MAX_TASK_DURATION_MINUTES, int(raw.get("duration_minutes") or 60)))
+                dur = max(1, min(MAX_TASK_DURATION_MINUTES, int(raw.get("duration_minutes") or 60)))
                 checklist = clamp_suggestion_checklist(
                     list(raw.get("checklist") or [])
                 )

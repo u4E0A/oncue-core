@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n";
@@ -76,10 +76,13 @@ export function WeekGridView({
     return indexed.slice(start, start + mobileSpan);
   }, [days, isNarrow, mobileSpan]);
 
-  const [prelimStartHour, setPrelimStartHour] = useState(DEFAULT_START_HOUR);
-  const [prelimHours, setPrelimHours] = useState(() =>
-    Array.from({ length: DEFAULT_END_HOUR - DEFAULT_START_HOUR + 1 }, (_, i) => DEFAULT_START_HOUR + i)
-  );
+  const gridBoundsRef = useRef<{ startHour: number; hours: number[] }>({
+    startHour: DEFAULT_START_HOUR,
+    hours: Array.from(
+      { length: DEFAULT_END_HOUR - DEFAULT_START_HOUR + 1 },
+      (_, i) => DEFAULT_START_HOUR + i
+    ),
+  });
 
   const {
     drag,
@@ -95,8 +98,8 @@ export function WeekGridView({
     tasks,
     days,
     visibleDays,
-    startHour: prelimStartHour,
-    hours: prelimHours,
+    membersMap,
+    gridBoundsRef,
     currentUserId,
     openInspector,
     pushToast,
@@ -116,31 +119,6 @@ export function WeekGridView({
     const visibleDates = new Set(days.map((d) => d.isoDate));
     return projectTasksToWeekSegments(effectiveTasks, visibleDates);
   }, [days, effectiveTasks]);
-
-  const { startHour, hours } = useMemo(() => {
-    let minHour = DEFAULT_START_HOUR;
-    let maxHour = DEFAULT_END_HOUR;
-    for (const daySegments of segmentsByDay.values()) {
-      for (const seg of daySegments) {
-        minHour = Math.min(minHour, Math.floor(seg.startMin / 60));
-        maxHour = Math.max(maxHour, Math.floor(Math.max(0, seg.endMin - 1) / 60));
-      }
-    }
-    const clampedMin = Math.max(0, minHour);
-    const clampedMax = Math.min(23, Math.max(clampedMin, maxHour));
-    const computedHours = Array.from(
-      { length: clampedMax - clampedMin + 1 },
-      (_, i) => clampedMin + i
-    );
-    if (clampedMin !== prelimStartHour) setPrelimStartHour(clampedMin);
-    if (
-      computedHours.length !== prelimHours.length ||
-      computedHours[0] !== prelimHours[0]
-    ) {
-      setPrelimHours(computedHours);
-    }
-    return { startHour: clampedMin, hours: computedHours };
-  }, [segmentsByDay, prelimStartHour, prelimHours]);
 
   const dragSegmentsByDay = useMemo(() => {
     const map = new Map<string, DayTimeSegment<null>>();
@@ -172,6 +150,78 @@ export function WeekGridView({
     }
     return map;
   }, [drag, days]);
+
+  const rippleSegmentsByDay = useMemo(() => {
+    const map = new Map<string, DayTimeSegment<{ task: TaskCard; projStart: Date }>[]>();
+    if (!ripple?.downstream_impacts?.length) return map;
+    const visibleDates = new Set(days.map((d) => d.isoDate));
+    const tasksById = new Map(effectiveTasks.map((t) => [t.task_id, t]));
+    for (const imp of ripple.downstream_impacts) {
+      if (!imp.requires_shift || !imp.projected_due_at) continue;
+      const targetTask = tasksById.get(imp.task_id);
+      if (!targetTask) continue;
+      const projStart = new Date(imp.projected_due_at);
+      if (Number.isNaN(projStart.getTime())) continue;
+      const projEnd = new Date(
+        projStart.getTime() + Math.max(15, targetTask.duration_minutes) * 60_000
+      );
+      for (const seg of projectIntervalToDaySegments({
+        id: `ripple:${targetTask.task_id}`,
+        item: { task: targetTask, projStart },
+        start: projStart,
+        end: projEnd,
+      })) {
+        if (!visibleDates.has(seg.dayKey)) continue;
+        const arr = map.get(seg.dayKey) ?? [];
+        arr.push(seg);
+        map.set(seg.dayKey, arr);
+      }
+    }
+    return map;
+  }, [ripple, days, effectiveTasks]);
+
+  const { startHour, hours } = useMemo(() => {
+    let minHour = DEFAULT_START_HOUR;
+    let maxHour = DEFAULT_END_HOUR;
+    for (const daySegments of segmentsByDay.values()) {
+      for (const seg of daySegments) {
+        minHour = Math.min(minHour, Math.floor(seg.startMin / 60));
+        maxHour = Math.max(maxHour, Math.floor(Math.max(0, seg.endMin - 1) / 60));
+      }
+    }
+    for (const seg of dragSegmentsByDay.values()) {
+      minHour = Math.min(minHour, Math.floor(seg.startMin / 60));
+      maxHour = Math.max(maxHour, Math.floor(Math.max(0, seg.endMin - 1) / 60));
+    }
+    for (const dayRipples of rippleSegmentsByDay.values()) {
+      for (const seg of dayRipples) {
+        minHour = Math.min(minHour, Math.floor(seg.startMin / 60));
+        maxHour = Math.max(maxHour, Math.floor(Math.max(0, seg.endMin - 1) / 60));
+      }
+    }
+    const clampedMin = Math.max(0, minHour);
+    const clampedMax = Math.min(23, Math.max(clampedMin, maxHour));
+    const computedHours = Array.from(
+      { length: clampedMax - clampedMin + 1 },
+      (_, i) => clampedMin + i
+    );
+    return { startHour: clampedMin, hours: computedHours };
+  }, [segmentsByDay, dragSegmentsByDay, rippleSegmentsByDay]);
+
+  const prevStartHourRef = useRef(startHour);
+  useLayoutEffect(() => {
+    gridBoundsRef.current = { startHour, hours };
+    if (drag?.moved && prevStartHourRef.current !== startHour && typeof window !== "undefined") {
+      const deltaPx = (prevStartHourRef.current - startHour) * PX_PER_HOUR;
+      if (deltaPx !== 0) {
+        window.scrollBy(0, deltaPx);
+      }
+    }
+    prevStartHourRef.current = startHour;
+  }, [startHour, hours, drag?.moved]);
+  useEffect(() => {
+    gridBoundsRef.current = { startHour, hours };
+  }, [startHour, hours]);
 
   const totalH = hours.length * PX_PER_HOUR;
   const weekRangeLabel = `${days[0].dateLabel} – ${days[6].dateLabel}`;
@@ -334,9 +384,6 @@ export function WeekGridView({
                       const t = seg.item;
                       const laneInfo = lanesMap.get(seg.segmentKey) ?? { lane: 0, laneCount: 1 };
                       const isBeingDragged = Boolean(drag?.moved && drag.task.task_id === t.task_id);
-                      const rippleImpact = ripple?.downstream_impacts.find(
-                        (imp) => imp.task_id === t.task_id && imp.requires_shift
-                      );
                       return (
                         <WeekTaskBlock
                           key={seg.segmentKey}
@@ -352,12 +399,36 @@ export function WeekGridView({
                           laneCount={laneInfo.laneCount}
                           isBeingDragged={isBeingDragged}
                           isShaking={shakeTaskId === t.task_id}
-                          rippleImpact={rippleImpact}
                           suppressClickRef={suppressClickTaskRef}
                           onStartDrag={startDrag}
                           onProbeBlockedDrag={probeBlockedDrag}
                           onOpenInspector={openInspector}
                         />
+                      );
+                    })}
+
+                    {(rippleSegmentsByDay.get(d.isoDate) ?? []).map((rSeg) => {
+                      const rawTop = Math.max(0, ((rSeg.startMin - startHour * 60) / 60) * PX_PER_HOUR + 2);
+                      const segDur = Math.max(15, rSeg.endMin - rSeg.startMin);
+                      const height = Math.min(
+                        totalH - 2,
+                        Math.max(segDur < 45 ? 24 : 46, (segDur / 60) * PX_PER_HOUR - 4)
+                      );
+                      const top = Math.min(rawTop, Math.max(0, totalH - height - 2));
+                      return (
+                        <div
+                          key={rSeg.segmentKey}
+                          style={{ top, height }}
+                          className="pointer-events-none absolute left-1 right-1 z-20 flex flex-col justify-between rounded-lg border border-dashed border-[#D97706] bg-[#FFFBEB]/92 px-2 py-1 text-[10px] text-[#92400E]"
+                        >
+                          <span className="truncate font-semibold">
+                            {t("workspace.week.shiftPreview", { title: rSeg.item.task.title })}
+                          </span>
+                          <span className="font-mono-num">
+                            → {String(rSeg.item.projStart.getHours()).padStart(2, "0")}:
+                            {String(rSeg.item.projStart.getMinutes()).padStart(2, "0")}
+                          </span>
+                        </div>
                       );
                     })}
 

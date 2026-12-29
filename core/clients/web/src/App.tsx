@@ -4,7 +4,7 @@ import { motion, MotionConfig } from "motion/react";
 import { useShallow } from "zustand/react/shallow";
 import { clearInMemoryAdminToken } from "./lib/adminToken";
 import { api, ApiProblemError, formatFriendlyError, setStoredToken } from "./lib/api";
-import { toLocalDateKey } from "./lib/dateUtils";
+import { projectTaskToDaySegments } from "./lib/dateUtils";
 import { FADE_QUICK } from "./lib/motion";
 import { useRealtimeEvents } from "./lib/sse";
 import { initTheme } from "./lib/theme";
@@ -301,7 +301,10 @@ function AuthenticatedWorkspace({
 
   const showCalendarToolbar = activeNav === "me" || !!activeTeamScopeId;
   const todayCount = visibleViewTasks.filter(
-    (t) => t.due_at && t.time_mode !== "TBD" && toLocalDateKey(new Date(t.due_at)) === todayKey
+    (t) =>
+      t.due_at &&
+      t.time_mode === "EXACT" &&
+      projectTaskToDaySegments(t).some((s) => s.dayKey === todayKey)
   ).length;
   const readyCount = visibleViewTasks.filter((t) => t.state === "READY").length;
   const headerSummary =
@@ -903,9 +906,11 @@ function AppGate() {
     }
   }, [user?.preferences?.locale]);
 
+  const personalScopeId = useUIStore((s) => s.personalScopeId);
   const { pathname, setPathname, navigateTo } = useWorkspaceUrlSync({
     authenticated,
     siteName: capabilities?.site?.site_name,
+    personalScopeId,
   });
 
   const {

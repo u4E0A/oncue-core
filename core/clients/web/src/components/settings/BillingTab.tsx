@@ -559,7 +559,7 @@ export function BillingTab({ open, capabilities, onChanged }: BillingSettingsTab
               <div className="font-mono-num mt-0.5 text-xs font-semibold text-[#0F172A]">
                 {subjectType === "organization"
                   ? ent.max_org_seats !== null
-                    ? `${ent.seat_count ?? 0} / ${ent.max_org_seats}`
+                    ? `${ent.occupied_org_seats ?? ent.seat_count ?? 0} / ${ent.max_org_seats}`
                     : t("billing.user.unlimited")
                   : ent.max_team_members !== null
                     ? t("billing.user.quotaMembersVal", { count: ent.max_team_members })

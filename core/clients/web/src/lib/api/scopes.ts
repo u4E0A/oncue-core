@@ -122,11 +122,41 @@ export const scopesApi = {
       method: "POST",
       body: JSON.stringify({ target_scope_id, tier }),
     }),
-  createBridge: (scopeId: string, payload: { contract_title: string; deliverable?: string }) =>
-    request<{ bridge: { bridge_id: string }; bridge_token: string }>(
-      `/api/v1/scopes/${encodeURI(scopeId)}/bridges`,
-      { method: "POST", body: JSON.stringify(payload) }
-    ),
+  listBridges: (scopeId: string) =>
+    request<{
+      items: Array<{
+        bridge_id: string;
+        scope_id: string;
+        contract_task_id: string;
+        peer_endpoint_url: string | null;
+        status: string;
+        created_at: string | null;
+      }>;
+    }>(`/api/v1/scopes/${encodeURI(scopeId)}/bridges`),
+  createBridge: (
+    scopeId: string,
+    payload: {
+      contract_title: string;
+      deliverable?: string | null;
+      due_at?: string | null;
+      peer_endpoint_url?: string | null;
+    }
+  ) =>
+    request<{
+      bridge: {
+        bridge_id: string;
+        scope_id: string;
+        contract_task_id: string;
+        peer_endpoint_url: string | null;
+        status: string;
+        created_at: string | null;
+      };
+      bridge_token: string;
+      contract_task?: TaskCard;
+    }>(`/api/v1/scopes/${encodeURI(scopeId)}/bridges`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   mySchedule: (includeDone = false) =>
     request<{
       scheduled_tasks: TaskCard[];

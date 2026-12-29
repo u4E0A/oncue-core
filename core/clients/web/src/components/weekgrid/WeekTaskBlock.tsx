@@ -2,6 +2,7 @@ import { motion } from "motion/react";
 import { Lock } from "lucide-react";
 import { useT } from "../../i18n";
 import {
+  canQuickRescheduleTask,
   formatClockRangeFromMinutes,
   formatMinutesHHMM,
   formatTimeRange,
@@ -25,7 +26,6 @@ interface WeekTaskBlockProps {
   laneCount: number;
   isBeingDragged: boolean;
   isShaking: boolean;
-  rippleImpact?: RippleImpact["downstream_impacts"][number];
   suppressClickRef: React.MutableRefObject<string | null>;
   onStartDrag: (
     e: React.PointerEvent,
@@ -51,7 +51,6 @@ export function WeekTaskBlock({
   laneCount,
   isBeingDragged,
   isShaking,
-  rippleImpact,
   suppressClickRef,
   onStartDrag,
   onProbeBlockedDrag,
@@ -62,17 +61,17 @@ export function WeekTaskBlock({
   const origDt = new Date(task.due_at!);
   const origStartMin = origDt.getHours() * 60 + origDt.getMinutes();
   const totalHeight = totalHours * PX_PER_HOUR;
-  const top = Math.max(0, ((segment.startMin - startHour * 60) / 60) * PX_PER_HOUR + 2);
+  const rawTop = Math.max(0, ((segment.startMin - startHour * 60) / 60) * PX_PER_HOUR + 2);
   const segMinutes = Math.max(15, segment.endMin - segment.startMin);
-  const maxHeight = Math.max(24, totalHeight - top - 2);
-  const height = Math.min(maxHeight, Math.max(segMinutes < 45 ? 24 : 46, (segMinutes / 60) * PX_PER_HOUR - 4));
+  const height = Math.min(
+    Math.max(24, totalHeight - 2),
+    Math.max(segMinutes < 45 ? 24 : 46, (segMinutes / 60) * PX_PER_HOUR - 4)
+  );
+  const top = Math.min(rawTop, Math.max(0, totalHeight - height - 2));
   const leftPct = (lane / laneCount) * 100;
   const widthPct = 100 / laneCount;
   const accent = scope?.accent_color || "#0E7490";
-  const canEdit =
-    task.state !== "DONE" &&
-    task.state !== "CANCELLED_NOTICE" &&
-    (task.assignee_id === currentUserId || task.scope_id.startsWith("personal/"));
+  const canEdit = canQuickRescheduleTask(task, currentUserId, membersMap);
   const canMove = canEdit && !segment.continuesBefore;
   const canResize = canEdit && !segment.continuesAfter;
   const isShadowTask = membersMap[task.assignee_id]?.status === "SHADOW";
@@ -174,30 +173,6 @@ export function WeekTaskBlock({
           </div>
         )}
       </motion.div>
-
-      {!segment.continuesBefore && rippleImpact?.projected_due_at && (
-        (() => {
-          const proj = new Date(rippleImpact.projected_due_at);
-          const projStartMin = proj.getHours() * 60 + proj.getMinutes();
-          const projTop = Math.max(0, ((projStartMin - startHour * 60) / 60) * PX_PER_HOUR + 2);
-          const projHeight = Math.min(
-            Math.max(24, totalHeight - projTop - 2),
-            Math.max(46, (task.duration_minutes / 60) * PX_PER_HOUR - 4)
-          );
-          return (
-            <div
-              style={{ top: projTop, height: projHeight }}
-              className="pointer-events-none absolute left-1 right-1 z-20 flex flex-col justify-between rounded-lg border border-dashed border-[#D97706] bg-[#FFFBEB]/92 px-2 py-1 text-[10px] text-[#92400E]"
-            >
-              <span className="truncate font-semibold">{t("workspace.week.shiftPreview", { title: task.title })}</span>
-              <span className="font-mono-num">
-                → {String(proj.getHours()).padStart(2, "0")}:
-                {String(proj.getMinutes()).padStart(2, "0")}
-              </span>
-            </div>
-          );
-        })()
-      )}
     </div>
   );
 }
@@ -229,10 +204,13 @@ export function WeekDragGhost({
 }: WeekDragGhostProps) {
   const { t, tPlural } = useT();
   const totalHeight = totalHours * PX_PER_HOUR;
-  const top = Math.max(0, ((startMin - startHour * 60) / 60) * PX_PER_HOUR + 2);
+  const rawTop = Math.max(0, ((startMin - startHour * 60) / 60) * PX_PER_HOUR + 2);
   const segDur = Math.max(15, endMin - startMin);
-  const maxHeight = Math.max(24, totalHeight - top - 2);
-  const height = Math.min(maxHeight, Math.max(segDur < 45 ? 24 : 46, (segDur / 60) * PX_PER_HOUR - 4));
+  const height = Math.min(
+    Math.max(24, totalHeight - 2),
+    Math.max(segDur < 45 ? 24 : 46, (segDur / 60) * PX_PER_HOUR - 4)
+  );
+  const top = Math.min(rawTop, Math.max(0, totalHeight - height - 2));
   const roundingCls =
     continuesBefore && continuesAfter
       ? "rounded-none border-t-dashed border-b-dashed"

@@ -1,19 +1,25 @@
 import { t } from "../i18n";
-import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "./textWidth";
+import { MAX_CHECKLIST_ITEM_VISUAL_UNITS, MAX_TITLE_VISUAL_UNITS, visualWidth } from "./textWidth";
 import type { Capabilities } from "./types";
 
 export interface TaskFieldLimits {
   maxTitleUnits: number;
   maxChecklistItems: number;
   maxChecklistItemChars: number;
+  maxChecklistItemVisualUnits: number;
   maxDeliverableChars: number;
 }
 
 export function getTaskLimits(capabilities?: Capabilities): TaskFieldLimits {
   return {
-    maxTitleUnits: capabilities?.limits?.max_task_title_chars ?? MAX_TITLE_VISUAL_UNITS,
+    maxTitleUnits: capabilities?.limits?.max_task_title_visual_units ?? MAX_TITLE_VISUAL_UNITS,
     maxChecklistItems: capabilities?.limits?.max_checklist_items ?? 3,
     maxChecklistItemChars: capabilities?.limits?.max_checklist_item_chars ?? 25,
+    maxChecklistItemVisualUnits:
+      capabilities?.limits?.max_checklist_item_visual_units ??
+      (capabilities?.limits?.max_checklist_item_chars !== undefined
+        ? capabilities.limits.max_checklist_item_chars * 2
+        : MAX_CHECKLIST_ITEM_VISUAL_UNITS),
     maxDeliverableChars: 500,
   };
 }
@@ -44,8 +50,11 @@ export function validateTaskFields(
     if (lines.length > limits.maxChecklistItems) {
       return t("common.validate.checklistMaxItems", { maxItems: limits.maxChecklistItems });
     }
-    if (lines.some((line) => line.length > limits.maxChecklistItemChars)) {
-      return t("common.validate.checklistItemTooLong", { maxChars: limits.maxChecklistItemChars });
+    if (lines.some((line) => visualWidth(line) > limits.maxChecklistItemVisualUnits)) {
+      return t("common.validate.checklistItemTooLong", {
+        maxChars: limits.maxChecklistItemChars,
+        maxUnits: limits.maxChecklistItemVisualUnits,
+      });
     }
   }
   if (fields.deliverable !== undefined && fields.deliverable !== null) {

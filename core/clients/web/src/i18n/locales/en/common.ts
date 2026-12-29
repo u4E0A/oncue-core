@@ -95,7 +95,7 @@ const commonEn = {
   "common.validate.titleRequired": "Enter a task title.",
   "common.validate.titleTooLong": "Up to {maxUnits} characters.",
   "common.validate.checklistMaxItems": "Up to {maxItems} checklist items.",
-  "common.validate.checklistItemTooLong": "Each step must be {maxChars} characters or fewer.",
+  "common.validate.checklistItemTooLong": "Each step must be {maxChars} characters ({maxUnits} units) or fewer.",
   "common.validate.deliverableTooLong": "Deliverable must be {maxChars} characters or fewer.",
 
   // --- Shared domain labels ---

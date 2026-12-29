@@ -190,6 +190,8 @@ const inspectorZh = {
   "inspector.neg.impactCascadeFallback": "将顺延排期",
   "inspector.neg.replyPlaceholder": "补充说明（选填）",
   "inspector.neg.accept": "采纳建议",
+  "inspector.neg.counter": "反提议",
+  "inspector.neg.counterSend": "发送反提议",
   "inspector.neg.reject": "维持原安排",
   "inspector.neg.reassignAria": "选择改派成员",
   "inspector.neg.confirmReassign": "确认改派",

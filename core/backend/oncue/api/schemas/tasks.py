@@ -45,9 +45,10 @@ class UpdateTaskRequest(BaseModel):
     clear_deliverable: bool = False
     due_at: datetime | None = None
     clear_due_at: bool = False
-    duration_minutes: int | None = None
+    duration_minutes: int | None = Field(default=None, ge=1, le=MAX_TASK_DURATION_MINUTES)
     time_mode: TimeMode | None = None
     flex_window_end: datetime | None = None
+    clear_flex_window_end: bool = False
     depends_on: list[str] | None = Field(default=None, max_length=50)
     fact_refs: list[str] | None = Field(default=None, max_length=50)
     unlock_fields: list[str] | None = None
@@ -73,7 +74,7 @@ class ResolveTaskNegotiationRequest(BaseModel):
     reply: str = Field(default="", max_length=400)
     assignee_id: str | None = None
     due_at: datetime | None = None
-    duration_minutes: int | None = Field(default=None, ge=15, le=MAX_TASK_DURATION_MINUTES)
+    duration_minutes: int | None = Field(default=None, ge=1, le=MAX_TASK_DURATION_MINUTES)
     time_mode: TimeMode | None = None
     deliverable: str | None = None
     checklist: list[str] | None = Field(default=None, max_length=3)
@@ -92,7 +93,7 @@ class TaskActionRequest(BaseModel):
 
 class RipplePreviewRequest(BaseModel):
     proposed_due_at: datetime
-    proposed_duration_minutes: int | None = None
+    proposed_duration_minutes: int | None = Field(default=None, ge=1, le=MAX_TASK_DURATION_MINUTES)
 
 
 class CreateFactRequest(BaseModel):

@@ -1,6 +1,6 @@
 import { getAcceptLanguage, registerErrorLocalizer, t } from "../i18n";
 import { adminRequest } from "./adminApi";
-import { getStoredToken, notifyUnauthorized, parseApiProblemResponse } from "./api";
+import { getStoredToken, NON_SESSION_401_CODES, notifyUnauthorized, parseApiProblemResponse } from "./api";
 import { toMajorString } from "./billingPrice";
 import type {
   AdminBillingOrderItem,
@@ -54,10 +54,11 @@ async function billingRequest<T>(path: string, init: RequestInit = {}): Promise<
     credentials: "include",
   });
   if (!resp.ok) {
-    if (resp.status === 401) {
+    const problem = await parseApiProblemResponse(resp, t("billing.err.requestFailed"));
+    if (resp.status === 401 && !NON_SESSION_401_CODES.has(problem.code)) {
       notifyUnauthorized();
     }
-    throw await parseApiProblemResponse(resp, t("billing.err.requestFailed"));
+    throw problem;
   }
   return (await resp.json()) as T;
 }

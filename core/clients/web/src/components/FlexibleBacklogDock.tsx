@@ -4,6 +4,7 @@ import { useT } from "../i18n";
 import {
   canAcceptTask,
   canQuickRescheduleTask,
+  formatShortDateTime,
   planSlotsAfterNow,
   STATE_META,
 } from "../lib/dateUtils";
@@ -150,6 +151,11 @@ export function FlexibleBacklogDock({
                   <span className="font-mono-num shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] text-[#475569]">
                     {t("common.unit.minutes", { count: task.duration_minutes })}
                   </span>
+                  {task.flex_window_end && (
+                    <span className="font-mono-num shrink-0 rounded border border-[#E2E8F0] bg-white px-1.5 py-0.5 text-[10px] text-[#64748B]">
+                      ≤ {formatShortDateTime(task.flex_window_end)}
+                    </span>
+                  )}
                   {task.state !== "READY" && stateMeta && (
                     <span
                       className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${stateMeta.badgeBg}`}

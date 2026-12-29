@@ -127,6 +127,11 @@ export function useWorkspaceActions({
       decision: TaskNegotiationLeaderDecision;
       reply?: string;
       assignee_id?: string;
+      due_at?: string;
+      duration_minutes?: number;
+      time_mode?: "EXACT" | "FLEXIBLE" | "TBD";
+      deliverable?: string;
+      checklist?: string[];
     }
   ): Promise<boolean> => {
     try {
@@ -135,13 +140,15 @@ export function useWorkspaceActions({
       const label =
         payload.decision === "accept"
           ? t("workspace.action.negAccepted")
-          : payload.decision === "reassign"
-            ? t("workspace.action.negReassigned")
-            : payload.decision === "cancel_task"
-              ? t("workspace.action.negCancelled")
-              : payload.decision === "release_unassigned"
-                ? t("workspace.action.negUnassigned")
-                : t("workspace.action.negResolved");
+          : payload.decision === "counter"
+            ? t("inspector.history.act.negotiation_counter")
+            : payload.decision === "reassign"
+              ? t("workspace.action.negReassigned")
+              : payload.decision === "cancel_task"
+                ? t("workspace.action.negCancelled")
+                : payload.decision === "release_unassigned"
+                  ? t("workspace.action.negUnassigned")
+                  : t("workspace.action.negResolved");
       pushToast({ message: label, tone: "success" });
       return true;
     } catch (err) {

@@ -210,6 +210,7 @@ async def update_task(
         duration_minutes=body.duration_minutes,
         time_mode=body.time_mode,
         flex_window_end=body.flex_window_end,
+        clear_flex_window_end=body.clear_flex_window_end,
         depends_on=body.depends_on,
         fact_refs=body.fact_refs,
         unlock_fields=body.unlock_fields,

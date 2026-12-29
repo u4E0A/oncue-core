@@ -13,6 +13,7 @@ from oncue.domain.errors import (
 )
 from oncue.domain.i18n import t
 from oncue.domain.models import (
+    MAX_TASK_DURATION_MINUTES,
     DomainEvent,
     MemberStatus,
     MissingSlot,
@@ -144,6 +145,7 @@ class TaskService:
             "checklist": list(task.checklist),
             "deliverable": task.deliverable,
             "due_at": task.due_at.isoformat() if task.due_at else None,
+            "duration_minutes": task.duration_minutes,
             "depends_on": list(task.depends_on),
         }
 
@@ -182,7 +184,7 @@ class TaskService:
         mark_conflict_on_hard_lock: bool,
         fallback_state: TaskState,
     ) -> TaskState:
-        hard_overlaps, blocks = find_hard_lock_overlaps(
+        hard_overlaps, _ = find_hard_lock_overlaps(
             uow,
             assignee_id=assignee_id,
             start_at=due_at,
@@ -192,12 +194,17 @@ class TaskService:
             return fallback_state
         if mark_conflict_on_hard_lock:
             return TaskState.CONFLICT
+        slot_blocks = uow.availability.list_blocks_for_user(
+            assignee_id,
+            from_at=due_at - timedelta(days=1),
+            to_at=due_at + timedelta(days=8),
+        )
         prefs = uow.users.get_preferences(assignee_id)
         scope = uow.scopes.get_scope(scope_id)
         suggestions = suggest_free_slots(
             search_from=due_at,
             duration_minutes=duration_minutes,
-            blocks=blocks,
+            blocks=slot_blocks,
             prefs=prefs,
             scope=scope,
         )
@@ -267,6 +274,13 @@ class TaskService:
                 else TaskState.PENDING_CONFIRM
             )
 
+            if duration_minutes <= 0 or duration_minutes > MAX_TASK_DURATION_MINUTES:
+                raise ValidationError(
+                    t("task.val.summary"),
+                    meta={"fields": {"duration_minutes": t("task.val.duration_range")}},
+                )
+            if flex_window_end is not None:
+                flex_window_end = normalize_utc_or_aware(flex_window_end, now)
             if time_mode == TimeMode.EXACT and due_at is not None and target_assignee != "UNASSIGNED" and not is_shadow:
                 due_at = normalize_utc_or_aware(due_at, now)
                 initial_state = self._ensure_create_schedule_slot(
@@ -365,6 +379,7 @@ class TaskService:
         duration_minutes: int | None,
         time_mode: TimeMode | None,
         flex_window_end: datetime | None,
+        clear_flex_window_end: bool,
         depends_on: list[str] | None,
         fact_refs: list[str] | None,
         unlock_fields: list[str] | None,
@@ -395,10 +410,17 @@ class TaskService:
                 task.time_mode = TimeMode.EXACT
             task.locked_fields.add("due_at")
         if duration_minutes is not None:
+            if duration_minutes <= 0 or duration_minutes > MAX_TASK_DURATION_MINUTES:
+                raise ValidationError(
+                    t("task.val.summary"),
+                    meta={"fields": {"duration_minutes": t("task.val.duration_range")}},
+                )
             task.duration_minutes = duration_minutes
             task.locked_fields.add("duration_minutes")
-        if flex_window_end is not None:
-            task.flex_window_end = flex_window_end
+        if clear_flex_window_end:
+            task.flex_window_end = None
+        elif flex_window_end is not None:
+            task.flex_window_end = normalize_utc_or_aware(flex_window_end, now)
         cached_all_tasks: dict[str, TaskCard] | None = None
         if depends_on is not None:
             cached_all_tasks = self._validate_scope_dependencies(
@@ -530,6 +552,7 @@ class TaskService:
         duration_minutes: int | None = None,
         time_mode: TimeMode | None = None,
         flex_window_end: datetime | None = None,
+        clear_flex_window_end: bool = False,
         depends_on: list[str] | None = None,
         fact_refs: list[str] | None = None,
         unlock_fields: list[str] | None = None,
@@ -562,6 +585,7 @@ class TaskService:
                 duration_minutes=duration_minutes,
                 time_mode=time_mode,
                 flex_window_end=flex_window_end,
+                clear_flex_window_end=clear_flex_window_end,
                 depends_on=depends_on,
                 fact_refs=fact_refs,
                 unlock_fields=unlock_fields,
@@ -735,7 +759,12 @@ class TaskService:
             task = load_readable_task(uow, principal, task_id)
 
             proposed_due_at = normalize_utc_or_aware(proposed_due_at, now)
-            dur = proposed_duration_minutes or task.duration_minutes
+            dur = task.duration_minutes if proposed_duration_minutes is None else proposed_duration_minutes
+            if dur <= 0 or dur > MAX_TASK_DURATION_MINUTES:
+                raise ValidationError(
+                    t("task.val.summary"),
+                    meta={"fields": {"duration_minutes": t("task.val.duration_range")}},
+                )
             all_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
             blocks = (
                 uow.availability.list_blocks_for_user(

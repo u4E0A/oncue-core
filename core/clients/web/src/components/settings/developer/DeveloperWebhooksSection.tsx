@@ -2,26 +2,47 @@ import { useState } from "react";
 import { Copy, RotateCw, Trash2, Webhook } from "lucide-react";
 import { useT } from "../../../i18n";
 import { api, formatFriendlyError, validateHttpUrlInput } from "../../../lib/api";
-import type { WebhookDeliveryItem } from "../../../lib/types";
+import type { Scope, WebhookDeliveryItem } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
+import { CueSelect } from "../../ui/CueSelect";
 import { InlineConfirm } from "../../ui/InlineConfirm";
 import type { DeveloperWebhookItem } from "../DeveloperTab";
+
+const WEBHOOK_EVENT_OPTIONS = [
+  "task.created",
+  "task.updated",
+  "task.cancelled",
+  "task.declined",
+  "task.handed_off",
+  "task.negotiation_submitted",
+  "task.negotiation_resolved",
+  "fact.created",
+  "fact.value_updated",
+  "fact.definition_changed",
+  "rebalance.requested",
+  "rebalance.resolved",
+  "scope.member_joined",
+] as const;
 
 interface DeveloperWebhooksSectionProps {
   webhooks: DeveloperWebhookItem[];
   setWebhooks: (items: DeveloperWebhookItem[]) => void;
+  scopes?: Scope[];
   onCopyText: (txt: string, label: string) => Promise<void>;
 }
 
 export function DeveloperWebhooksSection({
   webhooks,
   setWebhooks,
+  scopes = [],
   onCopyText,
 }: DeveloperWebhooksSectionProps) {
   const { t, tPlural } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
 
   const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookScopeId, setWebhookScopeId] = useState("");
+  const [selectedEvents, setSelectedEvents] = useState<string[]>(["*"]);
   const [webhookError, setWebhookError] = useState<string | null>(null);
   const [revealedWebhookSecret, setRevealedWebhookSecret] = useState<string | null>(null);
   const [confirmDeleteWebhookId, setConfirmDeleteWebhookId] = useState<string | null>(null);
@@ -30,6 +51,16 @@ export function DeveloperWebhooksSection({
     Record<string, WebhookDeliveryItem[]>
   >({});
   const [loadingDeliveriesId, setLoadingDeliveriesId] = useState<string | null>(null);
+  const teamScopes = scopes.filter((s) => s.effective_tier !== "PERSONAL");
+
+  const toggleEvent = (ev: string) => {
+    setSelectedEvents((prev) => {
+      if (ev === "*") return ["*"];
+      const base = prev.filter((x) => x !== "*");
+      const next = base.includes(ev) ? base.filter((x) => x !== ev) : [...base, ev];
+      return next.length === 0 ? ["*"] : next;
+    });
+  };
 
   const loadDeliveries = async (webhookId: string) => {
     setLoadingDeliveriesId(webhookId);
@@ -49,49 +80,100 @@ export function DeveloperWebhooksSection({
         <Webhook className="h-3.5 w-3.5" />
         <span>{t("settings.dev.webhooksHeading")}</span>
       </div>
-      <div className="flex gap-2">
-        <input
-          type="url"
-          value={webhookUrl}
-          onChange={(e) => {
-            setWebhookUrl(e.target.value);
-            if (webhookError) setWebhookError(null);
-          }}
-          placeholder="https://your-service.example.com/hooks/oncue"
-          className="cue-field font-mono-num flex-1 rounded-lg px-2.5 py-1.5"
-        />
-        <button
-          type="button"
-          disabled={!webhookUrl.trim()}
-          onClick={async () => {
-            const cleanedUrl = webhookUrl.trim();
-            const urlErr = validateHttpUrlInput(cleanedUrl, t("settings.dev.webhookUrlLabel"));
-            if (urlErr) {
-              setWebhookError(urlErr);
-              pushToast({ message: urlErr, tone: "warn" });
-              return;
-            }
-            setWebhookError(null);
-            try {
-              const res = await api.createWebhook({
-                url: cleanedUrl,
-                events: ["*"],
-              });
-              setRevealedWebhookSecret(res.secret);
-              setWebhookUrl("");
-              const list = await api.listWebhooks();
-              setWebhooks(list.items);
-              pushToast({ message: t("settings.dev.webhookAdded"), tone: "success" });
-            } catch (err) {
-              const msg = formatFriendlyError(err, t("settings.dev.webhookAddFailed"));
-              setWebhookError(msg);
-              pushToast({ message: msg, tone: "warn" });
-            }
-          }}
-          className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-medium hover:border-[#0E7490]"
-        >
-          {t("settings.dev.webhookAdd")}
-        </button>
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="url"
+            value={webhookUrl}
+            onChange={(e) => {
+              setWebhookUrl(e.target.value);
+              if (webhookError) setWebhookError(null);
+            }}
+            placeholder="https://your-service.example.com/hooks/oncue"
+            className="cue-field font-mono-num min-w-[200px] flex-1 rounded-lg px-2.5 py-1.5"
+          />
+          {teamScopes.length > 0 && (
+            <CueSelect
+              ariaLabel={t("settings.dev.webhookScopeAria")}
+              size="sm"
+              value={webhookScopeId}
+              onValueChange={setWebhookScopeId}
+              options={[
+                { value: "", label: t("settings.dev.webhookScopeAll") },
+                ...teamScopes.map((s) => ({
+                  value: s.scope_id,
+                  label: s.name,
+                  dotColor: s.accent_color || "#0E7490",
+                })),
+              ]}
+            />
+          )}
+          <button
+            type="button"
+            disabled={!webhookUrl.trim()}
+            onClick={async () => {
+              const cleanedUrl = webhookUrl.trim();
+              const urlErr = validateHttpUrlInput(cleanedUrl, t("settings.dev.webhookUrlLabel"));
+              if (urlErr) {
+                setWebhookError(urlErr);
+                pushToast({ message: urlErr, tone: "warn" });
+                return;
+              }
+              setWebhookError(null);
+              try {
+                const res = await api.createWebhook({
+                  url: cleanedUrl,
+                  events: selectedEvents.length > 0 ? selectedEvents : ["*"],
+                  scope_id: webhookScopeId || null,
+                });
+                setRevealedWebhookSecret(res.secret);
+                setWebhookUrl("");
+                setWebhookScopeId("");
+                setSelectedEvents(["*"]);
+                const list = await api.listWebhooks();
+                setWebhooks(list.items);
+                pushToast({ message: t("settings.dev.webhookAdded"), tone: "success" });
+              } catch (err) {
+                const msg = formatFriendlyError(err, t("settings.dev.webhookAddFailed"));
+                setWebhookError(msg);
+                pushToast({ message: msg, tone: "warn" });
+              }
+            }}
+            className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-medium hover:border-[#0E7490]"
+          >
+            {t("settings.dev.webhookAdd")}
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => toggleEvent("*")}
+            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+              selectedEvents.includes("*")
+                ? "border-[#0E7490] bg-[#ECFEFF] text-[#0E7490]"
+                : "border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#CBD5E1]"
+            }`}
+          >
+            *
+          </button>
+          {WEBHOOK_EVENT_OPTIONS.map((ev) => {
+            const active = selectedEvents.includes(ev);
+            return (
+              <button
+                key={ev}
+                type="button"
+                onClick={() => toggleEvent(ev)}
+                className={`rounded-full border px-2 py-0.5 font-mono-num text-[10px] transition-colors ${
+                  active
+                    ? "border-[#0E7490] bg-[#ECFEFF] text-[#0E7490]"
+                    : "border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#CBD5E1]"
+                }`}
+              >
+                {ev}
+              </button>
+            );
+          })}
+        </div>
       </div>
       {webhookError && (
         <div role="alert" className="mt-2 rounded-lg bg-[#FEF2F2] px-3 py-2 text-[11px] text-[#DC2626]">
@@ -123,9 +205,20 @@ export function DeveloperWebhooksSection({
             return (
               <div key={w.webhook_id} className="rounded-lg border border-[#E2E8F0] px-3 py-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 flex-1 truncate font-mono-num text-[11px] text-[#0F172A]">
-                    {w.url}
-                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-mono-num text-[11px] text-[#0F172A]">
+                      {w.url}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#64748B]">
+                      <span>
+                        {w.scope_id
+                          ? scopes.find((s) => s.scope_id === w.scope_id)?.name || w.scope_id
+                          : t("settings.dev.webhookScopeAll")}
+                      </span>
+                      <span>·</span>
+                      <span className="font-mono-num">{w.events.join(", ")}</span>
+                    </div>
+                  </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <button
                       type="button"

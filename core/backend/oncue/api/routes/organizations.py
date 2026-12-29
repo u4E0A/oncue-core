@@ -288,6 +288,7 @@ async def assign_org_scope_member(
         unique_aliases=body.unique_aliases,
         claim_shadow_user_id=body.claim_shadow_user_id,
         role=body.role,
+        expected_organization_id=org_id,
     )
     await container.event_bus.publish(events)
     return {

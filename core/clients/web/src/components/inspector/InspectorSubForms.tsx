@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useT } from "../../i18n";
 import type { TaskAction, TaskCard } from "../../lib/types";
+import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../../lib/textWidth";
 import { QuickDeclineForm } from "../QuickDeclineForm";
 import { CueSelect, type CueSelectOption } from "../ui/CueSelect";
 import type { InspectorSubFormKind } from "./useInspectorForm";
@@ -96,7 +97,12 @@ export function InspectorSubForms({
             </button>
             <button
               type="button"
-              disabled={busyAction !== null || !relayTitle.trim() || !relayAssignee}
+              disabled={
+              busyAction !== null ||
+              !relayTitle.trim() ||
+              visualWidth(relayTitle.trim()) > MAX_TITLE_VISUAL_UNITS ||
+              !relayAssignee
+            }
               onClick={async () => {
                 const ok = await onRunTaskAction("complete_and_relay", {
                   next_assignee_id: relayAssignee,

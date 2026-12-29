@@ -110,6 +110,7 @@ export interface BillingEntitlementSummary {
   max_free_orgs: number | null;
   owned_orgs_count?: number;
   free_orgs_count?: number;
+  occupied_org_seats?: number;
   seat_count?: number;
   max_attachment_bytes: number | null;
   max_storage_bytes: number | null;

@@ -358,7 +358,7 @@ export function InspectorDrawer({
                           <input
                             type="text"
                             aria-label={t("inspector.taskTitleAria")}
-                            maxLength={30}
+                            maxLength={form.maxTitleUnits}
                             value={form.title}
                             disabled={form.editingDisabled}
                             onChange={(e) => form.setTitle(e.target.value)}
@@ -662,7 +662,7 @@ export function InspectorDrawer({
                           setDraftStep={form.setDraftStep}
                           effectiveChecklistCount={form.effectiveChecklist.length}
                           maxChecklistItems={form.maxChecklistItems}
-                          maxChecklistItemChars={form.maxChecklistItemChars}
+                          maxChecklistItemVisualUnits={form.maxChecklistItemVisualUnits}
                           ghostInputRef={form.ghostInputRef}
                           onCommitDraftStep={form.commitDraftStep}
                           deliverable={form.deliverable}
@@ -677,8 +677,11 @@ export function InspectorDrawer({
                             setTimeMode={form.setTimeMode}
                             dueLocal={form.dueLocal}
                             setDueLocal={form.setDueLocal}
+                            flexWindowEndLocal={form.flexWindowEndLocal}
+                            setFlexWindowEndLocal={form.setFlexWindowEndLocal}
                             durationMin={form.durationMin}
                             setDurationMin={form.setDurationMin}
+                            onEndTimeErrorChange={form.setEndTimeInvalid}
                             ripple={form.ripple}
                           />
                         </fieldset>

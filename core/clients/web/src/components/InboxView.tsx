@@ -49,6 +49,11 @@ interface InboxViewProps {
       decision: TaskNegotiationLeaderDecision;
       reply?: string;
       assignee_id?: string;
+      due_at?: string;
+      duration_minutes?: number;
+      time_mode?: "EXACT" | "FLEXIBLE" | "TBD";
+      deliverable?: string;
+      checklist?: string[];
     }
   ) => Promise<boolean | void> | void;
   onRebalanceDecide: (

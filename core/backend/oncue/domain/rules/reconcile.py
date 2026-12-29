@@ -153,7 +153,7 @@ def reconcile_draft_proposals(
                 exact_datetime=resolved_dt,
                 anchor_date=resolved_anchor_date,
                 anchor=resolved_anchor,
-                duration_minutes=max(15, min(MAX_TASK_DURATION_MINUTES, p.duration_minutes or 60)),
+                duration_minutes=max(1, min(MAX_TASK_DURATION_MINUTES, p.duration_minutes or 60)),
                 assignee_relation=p.assignee_relation,
                 flex_window_end=clean_flex_end,
                 depends_on_draft_ids=clean_deps,
@@ -173,17 +173,22 @@ def reconcile_draft_proposals(
 
     for items in by_user.values():
         items.sort(key=lambda d: d.exact_datetime or now)
-        for prev, curr in zip(items, items[1:], strict=False):
-            assert prev.exact_datetime is not None and curr.exact_datetime is not None
-            prev_end = prev.exact_datetime + timedelta(minutes=prev.duration_minutes)
-            if prev_end <= curr.exact_datetime:
-                continue
-            gap_minutes = int((curr.exact_datetime - prev.exact_datetime).total_seconds() // 60)
-            if prev.anchor is not None and curr.anchor is None and gap_minutes >= 15:
-                prev.duration_minutes = gap_minutes
+        overlap_label = t("task.overlap_slot")
+        for idx, curr in enumerate(items):
+            assert curr.exact_datetime is not None
+            has_overlap = False
+            for prev in items[:idx]:
+                assert prev.exact_datetime is not None
                 prev_end = prev.exact_datetime + timedelta(minutes=prev.duration_minutes)
-            overlap_label = t("task.overlap_slot")
-            if prev_end > curr.exact_datetime and overlap_label not in curr.missing_slots:
+                if prev_end <= curr.exact_datetime:
+                    continue
+                gap_minutes = int((curr.exact_datetime - prev.exact_datetime).total_seconds() // 60)
+                if prev.anchor is not None and curr.anchor is None and gap_minutes >= 15:
+                    prev.duration_minutes = gap_minutes
+                    prev_end = prev.exact_datetime + timedelta(minutes=prev.duration_minutes)
+                if prev_end > curr.exact_datetime:
+                    has_overlap = True
+            if has_overlap and overlap_label not in curr.missing_slots:
                 curr.missing_slots = [*curr.missing_slots, overlap_label][:MAX_MISSING_SLOTS]
 
     return reconciled

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api } from "../../lib/api";
-import { MAX_TASK_DURATION_MINUTES, type WeekDayInfo } from "../../lib/dateUtils";
+import { canQuickRescheduleTask, MAX_TASK_DURATION_MINUTES, type WeekDayInfo } from "../../lib/dateUtils";
 import { useGestureCoach } from "../../lib/gestureCoach";
-import type { RippleImpact, TaskCard } from "../../lib/types";
+import type { RippleImpact, ScopeMember, TaskCard } from "../../lib/types";
 import type { ToastItem } from "../../store/uiStore";
 import { PX_PER_HOUR } from "./WeekTaskBlock";
 
@@ -32,8 +32,8 @@ interface UseWeekGridDragOptions {
   tasks: TaskCard[];
   days: WeekDayInfo[];
   visibleDays: Array<{ day: WeekDayInfo; dayIdx: number }>;
-  startHour: number;
-  hours: number[];
+  membersMap: Record<string, ScopeMember>;
+  gridBoundsRef: React.MutableRefObject<{ startHour: number; hours: number[] }>;
   currentUserId: string;
   openInspector: (taskId: string) => void;
   pushToast: PushToastFn;
@@ -44,8 +44,8 @@ export function useWeekGridDrag({
   tasks,
   days,
   visibleDays,
-  startHour,
-  hours,
+  membersMap,
+  gridBoundsRef,
   currentUserId,
   openInspector,
   pushToast,
@@ -70,18 +70,12 @@ export function useWeekGridDrag({
 
   const visibleDaysRef = useRef(visibleDays);
   visibleDaysRef.current = visibleDays;
-  const startHourRef = useRef(startHour);
-  startHourRef.current = startHour;
-  const hoursRef = useRef(hours);
-  hoursRef.current = hours;
 
   const hasDraggableTask = tasks.some(
     (t) =>
       Boolean(t.due_at) &&
       t.time_mode !== "TBD" &&
-      t.state !== "DONE" &&
-      t.state !== "CANCELLED_NOTICE" &&
-      (t.assignee_id === currentUserId || t.scope_id.startsWith("personal/"))
+      canQuickRescheduleTask(t, currentUserId, membersMap)
   );
   const dragCoach = useGestureCoach("week_drag_reschedule", { autoShow: hasDraggableTask });
   const resizeCoach = useGestureCoach("week_resize_duration", { autoShow: false });
@@ -187,12 +181,11 @@ export function useWeekGridDrag({
         const nextPos = Math.max(0, Math.min(colCount - 1, basePos + colDelta));
         const nextDayIdx =
           curVisible[nextPos]?.dayIdx ?? Math.max(0, Math.min(6, cur.initialDayIdx + colDelta));
-        const curHours = hoursRef.current;
-        const maxStart = Math.min(23 * 60 + 45, (curHours[curHours.length - 1] + 1) * 60 - 15);
         const nextStart = Math.max(
-          startHourRef.current * 60,
-          Math.min(maxStart, cur.initialStartMin + deltaMinSnap)
+          0,
+          Math.min(23 * 60 + 45, cur.initialStartMin + deltaMinSnap)
         );
+        void gridBoundsRef.current;
         nextSession = {
           ...cur,
           moved,
@@ -252,6 +245,13 @@ export function useWeekGridDrag({
         openInspector(active.task.task_id);
         return;
       }
+
+      suppressClickTaskRef.current = active.task.task_id;
+      window.setTimeout(() => {
+        if (suppressClickTaskRef.current === active.task.task_id) {
+          suppressClickTaskRef.current = null;
+        }
+      }, 0);
 
       if (activeRipple?.has_hard_conflict) {
         pushToast({ message: t("workspace.week.hardConflictToast"), tone: "warn" });

@@ -216,7 +216,8 @@ const settingsZh = {
   "settings.links.saveFailed": "更新跨工作区共享规则失败",
   "settings.links.bridgesHeading": "外部协作链接",
   "settings.links.bridgePlaceholder": "例如：设计外包协作 - 视觉终稿交付",
-  "settings.links.errBridgeLen": "协作名称不能超过 80 个字",
+  "settings.links.errBridgeLen": "协作名称不能超过 30 个字符宽",
+  "settings.links.bridgeDeliverablePlaceholder": "交付物（选填）",
   "settings.links.bridgeSecretFmt": "凭证编号: {id} | 密钥: {token}",
   "settings.links.bridgeCreated": "外部协作凭证已生成",
   "settings.links.bridgeFailed": "生成协作凭证失败",
@@ -266,6 +267,8 @@ const settingsZh = {
   "settings.dev.perm.webhooks:manage": "管理 Webhook",
 
   "settings.dev.webhooksHeading": "出站 Webhook 订阅（HMAC-SHA256 签名）",
+  "settings.dev.webhookScopeAria": "Webhook 工作区范围",
+  "settings.dev.webhookScopeAll": "全部可访问工作区",
   "settings.dev.webhookUrlLabel": "Webhook 地址",
   "settings.dev.webhookAdd": "添加订阅",
   "settings.dev.webhookAdded": "Webhook 订阅已添加",

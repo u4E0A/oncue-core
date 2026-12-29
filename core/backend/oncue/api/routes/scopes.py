@@ -138,7 +138,7 @@ async def get_member_radar(
     uid: str,
     from_at: datetime | None = Query(default=None, alias="from"),
     to_at: datetime | None = Query(default=None, alias="to"),
-    duration_minutes: int = Query(default=60, ge=15, le=MAX_TASK_DURATION_MINUTES),
+    duration_minutes: int = Query(default=60, ge=1, le=MAX_TASK_DURATION_MINUTES),
     principal: Principal = Depends(get_principal),
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:

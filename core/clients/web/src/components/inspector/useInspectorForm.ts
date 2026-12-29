@@ -3,7 +3,7 @@ import { t } from "../../i18n";
 import { api } from "../../lib/api";
 import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../../lib/dateUtils";
 import { getTaskLimits, validateTaskFields } from "../../lib/taskValidation";
-import { visualWidth } from "../../lib/textWidth";
+import { clipToVisualWidth, visualWidth } from "../../lib/textWidth";
 import type {
   Capabilities,
   RadarSnapshot,
@@ -54,7 +54,9 @@ export function useInspectorForm({
   const [deliverable, setDeliverable] = useState("");
   const [timeMode, setTimeMode] = useState<"EXACT" | "FLEXIBLE" | "TBD">("TBD");
   const [dueLocal, setDueLocal] = useState("");
+  const [flexWindowEndLocal, setFlexWindowEndLocal] = useState("");
   const [durationMin, setDurationMin] = useState(60);
+  const [endTimeInvalid, setEndTimeInvalid] = useState(false);
   const [dependsOn, setDependsOn] = useState<string[]>([]);
   const [ripple, setRipple] = useState<RippleImpact | null>(null);
   const [slotDrafts, setSlotDrafts] = useState<Record<string, string>>({});
@@ -89,7 +91,9 @@ export function useInspectorForm({
     setDeliverable(src.deliverable || "");
     setTimeMode(src.time_mode);
     setDueLocal(toDatetimeLocalValue(src.due_at));
+    setFlexWindowEndLocal(toDatetimeLocalValue(src.flex_window_end));
     setDurationMin(src.duration_minutes);
+    setEndTimeInvalid(false);
     setDependsOn(src.depends_on || []);
     setHandoffTarget(src.assignee_id);
     setSlotDrafts({});
@@ -178,7 +182,12 @@ export function useInspectorForm({
     };
   }, [taskIdForRadar, taskScopeIdForRadar, taskAssigneeForRadar, handoffTarget]);
 
-  const { maxTitleUnits, maxChecklistItems, maxChecklistItemChars } = getTaskLimits(capabilities);
+  const {
+    maxTitleUnits,
+    maxChecklistItems,
+    maxChecklistItemChars,
+    maxChecklistItemVisualUnits,
+  } = getTaskLimits(capabilities);
 
   const effectiveChecklist = useMemo(() => {
     const merged = [...checklist, ...(draftStep.trim() ? [draftStep.trim()] : [])];
@@ -196,6 +205,8 @@ export function useInspectorForm({
       timeMode !== base.time_mode ||
       durationMin !== base.duration_minutes ||
       (timeMode === "EXACT" && dueLocal !== toDatetimeLocalValue(base.due_at)) ||
+      (timeMode === "FLEXIBLE" &&
+        flexWindowEndLocal !== toDatetimeLocalValue(base.flex_window_end)) ||
       dependsChanged ||
       JSON.stringify(effectiveChecklist) !== JSON.stringify(base.checklist));
   isDirtyRef.current = isDirty;
@@ -209,9 +220,10 @@ export function useInspectorForm({
     (scheduleChanged && previewPending) ||
     busyAction !== null ||
     (scheduleChanged && Boolean(ripple?.has_hard_conflict)) ||
-    (timeMode === "EXACT" && !dueLocal) ||
+    (timeMode === "EXACT" && (!dueLocal || endTimeInvalid)) ||
     !title.trim() ||
-    visualWidth(title.trim()) > maxTitleUnits;
+    visualWidth(title.trim()) > maxTitleUnits ||
+    effectiveChecklist.some((item) => visualWidth(item) > maxChecklistItemVisualUnits);
 
   const saveEdits = async (): Promise<boolean> => {
     if (!task || !base || saveDisabled || !isDirty) return false;
@@ -245,6 +257,19 @@ export function useInspectorForm({
       patchPayload.due_at = cleanDue;
     } else if (timeMode !== task.time_mode && timeMode !== "EXACT" && task.due_at) {
       patchPayload.clear_due_at = true;
+    }
+    if (timeMode === "FLEXIBLE") {
+      const prevFlex = toDatetimeLocalValue(task.flex_window_end);
+      if (flexWindowEndLocal !== prevFlex || timeMode !== task.time_mode) {
+        if (flexWindowEndLocal) {
+          const flexIso = fromDatetimeLocalValue(flexWindowEndLocal);
+          if (flexIso) patchPayload.flex_window_end = flexIso;
+        } else if (task.flex_window_end) {
+          patchPayload.clear_flex_window_end = true;
+        }
+      }
+    } else if (timeMode !== task.time_mode && task.flex_window_end) {
+      patchPayload.clear_flex_window_end = true;
     }
     if (durationMin !== task.duration_minutes) patchPayload.duration_minutes = durationMin;
     if (dependsChanged) patchPayload.depends_on = dependsOn;
@@ -302,7 +327,7 @@ export function useInspectorForm({
   const commitDraftStep = () => {
     const clean = draftStep.trim();
     if (!clean || checklist.length >= maxChecklistItems) return;
-    setChecklist((prev) => [...prev, clean.slice(0, maxChecklistItemChars)]);
+    setChecklist((prev) => [...prev, clipToVisualWidth(clean, maxChecklistItemVisualUnits)]);
     setDraftStep("");
   };
 
@@ -325,8 +350,11 @@ export function useInspectorForm({
     setTimeMode,
     dueLocal,
     setDueLocal,
+    flexWindowEndLocal,
+    setFlexWindowEndLocal,
     durationMin,
     setDurationMin,
+    setEndTimeInvalid,
     dependsOn,
     setDependsOn,
     ripple,
@@ -360,6 +388,7 @@ export function useInspectorForm({
     maxTitleUnits,
     maxChecklistItems,
     maxChecklistItemChars,
+    maxChecklistItemVisualUnits,
     effectiveChecklist,
     isDirty,
     saveDisabled,

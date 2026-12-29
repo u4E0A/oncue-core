@@ -99,6 +99,8 @@ def suggest_free_slots(
     work_days: tuple[int, ...] = (0, 1, 2, 3, 4),
 ) -> tuple[FreeSlotSuggestion, ...]:
     """Deterministically scan work hours over upcoming days for zero-conflict openings."""
+    if duration_minutes <= 0:
+        return ()
     work_start_min, work_end_min, tz_name = resolve_work_window(prefs, scope)
     tz = ZoneInfo(tz_name)
     local_start = search_from.astimezone(tz)
@@ -108,6 +110,7 @@ def suggest_free_slots(
 
     clamped_start = max(0, min(work_start_min, 24 * 60 - 1))
     clamped_end = max(clamped_start + 1, min(work_end_min, 24 * 60))
+    work_span = clamped_end - clamped_start
 
     primary_days = [
         day_offset
@@ -132,13 +135,25 @@ def suggest_free_slots(
             if rem != 0 or cursor.second != 0 or cursor.microsecond != 0:
                 cursor = cursor.replace(second=0, microsecond=0) + timedelta(minutes=(30 - rem))
 
-            while cursor + duration <= day_end:
-                candidate_end = cursor + duration
-                if not find_overlapping_blocks(cursor, candidate_end, blocks):
-                    suggestions.append(FreeSlotSuggestion(start_at=cursor, end_at=candidate_end))
-                    if len(suggestions) >= max_suggestions:
-                        return tuple(suggestions)
-                    cursor = candidate_end
-                else:
-                    cursor += step
+            if duration_minutes <= work_span:
+                while cursor + duration <= day_end:
+                    candidate_end = cursor + duration
+                    if not find_overlapping_blocks(cursor, candidate_end, blocks):
+                        suggestions.append(FreeSlotSuggestion(start_at=cursor, end_at=candidate_end))
+                        if len(suggestions) >= max_suggestions:
+                            return tuple(suggestions)
+                        cursor = candidate_end
+                    else:
+                        cursor += step
+            else:
+                # Allow long/overnight tasks (> work span) to start within work hours.
+                while cursor < day_end:
+                    candidate_end = cursor + duration
+                    if not find_overlapping_blocks(cursor, candidate_end, blocks):
+                        suggestions.append(FreeSlotSuggestion(start_at=cursor, end_at=candidate_end))
+                        if len(suggestions) >= max_suggestions:
+                            return tuple(suggestions)
+                        cursor = max(day_end, candidate_end)
+                    else:
+                        cursor += step
     return tuple(suggestions)

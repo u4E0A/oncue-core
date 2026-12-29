@@ -2,6 +2,7 @@
 # Do NOT use SQLite or local attachment storage when ONCUE_REDIS_URL is configured.
 #
 # Usage:
+#   ONCUE_SECRET_KEY="$(python3 -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" \
 #   ONCUE_PG_PASSWORD=strong_pg_pw \
 #   ONCUE_S3_ACCESS_KEY_ID=oncueadmin \
 #   ONCUE_S3_SECRET_ACCESS_KEY=strong_s3_pw \
@@ -67,7 +68,7 @@ services:
     environment:
       ONCUE_HOST: 0.0.0.0
       ONCUE_PORT: "8000"
-      ONCUE_SECRET_KEY: ${ONCUE_SECRET_KEY:-replace_with_shared_fernet_key}
+      ONCUE_SECRET_KEY: ${ONCUE_SECRET_KEY:?Set a shared Fernet key via ONCUE_SECRET_KEY}
       ONCUE_DATABASE_URL: postgresql://oncue:${ONCUE_PG_PASSWORD:-oncue_change_me}@postgres:5432/oncue
       ONCUE_BLOB_BACKEND: s3
       ONCUE_S3_ENDPOINT_URL: http://rustfs:9000

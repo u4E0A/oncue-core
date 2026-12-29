@@ -233,6 +233,13 @@ export function formatTimeRange(dueAt: string | null, durationMin: number, timeM
   const eh = String(end.getHours()).padStart(2, "0");
   const em = String(end.getMinutes()).padStart(2, "0");
   if (end.getTime() > nextMidnight.getTime()) {
+    const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+    const dayDiff = Math.round((endDay.getTime() - startDay.getTime()) / 86_400_000);
+    if (dayDiff >= 2) {
+      const zh = t("common.day.nextDayShort") === "次日";
+      return `${sh}:${sm}–+${dayDiff}${zh ? "天" : "d"} ${eh}:${em}`;
+    }
     return `${sh}:${sm}–${t("common.day.nextDayShort")} ${eh}:${em}`;
   }
   if (durationMin === 60) return `${sh}:${sm}`;
@@ -433,14 +440,15 @@ export function projectIntervalToDaySegments<T>(params: {
     const continuesAfter = endMs > nextMidnight.getTime();
     const startMin = continuesBefore ? 0 : cursor.getHours() * 60 + cursor.getMinutes();
     const segEndDate = continuesAfter ? nextMidnight : end;
+    const elapsedMin = Math.max(1, Math.round((segEndDate.getTime() - cursor.getTime()) / 60_000));
+    const wallEndMin = segEndDate.getHours() * 60 + segEndDate.getMinutes();
     const endMin = continuesAfter
       ? 1440
-      : Math.max(
-          startMin + 1,
-          segEndDate.getTime() === nextMidnight.getTime()
-            ? 1440
-            : segEndDate.getHours() * 60 + segEndDate.getMinutes()
-        );
+      : segEndDate.getTime() === nextMidnight.getTime()
+        ? 1440
+        : wallEndMin > startMin
+          ? wallEndMin
+          : Math.min(1440, startMin + elapsedMin);
     out.push({
       segmentKey: `${id}@${dayKey}`,
       itemId: id,
@@ -458,7 +466,7 @@ export function projectIntervalToDaySegments<T>(params: {
 }
 
 export function projectTaskToDaySegments(task: TaskCard): DayTimeSegment<TaskCard>[] {
-  if (!task.due_at || task.time_mode === "FLEXIBLE") return [];
+  if (!task.due_at || task.time_mode !== "EXACT") return [];
   const start = new Date(task.due_at);
   if (Number.isNaN(start.getTime())) return [];
   const end = new Date(start.getTime() + Math.max(1, task.duration_minutes) * 60_000);
@@ -626,7 +634,7 @@ export function getTaskTimingStatus(
   }
   const startMs = new Date(task.due_at).getTime();
   if (Number.isNaN(startMs)) return null;
-  const endMs = startMs + Math.max(15, task.duration_minutes) * 60_000;
+  const endMs = startMs + Math.max(1, task.duration_minutes) * 60_000;
   if (nowMs >= endMs) {
     return { kind: "overdue", text: t("common.timing.overdue"), cls: "bg-[#FFFBEB] text-[#B45309]" };
   }

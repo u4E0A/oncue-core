@@ -73,6 +73,9 @@ class ScopeService:
     def _is_org_admin_for_scope(uow: UnitOfWork, scope: Scope | None, user_id: str | None) -> bool:
         if scope is None or not scope.organization_id or not user_id:
             return False
+        org = uow.organizations.get(scope.organization_id)
+        if org is None or org.status != "active":
+            return False
         org_mem = uow.organizations.get_member(scope.organization_id, user_id)
         return org_mem is not None and org_mem.status == "active" and org_mem.role in {"OWNER", "ADMIN"}
 
@@ -311,6 +314,7 @@ class ScopeService:
         unique_aliases: list[str] | None = None,
         claim_shadow_user_id: str | None = None,
         role: ScopeRole = "MEMBER",
+        expected_organization_id: str | None = None,
     ) -> tuple[Literal["joined", "pending"], ScopeMember | None, ScopeInvite | None, int, list[DomainEvent]]:
         """Add registered account respecting org-inside roster vs org-outside privacy policy."""
         ensure_permission(principal, "scopes:admin", scope_id=scope_id)
@@ -325,10 +329,23 @@ class ScopeService:
 
         now = self._clock.now()
         with self._uow() as uow:
+            if expected_organization_id is not None:
+                org = uow.organizations.get(expected_organization_id)
+                if org is None:
+                    raise NotFoundError(t("org.not_found"))
+                if org.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
             uow.scopes.lock_scope(scope_id)
             scope = uow.scopes.get_scope(scope_id)
-            if scope is None:
-                raise NotFoundError(t("scope.not_found", scope_id=scope_id))
+            if scope is None or (
+                expected_organization_id is not None
+                and scope.organization_id != expected_organization_id
+            ):
+                raise NotFoundError(
+                    t("scope.not_found_plain")
+                    if expected_organization_id is not None
+                    else t("scope.not_found", scope_id=scope_id)
+                )
             actor_member = uow.scopes.get_member(scope_id, principal.user_id)
             is_org_admin = self._is_org_admin_for_scope(uow, scope, principal.user_id)
             if not is_org_admin and (actor_member is None or actor_member.role not in {"OWNER", "ADMIN"}):

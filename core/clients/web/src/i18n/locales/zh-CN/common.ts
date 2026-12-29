@@ -98,7 +98,7 @@ const commonZh = {
   "common.validate.titleRequired": "请输入任务标题",
   "common.validate.titleTooLong": "标题过长，请精简至 {maxUnits} 个字符以内（约 15 个汉字）",
   "common.validate.checklistMaxItems": "执行步骤最多 {maxItems} 项",
-  "common.validate.checklistItemTooLong": "每项执行步骤不能超过 {maxChars} 个字",
+  "common.validate.checklistItemTooLong": "每项执行步骤不能超过 {maxChars} 个字（≤ {maxUnits} 字符宽）",
   "common.validate.deliverableTooLong": "交付物说明不可超过 {maxChars} 字",
 
   // --- Shared domain labels ---

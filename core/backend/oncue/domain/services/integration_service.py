@@ -41,9 +41,11 @@ from oncue.domain.services.common import (
     emit_domain_event,
     generate_raw_token,
     hash_token_sha256,
+    normalize_utc_or_aware,
     require_scope_access,
     resolve_user_locale,
 )
+from oncue.domain.services.task_support import sync_time_block
 
 
 class WebhookService:
@@ -185,7 +187,7 @@ class BridgeService:
         deliverable: str | None = None,
         peer_endpoint_url: str | None = None,
     ) -> tuple[FederationBridge, TaskCard, str]:
-        ensure_permission(principal, "bridges:manage")
+        ensure_permission(principal, "bridges:manage", scope_id=scope_id)
         if not principal.user_id:
             raise ValidationError(t("integ.bridge_user_required"))
         if is_personal_scope(scope_id):
@@ -199,6 +201,8 @@ class BridgeService:
                 if not clean_peer_url.startswith(("http://", "https://")):
                     raise ValidationError(t("integ.bridge_url_scheme"))
         now = self._clock.now()
+        if due_at is not None:
+            due_at = normalize_utc_or_aware(due_at, now)
 
         with self._uow() as uow:
             require_scope_access(
@@ -227,6 +231,7 @@ class BridgeService:
                 updated_at=now,
             )
             uow.tasks.create_task(contract_task)
+            sync_time_block(uow, contract_task)
 
             bridge = FederationBridge(
                 bridge_id=bridge_id,
@@ -243,9 +248,11 @@ class BridgeService:
             return bridge, contract_task, raw_token
 
     def list_bridges(self, principal: Principal, scope_id: str) -> list[FederationBridge]:
-        ensure_permission(principal, "bridges:manage")
+        ensure_permission(principal, "bridges:manage", scope_id=scope_id)
         with self._uow() as uow:
-            require_scope_access(uow, principal, scope_id, write=False, require_exists=False)
+            require_scope_access(
+                uow, principal, scope_id, write=True, require_exists=False, not_found_message=t("integ.bridge_scope_not_found")
+            )
             return uow.bridges.list_bridges_for_scope(scope_id)
 
     def apply_inbound_sync(
@@ -308,6 +315,7 @@ class BridgeService:
             task.version += 1
             task.updated_at = now
             uow.tasks.update_task(task, expected_version=prev_ver)
+            sync_time_block(uow, task)
             if task.due_at != prev_due_at or task.state not in {TaskState.READY, TaskState.PENDING_CONFIRM}:
                 uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
             if task.state != TaskState.READY:
@@ -355,20 +363,25 @@ class CalendarService:
         ensure_permission(principal, "tasks:write")
         if not principal.user_id:
             raise ValidationError(t("integ.calendar_user_required"))
+        now = self._clock.now()
         prefix = f"ext:{source_calendar_id}:"
-        blocks = [
-            TimeBlock(
-                block_id=f"blk_{prefix}{s.external_event_id}",
-                user_id=principal.user_id,
-                source_type="external_cal",
-                source_id=f"{prefix}{s.external_event_id}",
-                start_at=s.start_at,
-                end_at=s.end_at,
-                rigidity=s.default_rigidity,
+        blocks: list[TimeBlock] = []
+        for s in slots:
+            start_at = normalize_utc_or_aware(s.start_at, now)
+            end_at = normalize_utc_or_aware(s.end_at, now)
+            if end_at <= start_at:
+                continue
+            blocks.append(
+                TimeBlock(
+                    block_id=f"blk_{prefix}{s.external_event_id}",
+                    user_id=principal.user_id,
+                    source_type="external_cal",
+                    source_id=f"{prefix}{s.external_event_id}",
+                    start_at=start_at,
+                    end_at=end_at,
+                    rigidity=s.default_rigidity,
+                )
             )
-            for s in slots
-            if s.end_at > s.start_at
-        ]
         with self._uow() as uow:
             uow.availability.replace_external_calendar_blocks(principal.user_id, prefix, blocks)
             uow.commit()

@@ -89,7 +89,7 @@ const MEMBERS_MAP: Record<string, ScopeMember> = {
     username: "ajie",
     display_name: "阿杰",
     unique_aliases: [],
-    status: "SHADOW",
+    status: "ACTIVE",
     role: "MEMBER",
   },
 };

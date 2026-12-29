@@ -148,7 +148,7 @@ def reconcile_negotiation_proposal(
 
     resolved_duration: int | None = None
     if proposed_duration_minutes is not None:
-        resolved_duration = max(15, min(MAX_TASK_DURATION_MINUTES, int(proposed_duration_minutes)))
+        resolved_duration = max(1, min(MAX_TASK_DURATION_MINUTES, int(proposed_duration_minutes)))
 
     resolved_deliverable: str | None = None
     if proposed_deliverable is not None:

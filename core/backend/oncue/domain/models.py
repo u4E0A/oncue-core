@@ -76,7 +76,9 @@ class RebalanceStatus(StrEnum):
     WITHDRAWN = "WITHDRAWN"
 
 
-SUBSTANTIVE_FIELDS: frozenset[str] = frozenset({"title", "checklist", "deliverable", "due_at", "depends_on"})
+SUBSTANTIVE_FIELDS: frozenset[str] = frozenset(
+    {"title", "checklist", "deliverable", "due_at", "duration_minutes", "depends_on"}
+)
 
 MAX_TITLE_CHARS = 15
 MAX_TITLE_VISUAL_UNITS = 30

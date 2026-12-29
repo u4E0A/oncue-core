@@ -10,6 +10,7 @@ export {
   formatLimitBytes,
   formatRetryAfterHint,
   getStoredToken,
+  NON_SESSION_401_CODES,
   notifyUnauthorized,
   parseApiProblemResponse,
   parseRetryAfterSeconds,

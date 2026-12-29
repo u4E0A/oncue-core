@@ -2,13 +2,18 @@ import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, CheckCircle2, MessageSquare, Sparkles, X } from "lucide-react";
 import { formatIntlList, useT } from "../i18n";
+import { useEndTimeDraft } from "../hooks/useEndTimeDraft";
 import { api, formatFriendlyError } from "../lib/api";
 import {
+  buildDurationOptions,
+  formatMinutesHHMM,
   fromDatetimeLocalValue,
   MAX_TASK_DURATION_MINUTES,
+  taskCrossesLocalMidnight,
   toDatetimeLocalValue,
 } from "../lib/dateUtils";
 import { getTaskLimits, normalizeChecklistLines } from "../lib/taskValidation";
+import { visualWidth } from "../lib/textWidth";
 import type {
   RippleImpact,
   ScopeMember,
@@ -70,6 +75,25 @@ export function TaskNegotiateDialog({
   const [summaryForRecipient, setSummaryForRecipient] = useState("");
   const [dueLocal, setDueLocal] = useState("");
   const [durationMin, setDurationMin] = useState<string>("");
+  const parsedNegDur = Math.max(
+    1,
+    Math.min(MAX_TASK_DURATION_MINUTES, Math.round(Number(durationMin) || task?.duration_minutes || 60))
+  );
+  const negEndDraft = useEndTimeDraft({
+    dueLocal,
+    durationMin: parsedNegDur,
+    active: open && Boolean(dueLocal),
+    onDurationChange: (m) => setDurationMin(String(m)),
+    rangeErrorText: t("workspace.composer.endTimeRangeErr"),
+    resetKey: `${task?.task_id ?? ""}:${open ? "open" : "closed"}`,
+  });
+  const negDueIso = fromDatetimeLocalValue(dueLocal);
+  const negIsOvernight = Boolean(negDueIso) && taskCrossesLocalMidnight(negDueIso, parsedNegDur);
+  const negEndObj = negEndDraft.derived ? new Date(negEndDraft.derived) : null;
+  const negEndClock =
+    negEndObj && !Number.isNaN(negEndObj.getTime())
+      ? formatMinutesHHMM(negEndObj.getHours() * 60 + negEndObj.getMinutes())
+      : "";
   const [deliverable, setDeliverable] = useState("");
   const [checklistText, setChecklistText] = useState("");
   const [suggestedAssigneeId, setSuggestedAssigneeId] = useState("");
@@ -242,7 +266,11 @@ export function TaskNegotiateDialog({
       }
       const parsedDur = Number(durationMin);
       if (durationMin && !Number.isNaN(parsedDur) && parsedDur !== task.duration_minutes) {
-        changes.duration_minutes = Math.max(15, Math.min(MAX_TASK_DURATION_MINUTES, Math.round(parsedDur)));
+        changes.duration_minutes = Math.max(1, Math.min(MAX_TASK_DURATION_MINUTES, Math.round(parsedDur)));
+      }
+      if (negEndDraft.error) {
+        pushToast({ message: negEndDraft.error, tone: "warn" });
+        return;
       }
       const limits = getTaskLimits();
       const cleanDeliv = deliverable.trim();
@@ -264,10 +292,11 @@ export function TaskNegotiateDialog({
         });
         return;
       }
-      if (rawChecklistLines.some((line) => line.length > limits.maxChecklistItemChars)) {
+      if (rawChecklistLines.some((line) => visualWidth(line) > limits.maxChecklistItemVisualUnits)) {
         pushToast({
           message: t("common.validate.checklistItemTooLong", {
             maxChars: limits.maxChecklistItemChars,
+            maxUnits: limits.maxChecklistItemVisualUnits,
           }),
           tone: "warn",
         });
@@ -529,7 +558,10 @@ export function TaskNegotiateDialog({
                         <input
                           type="datetime-local"
                           value={dueLocal}
-                          onChange={(e) => setDueLocal(e.target.value)}
+                          onChange={(e) => {
+                            negEndDraft.reset();
+                            setDueLocal(e.target.value);
+                          }}
                           className="cue-field font-mono-num rounded-lg px-2.5 py-1.5 text-xs"
                         />
                       </label>
@@ -537,17 +569,56 @@ export function TaskNegotiateDialog({
                         <span className="text-[11px] text-[#64748B]">
                           {t("inspector.dialog.durationLabel")}
                         </span>
-                        <input
-                          type="number"
-                          min={15}
-                          max={MAX_TASK_DURATION_MINUTES}
-                          step={15}
-                          value={durationMin}
-                          onChange={(e) => setDurationMin(e.target.value)}
-                          className="cue-field font-mono-num rounded-lg px-2.5 py-1.5 text-xs"
-                        />
+                        <div className="flex gap-1.5">
+                          <input
+                            type="number"
+                            min={1}
+                            max={MAX_TASK_DURATION_MINUTES}
+                            step={15}
+                            value={durationMin}
+                            onChange={(e) => {
+                              negEndDraft.reset();
+                              setDurationMin(e.target.value);
+                            }}
+                            className="cue-field font-mono-num min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs"
+                          />
+                          <CueSelect
+                            ariaLabel={t("workspace.composer.durationAria")}
+                            size="sm"
+                            value={String(parsedNegDur)}
+                            onValueChange={(v) => {
+                              negEndDraft.reset();
+                              setDurationMin(v);
+                            }}
+                            options={buildDurationOptions(parsedNegDur)}
+                          />
+                        </div>
                       </label>
                     </div>
+                    {dueLocal && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="cue-field flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5">
+                          <span className="shrink-0 text-[11px] text-[#64748B]">
+                            {t("workspace.composer.endTimeLabel")}
+                          </span>
+                          <input
+                            type="datetime-local"
+                            aria-label={t("workspace.composer.endTimeAria")}
+                            value={negEndDraft.value}
+                            onChange={(e) => negEndDraft.onChange(e.target.value)}
+                            className="font-mono-num min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] outline-none"
+                          />
+                        </div>
+                        {negIsOvernight && negEndClock && (
+                          <span className="rounded-md border border-[#A5F3FC] bg-[#ECFEFF] px-2 py-1 text-[11px] font-medium text-[#0E7490]">
+                            {t("workspace.composer.overnightBadge", { time: negEndClock })}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {negEndDraft.error && (
+                      <p className="text-[11px] text-[#BE123C]">{negEndDraft.error}</p>
+                    )}
 
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       <label className="flex flex-col gap-1">

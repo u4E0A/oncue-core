@@ -70,7 +70,14 @@ export const integrationsApi = {
 
   listWebhooks: () =>
     request<{
-      items: Array<{ webhook_id: string; url: string; events: string[]; active: boolean }>;
+      items: Array<{
+        webhook_id: string;
+        scope_id: string | null;
+        url: string;
+        events: string[];
+        active: boolean;
+        created_at: string | null;
+      }>;
     }>("/api/v1/webhooks"),
   createWebhook: (payload: { url: string; events: string[]; scope_id?: string | null }) =>
     request<{ webhook: { webhook_id: string }; secret: string }>("/api/v1/webhooks", {

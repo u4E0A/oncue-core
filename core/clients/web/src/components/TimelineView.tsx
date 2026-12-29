@@ -8,6 +8,8 @@ import {
   formatDayHeading,
   getTaskTimingStatus,
   groupTasksByDay,
+  projectTaskToDaySegments,
+  toLocalDateKey,
 } from "../lib/dateUtils";
 import type { Scope, ScopeMember, TaskAction, TaskCard } from "../lib/types";
 import { useMinuteClock } from "../hooks/useMinuteClock";
@@ -63,14 +65,42 @@ export function TimelineView({
   const [crossPulseKey, setCrossPulseKey] = useState(0);
 
   const groups = groupTasksByDay(tasks);
-  const hasToday = groups.some((g) => formatDayHeading(g.dayKey).isToday);
+  const todayKey = toLocalDateKey(new Date(nowMs));
+  const overnightCarryovers = tasks.filter((t) => {
+    if (
+      !t.due_at ||
+      t.time_mode !== "EXACT" ||
+      t.state === "DONE" ||
+      t.state === "CANCELLED_NOTICE"
+    ) {
+      return false;
+    }
+    if (toLocalDateKey(new Date(t.due_at)) >= todayKey) return false;
+    return projectTaskToDaySegments(t).some((s) => s.dayKey === todayKey);
+  });
+  const effectiveGroups =
+    overnightCarryovers.length === 0
+      ? groups
+      : groups.some((g) => g.dayKey === todayKey)
+        ? groups.map((g) =>
+            g.dayKey === todayKey ? { ...g, items: [...overnightCarryovers, ...g.items] } : g
+          )
+        : [
+            { dayKey: todayKey, items: overnightCarryovers },
+            ...groups,
+          ].sort((a, b) => {
+            if (a.dayKey === "TBD") return 1;
+            if (b.dayKey === "TBD") return -1;
+            return a.dayKey.localeCompare(b.dayKey);
+          });
+  const hasToday = effectiveGroups.some((g) => formatDayHeading(g.dayKey).isToday);
   const overdueMovableAll = tasks.filter(
     (t) =>
       getTaskTimingStatus(t, nowMs)?.kind === "overdue" &&
       canQuickRescheduleTask(t, currentUserId, membersMap)
   );
 
-  const todayGroup = groups.find((g) => formatDayHeading(g.dayKey).isToday);
+  const todayGroup = effectiveGroups.find((g) => formatDayHeading(g.dayKey).isToday);
   const currentTodaySplit = todayGroup
     ? todayGroup.items.findIndex((t) => {
         if (!t.due_at || t.time_mode === "TBD") return true;
@@ -120,7 +150,7 @@ export function TimelineView({
         />
       )}
 
-      {groups.length === 0 ? (
+      {effectiveGroups.length === 0 ? (
         <div className="cue-paper-dots flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] px-6 py-14 text-center">
           <p className="text-sm font-medium text-[#0F172A]">{t("workspace.timeline.emptyTitle")}</p>
           <p className="mt-1 text-xs text-[#64748B]">{t("workspace.timeline.emptyDesc")}</p>
@@ -134,8 +164,11 @@ export function TimelineView({
           </button>
         </div>
       ) : (
-        groups.map((grp) => {
+        effectiveGroups.map((grp) => {
           const heading = formatDayHeading(grp.dayKey);
+          const carryoverIds = new Set(
+            heading.isToday ? overnightCarryovers.map((c) => c.task_id) : []
+          );
           const nowSplitIdx = heading.isToday
             ? grp.items.findIndex((t) => {
                 if (!t.due_at || t.time_mode === "TBD") return true;
@@ -146,7 +179,7 @@ export function TimelineView({
           const overdueMovableForNeedle = heading.isToday ? overdueMovableAll : [];
 
           type TimelineEntry =
-            | { kind: "task"; key: string; task: TaskCard }
+            | { kind: "task"; key: string; task: TaskCard; continuedFromPrev: boolean }
             | { kind: "now"; key: string };
 
           const entries: TimelineEntry[] = [];
@@ -154,7 +187,12 @@ export function TimelineView({
             if (heading.isToday && nowSplitIdx === idx) {
               entries.push({ kind: "now", key: "__now_cue__" });
             }
-            entries.push({ kind: "task", key: t.task_id, task: t });
+            entries.push({
+              kind: "task",
+              key: `${grp.dayKey}:${t.task_id}`,
+              task: t,
+              continuedFromPrev: carryoverIds.has(t.task_id),
+            });
           });
           if (heading.isToday && nowSplitIdx === -1) {
             entries.push({ kind: "now", key: "__now_cue__" });
@@ -214,13 +252,14 @@ export function TimelineView({
                           task={entry.task}
                           scope={scopesById[entry.task.scope_id]}
                           allTasksById={allTasksById}
-                          allDayTasks={grp.items}
+                          allDayTasks={tasks}
                           membersMap={membersMap}
                           currentUserId={currentUserId}
                           showAssignee={showAssignee}
                           nowMs={nowMs}
                           isFirstInGroup={entryIdx === 0}
                           isLastInGroup={entryIdx === entries.length - 1}
+                          continuedFromPrev={entry.continuedFromPrev}
                           onAction={onAction}
                           onQuickReschedule={onQuickReschedule}
                           onMoveToFlexible={onMoveToFlexible}

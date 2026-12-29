@@ -69,15 +69,25 @@ class DomainTools:
         to_at: datetime,
         duration_minutes: int = 60,
     ) -> dict[str, Any]:
+        from datetime import timedelta
+
         with self._uow_factory() as uow:
             scope = uow.scopes.get_scope(scope_id)
             blocks = uow.availability.list_blocks_for_user(member_uid, from_at=from_at, to_at=to_at)
             sanitized = sanitize_time_blocks(blocks)
+            slot_end = max(to_at, from_at + timedelta(days=8))
+            slot_blocks = (
+                blocks
+                if slot_end <= to_at
+                else uow.availability.list_blocks_for_user(
+                    member_uid, from_at=from_at - timedelta(days=1), to_at=slot_end
+                )
+            )
             prefs = uow.users.get_preferences(member_uid)
             suggestions = suggest_free_slots(
                 search_from=from_at,
                 duration_minutes=duration_minutes,
-                blocks=blocks,
+                blocks=slot_blocks,
                 prefs=prefs,
                 scope=scope,
             )
@@ -116,7 +126,9 @@ class DomainTools:
 
                 end_dt = due_dt + timedelta(minutes=dur)
                 blocks = uow.availability.list_blocks_for_user(
-                    uid, from_at=due_dt - timedelta(days=1), to_at=end_dt + timedelta(days=1)
+                    uid,
+                    from_at=due_dt - timedelta(days=1),
+                    to_at=max(end_dt + timedelta(days=1), due_dt + timedelta(days=8)),
                 )
                 overlaps = find_overlapping_blocks(due_dt, end_dt, blocks)
                 hard = [b for b in overlaps if b.rigidity.value == "HARD_LOCK"]

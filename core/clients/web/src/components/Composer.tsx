@@ -133,6 +133,7 @@ export function Composer({
   const [qTitle, setQTitle] = useState("");
   const [qChecklist, setQChecklist] = useState("");
   const [qDueLocal, setQDueLocal] = useState("");
+  const [qFlexEndLocal, setQFlexEndLocal] = useState("");
   const [qTimeMode, setQTimeMode] = useState<"EXACT" | "FLEXIBLE" | "TBD">("TBD");
   const [qDuration, setQDuration] = useState<number>(60);
   const [qRigidity, setQRigidity] = useState<"NEGOTIABLE" | "HARD_LOCK">("NEGOTIABLE");
@@ -171,9 +172,12 @@ export function Composer({
       setQAssignee(item.assignee_id);
     }
     setQTimeMode(item.time_mode);
+    if (item.duration_minutes > 0) {
+      setQDuration(item.duration_minutes);
+    }
     if (item.time_mode === "EXACT" && item.due_at) {
       setQDueLocal(toDatetimeLocalValue(item.due_at));
-    } else if (item.time_mode !== "EXACT") {
+    } else {
       setQDueLocal("");
     }
   };
@@ -400,14 +404,15 @@ export function Composer({
     }
     quickPrefilledFromDraftRef.current = true;
     const isPrivate = /^\/(private|私事)(?=\s|$)/i.test(raw);
-    if (isPrivate) {
-      const personal = scopes.find((s) => s.effective_tier === "PERSONAL");
-      if (personal) setTargetScope(personal.scope_id);
+    const personal = isPrivate ? scopes.find((s) => s.effective_tier === "PERSONAL") : undefined;
+    const nextTargetScope = personal ? personal.scope_id : targetScope;
+    if (personal) {
+      setTargetScope(personal.scope_id);
     }
     let cleaned = raw.replace(/^\/(assign|private|notes|batch|plan|安排|私事|纪要|批量|规划)\s*/i, "");
     let matchedMemberId = currentUserId;
     const mention = cleaned.match(/@([^\s@]+)/);
-    if (mention && !targetScope.startsWith("personal/")) {
+    if (mention && !isPrivate && !nextTargetScope.startsWith("personal/")) {
       const tok = mention[1].toLowerCase();
       const matched = scopeMembers.find(
         (m) =>
@@ -445,6 +450,8 @@ export function Composer({
         deliverable: cleanDeliverable || null,
         assignee_id: targetScope.startsWith("personal/") ? currentUserId : qAssignee || currentUserId,
         due_at: qTimeMode === "EXACT" && qDueLocal ? new Date(qDueLocal).toISOString() : null,
+        flex_window_end:
+          qTimeMode === "FLEXIBLE" && qFlexEndLocal ? new Date(qFlexEndLocal).toISOString() : null,
         time_mode: qTimeMode,
         duration_minutes: qDuration,
         rigidity: qRigidity,
@@ -455,6 +462,7 @@ export function Composer({
       setQChecklist("");
       setQDeliverable("");
       setQDueLocal("");
+      setQFlexEndLocal("");
       setQTimeMode("TBD");
       setQDuration(60);
       setQRigidity("NEGOTIABLE");
@@ -535,7 +543,12 @@ export function Composer({
   const activeStage = liveStage?.stage || (submitting ? "starting" : null);
   const isWaitingStage = Boolean(activeStage);
   const llmDisabledUpfront = capabilities?.llm_configured === false;
-  const { maxChecklistItems, maxChecklistItemChars } = getTaskLimits(capabilities);
+  const {
+    maxTitleUnits,
+    maxChecklistItems,
+    maxChecklistItemChars,
+    maxChecklistItemVisualUnits,
+  } = getTaskLimits(capabilities);
 
   useEffect(() => {
     if (!isWaitingStage) {
@@ -812,12 +825,16 @@ export function Composer({
                 setQTitle={setQTitle}
                 qChecklist={qChecklist}
                 setQChecklist={setQChecklist}
+                maxTitleUnits={maxTitleUnits}
                 maxChecklistItems={maxChecklistItems}
                 maxChecklistItemChars={maxChecklistItemChars}
+                maxChecklistItemVisualUnits={maxChecklistItemVisualUnits}
                 qTimeMode={qTimeMode}
                 setQTimeMode={setQTimeMode}
                 qDueLocal={qDueLocal}
                 setQDueLocal={setQDueLocal}
+                qFlexEndLocal={qFlexEndLocal}
+                setQFlexEndLocal={setQFlexEndLocal}
                 qDuration={qDuration}
                 setQDuration={setQDuration}
                 qAssignee={qAssignee}

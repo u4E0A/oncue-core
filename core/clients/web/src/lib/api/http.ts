@@ -310,8 +310,16 @@ const AUTH_EXEMPT_401_PATHS = new Set([
   "/api/v1/auth/reset-password",
   "/api/v1/auth/forgot-password",
   "/api/v1/auth/verify-email",
+  "/api/v1/auth/change-password",
   "/api/v1/auth/me",
   "/api/v1/me",
+]);
+
+export const NON_SESSION_401_CODES = new Set([
+  "INVALID_PASSWORD",
+  "PASSWORD_CONFIRM_REQUIRED",
+  "PASSWORD_CONFIRMATION_REQUIRED",
+  "ADMIN_STEP_UP_REQUIRED",
 ]);
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -332,10 +340,16 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     credentials: "include",
   });
   if (!resp.ok) {
-    if (resp.status === 401 && !AUTH_EXEMPT_401_PATHS.has(path.split("?")[0])) {
+    const problem = await parseApiProblemResponse(resp, t("common.err.requestFailed"));
+    const pathOnly = path.split("?")[0];
+    if (
+      resp.status === 401 &&
+      !AUTH_EXEMPT_401_PATHS.has(pathOnly) &&
+      !NON_SESSION_401_CODES.has(problem.code)
+    ) {
       notifyUnauthorized();
     }
-    throw await parseApiProblemResponse(resp, t("common.err.requestFailed"));
+    throw problem;
   }
   if (resp.status === 204) return undefined as T;
   return (await resp.json()) as T;

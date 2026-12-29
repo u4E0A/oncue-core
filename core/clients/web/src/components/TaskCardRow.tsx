@@ -30,6 +30,7 @@ interface TaskCardRowProps {
   nowMs?: number;
   isFirstInGroup?: boolean;
   isLastInGroup?: boolean;
+  continuedFromPrev?: boolean;
   onAction: (
     task: TaskCard,
     action: TaskAction,
@@ -50,6 +51,7 @@ export function TaskCardRow({
   nowMs,
   isFirstInGroup = true,
   isLastInGroup = true,
+  continuedFromPrev = false,
   onAction,
   onQuickReschedule,
   onMoveToFlexible,
@@ -202,6 +204,7 @@ export function TaskCardRow({
             >
               <div className="mb-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#64748B]">
                 <span className="font-semibold" style={{ color: accent }}>
+                  {continuedFromPrev ? `↳ ${t("workspace.week.continuedFromPrev")} · ` : ""}
                   {scope?.effective_tier === "PERSONAL"
                     ? t("workspace.toolbar.personalShort")
                     : scope?.name || task.scope_id}

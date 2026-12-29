@@ -3,8 +3,13 @@ import { motion } from "motion/react";
 import { ChevronDown, ChevronUp, Plus } from "lucide-react";
 import { formatIntlDate, useT } from "../i18n";
 import {
+  buildDurationOptions,
+  computeDurationFromLocalRange,
+  computeEndDatetimeLocal,
+  formatMinutesHHMM,
   fromDatetimeLocalValue,
   getTomorrowAtHourDate,
+  taskCrossesLocalMidnight,
   toDatetimeLocalValue,
 } from "../lib/dateUtils";
 import { useGestureCoach } from "../lib/gestureCoach";
@@ -39,6 +44,7 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
   );
   const [expandedDetailIds, setExpandedDetailIds] = useState<Set<string>>(() => new Set());
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [endDrafts, setEndDrafts] = useState<Record<string, { value: string; error: string | null }>>({});
   const { busy: committing, run: runCommit } = useAsyncRunner(t("workspace.review.commitFailed"));
   const spanRefs = useRef<Record<string, HTMLSpanElement | null>>({});
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -122,7 +128,9 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
   };
 
   const hasInvalidDraft = drafts.some(
-    (d) => validateTaskFields({ title: d.title, checklist: d.checklist }) !== null
+    (d) =>
+      validateTaskFields({ title: d.title, checklist: d.checklist }) !== null ||
+      Boolean(endDrafts[d.draft_id]?.error)
   );
 
   const handleConfirmSubmit = async () => {
@@ -349,14 +357,98 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                       ]}
                     />
 
-                    {d.time_mode === "EXACT" && (
+                    {d.time_mode === "EXACT" && (() => {
+                      const dueLocal = toDatetimeLocalValue(d.exact_datetime);
+                      const dur = d.duration_minutes > 0 ? d.duration_minutes : 60;
+                      const derivedEnd = computeEndDatetimeLocal(dueLocal, dur);
+                      const endState = endDrafts[d.draft_id];
+                      const endValue = endState?.value ?? derivedEnd;
+                      const isOvernight = taskCrossesLocalMidnight(d.exact_datetime, dur);
+                      const endObj = derivedEnd ? new Date(derivedEnd) : null;
+                      const endClock =
+                        endObj && !Number.isNaN(endObj.getTime())
+                          ? formatMinutesHHMM(endObj.getHours() * 60 + endObj.getMinutes())
+                          : "";
+                      return (
+                        <>
+                          <input
+                            type="datetime-local"
+                            aria-label={t("workspace.review.editTimeAria", { title: d.title })}
+                            value={dueLocal}
+                            onChange={(e) => {
+                              setEndDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[d.draft_id];
+                                return next;
+                              });
+                              updateDraft(d.draft_id, {
+                                exact_datetime: fromDatetimeLocalValue(e.target.value),
+                              });
+                            }}
+                            className="cue-field font-mono-num rounded px-2 py-0.5 text-[11px]"
+                          />
+                          <CueSelect
+                            ariaLabel={t("workspace.composer.durationAria")}
+                            size="sm"
+                            variant="subtle"
+                            value={String(dur)}
+                            onValueChange={(v) => {
+                              setEndDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[d.draft_id];
+                                return next;
+                              });
+                              updateDraft(d.draft_id, { duration_minutes: Number(v) });
+                            }}
+                            options={buildDurationOptions(dur)}
+                          />
+                          {dueLocal && (
+                            <input
+                              type="datetime-local"
+                              aria-label={t("workspace.composer.endTimeAria")}
+                              value={endValue}
+                              onChange={(e) => {
+                                const nextVal = e.target.value;
+                                const nextDur = computeDurationFromLocalRange(dueLocal, nextVal);
+                                if (nextDur === null) {
+                                  setEndDrafts((prev) => ({
+                                    ...prev,
+                                    [d.draft_id]: {
+                                      value: nextVal,
+                                      error: t("workspace.composer.endTimeRangeErr"),
+                                    },
+                                  }));
+                                  return;
+                                }
+                                setEndDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[d.draft_id];
+                                  return next;
+                                });
+                                updateDraft(d.draft_id, { duration_minutes: nextDur });
+                              }}
+                              className="cue-field font-mono-num rounded px-2 py-0.5 text-[11px]"
+                            />
+                          )}
+                          {isOvernight && endClock && (
+                            <span className="rounded border border-[#A5F3FC] bg-[#ECFEFF] px-1.5 py-0.5 text-[10px] font-medium text-[#0E7490]">
+                              {t("workspace.composer.overnightBadge", { time: endClock })}
+                            </span>
+                          )}
+                          {endState?.error && (
+                            <span className="text-[10px] text-[#BE123C]">{endState.error}</span>
+                          )}
+                        </>
+                      );
+                    })()}
+                    {d.time_mode === "FLEXIBLE" && (
                       <input
                         type="datetime-local"
-                        aria-label={t("workspace.review.editTimeAria", { title: d.title })}
-                        value={toDatetimeLocalValue(d.exact_datetime)}
+                        aria-label={t("workspace.composer.endTimeAria")}
+                        value={toDatetimeLocalValue(d.flex_window_end ?? null)}
                         onChange={(e) =>
                           updateDraft(d.draft_id, {
-                            exact_datetime: fromDatetimeLocalValue(e.target.value),
+                            flex_window_end: fromDatetimeLocalValue(e.target.value),
                           })
                         }
                         className="cue-field font-mono-num rounded px-2 py-0.5 text-[11px]"

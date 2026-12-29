@@ -10,9 +10,11 @@ export type DeveloperTokenItem = ApiTokenItem;
 
 export interface DeveloperWebhookItem {
   webhook_id: string;
+  scope_id?: string | null;
   url: string;
   events: string[];
   active: boolean;
+  created_at?: string | null;
 }
 
 interface DeveloperTabProps {
@@ -81,6 +83,7 @@ export function DeveloperTab({
       <DeveloperWebhooksSection
         webhooks={webhooks}
         setWebhooks={setWebhooks}
+        scopes={scopes}
         onCopyText={onCopyText}
       />
 

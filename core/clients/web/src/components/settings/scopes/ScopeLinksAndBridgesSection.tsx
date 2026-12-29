@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useT } from "../../../i18n";
-import { api, formatFriendlyError } from "../../../lib/api";
+import { api, formatFriendlyError, validateHttpUrlInput } from "../../../lib/api";
+import { fromDatetimeLocalValue } from "../../../lib/dateUtils";
+import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../../../lib/textWidth";
 import type { Scope, ScopeTier } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
 import { CueSelect } from "../../ui/CueSelect";
@@ -35,7 +37,43 @@ export function ScopeLinksAndBridgesSection({
   >([]);
   const [linkTargetScope, setLinkTargetScope] = useState("");
   const [linkTier, setLinkTier] = useState<ScopeTier>("SCOPED");
+  const [bridges, setBridges] = useState<
+    Array<{
+      bridge_id: string;
+      contract_task_id: string;
+      peer_endpoint_url: string | null;
+      status: string;
+      created_at: string | null;
+    }>
+  >([]);
   const [bridgeTitle, setBridgeTitle] = useState("");
+  const [bridgeDeliverable, setBridgeDeliverable] = useState("");
+  const [bridgeDueLocal, setBridgeDueLocal] = useState("");
+  const [bridgePeerUrl, setBridgePeerUrl] = useState("");
+
+  useEffect(() => {
+    if (!open || activeScope.effective_tier === "PERSONAL") {
+      setBridges([]);
+      return;
+    }
+    if (typeof api.listBridges !== "function") {
+      setBridges([]);
+      return;
+    }
+    let cancelled = false;
+    Promise.resolve(api.listBridges(activeScope.scope_id))
+      .then((res) => {
+        if (!cancelled && res && Array.isArray(res.items)) {
+          setBridges(res.items);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBridges([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeScope.scope_id, activeScope.effective_tier]);
 
   useEffect(() => {
     if (!open || activeScope.effective_tier === "PERSONAL") {
@@ -140,46 +178,124 @@ export function ScopeLinksAndBridgesSection({
 
       <div className="border-t border-[#E2E8F0] pt-4">
         <div className="mb-2 font-semibold text-[#0F172A]">{t("settings.links.bridgesHeading")}</div>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={bridgeTitle}
-            onChange={(e) => setBridgeTitle(e.target.value)}
-            placeholder={t("settings.links.bridgePlaceholder")}
-            className="cue-field flex-1 rounded-lg px-2.5 py-1.5"
-          />
-          <button
-            type="button"
-            disabled={!bridgeTitle.trim()}
-            onClick={async () => {
-              const title = bridgeTitle.trim();
-              if (title.length > 80) {
-                pushToast({ message: t("settings.links.errBridgeLen"), tone: "warn" });
-                return;
-              }
-              try {
-                const res = await api.createBridge(activeScope.scope_id, {
-                  contract_title: title,
-                });
-                setCreatedBridgeSecret(
-                  t("settings.links.bridgeSecretFmt", {
-                    id: res.bridge.bridge_id,
-                    token: res.bridge_token,
-                  })
-                );
-                setBridgeTitle("");
-                pushToast({ message: t("settings.links.bridgeCreated"), tone: "success" });
-              } catch (err) {
-                pushToast({
-                  message: formatFriendlyError(err, t("settings.links.bridgeFailed")),
-                  tone: "warn",
-                });
-              }
-            }}
-            className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 font-medium hover:border-[#0E7490]"
-          >
-            {t("settings.links.createBridge")}
-          </button>
+        {bridges.length > 0 && (
+          <div className="mb-2.5 flex flex-col gap-1.5">
+            {bridges.map((b) => (
+              <div
+                key={b.bridge_id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px]"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="font-mono-num truncate text-[#0F172A]">{b.bridge_id}</div>
+                  {b.peer_endpoint_url && (
+                    <div className="font-mono-num truncate text-[10px] text-[#64748B]">
+                      {b.peer_endpoint_url}
+                    </div>
+                  )}
+                </div>
+                <span className="shrink-0 rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
+                  {b.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="flex flex-col gap-2">
+          <div className="flex gap-2">
+            <input
+              type="text"
+              maxLength={MAX_TITLE_VISUAL_UNITS}
+              value={bridgeTitle}
+              onChange={(e) => setBridgeTitle(e.target.value)}
+              placeholder={t("settings.links.bridgePlaceholder")}
+              className="cue-field flex-1 rounded-lg px-2.5 py-1.5"
+            />
+            <button
+              type="button"
+              disabled={!bridgeTitle.trim()}
+              onClick={async () => {
+                const title = bridgeTitle.trim();
+                if (title.length > 30 || visualWidth(title) > MAX_TITLE_VISUAL_UNITS) {
+                  pushToast({ message: t("settings.links.errBridgeLen"), tone: "warn" });
+                  return;
+                }
+                const cleanUrl = bridgePeerUrl.trim();
+                if (cleanUrl) {
+                  const urlErr = validateHttpUrlInput(cleanUrl, "URL");
+                  if (urlErr) {
+                    pushToast({ message: urlErr, tone: "warn" });
+                    return;
+                  }
+                }
+                const cleanDeliv = bridgeDeliverable.trim();
+                if (cleanDeliv.length > 500) {
+                  pushToast({
+                    message: t("common.validate.deliverableTooLong", { maxChars: 500 }),
+                    tone: "warn",
+                  });
+                  return;
+                }
+                try {
+                  const res = await api.createBridge(activeScope.scope_id, {
+                    contract_title: title,
+                    deliverable: cleanDeliv || null,
+                    due_at: bridgeDueLocal ? fromDatetimeLocalValue(bridgeDueLocal) : null,
+                    peer_endpoint_url: cleanUrl || null,
+                  });
+                  setCreatedBridgeSecret(
+                    t("settings.links.bridgeSecretFmt", {
+                      id: res.bridge.bridge_id,
+                      token: res.bridge_token,
+                    })
+                  );
+                  setBridgeTitle("");
+                  setBridgeDeliverable("");
+                  setBridgeDueLocal("");
+                  setBridgePeerUrl("");
+                  if (typeof api.listBridges === "function") {
+                    api
+                      .listBridges(activeScope.scope_id)
+                      .then((r) => setBridges(r.items))
+                      .catch(() => {});
+                  }
+                  onChanged();
+                  pushToast({ message: t("settings.links.bridgeCreated"), tone: "success" });
+                } catch (err) {
+                  pushToast({
+                    message: formatFriendlyError(err, t("settings.links.bridgeFailed")),
+                    tone: "warn",
+                  });
+                }
+              }}
+              className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 font-medium hover:border-[#0E7490]"
+            >
+              {t("settings.links.createBridge")}
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <input
+              type="text"
+              maxLength={500}
+              value={bridgeDeliverable}
+              onChange={(e) => setBridgeDeliverable(e.target.value)}
+              placeholder={t("settings.links.bridgeDeliverablePlaceholder")}
+              className="cue-field rounded-lg px-2.5 py-1.5 text-[11px]"
+            />
+            <input
+              type="datetime-local"
+              value={bridgeDueLocal}
+              onChange={(e) => setBridgeDueLocal(e.target.value)}
+              className="cue-field font-mono-num rounded-lg px-2.5 py-1.5 text-[11px]"
+            />
+            <input
+              type="url"
+              maxLength={2048}
+              value={bridgePeerUrl}
+              onChange={(e) => setBridgePeerUrl(e.target.value)}
+              placeholder="https://peer.example.com/hook"
+              className="cue-field font-mono-num rounded-lg px-2.5 py-1.5 text-[11px]"
+            />
+          </div>
         </div>
         {createdBridgeSecret && (
           <div className="mt-2 rounded-lg bg-[#ECFDF5] px-3 py-2 font-mono-num text-[11px] text-[#047857]">

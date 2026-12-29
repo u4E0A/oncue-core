@@ -187,6 +187,8 @@ const inspectorEn = {
   "inspector.neg.impactCascadeFallback": "review schedule",
   "inspector.neg.replyPlaceholder": "Reply note (optional)",
   "inspector.neg.accept": "Accept proposal",
+  "inspector.neg.counter": "Counter-offer",
+  "inspector.neg.counterSend": "Send counter",
   "inspector.neg.reject": "Keep original",
   "inspector.neg.reassignAria": "Choose member",
   "inspector.neg.confirmReassign": "Reassign",

@@ -22,6 +22,11 @@ interface InboxNegotiationsSectionProps {
       decision: TaskNegotiationLeaderDecision;
       reply?: string;
       assignee_id?: string;
+      due_at?: string;
+      duration_minutes?: number;
+      time_mode?: "EXACT" | "FLEXIBLE" | "TBD";
+      deliverable?: string;
+      checklist?: string[];
     }
   ) => Promise<boolean | void> | void;
 }
@@ -155,13 +160,14 @@ export function InboxNegotiationsSection({
                 onConfirmCancelChange={(next) =>
                   setConfirmCancelNegId(next ? neg.negotiation_id : null)
                 }
-                onDecide={async (decision, assigneeId) => {
+                onDecide={async (decision, assigneeId, counterTerms) => {
                   setBusyId(neg.negotiation_id);
                   try {
                     return await onResolveNegotiation(neg.task_id, neg.negotiation_id, {
                       decision,
                       reply: negReplies[neg.negotiation_id] || undefined,
                       assignee_id: assigneeId,
+                      ...(counterTerms ?? {}),
                     });
                   } finally {
                     setBusyId(null);

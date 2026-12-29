@@ -58,7 +58,11 @@ def compute_delivery_time(
     if not in_quiet:
         return candidate
 
-    wake_min = max(work_start_min, qe)
+    if qs > qe:
+        wake_min = work_start_min if (qe <= work_start_min < qs) else qe
+    else:
+        wake_min = work_start_min if (qe <= work_start_min < 1440) else qe
+    wake_min = max(0, min(1439, wake_min))
     wake_h, wake_m = divmod(wake_min, 60)
     return datetime.combine(target_day, time(wake_h, wake_m), tzinfo=tz)
 

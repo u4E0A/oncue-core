@@ -71,6 +71,7 @@ OnCue 的全部外部能力均建立在严格的四层单向依赖架构之上�
 | ----- | ----- | ----- |
 | `VALIDATION_ERROR` | `422` | 请求 Schema、字段长度（如标题 > 15 字、清单 > 3 条）或时区格式非法；`meta.fields` 给出逐字段错误 |
 | `UNAUTHORIZED` | `401` | 缺失或无效的会话、PAT、Bot Token，或签名过期 |
+| `INVALID_PASSWORD` / `PASSWORD_CONFIRM_REQUIRED` | `401` | 改密、敏感操作或管理员 Step-up 密码校验失败；**客户端不得据此注销当前有效会话** |
 | `FORBIDDEN_SCOPE` | `403` | 当前 `Principal` 缺少所需权限点，或试图访问未授权 `scope_id` / 他人 `personal/{uid}` |
 | `NOT_FOUND` | `404` | 资源不存在；**注：对无权探知的跨团私有资源可按最小暴露原则返回 `404` 或 `403`** |
 | `VERSION_CONFLICT` | `409` | `If-Match` 版本与数据库当前 `version` 不一致；`meta.current_version` 与 `meta.current_etag` 返回最新值 |
@@ -263,7 +264,7 @@ class Principal:
 | ----- | ----- | ----- |
 | `POST /api/v1/scopes/{scope_id}/tasks` | `tasks:write` / `domain/` | **零 LLM 结构化直建任务**：供确定性客户端、CLI、Webhook 自动化或前端直接创建；同样执行视角检查、时间锚点换算、DAG 环检测与忙闲冲突扫描；支持附带 `external_refs` 与 `extensions` |
 | `GET /api/v1/tasks/{task_id}` | `tasks:read` / `domain/` | 获取单张任务详情、前后置关联摘要、引用事实快照与最近实质变更 Diff |
-| `PATCH /api/v1/tasks/{task_id}` | `tasks:write` / `domain/` | 更新四要素字段与 `extensions`。人工编辑自动写入 `locked_fields`；支持传入 `unlock_fields: list[str]` 显式解除字段锁；若任务处于 `READY`、由其他人修改且改动命中实质字段集合（`title`、`checklist`、`deliverable`、`due_at`、`depends_on`），**确定性退回 `PENDING_CONFIRM` 并生成结构化 `pending_diff`**（本人修改、个人空间、未指派与 `SHADOW` 成员任务豁免，仍遵守依赖与排期规则） |
+| `PATCH /api/v1/tasks/{task_id}` | `tasks:write` / `domain/` | 更新四要素字段与 `extensions`。支持 `duration_minutes`（`1..1440`）与 `clear_flex_window_end: bool`。人工编辑自动写入 `locked_fields`；支持传入 `unlock_fields: list[str]` 显式解除字段锁；若任务处于 `READY`、由其他人修改且改动命中实质字段集合（`title`、`checklist`、`deliverable`、`due_at`、`duration_minutes`、`depends_on`），**确定性退回 `PENDING_CONFIRM` 并生成结构化 `pending_diff`**（本人修改、个人空间、未指派与 `SHADOW` 成员任务豁免，仍遵守依赖与排期规则） |
 | `POST /api/v1/tasks/{task_id}/actions` | `tasks:act` / `domain/`（或恢复 `interrupt`） | 统一状态机动作入口（详见 4.5 节），单次请求原子完成状态流转、全局忙碌块同步、下游解锁与事件派发 |
 | `POST /api/v1/tasks/{task_id}/ripple-preview` | `tasks:read` / `domain/` | **零 LLM 纯计算**：输入 `proposed_due_at`（及可选 `proposed_duration_minutes`），返回自身新冲突校验 + 所有下游节点的最早顺延时间、剩余余量 `slack_minutes` 与是否雪崩 |
 | `GET /api/v1/tasks/{task_id}/history` | `tasks:read` / `domain/` | 查询不可变审计流水（创建、确认、人工改写锁、转派、状态变化、变更 Diff 历史） |
@@ -322,7 +323,7 @@ class Principal:
 | `GET/POST/DELETE /api/v1/webhooks` | `webhooks:manage` / `domain/` | 管理 Outbound Webhook 订阅（指定 `url`、`scope_id` 过滤、`events` 白名单、只读随机 `secret`） |
 | `GET /api/v1/webhooks/{webhook_id}/deliveries` | `webhooks:manage` / `domain/` | 查询投递成功/失败日志与响应码 |
 | `POST /api/v1/webhooks/{webhook_id}/deliveries/{delivery_id}/replay` | `webhooks:manage` / `api/` | 手动重放失败或死信投递 |
-| `GET/POST/DELETE /api/v1/scopes/{scope_id}/bridges` | `bridges:manage` / `domain/` | 为 `FEDERATED` 空间创建、查询或吊销外部契约桥（生成 `bridge_url` 与 `oc_brg_*` 密钥） |
+| `GET/POST/DELETE /api/v1/scopes/{scope_id}/bridges` | `bridges:manage` / `domain/` | 为 `FEDERATED` 空间创建、查询或吊销外部契约桥（生成 `bridge_url` 与 `oc_brg_*` 密钥）；`GET` 同样校验当前主体在 `scope_id` 上的有效成员身份与 `bridges:manage` 权限 |
 | `POST /api/v1/bridges/{bridge_id}/inbound` | `oc_brg_*` + HMAC / `domain/` | 接收外部 OnCue 实例或外部系统推入的单张契约卡状态/交付物更新 |
 | `GET /api/v1/me/calendar.ics` | PAT（带 `?token=` 或 Header） / `domain/` | 标准 iCalendar (`text/calendar`) 订阅源；支持 `?privacy=full`（仅本人）或 `?privacy=busy_only`（输出脱敏 `BUSY` 块） |
 | `POST /api/v1/me/external-blocks/sync` | `tasks:write` 或 Calendar Adapter | 导入外部日历（Google Calendar / CalDAV / Outlook / 飞书日历）的忙闲区间为脱敏 `global_time_blocks`（支持 `source_calendar_id` 幂等全量/增量覆盖） |

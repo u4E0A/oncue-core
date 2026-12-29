@@ -1,11 +1,10 @@
-import { useState, type RefObject } from "react";
+import { type RefObject } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { PlusCircle, X } from "lucide-react";
 import { useT } from "../../i18n";
+import { useEndTimeDraft } from "../../hooks/useEndTimeDraft";
 import {
   buildDurationOptions,
-  computeDurationFromLocalRange,
-  computeEndDatetimeLocal,
   formatMinutesHHMM,
   fromDatetimeLocalValue,
   getTodayAtHourLocal,
@@ -14,7 +13,7 @@ import {
   toDatetimeLocalValue,
 } from "../../lib/dateUtils";
 import { normalizeChecklistLines } from "../../lib/taskValidation";
-import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../../lib/textWidth";
+import { visualWidth } from "../../lib/textWidth";
 import type {
   ScopeMember,
   ScopeSuggestionsResponse,
@@ -41,12 +40,16 @@ interface QuickCreatePopoverProps {
   setQTitle: (v: string) => void;
   qChecklist: string;
   setQChecklist: (v: string) => void;
+  maxTitleUnits: number;
   maxChecklistItems: number;
   maxChecklistItemChars: number;
+  maxChecklistItemVisualUnits: number;
   qTimeMode: "EXACT" | "FLEXIBLE" | "TBD";
   setQTimeMode: (m: "EXACT" | "FLEXIBLE" | "TBD") => void;
   qDueLocal: string;
   setQDueLocal: (v: string) => void;
+  qFlexEndLocal: string;
+  setQFlexEndLocal: (v: string) => void;
   qDuration: number;
   setQDuration: (n: number) => void;
   qAssignee: string;
@@ -76,12 +79,16 @@ export function QuickCreatePopover({
   setQTitle,
   qChecklist,
   setQChecklist,
+  maxTitleUnits,
   maxChecklistItems,
   maxChecklistItemChars,
+  maxChecklistItemVisualUnits,
   qTimeMode,
   setQTimeMode,
   qDueLocal,
   setQDueLocal,
+  qFlexEndLocal,
+  setQFlexEndLocal,
   qDuration,
   setQDuration,
   qAssignee,
@@ -93,8 +100,15 @@ export function QuickCreatePopover({
   onSubmit,
 }: QuickCreatePopoverProps) {
   const { t } = useT();
-  const [endTimeErr, setEndTimeErr] = useState<string | null>(null);
-  const qEndLocal = qTimeMode === "EXACT" ? computeEndDatetimeLocal(qDueLocal, qDuration) : "";
+  const endDraft = useEndTimeDraft({
+    dueLocal: qDueLocal,
+    durationMin: qDuration,
+    active: qTimeMode === "EXACT",
+    onDurationChange: setQDuration,
+    rangeErrorText: t("workspace.composer.endTimeRangeErr"),
+    resetKey: open ? "open" : "closed",
+  });
+  const qEndLocal = endDraft.derived;
   const qDueIso = fromDatetimeLocalValue(qDueLocal);
   const qIsOvernight = qTimeMode === "EXACT" && taskCrossesLocalMidnight(qDueIso, qDuration);
   const qEndDate = qEndLocal ? new Date(qEndLocal) : null;
@@ -105,7 +119,7 @@ export function QuickCreatePopover({
   const qChecklistLines = normalizeChecklistLines(qChecklist);
   const qHasChecklistErr =
     qChecklistLines.length > maxChecklistItems ||
-    qChecklistLines.some((l) => l.length > maxChecklistItemChars);
+    qChecklistLines.some((l) => visualWidth(l) > maxChecklistItemVisualUnits);
 
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
@@ -169,7 +183,10 @@ export function QuickCreatePopover({
                         key={sug.suggestion_id}
                         type="button"
                         title={sug.description}
-                        onClick={() => onApplySuggestion(sug)}
+                        onClick={() => {
+                          endDraft.reset();
+                          onApplySuggestion(sug);
+                        }}
                         className="inline-flex items-center gap-1 rounded-full border border-[#CBD5E1] bg-white px-2.5 py-0.5 text-[11px] text-[#334155] transition-colors hover:border-[#3B5BDB] hover:bg-[#EEF2FF] hover:text-[#3B5BDB]"
                       >
                         {sug.source === "llm" && (
@@ -192,16 +209,16 @@ export function QuickCreatePopover({
                 <span>{t("workspace.composer.titleLabel")}</span>
                 <span
                   className={`font-mono-num ${
-                    visualWidth(qTitle) > MAX_TITLE_VISUAL_UNITS ? "font-semibold text-[#E11D48]" : ""
+                    visualWidth(qTitle) > maxTitleUnits ? "font-semibold text-[#E11D48]" : ""
                   }`}
                 >
-                  {visualWidth(qTitle)}/{MAX_TITLE_VISUAL_UNITS}
+                  {visualWidth(qTitle)}/{maxTitleUnits}
                 </span>
               </div>
               <input
                 ref={quickTitleRef}
                 type="text"
-                maxLength={30}
+                maxLength={maxTitleUnits}
                 value={qTitle}
                 onChange={(e) => setQTitle(e.target.value)}
                 onKeyDown={(e) => {
@@ -209,7 +226,8 @@ export function QuickCreatePopover({
                     e.key === "Enter" &&
                     !e.nativeEvent.isComposing &&
                     qTitle.trim() &&
-                    visualWidth(qTitle.trim()) <= MAX_TITLE_VISUAL_UNITS
+                    visualWidth(qTitle.trim()) <= maxTitleUnits &&
+                    !endDraft.error
                   ) {
                     e.preventDefault();
                     void onSubmit();
@@ -248,7 +266,7 @@ export function QuickCreatePopover({
                 value={qTimeMode}
                 onValueChange={(nextMode) => {
                   setQTimeMode(nextMode);
-                  setEndTimeErr(null);
+                  endDraft.reset();
                   if (nextMode === "EXACT" && !qDueLocal) {
                     setQDueLocal(getTomorrowAtHourLocal(10, 0));
                   }
@@ -259,6 +277,31 @@ export function QuickCreatePopover({
                   { value: "TBD", label: t("common.timeMode.TBD") },
                 ]}
               />
+              {qTimeMode === "FLEXIBLE" && (
+                <div className="flex items-center gap-1.5">
+                  <div className="cue-field flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 py-1.5">
+                    <span className="shrink-0 text-[11px] text-[#64748B]">
+                      {t("workspace.composer.endTimeLabel")}
+                    </span>
+                    <input
+                      type="datetime-local"
+                      aria-label={t("workspace.composer.endTimeAria")}
+                      value={qFlexEndLocal}
+                      onChange={(e) => setQFlexEndLocal(e.target.value)}
+                      className="font-mono-num min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] outline-none"
+                    />
+                  </div>
+                  {qFlexEndLocal && (
+                    <button
+                      type="button"
+                      onClick={() => setQFlexEndLocal("")}
+                      className="rounded px-1.5 py-1 text-[11px] text-[#64748B] hover:bg-[#F1F5F9]"
+                    >
+                      {t("common.action.clear")}
+                    </button>
+                  )}
+                </div>
+              )}
               {qTimeMode === "EXACT" && (
                 <div className="flex flex-col gap-1.5">
                   <div className="flex gap-1.5">
@@ -267,7 +310,7 @@ export function QuickCreatePopover({
                       aria-label={t("workspace.composer.startTimeAria")}
                       value={qDueLocal}
                       onChange={(e) => {
-                        setEndTimeErr(null);
+                        endDraft.reset();
                         setQDueLocal(e.target.value);
                       }}
                       className="cue-field font-mono-num min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs"
@@ -277,7 +320,7 @@ export function QuickCreatePopover({
                       size="sm"
                       value={String(qDuration)}
                       onValueChange={(v) => {
-                        setEndTimeErr(null);
+                        endDraft.reset();
                         setQDuration(Number(v));
                       }}
                       options={buildDurationOptions(qDuration)}
@@ -292,16 +335,8 @@ export function QuickCreatePopover({
                         <input
                           type="datetime-local"
                           aria-label={t("workspace.composer.endTimeAria")}
-                          value={qEndLocal}
-                          onChange={(e) => {
-                            const nextDur = computeDurationFromLocalRange(qDueLocal, e.target.value);
-                            if (nextDur === null) {
-                              setEndTimeErr(t("workspace.composer.endTimeRangeErr"));
-                              return;
-                            }
-                            setEndTimeErr(null);
-                            setQDuration(nextDur);
-                          }}
+                          value={endDraft.value}
+                          onChange={(e) => endDraft.onChange(e.target.value)}
                           className="font-mono-num min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] outline-none"
                         />
                       </div>
@@ -312,8 +347,8 @@ export function QuickCreatePopover({
                       )}
                     </div>
                   )}
-                  {endTimeErr && (
-                    <p className="text-[10px] text-[#BE123C]">{endTimeErr}</p>
+                  {endDraft.error && (
+                    <p className="text-[10px] text-[#BE123C]">{endDraft.error}</p>
                   )}
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#64748B]">
                     <span>{t("workspace.composer.quickSlots")}</span>
@@ -321,7 +356,10 @@ export function QuickCreatePopover({
                       <button
                         key={slot.start_at}
                         type="button"
-                        onClick={() => setQDueLocal(toDatetimeLocalValue(slot.start_at))}
+                        onClick={() => {
+                          endDraft.reset();
+                          setQDueLocal(toDatetimeLocalValue(slot.start_at));
+                        }}
                         className="rounded border border-[#BFDBFE] bg-[#EFF6FF] px-1.5 py-0.5 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#DBEAFE]"
                       >
                         {slot.label}
@@ -329,7 +367,10 @@ export function QuickCreatePopover({
                     ))}
                     <button
                       type="button"
-                      onClick={() => setQDueLocal(getTodayAtHourLocal(18, 0))}
+                      onClick={() => {
+                        endDraft.reset();
+                        setQDueLocal(getTodayAtHourLocal(18, 0));
+                      }}
                       className="text-[#0E7490] hover:underline"
                     >
                       {t("workspace.task.today18")}
@@ -337,7 +378,10 @@ export function QuickCreatePopover({
                     <span className="text-[#CBD5E1]">·</span>
                     <button
                       type="button"
-                      onClick={() => setQDueLocal(getTomorrowAtHourLocal(10, 0))}
+                      onClick={() => {
+                        endDraft.reset();
+                        setQDueLocal(getTomorrowAtHourLocal(10, 0));
+                      }}
                       className="text-[#0E7490] hover:underline"
                     >
                       {t("workspace.task.tomorrow10")}
@@ -382,7 +426,7 @@ export function QuickCreatePopover({
             />
             <button
               type="button"
-              disabled={!qTitle.trim()}
+              disabled={!qTitle.trim() || Boolean(endDraft.error)}
               onClick={() => void onSubmit()}
               className="mt-1 rounded-lg bg-[#0F172A] py-2 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-45"
             >
