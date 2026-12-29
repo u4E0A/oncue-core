@@ -20,6 +20,7 @@ import type {
 } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueSelect } from "./ui/CueSelect";
+import { InlineConfirm } from "./ui/InlineConfirm";
 import { PasswordInput } from "./ui/PasswordInput";
 
 interface OrganizationsViewProps {
@@ -56,6 +57,13 @@ export function OrganizationsView({
   const [transfers, setTransfers] = useState<OrganizationScopeTransfer[]>([]);
   const [usage, setUsage] = useState<OrganizationUsageSummary | null>(null);
   const [audits, setAudits] = useState<OrganizationAuditLog[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditActionFilter, setAuditActionFilter] = useState("");
+  const [auditAppliedAction, setAuditAppliedAction] = useState("");
+  const [auditOffset, setAuditOffset] = useState(0);
+  const [showArchived, setShowArchived] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renamingOrg, setRenamingOrg] = useState(false);
   const [orgBots, setOrgBots] = useState<ApiTokenItem[]>([]);
 
   const [inviteUsername, setInviteUsername] = useState("");
@@ -68,6 +76,7 @@ export function OrganizationsView({
   const [botGrantScopeByToken, setBotGrantScopeByToken] = useState<Record<string, string>>({});
   const [botAuditOpenId, setBotAuditOpenId] = useState<string | null>(null);
   const [botAudits, setBotAudits] = useState<Record<string, BotAuditLog[]>>({});
+  const [confirmRemoveMemberId, setConfirmRemoveMemberId] = useState<string | null>(null);
   const [passwordModal, setPasswordModal] = useState<{
     title: string;
     desc: string;
@@ -97,6 +106,10 @@ export function OrganizationsView({
     setTransfers([]);
     setUsage(null);
     setAudits([]);
+    setAuditTotal(0);
+    setAuditActionFilter("");
+    setAuditAppliedAction("");
+    setAuditOffset(0);
     setOrgBots([]);
     setBotAudits({});
     setBotAuditOpenId(null);
@@ -106,6 +119,7 @@ export function OrganizationsView({
     setAdoptScopeId("");
     setInviteUsername("");
     setNewScopeName("");
+    setConfirmRemoveMemberId(null);
     setPasswordModal(null);
     setConfirmPassword("");
   }, []);
@@ -122,7 +136,7 @@ export function OrganizationsView({
   const loadOrgs = useCallback(async () => {
     const seq = ++orgsSeqRef.current;
     try {
-      const res = await api.listOrganizations();
+      const res = await api.listOrganizations(showArchived);
       if (!mountedRef.current || orgsSeqRef.current !== seq) return;
       setOrgs(res.items);
       const nextOrgId = res.items.some((o) => o.org_id === selectedOrgIdRef.current)
@@ -145,11 +159,27 @@ export function OrganizationsView({
         setLoading(false);
       }
     }
-  }, [clearOrgDetailState, pushToast, t]);
+  }, [clearOrgDetailState, pushToast, showArchived, t]);
 
   const selectedOrg = orgs.find((o) => o.org_id === selectedOrgId) || null;
   const isOwner = selectedOrg?.my_role === "OWNER";
   const isAdmin = isOwner || selectedOrg?.my_role === "ADMIN";
+  const isArchivedOrg = selectedOrg?.status === "archived";
+
+  useEffect(() => {
+    setRenameDraft(selectedOrg?.name || "");
+  }, [selectedOrg?.org_id, selectedOrg?.name]);
+
+  useEffect(() => {
+    if (!passwordModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !confirmBusy) {
+        setPasswordModal(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [passwordModal, confirmBusy]);
 
   const loadOrgDetail = useCallback(
     async (targetOrgId?: string) => {
@@ -167,7 +197,11 @@ export function OrganizationsView({
           ? Promise.all([
               api.listOrgInvites(reqOrgId),
               api.getOrgUsage(reqOrgId),
-              api.listOrgAuditLogs(reqOrgId, { limit: 50 }),
+              api.listOrgAuditLogs(reqOrgId, {
+                action: auditAppliedAction || undefined,
+                limit: 25,
+                offset: auditOffset,
+              }),
               isArchived ? Promise.resolve({ items: [] as ApiTokenItem[] }) : api.listTokens(reqOrgId),
             ])
           : Promise.resolve(null);
@@ -187,11 +221,13 @@ export function OrganizationsView({
           setInvites(iRes.items);
           setUsage(uRes);
           setAudits(aRes.items);
+          setAuditTotal(aRes.total);
           setOrgBots(bRes.items);
         } else {
           setInvites([]);
           setUsage(null);
           setAudits([]);
+          setAuditTotal(0);
           setOrgBots([]);
         }
       } catch (err) {
@@ -205,7 +241,15 @@ export function OrganizationsView({
         pushToast({ message: formatFriendlyError(err, t("orgs.loadFailed")), tone: "warn" });
       }
     },
-    [selectedOrg?.org_id, selectedOrg?.status, isAdmin, pushToast, t]
+    [
+      selectedOrg?.org_id,
+      selectedOrg?.status,
+      isAdmin,
+      auditAppliedAction,
+      auditOffset,
+      pushToast,
+      t,
+    ]
   );
 
   useEffect(() => {
@@ -259,6 +303,15 @@ export function OrganizationsView({
           <span className="text-sm font-semibold text-[#0F172A]">{t("orgs.title")}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#475569]">
+            <input
+              type="checkbox"
+              checked={showArchived}
+              onChange={(e) => setShowArchived(e.target.checked)}
+              className="rounded border-[#CBD5E1]"
+            />
+            {t("orgs.showArchived")}
+          </label>
           <input
             type="text"
             value={newOrgName}
@@ -298,6 +351,11 @@ export function OrganizationsView({
               >
                 {o.name}
                 {o.my_role && <span className="ml-1.5 text-[10px] opacity-80">({o.my_role})</span>}
+                {o.status === "archived" && (
+                  <span className="ml-1.5 rounded bg-[#E2E8F0] px-1 py-0.5 text-[9px] text-[#475569]">
+                    {t("orgs.archivedBadge")}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -333,7 +391,7 @@ export function OrganizationsView({
                     </button>
                   ))}
                 </div>
-                {isOwner && (
+                {isOwner && !isArchivedOrg && (
                   <button
                     type="button"
                     onClick={() => {
@@ -358,6 +416,48 @@ export function OrganizationsView({
 
               {subTab === "overview" && (
                 <div className="flex flex-col gap-3">
+                  {isAdmin && !isArchivedOrg && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const clean = renameDraft.trim();
+                        if (!clean || clean === selectedOrg.name || renamingOrg) return;
+                        setRenamingOrg(true);
+                        try {
+                          await api.updateOrganization(selectedOrg.org_id, { name: clean });
+                          await loadOrgs();
+                          pushToast({ message: t("orgs.renameSaved"), tone: "success" });
+                        } catch (err) {
+                          pushToast({
+                            message: formatFriendlyError(err, t("orgs.renameFailed")),
+                            tone: "warn",
+                          });
+                        } finally {
+                          setRenamingOrg(false);
+                        }
+                      }}
+                      className="flex flex-wrap items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2.5"
+                    >
+                      <span className="text-[11px] text-[#475569]">{t("orgs.renameLabel")}</span>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        aria-label={t("orgs.renameLabel")}
+                        value={renameDraft}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        className="cue-field min-w-[160px] flex-1 rounded-lg px-2.5 py-1 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={
+                          renamingOrg || !renameDraft.trim() || renameDraft.trim() === selectedOrg.name
+                        }
+                        className="rounded-lg bg-[#0F172A] px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
+                      >
+                        {t("common.action.save")}
+                      </button>
+                    </form>
+                  )}
                   <div className="text-[11px] text-[#64748B]">{t("orgs.privacyNotice")}</div>
                   {usage ? (
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -405,7 +505,7 @@ export function OrganizationsView({
 
               {subTab === "members" && (
                 <div className="flex flex-col gap-3">
-                  {isAdmin && (
+                  {isAdmin && !isArchivedOrg && (
                     <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3">
                       <input
                         type="text"
@@ -496,8 +596,15 @@ export function OrganizationsView({
                                     });
                                     return;
                                   }
-                                  await api.updateOrgMemberRole(selectedOrg.org_id, m.user_id, role);
-                                  await loadOrgDetail();
+                                  try {
+                                    await api.updateOrgMemberRole(selectedOrg.org_id, m.user_id, role);
+                                    await loadOrgDetail();
+                                  } catch (err) {
+                                    pushToast({
+                                      message: formatFriendlyError(err, t("common.err.requestFailed")),
+                                      tone: "warn",
+                                    });
+                                  }
                                 }}
                                 options={[
                                   { value: "MEMBER", label: "MEMBER" },
@@ -505,17 +612,34 @@ export function OrganizationsView({
                                   { value: "OWNER", label: "OWNER" },
                                 ]}
                               />
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  await api.removeOrgMember(selectedOrg.org_id, m.user_id);
-                                  await loadOrgDetail();
-                                  onRefreshWorkspace();
+                              <InlineConfirm
+                                confirming={confirmRemoveMemberId === m.user_id}
+                                onConfirmingChange={(next) =>
+                                  setConfirmRemoveMemberId(next ? m.user_id : null)
+                                }
+                                onConfirm={async () => {
+                                  try {
+                                    await api.removeOrgMember(selectedOrg.org_id, m.user_id);
+                                    await loadOrgDetail();
+                                    onRefreshWorkspace();
+                                  } catch (err) {
+                                    pushToast({
+                                      message: formatFriendlyError(err, t("common.err.requestFailed")),
+                                      tone: "warn",
+                                    });
+                                    return false;
+                                  }
                                 }}
-                                className="rounded p-1 text-[#DC2626] hover:bg-[#FEF2F2]"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                                triggerLabel=""
+                                triggerAriaLabel={t("common.action.remove")}
+                                triggerIcon={<Trash2 className="h-3.5 w-3.5" />}
+                                triggerClassName="rounded p-1 text-[#DC2626] hover:bg-[#FEF2F2]"
+                                confirmLabel={t("common.action.remove")}
+                                cancelLabel={t("common.action.cancel")}
+                                confirmClassName="rounded bg-[#DC2626] px-2 py-0.5 text-[11px] font-medium text-white"
+                                cancelClassName="text-[11px] text-[#64748B]"
+                                confirmWrapperClassName="contents"
+                              />
                             </>
                           ) : (
                             <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
@@ -544,8 +668,15 @@ export function OrganizationsView({
                             <button
                               type="button"
                               onClick={async () => {
-                                await api.revokeOrgInvite(selectedOrg.org_id, i.invite_id);
-                                await loadOrgDetail();
+                                try {
+                                  await api.revokeOrgInvite(selectedOrg.org_id, i.invite_id);
+                                  await loadOrgDetail();
+                                } catch (err) {
+                                  pushToast({
+                                    message: formatFriendlyError(err, t("common.err.requestFailed")),
+                                    tone: "warn",
+                                  });
+                                }
                               }}
                               className="text-[11px] text-[#DC2626] hover:underline"
                             >
@@ -560,7 +691,7 @@ export function OrganizationsView({
 
               {subTab === "scopes" && (
                 <div className="flex flex-col gap-4">
-                  {isAdmin && (
+                  {isAdmin && !isArchivedOrg && (
                     <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3">
                       <input
                         type="text"
@@ -573,13 +704,20 @@ export function OrganizationsView({
                         type="button"
                         disabled={!newScopeName.trim()}
                         onClick={async () => {
-                          await api.createOrgScope(selectedOrg.org_id, {
-                            name: newScopeName.trim(),
-                          });
-                          setNewScopeName("");
-                          await loadOrgDetail();
-                          onRefreshWorkspace();
-                          pushToast({ message: t("orgs.scopeCreated"), tone: "success" });
+                          try {
+                            await api.createOrgScope(selectedOrg.org_id, {
+                              name: newScopeName.trim(),
+                            });
+                            setNewScopeName("");
+                            await loadOrgDetail();
+                            onRefreshWorkspace();
+                            pushToast({ message: t("orgs.scopeCreated"), tone: "success" });
+                          } catch (err) {
+                            pushToast({
+                              message: formatFriendlyError(err, t("common.err.requestFailed")),
+                              tone: "warn",
+                            });
+                          }
                         }}
                         className="rounded-lg bg-[#0F172A] px-3 py-1.5 font-medium text-white disabled:opacity-40"
                       >
@@ -618,10 +756,17 @@ export function OrganizationsView({
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await api.explicitJoinOrgScope(selectedOrg.org_id, sc.scope_id);
-                                    await loadOrgDetail();
-                                    onRefreshWorkspace();
-                                    pushToast({ message: t("orgs.explicitJoinedToast"), tone: "info" });
+                                    try {
+                                      await api.explicitJoinOrgScope(selectedOrg.org_id, sc.scope_id);
+                                      await loadOrgDetail();
+                                      onRefreshWorkspace();
+                                      pushToast({ message: t("orgs.explicitJoinedToast"), tone: "info" });
+                                    } catch (err) {
+                                      pushToast({
+                                        message: formatFriendlyError(err, t("common.err.requestFailed")),
+                                        tone: "warn",
+                                      });
+                                    }
                                   }}
                                   className="inline-flex items-center gap-1 rounded-md bg-[#0E7490] px-2.5 py-1 text-[11px] font-medium text-white"
                                 >
@@ -633,11 +778,18 @@ export function OrganizationsView({
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await api.requestDetachScope(selectedOrg.org_id, {
-                                      scope_id: sc.scope_id,
-                                    });
-                                    await loadOrgDetail();
-                                    pushToast({ message: t("orgs.detachRequested"), tone: "info" });
+                                    try {
+                                      await api.requestDetachScope(selectedOrg.org_id, {
+                                        scope_id: sc.scope_id,
+                                      });
+                                      await loadOrgDetail();
+                                      pushToast({ message: t("orgs.detachRequested"), tone: "info" });
+                                    } catch (err) {
+                                      pushToast({
+                                        message: formatFriendlyError(err, t("common.err.requestFailed")),
+                                        tone: "warn",
+                                      });
+                                    }
                                   }}
                                   className="text-[11px] text-[#B45309] hover:underline"
                                 >
@@ -1196,23 +1348,78 @@ export function OrganizationsView({
               )}
 
               {subTab === "audit" && (
-                <div className="flex flex-col gap-1.5">
+                <div className="flex flex-col gap-2.5">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      setAuditOffset(0);
+                      setAuditAppliedAction(auditActionFilter.trim());
+                    }}
+                    className="flex flex-wrap items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={auditActionFilter}
+                      onChange={(e) => setAuditActionFilter(e.target.value)}
+                      placeholder={t("orgs.auditFilterPlaceholder")}
+                      className="cue-field w-52 rounded-lg px-2.5 py-1 text-[11px]"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:border-[#0E7490]"
+                    >
+                      {t("orgs.auditFilterBtn")}
+                    </button>
+                  </form>
                   {audits.length === 0 ? (
                     <div className="text-[#64748B]">{t("orgs.auditEmpty")}</div>
                   ) : (
-                    audits.map((a) => (
-                      <div
-                        key={a.log_id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-[11px]"
-                      >
-                        <span>
-                          <strong>{a.actor_label}</strong> · {a.action} · {a.summary}
-                        </span>
-                        <span className="font-mono-num text-[10px] text-[#94A3B8]">
-                          {a.created_at ? formatShortDateTime(a.created_at) : ""}
-                        </span>
+                    <>
+                      <div className="flex flex-col gap-1.5">
+                        {audits.map((a) => (
+                          <div
+                            key={a.log_id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-[11px]"
+                          >
+                            <span>
+                              <strong>{a.actor_label}</strong> · {a.action} · {a.summary}
+                            </span>
+                            <span className="font-mono-num text-[10px] text-[#94A3B8]">
+                              {a.created_at ? formatShortDateTime(a.created_at) : ""}
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                    ))
+                      {auditTotal > 25 && (
+                        <div className="flex items-center justify-between pt-1 text-[11px] text-[#64748B]">
+                          <span>
+                            {t("orgs.auditPageInfo", {
+                              start: auditOffset + 1,
+                              end: Math.min(auditOffset + audits.length, auditTotal),
+                              total: auditTotal,
+                            })}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={auditOffset <= 0}
+                              onClick={() => setAuditOffset((prev) => Math.max(0, prev - 25))}
+                              className="rounded border border-[#E2E8F0] px-2 py-0.5 disabled:opacity-40"
+                            >
+                              {t("orgs.auditPrev")}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={auditOffset + 25 >= auditTotal}
+                              onClick={() => setAuditOffset((prev) => prev + 25)}
+                              className="rounded border border-[#E2E8F0] px-2 py-0.5 disabled:opacity-40"
+                            >
+                              {t("orgs.auditNext")}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -1222,8 +1429,35 @@ export function OrganizationsView({
       )}
 
       {passwordModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-[1px]">
-          <div className="w-full max-w-sm rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xl">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-[1px]"
+          onClick={() => {
+            if (!confirmBusy) setPasswordModal(null);
+          }}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-label={passwordModal.title}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!confirmPassword || confirmBusy) return;
+              setConfirmBusy(true);
+              try {
+                await passwordModal.onConfirm(confirmPassword);
+                setPasswordModal(null);
+              } catch (err) {
+                pushToast({
+                  message: formatFriendlyError(err, t("orgs.confirmFailed")),
+                  tone: "warn",
+                });
+              } finally {
+                setConfirmBusy(false);
+              }
+            }}
+            className="w-full max-w-sm rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xl"
+          >
             <div className="flex items-center gap-2 text-sm font-semibold text-[#0F172A]">
               <ShieldAlert className="h-4 w-4 text-[#B45309]" />
               <span>{passwordModal.title}</span>
@@ -1231,6 +1465,7 @@ export function OrganizationsView({
             <p className="mt-1.5 text-xs text-[#475569]">{passwordModal.desc}</p>
             <div className="mt-3">
               <PasswordInput
+                autoFocus
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder={t("orgs.confirmPasswordPlaceholder")}
@@ -1240,34 +1475,21 @@ export function OrganizationsView({
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={confirmBusy}
                 onClick={() => setPasswordModal(null)}
                 className="rounded-lg border border-[#CBD5E1] px-3 py-1.5 text-xs text-[#475569]"
               >
                 {t("common.action.cancel")}
               </button>
               <button
-                type="button"
+                type="submit"
                 disabled={!confirmPassword || confirmBusy}
-                onClick={async () => {
-                  setConfirmBusy(true);
-                  try {
-                    await passwordModal.onConfirm(confirmPassword);
-                    setPasswordModal(null);
-                  } catch (err) {
-                    pushToast({
-                      message: formatFriendlyError(err, t("orgs.confirmFailed")),
-                      tone: "warn",
-                    });
-                  } finally {
-                    setConfirmBusy(false);
-                  }
-                }}
                 className="rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
               >
                 {t("common.action.confirm")}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
     </div>

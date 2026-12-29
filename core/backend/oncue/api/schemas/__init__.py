@@ -75,6 +75,7 @@ from oncue.api.schemas.integrations import (
     RebalanceTeamARespondRequest,
     ResumeRunRequest,
     SyncExternalBlocksRequest,
+    UpdateWebhookRequest,
 )
 from oncue.api.schemas.organizations import (
     CreateOrganizationInviteRequest,
@@ -171,6 +172,7 @@ __all__ = [
     "UpdateOrganizationRequest",
     "UpdateScopeRequest",
     "UpdateTaskRequest",
+    "UpdateWebhookRequest",
     "UpsertBotGrantRequest",
     "VerifyEmailRequest",
     "admin_audit_to_dto",

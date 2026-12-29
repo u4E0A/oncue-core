@@ -991,22 +991,33 @@ class HybridEventBus:
             if not all_subs:
                 return
             admin_cache: dict[str, bool] = {}
+            user_active_cache: dict[str, bool] = {}
             member_cache: dict[tuple[str, str], bool] = {}
+
+            def _is_user_active(uid: str) -> bool:
+                if uid not in user_active_cache:
+                    u = uow.users.get_by_id(uid)
+                    user_active_cache[uid] = bool(u is not None and not u.is_disabled)
+                    admin_cache[uid] = bool(u is not None and u.is_instance_admin and not u.is_disabled)
+                return user_active_cache[uid]
 
             def _is_admin(uid: str) -> bool:
                 if uid not in admin_cache:
-                    u = uow.users.get_by_id(uid)
-                    admin_cache[uid] = bool(u is not None and u.is_instance_admin and not u.is_disabled)
+                    _is_user_active(uid)
                 return admin_cache[uid]
+
+            def _is_active_scope_member(scope_id: str, uid: str) -> bool:
+                key = (scope_id, uid)
+                if key not in member_cache:
+                    m = uow.scopes.get_member(scope_id, uid)
+                    member_cache[key] = bool(m is not None and m.status.value == "ACTIVE")
+                return member_cache[key]
 
             def _can_receive_unscoped_sub(creator_uid: str, ev: DomainEvent) -> bool:
                 if _is_admin(creator_uid):
                     return True
                 if ev.scope_id is not None:
-                    key = (ev.scope_id, creator_uid)
-                    if key not in member_cache:
-                        member_cache[key] = uow.scopes.get_member(ev.scope_id, creator_uid) is not None
-                    return member_cache[key]
+                    return _is_active_scope_member(ev.scope_id, creator_uid)
                 return creator_uid in ev.target_user_ids or ev.actor_id == creator_uid
 
             for ev in events:
@@ -1015,8 +1026,12 @@ class HybridEventBus:
                 if ev.scope_id and ev.scope_id.startswith("personal/"):
                     continue
                 for sub in all_subs:
+                    if not _is_user_active(sub.created_by):
+                        continue
                     if sub.scope_id is not None:
                         if sub.scope_id != ev.scope_id:
+                            continue
+                        if not _is_active_scope_member(sub.scope_id, sub.created_by):
                             continue
                     elif not _can_receive_unscoped_sub(sub.created_by, ev):
                         continue

@@ -549,6 +549,21 @@ const workspaceZh = {
   "orgs.botGrantStatus.active": "已生效",
   "orgs.botGrantStatus.paused": "已暂停",
   "orgs.botGrantStatus.revoked": "已撤销",
+  "orgs.showArchived": "显示已归档",
+  "orgs.archivedBadge": "已归档",
+  "orgs.renameLabel": "组织名称",
+  "orgs.renameSaved": "组织名称已更新。",
+  "orgs.renameFailed": "修改组织名称失败。",
+  "orgs.auditFilterPlaceholder": "按动作筛选...",
+  "orgs.auditFilterBtn": "筛选",
+  "orgs.auditPageInfo": "第 {start}–{end} 条 / 共 {total} 条",
+  "orgs.auditPrev": "上一页",
+  "orgs.auditNext": "下一页",
+  "workspace.facts.refsEmpty": "暂无引用此资料的任务。",
+  "workspace.facts.refsLoadFailed": "加载引用任务失败。",
+  "workspace.facts.editLabel": "名称",
+  "workspace.cmd.openOrgs": "组织管理",
+  "workspace.cmd.openPersonal": "个人空间",
 } as const satisfies Record<keyof typeof workspaceEn, string>;
 
 const _check: AssertCatalogMatch<typeof workspaceEn, typeof workspaceZh> = workspaceZh;

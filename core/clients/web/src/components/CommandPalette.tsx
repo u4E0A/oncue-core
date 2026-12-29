@@ -11,6 +11,7 @@ interface CommandPaletteProps {
   onOpenChange: (open: boolean) => void;
   scopes: Scope[];
   onSelectNav: (nav: NavTarget) => void;
+  onSelectPersonalScope?: (scopeId: string) => void;
   onSelectCalMode: (mode: CalMode) => void;
   onFocusComposer: () => void;
   onOpenInspector: (taskId: string) => void;
@@ -35,6 +36,7 @@ export function CommandPalette({
   onOpenChange,
   scopes,
   onSelectNav,
+  onSelectPersonalScope,
   onSelectCalMode,
   onFocusComposer,
   onOpenInspector,
@@ -165,6 +167,29 @@ export function CommandPalette({
           onOpenChange(false);
         },
       },
+      {
+        id: "nav:orgs",
+        groupId: "nav",
+        group: t("workspace.cmd.group.nav"),
+        title: t("workspace.cmd.openOrgs"),
+        run: () => {
+          onSelectNav("orgs");
+          onOpenChange(false);
+        },
+      },
+      ...scopes
+        .filter((s) => s.effective_tier === "PERSONAL")
+        .map((s) => ({
+          id: `scope:personal:${s.scope_id}`,
+          groupId: "scope" as const,
+          group: t("workspace.cmd.group.scope"),
+          title: t("workspace.cmd.openPersonal"),
+          run: () => {
+            if (onSelectPersonalScope) onSelectPersonalScope(s.scope_id);
+            else onSelectNav("me");
+            onOpenChange(false);
+          },
+        })),
       ...scopes
         .filter((s) => s.effective_tier !== "PERSONAL")
         .map((s) => ({
@@ -208,7 +233,7 @@ export function CommandPalette({
         },
       },
     ],
-    [scopes, onSelectNav, onSelectCalMode, onFocusComposer, onOpenSettings, onOpenChange, t]
+    [scopes, onSelectNav, onSelectPersonalScope, onSelectCalMode, onFocusComposer, onOpenSettings, onOpenChange, t]
   );
 
   const items = useMemo<PaletteItem[]>(() => {

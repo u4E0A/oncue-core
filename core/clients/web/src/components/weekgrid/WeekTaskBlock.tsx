@@ -100,7 +100,18 @@ export function WeekTaskBlock({
       <motion.div
         animate={isShaking ? { x: [0, -5, 5, -3, 0] } : undefined}
         transition={{ duration: 0.32 }}
+        role="button"
+        tabIndex={0}
         data-segment-key={segment.segmentKey}
+        onKeyDown={(e) => {
+          if (
+            (e.key === "Enter" || e.key === " ") &&
+            !(e.target as HTMLElement | null)?.closest("button, a")
+          ) {
+            e.preventDefault();
+            onOpenInspector(task.task_id);
+          }
+        }}
         onPointerDown={
           canMove
             ? (e) => onStartDrag(e, task, "move", dayIdx, origStartMin)

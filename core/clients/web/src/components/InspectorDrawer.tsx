@@ -683,6 +683,7 @@ export function InspectorDrawer({
                             setDurationMin={form.setDurationMin}
                             onEndTimeErrorChange={form.setEndTimeInvalid}
                             ripple={form.ripple}
+                            resetTick={form.formResetTick}
                           />
                         </fieldset>
 

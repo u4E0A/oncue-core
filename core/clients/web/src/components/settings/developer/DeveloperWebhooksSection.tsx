@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Copy, RotateCw, Trash2, Webhook } from "lucide-react";
 import { useT } from "../../../i18n";
 import { api, formatFriendlyError, validateHttpUrlInput } from "../../../lib/api";
-import type { Scope, WebhookDeliveryItem } from "../../../lib/types";
+import type { Scope, ScopeMember, WebhookDeliveryItem } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
 import { CueSelect } from "../../ui/CueSelect";
 import { InlineConfirm } from "../../ui/InlineConfirm";
@@ -20,14 +20,23 @@ const WEBHOOK_EVENT_OPTIONS = [
   "fact.value_updated",
   "fact.definition_changed",
   "rebalance.requested",
-  "rebalance.resolved",
-  "scope.member_joined",
+  "rebalance.approved",
+  "rebalance.declined",
+  "rebalance.deferred_to_team_a",
+  "rebalance.handed_off",
+  "rebalance.rejected_rollback",
+  "rebalance.withdrawn",
+  "member.added",
+  "member.shadow_promoted",
+  "scope.member_removed",
 ] as const;
 
 interface DeveloperWebhooksSectionProps {
   webhooks: DeveloperWebhookItem[];
   setWebhooks: (items: DeveloperWebhookItem[]) => void;
   scopes?: Scope[];
+  membersByScope?: Record<string, ScopeMember[]>;
+  currentUserId?: string;
   onCopyText: (txt: string, label: string) => Promise<void>;
 }
 
@@ -35,6 +44,8 @@ export function DeveloperWebhooksSection({
   webhooks,
   setWebhooks,
   scopes = [],
+  membersByScope = {},
+  currentUserId,
   onCopyText,
 }: DeveloperWebhooksSectionProps) {
   const { t, tPlural } = useT();
@@ -51,7 +62,19 @@ export function DeveloperWebhooksSection({
     Record<string, WebhookDeliveryItem[]>
   >({});
   const [loadingDeliveriesId, setLoadingDeliveriesId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [togglingWebhookId, setTogglingWebhookId] = useState<string | null>(null);
+  const [replayingDeliveryId, setReplayingDeliveryId] = useState<string | null>(null);
+  const deliveriesSeqRef = useRef<Record<string, number>>({});
   const teamScopes = scopes.filter((s) => s.effective_tier !== "PERSONAL");
+
+  const canManageWebhook = (w: DeveloperWebhookItem) => {
+    if (!currentUserId || !w.created_by) return true;
+    if (w.created_by === currentUserId) return true;
+    if (!w.scope_id) return false;
+    const mem = (membersByScope[w.scope_id] || []).find((m) => m.user_id === currentUserId);
+    return Boolean(mem && mem.status === "ACTIVE" && (mem.role === "OWNER" || mem.role === "ADMIN"));
+  };
 
   const toggleEvent = (ev: string) => {
     setSelectedEvents((prev) => {
@@ -63,14 +86,20 @@ export function DeveloperWebhooksSection({
   };
 
   const loadDeliveries = async (webhookId: string) => {
+    const reqId = (deliveriesSeqRef.current[webhookId] ?? 0) + 1;
+    deliveriesSeqRef.current[webhookId] = reqId;
     setLoadingDeliveriesId(webhookId);
     try {
       const res = await api.listWebhookDeliveries(webhookId);
+      if (deliveriesSeqRef.current[webhookId] !== reqId) return;
       setDeliveriesByWebhook((prev) => ({ ...prev, [webhookId]: res.items }));
     } catch (err) {
+      if (deliveriesSeqRef.current[webhookId] !== reqId) return;
       pushToast({ message: formatFriendlyError(err, t("settings.dev.logsFailed")), tone: "warn" });
     } finally {
-      setLoadingDeliveriesId(null);
+      if (deliveriesSeqRef.current[webhookId] === reqId) {
+        setLoadingDeliveriesId((cur) => (cur === webhookId ? null : cur));
+      }
     }
   };
 
@@ -110,7 +139,7 @@ export function DeveloperWebhooksSection({
           )}
           <button
             type="button"
-            disabled={!webhookUrl.trim()}
+            disabled={!webhookUrl.trim() || creating}
             onClick={async () => {
               const cleanedUrl = webhookUrl.trim();
               const urlErr = validateHttpUrlInput(cleanedUrl, t("settings.dev.webhookUrlLabel"));
@@ -120,6 +149,7 @@ export function DeveloperWebhooksSection({
                 return;
               }
               setWebhookError(null);
+              setCreating(true);
               try {
                 const res = await api.createWebhook({
                   url: cleanedUrl,
@@ -130,16 +160,25 @@ export function DeveloperWebhooksSection({
                 setWebhookUrl("");
                 setWebhookScopeId("");
                 setSelectedEvents(["*"]);
-                const list = await api.listWebhooks();
-                setWebhooks(list.items);
                 pushToast({ message: t("settings.dev.webhookAdded"), tone: "success" });
+                try {
+                  const list = await api.listWebhooks();
+                  setWebhooks(list.items);
+                } catch (refreshErr) {
+                  pushToast({
+                    message: formatFriendlyError(refreshErr, t("settings.dev.webhookRefreshFailed")),
+                    tone: "warn",
+                  });
+                }
               } catch (err) {
                 const msg = formatFriendlyError(err, t("settings.dev.webhookAddFailed"));
                 setWebhookError(msg);
                 pushToast({ message: msg, tone: "warn" });
+              } finally {
+                setCreating(false);
               }
             }}
-            className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-medium hover:border-[#0E7490]"
+            className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-medium hover:border-[#0E7490] disabled:opacity-50"
           >
             {t("settings.dev.webhookAdd")}
           </button>
@@ -202,12 +241,20 @@ export function DeveloperWebhooksSection({
           {webhooks.map((w) => {
             const isExpanded = expandedWebhookId === w.webhook_id;
             const deliveries = deliveriesByWebhook[w.webhook_id] || [];
+            const canManage = canManageWebhook(w);
             return (
               <div key={w.webhook_id} className="rounded-lg border border-[#E2E8F0] px-3 py-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono-num text-[11px] text-[#0F172A]">
-                      {w.url}
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate font-mono-num text-[11px] text-[#0F172A]">
+                        {w.url}
+                      </span>
+                      {!w.active && (
+                        <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#64748B]">
+                          {t("settings.dev.webhookPaused")}
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#64748B]">
                       <span>
@@ -219,53 +266,96 @@ export function DeveloperWebhooksSection({
                       <span className="font-mono-num">{w.events.join(", ")}</span>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isExpanded) {
-                          setExpandedWebhookId(null);
-                        } else {
-                          setExpandedWebhookId(w.webhook_id);
-                          void loadDeliveries(w.webhook_id);
+                  {canManage && (
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={togglingWebhookId === w.webhook_id}
+                        onClick={async () => {
+                          setTogglingWebhookId(w.webhook_id);
+                          try {
+                            const nextActive = !w.active;
+                            const res = await api.updateWebhook(w.webhook_id, {
+                              active: nextActive,
+                            });
+                            setWebhooks(
+                              webhooks.map((item) =>
+                                item.webhook_id === w.webhook_id
+                                  ? { ...item, ...res.webhook }
+                                  : item
+                              )
+                            );
+                            pushToast({
+                              message: t("settings.dev.webhookStatusUpdated"),
+                              tone: "info",
+                            });
+                          } catch (err) {
+                            pushToast({
+                              message: formatFriendlyError(
+                                err,
+                                t("settings.dev.webhookStatusFailed")
+                              ),
+                              tone: "warn",
+                            });
+                          } finally {
+                            setTogglingWebhookId((cur) =>
+                              cur === w.webhook_id ? null : cur
+                            );
+                          }
+                        }}
+                        className="text-[11px] text-[#475569] hover:text-[#0F172A] disabled:opacity-50"
+                      >
+                        {w.active
+                          ? t("settings.dev.webhookPause")
+                          : t("settings.dev.webhookResume")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isExpanded) {
+                            setExpandedWebhookId(null);
+                          } else {
+                            setExpandedWebhookId(w.webhook_id);
+                            void loadDeliveries(w.webhook_id);
+                          }
+                        }}
+                        className="text-[11px] text-[#0E7490] hover:underline"
+                      >
+                        {isExpanded ? t("settings.dev.hideLogs") : t("settings.dev.showLogs")}
+                      </button>
+                      <InlineConfirm
+                        confirming={confirmDeleteWebhookId === w.webhook_id}
+                        onConfirmingChange={(next) =>
+                          setConfirmDeleteWebhookId(next ? w.webhook_id : null)
                         }
-                      }}
-                      className="text-[11px] text-[#0E7490] hover:underline"
-                    >
-                      {isExpanded ? t("settings.dev.hideLogs") : t("settings.dev.showLogs")}
-                    </button>
-                    <InlineConfirm
-                      confirming={confirmDeleteWebhookId === w.webhook_id}
-                      onConfirmingChange={(next) =>
-                        setConfirmDeleteWebhookId(next ? w.webhook_id : null)
-                      }
-                      onConfirm={async () => {
-                        try {
-                          await api.deleteWebhook(w.webhook_id);
-                          const list = await api.listWebhooks();
-                          setWebhooks(list.items);
-                          pushToast({ message: t("settings.dev.webhookDeleted"), tone: "info" });
-                        } catch (err) {
-                          pushToast({
-                            message: formatFriendlyError(err, t("settings.dev.webhookDeleteFailed")),
-                            tone: "warn",
-                          });
-                          return false;
-                        }
-                      }}
-                      triggerLabel=""
-                      triggerAriaLabel={t("settings.dev.deleteWebhookAria", { url: w.url })}
-                      triggerIcon={<Trash2 className="h-3.5 w-3.5" />}
-                      triggerClassName="text-[#94A3B8] hover:text-[#DC2626]"
-                      confirmLabel={t("common.action.delete")}
-                      cancelLabel={t("common.action.cancel")}
-                      confirmClassName="rounded bg-[#DC2626] px-2 py-0.5 text-[11px] font-medium text-white"
-                      cancelClassName="text-[11px] text-[#64748B]"
-                      confirmWrapperClassName="contents"
-                    />
-                  </div>
+                        onConfirm={async () => {
+                          try {
+                            await api.deleteWebhook(w.webhook_id);
+                            const list = await api.listWebhooks();
+                            setWebhooks(list.items);
+                            pushToast({ message: t("settings.dev.webhookDeleted"), tone: "info" });
+                          } catch (err) {
+                            pushToast({
+                              message: formatFriendlyError(err, t("settings.dev.webhookDeleteFailed")),
+                              tone: "warn",
+                            });
+                            return false;
+                          }
+                        }}
+                        triggerLabel=""
+                        triggerAriaLabel={t("settings.dev.deleteWebhookAria", { url: w.url })}
+                        triggerIcon={<Trash2 className="h-3.5 w-3.5" />}
+                        triggerClassName="text-[#94A3B8] hover:text-[#DC2626]"
+                        confirmLabel={t("common.action.delete")}
+                        cancelLabel={t("common.action.cancel")}
+                        confirmClassName="rounded bg-[#DC2626] px-2 py-0.5 text-[11px] font-medium text-white"
+                        cancelClassName="text-[11px] text-[#64748B]"
+                        confirmWrapperClassName="contents"
+                      />
+                    </div>
+                  )}
                 </div>
-                {isExpanded && (
+                {canManage && isExpanded && (
                   <div className="mt-2 border-t border-[#F1F5F9] pt-2 text-[11px]">
                     {loadingDeliveriesId === w.webhook_id ? (
                       <div className="text-[#94A3B8]">{t("settings.dev.logsLoading")}</div>
@@ -300,7 +390,9 @@ export function DeveloperWebhooksSection({
                             </div>
                             <button
                               type="button"
+                              disabled={replayingDeliveryId === d.delivery_id}
                               onClick={async () => {
+                                setReplayingDeliveryId(d.delivery_id);
                                 try {
                                   await api.replayWebhookDelivery(w.webhook_id, d.delivery_id);
                                   pushToast({ message: t("settings.dev.replayed"), tone: "success" });
@@ -310,9 +402,13 @@ export function DeveloperWebhooksSection({
                                     message: formatFriendlyError(err, t("settings.dev.replayFailed")),
                                     tone: "warn",
                                   });
+                                } finally {
+                                  setReplayingDeliveryId((cur) =>
+                                    cur === d.delivery_id ? null : cur
+                                  );
                                 }
                               }}
-                              className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-[#0E7490] hover:underline"
+                              className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-[#0E7490] hover:underline disabled:opacity-50"
                             >
                               <RotateCw className="h-3 w-3" />
                               {t("settings.dev.replay")}

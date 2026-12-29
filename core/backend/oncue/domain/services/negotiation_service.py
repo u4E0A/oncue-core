@@ -66,6 +66,7 @@ class TaskNegotiationService:
         task = uow.tasks.get_task(task_id)
         if task is None:
             raise NotFoundError(t("task.not_found"))
+        ensure_permission(principal, "tasks:act", scope_id=task.scope_id)
         scope = uow.scopes.get_scope(task.scope_id)
         members = uow.scopes.list_members(task.scope_id)
         is_member = any(m.user_id == principal.user_id for m in members)
@@ -249,7 +250,8 @@ class TaskNegotiationService:
     def list_negotiations(self, principal: Principal, task_id: str) -> list[TaskNegotiation]:
         ensure_permission(principal, "tasks:read")
         with self._uow() as uow:
-            load_readable_task(uow, principal, task_id)
+            task = load_readable_task(uow, principal, task_id)
+            ensure_permission(principal, "tasks:read", scope_id=task.scope_id)
             return uow.negotiations.list_for_task(task_id)
 
     def resolve_negotiation(
@@ -262,8 +264,11 @@ class TaskNegotiationService:
         reply: str = "",
         assignee_id: str | None = None,
         due_at: datetime | None = None,
+        clear_due_at: bool = False,
         duration_minutes: int | None = None,
         time_mode: TimeMode | None = None,
+        flex_window_end: datetime | None = None,
+        clear_flex_window_end: bool = False,
         deliverable: str | None = None,
         checklist: list[str] | None = None,
     ) -> tuple[TaskNegotiation, TaskCard, list[DomainEvent]]:
@@ -284,6 +289,7 @@ class TaskNegotiationService:
                 raise InvalidStateTransitionError(t("neg.already_resolved"))
 
             scope = uow.scopes.get_scope(task.scope_id)
+            ensure_permission(principal, "tasks:act", scope_id=task.scope_id)
             members = uow.scopes.list_members(task.scope_id)
             members_map = {m.user_id: m for m in members}
             actor_member = members_map.get(principal.user_id)
@@ -323,6 +329,9 @@ class TaskNegotiationService:
                     duration_minutes=duration_minutes,
                     time_mode=time_mode,
                     due_at=due_at,
+                    clear_due_at=clear_due_at,
+                    flex_window_end=flex_window_end,
+                    clear_flex_window_end=clear_flex_window_end,
                 )
             elif decision == "reject":
                 neg.status = "REJECTED"
@@ -397,6 +406,9 @@ class TaskNegotiationService:
         duration_minutes: int | None,
         time_mode: TimeMode | None,
         due_at: datetime | None,
+        clear_due_at: bool = False,
+        flex_window_end: datetime | None = None,
+        clear_flex_window_end: bool = False,
     ) -> None:
         if deliverable is not None:
             task.deliverable = deliverable.strip() or None
@@ -406,10 +418,18 @@ class TaskNegotiationService:
             task.duration_minutes = max(1, min(MAX_TASK_DURATION_MINUTES, duration_minutes))
         if time_mode is not None:
             task.time_mode = time_mode
+            if time_mode in {TimeMode.FLEXIBLE, TimeMode.TBD}:
+                task.due_at = None
+        if clear_due_at:
+            task.due_at = None
         if due_at is not None:
             task.due_at = normalize_utc_or_aware(due_at, now)
             if time_mode is None:
                 task.time_mode = TimeMode.EXACT
+        if clear_flex_window_end or (time_mode is not None and time_mode != TimeMode.FLEXIBLE):
+            task.flex_window_end = None
+        elif flex_window_end is not None:
+            task.flex_window_end = normalize_utc_or_aware(flex_window_end, now)
         if task.assignee_id == "UNASSIGNED" and neg.initiator_id in members_map:
             task.assignee_id = neg.initiator_id
         task.state = TaskState.PENDING_CONFIRM
@@ -650,6 +670,7 @@ class TaskNegotiationService:
         now = self._clock.now()
         with self._uow() as uow:
             task = load_readable_task(uow, principal, task_id)
+            ensure_permission(principal, "tasks:read", scope_id=task.scope_id)
             members = uow.scopes.list_members(task.scope_id)
             scope = uow.scopes.get_scope(task.scope_id)
             target_uid = (
@@ -659,8 +680,8 @@ class TaskNegotiationService:
             )
             blocks = uow.availability.list_blocks_for_user(
                 target_uid,
-                from_at=now,
-                to_at=now + timedelta(days=7),
+                from_at=now - timedelta(days=1),
+                to_at=now + timedelta(days=8),
             )
             prefs = uow.users.get_preferences(target_uid)
             free_slots = suggest_free_slots(
@@ -721,8 +742,8 @@ class TaskNegotiationService:
         with self._uow() as uow:
             blocks = uow.availability.list_blocks_for_user(
                 target_uid,
-                from_at=now,
-                to_at=now + timedelta(days=7),
+                from_at=now - timedelta(days=1),
+                to_at=now + timedelta(days=8),
             )
             prefs = uow.users.get_preferences(target_uid)
             free_slots = suggest_free_slots(

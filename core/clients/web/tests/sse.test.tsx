@@ -52,7 +52,7 @@ it("batches replay refreshes and updates the actual member query", () => {
     vi.advanceTimersByTime(100);
   });
   const keys = invalidate.mock.calls.map(([filters]) => filters?.queryKey?.[0]);
-  expect(keys.sort()).toEqual(["members-all", "my-facts", "my-inbox", "my-schedule", "scope-schedule", "scopes"]);
+  expect(keys.sort()).toEqual(["members-all", "my-facts", "my-inbox", "my-schedule", "scope-schedule", "scopes", "task"]);
   expect(useUIStore.getState().notifSyncTick).toBe(initialTick + 1);
 });
 
@@ -114,6 +114,7 @@ it("refreshes full snapshot on stream.resync_required and keeps opaque range cur
     "pending-runs",
     "scope-schedule",
     "scopes",
+    "task",
     "tokens",
   ]);
   expect(useUIStore.getState().adminSyncTick).toBeGreaterThan(adm0);

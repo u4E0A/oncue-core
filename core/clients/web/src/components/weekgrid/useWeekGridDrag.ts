@@ -137,7 +137,7 @@ export function useWeekGridDrag({
     startMin: number
   ) => {
     if (task.state === "DONE" || task.state === "CANCELLED_NOTICE") return;
-    if (task.assignee_id !== currentUserId && !task.scope_id.startsWith("personal/")) return;
+    if (!canQuickRescheduleTask(task, currentUserId, membersMap)) return;
     e.stopPropagation();
     dragCleanupRef.current?.();
     dragMetaRef.current = { downAt: Date.now(), maxDist: 0 };

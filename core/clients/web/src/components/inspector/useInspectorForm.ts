@@ -74,6 +74,7 @@ export function useInspectorForm({
   const [externalUpdateAvailable, setExternalUpdateAvailable] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
+  const [formResetTick, setFormResetTick] = useState(0);
 
   const ghostInputRef = useRef<HTMLInputElement | null>(null);
   const subFormsRef = useRef<HTMLDivElement | null>(null);
@@ -98,6 +99,7 @@ export function useInspectorForm({
     setHandoffTarget(src.assignee_id);
     setSlotDrafts({});
     setSlotSaveAsFact({});
+    setFormResetTick((t) => t + 1);
   };
 
   useEffect(() => {
@@ -327,6 +329,16 @@ export function useInspectorForm({
   const commitDraftStep = () => {
     const clean = draftStep.trim();
     if (!clean || checklist.length >= maxChecklistItems) return;
+    if (visualWidth(clean) > maxChecklistItemVisualUnits) {
+      pushToast({
+        message: t("common.validate.checklistItemTooLong", {
+          maxChars: maxChecklistItemChars,
+          maxUnits: maxChecklistItemVisualUnits,
+        }),
+        tone: "warn",
+      });
+      return;
+    }
     setChecklist((prev) => [...prev, clipToVisualWidth(clean, maxChecklistItemVisualUnits)]);
     setDraftStep("");
   };
@@ -383,6 +395,7 @@ export function useInspectorForm({
     busyAction,
     historyRevision,
     setHistoryRevision,
+    formResetTick,
     ghostInputRef,
     subFormsRef,
     maxTitleUnits,

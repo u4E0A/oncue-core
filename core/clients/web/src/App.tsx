@@ -247,7 +247,14 @@ function AuthenticatedWorkspace({
     onFocusComposer: () => textareaRef.current?.focus(),
     onToggleLock: (tid) => {
       const t = allTasksById[tid];
-      if (t) void handleTaskAction(t, "toggle_rigidity");
+      if (
+        t &&
+        (t.assignee_id === user.user_id || t.scope_id.startsWith("personal/")) &&
+        t.state !== "DONE" &&
+        t.state !== "CANCELLED_NOTICE"
+      ) {
+        void handleTaskAction(t, "toggle_rigidity");
+      }
     },
     orderedTaskIds,
     enabled: Boolean(
@@ -348,10 +355,16 @@ function AuthenticatedWorkspace({
           await api.logout().catch(() => {});
           clearInMemoryAdminToken();
           setStoredToken(null);
+          setComposerDraft("");
           useUIStore.setState({
+            activeNav: "me",
             personalScopeId: null,
             targetScope: "",
             scopeFilter: "ALL",
+            teamMemberFilter: "ALL",
+            activeRun: null,
+            settingsOpen: false,
+            composerDraft: "",
           });
           closeInspector();
           if (typeof window !== "undefined" && window.location.pathname === "/") {
@@ -398,6 +411,7 @@ function AuthenticatedWorkspace({
             activeRun.interrupt_payload?.kind !== "staging_inbox" && (
               <ReviewPanel
                 run={activeRun}
+                capabilities={capabilities}
                 members={
                   (activeRun.scope_id && membersByScope[activeRun.scope_id]) ||
                   Object.values(membersMap)
@@ -814,6 +828,7 @@ function AuthenticatedWorkspace({
             onOpenChange={setCommandOpen}
             scopes={scopes}
             onSelectNav={setActiveNav}
+            onSelectPersonalScope={(sid) => useUIStore.getState().selectPersonalScope(sid)}
             onSelectCalMode={setCalMode}
             onFocusComposer={() => textareaRef.current?.focus()}
             onOpenInspector={openInspector}

@@ -164,6 +164,8 @@ class Principal:
     def has_perm(self, perm: str, *, scope_id: str | None = None) -> bool:
         if "*" not in self.permissions and perm not in self.permissions:
             return False
+        if self.principal_type == "pat" and scope_id is not None and self.allowed_scope_ids is not None:
+            return scope_id in self.allowed_scope_ids
         if self.principal_type == "bot" and scope_id is not None and self.bot_scope_grants is not None:
             grant = self.bot_scope_grants.get(scope_id)
             if grant is None or grant.status != "active":

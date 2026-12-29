@@ -20,8 +20,11 @@ export type ResolveNegotiation = (
     reply?: string;
     assignee_id?: string;
     due_at?: string;
+    clear_due_at?: boolean;
     duration_minutes?: number;
     time_mode?: "EXACT" | "FLEXIBLE" | "TBD";
+    flex_window_end?: string;
+    clear_flex_window_end?: boolean;
     deliverable?: string;
     checklist?: string[];
   }
@@ -57,8 +60,11 @@ export function TaskNegotiations({
     assigneeId?: string,
     counterTerms?: {
       due_at?: string;
+      clear_due_at?: boolean;
       duration_minutes?: number;
       time_mode?: "EXACT" | "FLEXIBLE" | "TBD";
+      flex_window_end?: string;
+      clear_flex_window_end?: boolean;
       deliverable?: string;
       checklist?: string[];
     }
@@ -158,7 +164,7 @@ export function TaskNegotiations({
                 onDecide={(decision, assigneeId, counterTerms) =>
                   decide(neg, decision, assigneeId, counterTerms)
                 }
-                showReassign={neg.kind === "direct_decline" && candidateMembers.length > 0}
+                showReassign={candidateMembers.length > 0}
                 selectAriaLabel={t("inspector.neg.reassignAria")}
                 compact
               />

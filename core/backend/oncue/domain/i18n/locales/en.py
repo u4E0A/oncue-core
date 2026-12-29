@@ -419,6 +419,7 @@ MESSAGES_EN: dict[str, str] = {
     "integ.bridge_ts_invalid": "Invalid request timestamp.",
     "integ.bridge_ts_expired": "Request timestamp expired (must be within 300 seconds).",
     "integ.bridge_sig_invalid": "HMAC signature verification failed.",
+    "integ.bridge_payload_invalid": "Invalid collaboration sync payload.",
     "integ.bridge_task_missing": "Linked task not found.",
     "integ.calendar_user_required": "Sign in as a user to sync external calendars.",
     "integ.ics_user_required": "Calendar feed requires a user account.",

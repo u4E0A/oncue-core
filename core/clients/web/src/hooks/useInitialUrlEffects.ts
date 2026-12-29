@@ -84,9 +84,16 @@ export function useInitialUrlEffects({
         if (cancelled) return;
         setInitialVerifyToken("");
         if (typeof window !== "undefined") {
-          window.history.replaceState({}, "", "/");
+          const next = new URLSearchParams(window.location.search);
+          next.delete("token");
+          next.delete("verify_token");
+          const qs = next.toString();
+          const targetPath = window.location.pathname === "/verify-email" ? "/" : window.location.pathname;
+          window.history.replaceState({}, "", `${targetPath}${qs ? `?${qs}` : ""}`);
+          if (targetPath === "/") setPathname("/");
+        } else {
+          setPathname("/");
         }
-        setPathname("/");
       });
     return () => {
       cancelled = true;
@@ -111,16 +118,22 @@ export function useInitialUrlEffects({
       // ignore storage errors
     }
     let cancelled = false;
+    const stripInviteParam = () => {
+      const next = new URLSearchParams(window.location.search);
+      next.delete("invite");
+      const qs = next.toString();
+      window.history.replaceState({}, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+    };
     api
       .previewInvite(code)
       .then((preview) => {
         if (cancelled) return;
-        window.history.replaceState({}, "", window.location.pathname);
+        stripInviteParam();
         setPendingInvite({ code, preview });
       })
       .catch((err) => {
         if (cancelled) return;
-        window.history.replaceState({}, "", window.location.pathname);
+        stripInviteParam();
         pushToast({
           message: formatFriendlyError(err, t("workspace.inviteInvalid")),
           tone: "warn",
@@ -137,7 +150,10 @@ export function useInitialUrlEffects({
     const orderId = params.get("billing_order");
     const resultFlag = params.get("billing_result");
     if (!orderId && !resultFlag) return;
-    window.history.replaceState({}, "", window.location.pathname);
+    params.delete("billing_order");
+    params.delete("billing_result");
+    const nextQs = params.toString();
+    window.history.replaceState({}, "", `${window.location.pathname}${nextQs ? `?${nextQs}` : ""}`);
     let cancelled = false;
     if (orderId) {
       void Promise.all([

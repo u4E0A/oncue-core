@@ -16,7 +16,7 @@ import { useGestureCoach } from "../lib/gestureCoach";
 import { SPRING_GENTLE } from "../lib/motion";
 import { validateTaskFields } from "../lib/taskValidation";
 import { clipToVisualWidth, MAX_TITLE_VISUAL_UNITS, visualWidth } from "../lib/textWidth";
-import type { DraftProposal, RunRecord, ScopeMember } from "../lib/types";
+import type { Capabilities, DraftProposal, RunRecord, ScopeMember } from "../lib/types";
 import { useAsyncRunner } from "../hooks/useAsyncRunner";
 import { useUIStore } from "../store/uiStore";
 import { GestureCoachPopover } from "./GestureCoach";
@@ -26,6 +26,7 @@ import { FactCandidateList } from "./drafts/FactCandidateList";
 interface ReviewPanelProps {
   run: RunRecord;
   members: ScopeMember[];
+  capabilities?: Capabilities;
   onConfirm: (
     drafts: DraftProposal[],
     approvedFacts?: Array<{ label: string; definition: string; value: string }>
@@ -33,11 +34,14 @@ interface ReviewPanelProps {
   onCancel: () => Promise<void>;
 }
 
-export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelProps) {
+export function ReviewPanel({ run, members, capabilities, onConfirm, onCancel }: ReviewPanelProps) {
   const { t, tPlural } = useT();
   const payload = run.interrupt_payload;
   const pushToast = useUIStore((s) => s.pushToast);
   const [drafts, setDrafts] = useState<DraftProposal[]>(() => payload?.drafts || []);
+  const [checklistTexts, setChecklistTexts] = useState<Record<string, string>>(() =>
+    Object.fromEntries((payload?.drafts || []).map((d) => [d.draft_id, d.checklist.join("\n")]))
+  );
   const facts = payload?.fact_candidates || [];
   const [selectedFactIdx, setSelectedFactIdx] = useState<Set<number>>(
     () => new Set(facts.map((_, i) => i))
@@ -129,13 +133,13 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
 
   const hasInvalidDraft = drafts.some(
     (d) =>
-      validateTaskFields({ title: d.title, checklist: d.checklist }) !== null ||
-      Boolean(endDrafts[d.draft_id]?.error)
+      validateTaskFields({ title: d.title, checklist: d.checklist }, capabilities) !== null ||
+      (d.time_mode === "EXACT" && Boolean(endDrafts[d.draft_id]?.error))
   );
 
   const handleConfirmSubmit = async () => {
     for (const d of drafts) {
-      const err = validateTaskFields({ title: d.title, checklist: d.checklist });
+      const err = validateTaskFields({ title: d.title, checklist: d.checklist }, capabilities);
       if (err) {
         pushToast({
           message: t("workspace.review.invalidPrefix", {
@@ -297,9 +301,21 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        setDrafts((prev) => prev.filter((x) => x.draft_id !== d.draft_id))
-                      }
+                      onClick={() => {
+                        setDrafts((prev) => prev.filter((x) => x.draft_id !== d.draft_id));
+                        setEndDrafts((prev) => {
+                          if (!(d.draft_id in prev)) return prev;
+                          const next = { ...prev };
+                          delete next[d.draft_id];
+                          return next;
+                        });
+                        setChecklistTexts((prev) => {
+                          if (!(d.draft_id in prev)) return prev;
+                          const next = { ...prev };
+                          delete next[d.draft_id];
+                          return next;
+                        });
+                      }}
                       className="shrink-0 text-xs text-[#94A3B8] hover:text-[#0F172A]"
                     >
                       {t("common.action.remove")}
@@ -332,6 +348,14 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                         let dt = d.exact_datetime;
                         if (mode === "EXACT" && !dt) {
                           dt = getTomorrowAtHourDate(10, 0).toISOString();
+                        }
+                        if (mode !== "EXACT") {
+                          setEndDrafts((prev) => {
+                            if (!(d.draft_id in prev)) return prev;
+                            const next = { ...prev };
+                            delete next[d.draft_id];
+                            return next;
+                          });
                         }
                         updateDraft(d.draft_id, { time_mode: mode, exact_datetime: dt });
                       }}
@@ -493,18 +517,29 @@ export function ReviewPanel({ run, members, onConfirm, onCancel }: ReviewPanelPr
                       <textarea
                         rows={2}
                         aria-label={t("workspace.review.stepsAria", { title: d.title })}
-                        value={d.checklist.join("\n")}
-                        onChange={(e) =>
+                        value={checklistTexts[d.draft_id] ?? d.checklist.join("\n")}
+                        onChange={(e) => {
+                          const rawText = e.target.value;
+                          setChecklistTexts((prev) => ({ ...prev, [d.draft_id]: rawText }));
                           updateDraft(d.draft_id, {
-                            checklist: e.target.value
+                            checklist: rawText
                               .split("\n")
                               .map((s) => s.trim())
                               .filter(Boolean),
-                          })
-                        }
+                          });
+                        }}
                         placeholder={t("workspace.review.stepsPlaceholder")}
                         className="cue-field w-full resize-none rounded px-2 py-1 text-[11px]"
                       />
+                      {(() => {
+                        const clErr = validateTaskFields(
+                          { title: d.title.trim() || "ok", checklist: d.checklist },
+                          capabilities
+                        );
+                        return clErr ? (
+                          <span className="text-[10px] text-[#BE123C]">{clErr}</span>
+                        ) : null;
+                      })()}
                       <input
                         type="text"
                         maxLength={500}

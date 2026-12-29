@@ -6,6 +6,7 @@ import { useT } from "../i18n";
 import {
   canAcceptTask,
   canQuickRescheduleTask,
+  formatMinutesHHMM,
   formatTimeRange,
   getTaskTimingStatus,
   planSlotsAfterNow,
@@ -88,7 +89,7 @@ export function TaskCardRow({
   const meta = STATE_META[task.state] || STATE_META.READY;
   const accent = scope?.accent_color || "#0E7490";
   const isWaiting = task.state === "WAITING";
-  const isFocused = focusedTaskId === task.task_id;
+  const isFocused = !continuedFromPrev && focusedTaskId === task.task_id;
   const canToggleLock =
     task.assignee_id === currentUserId || task.scope_id.startsWith("personal/");
   const canAccept = canAcceptTask(task, currentUserId, membersMap);
@@ -144,7 +145,14 @@ export function TaskCardRow({
           onClick={() => openInspector(task.task_id)}
           className="font-mono-num whitespace-nowrap text-xs font-medium text-[#475569] hover:text-[#0E7490]"
         >
-          {formatTimeRange(task.due_at, task.duration_minutes, task.time_mode)}
+          {continuedFromPrev && task.due_at
+            ? (() => {
+                const end = new Date(
+                  new Date(task.due_at).getTime() + Math.max(1, task.duration_minutes) * 60_000
+                );
+                return `00:00–${formatMinutesHHMM(end.getHours() * 60 + end.getMinutes())}`;
+              })()
+            : formatTimeRange(task.due_at, task.duration_minutes, task.time_mode)}
         </button>
         <span className={`whitespace-nowrap text-[11px] font-medium ${meta.textClass}`}>
           {meta.label}

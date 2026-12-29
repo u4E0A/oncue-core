@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, BookMarked, Plus, RefreshCw, Search } from "lucide-react";
 import { useT } from "../i18n";
-import type { CanonicalFact, Scope } from "../lib/types";
+import { api, formatFriendlyError } from "../lib/api";
+import type { CanonicalFact, Scope, TaskCard } from "../lib/types";
 import { useUIStore } from "../store/uiStore";
 import { CueSelect } from "./ui/CueSelect";
 
@@ -14,7 +15,12 @@ interface FactsViewProps {
   ) => Promise<boolean | void>;
   onUpdateFact: (
     factId: string,
-    payload: { update_mode: "value_only" | "semantic_definition"; value?: string; definition?: string },
+    payload: {
+      update_mode: "value_only" | "semantic_definition";
+      value?: string;
+      definition?: string;
+      label?: string;
+    },
     expectedVersion: number
   ) => Promise<boolean | void>;
 }
@@ -22,6 +28,7 @@ interface FactsViewProps {
 export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsViewProps) {
   const { t, tPlural } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
+  const openInspector = useUIStore((s) => s.openInspector);
   const highlightedFactId = useUIStore((s) => s.highlightedFactId);
   const setHighlightedFactId = useUIStore((s) => s.setHighlightedFactId);
   const factRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -35,8 +42,38 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
 
   const [editingFact, setEditingFact] = useState<CanonicalFact | null>(null);
   const [editMode, setEditMode] = useState<"value_only" | "semantic_definition">("value_only");
+  const [editLabel, setEditLabel] = useState("");
   const [editValue, setEditValue] = useState("");
   const [editDef, setEditDef] = useState("");
+  const [openRefsFactId, setOpenRefsFactId] = useState<string | null>(null);
+  const [refsByFactId, setRefsByFactId] = useState<Record<string, TaskCard[]>>({});
+  const [loadingRefsFactId, setLoadingRefsFactId] = useState<string | null>(null);
+  const refsSeqRef = useRef(0);
+
+  const handleToggleRefs = async (factId: string) => {
+    if (openRefsFactId === factId) {
+      refsSeqRef.current++;
+      setOpenRefsFactId(null);
+      return;
+    }
+    const seq = ++refsSeqRef.current;
+    setOpenRefsFactId(factId);
+    setLoadingRefsFactId(factId);
+    try {
+      const res = await api.listFactReferences(factId);
+      if (refsSeqRef.current !== seq) return;
+      setRefsByFactId((prev) => ({ ...prev, [factId]: res.items }));
+    } catch (err) {
+      if (refsSeqRef.current !== seq) return;
+      setRefsByFactId((prev) => ({ ...prev, [factId]: [] }));
+      pushToast({
+        message: formatFriendlyError(err, t("workspace.facts.refsLoadFailed")),
+        tone: "warn",
+      });
+    } finally {
+      if (refsSeqRef.current === seq) setLoadingRefsFactId(null);
+    }
+  };
 
   const scopesById = useMemo(() => {
     const m: Record<string, Scope> = {};
@@ -97,6 +134,11 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
     if (!editingFact) return;
     const value = editValue.trim();
     const definition = editDef.trim();
+    const label = editLabel.trim();
+    if (!label || label.length > 40) {
+      pushToast({ message: t("workspace.facts.errLabel"), tone: "warn" });
+      return;
+    }
     if (!value || value.length > 4000) {
       pushToast({ message: t("workspace.facts.errValue"), tone: "warn" });
       return;
@@ -105,16 +147,18 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
       pushToast({ message: t("workspace.facts.errDefRequired"), tone: "warn" });
       return;
     }
+    const labelPatch = label !== editingFact.label ? { label } : {};
     setSubmitting(true);
     try {
       const ok = await onUpdateFact(
         editingFact.fact_id,
         editMode === "value_only"
-          ? { update_mode: "value_only", value }
+          ? { update_mode: "value_only", value, ...labelPatch }
           : {
               update_mode: "semantic_definition",
               definition,
               value,
+              ...labelPatch,
             },
         editingFact.version
       );
@@ -264,9 +308,16 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                     <div className="flex items-center gap-1.5 font-mono-num text-[11px] text-[#64748B]">
                       <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5">v{fact.version}</span>
                       {typeof fact.reference_count === "number" && (
-                        <span className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[#0E7490]">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleToggleRefs(fact.fact_id);
+                          }}
+                          className="rounded bg-[#ECFEFF] px-1.5 py-0.5 text-[#0E7490] hover:bg-[#CFFAFE]"
+                        >
                           {tPlural("workspace.facts.refs", fact.reference_count)}
-                        </span>
+                        </button>
                       )}
                     </div>
                   </div>
@@ -274,6 +325,31 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                     {fact.value}
                   </div>
                   <p className="mt-2 text-xs text-[#64748B]">{fact.definition}</p>
+                  {openRefsFactId === fact.fact_id && (
+                    <div className="mt-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-[11px]">
+                      {loadingRefsFactId === fact.fact_id ? (
+                        <div className="text-[#94A3B8]">{t("common.action.loading")}</div>
+                      ) : (refsByFactId[fact.fact_id] ?? []).length === 0 ? (
+                        <div className="text-[#94A3B8]">{t("workspace.facts.refsEmpty")}</div>
+                      ) : (
+                        <div className="flex flex-col gap-1">
+                          {(refsByFactId[fact.fact_id] ?? []).map((task) => (
+                            <button
+                              key={task.task_id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openInspector(task.task_id);
+                              }}
+                              className="truncate text-left font-medium text-[#0E7490] hover:underline"
+                            >
+                              {task.title}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {!isEditing ? (
@@ -283,6 +359,7 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                       onClick={() => {
                         setEditingFact(fact);
                         setEditMode("value_only");
+                        setEditLabel(fact.label);
                         setEditValue(fact.value);
                         setEditDef(fact.definition);
                       }}
@@ -325,6 +402,17 @@ export function FactsView({ facts, scopes, onCreateFact, onUpdateFact }: FactsVi
                         <span>{t("workspace.facts.semanticWarn")}</span>
                       </div>
                     )}
+
+                    <label className="text-[11px] text-[#64748B]">
+                      {t("workspace.facts.editLabel")}
+                      <input
+                        type="text"
+                        maxLength={40}
+                        value={editLabel}
+                        onChange={(e) => setEditLabel(e.target.value)}
+                        className="cue-field mt-1 w-full rounded-lg px-2.5 py-1.5 text-xs"
+                      />
+                    </label>
 
                     <label className="text-[11px] text-[#64748B]">
                       {t("workspace.facts.newValueLabel")}

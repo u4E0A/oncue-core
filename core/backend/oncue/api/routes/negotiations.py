@@ -119,8 +119,11 @@ async def resolve_task_negotiation(
         reply=body.reply,
         assignee_id=body.assignee_id,
         due_at=body.due_at,
+        clear_due_at=body.clear_due_at,
         duration_minutes=body.duration_minutes,
         time_mode=body.time_mode,
+        flex_window_end=body.flex_window_end,
+        clear_flex_window_end=body.clear_flex_window_end,
         deliverable=body.deliverable,
         checklist=body.checklist,
     )

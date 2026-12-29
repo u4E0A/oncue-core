@@ -79,6 +79,12 @@ class WebhookService:
             raise ValidationError(t("integ.webhook_user_required"))
         if principal.principal_type == "bot" and not scope_id:
             raise ForbiddenScopeError(t("privacy.bot_personal_endpoint_denied"), code="BOT_PERSONAL_ENDPOINT_DENIED")
+        if (
+            principal.principal_type == "pat"
+            and principal.allowed_scope_ids is not None
+            and (not scope_id or scope_id not in principal.allowed_scope_ids)
+        ):
+            raise ForbiddenScopeError(t("privacy.scope_denied"))
         if scope_id and is_personal_scope(scope_id):
             raise ValidationError(t("scope.personal_no_external_share"))
         if self._url_validator is not None:
@@ -107,20 +113,94 @@ class WebhookService:
             uow.commit()
         return sub, raw_secret
 
+    @staticmethod
+    def _is_scope_admin(uow: UnitOfWork, scope_id: str, user_id: str | None) -> bool:
+        if not user_id:
+            return False
+        member = uow.scopes.get_member(scope_id, user_id)
+        if member is not None and member.status.value == "ACTIVE" and member.role in {"OWNER", "ADMIN"}:
+            return True
+        scope = uow.scopes.get_scope(scope_id)
+        if scope is not None and scope.organization_id:
+            org = uow.organizations.get(scope.organization_id)
+            if org is not None and org.status == "active":
+                org_mem = uow.organizations.get_member(scope.organization_id, user_id)
+                if org_mem is not None and org_mem.status == "active" and org_mem.role in {"OWNER", "ADMIN"}:
+                    return True
+        return False
+
+    def _can_access_subscription(
+        self, uow: UnitOfWork, principal: Principal, sub: WebhookSubscription, *, allow_scope_admin: bool = False
+    ) -> bool:
+        if sub.scope_id is None:
+            if principal.principal_type == "bot":
+                return False
+            if principal.principal_type == "pat" and principal.allowed_scope_ids is not None:
+                return False
+            return sub.created_by == principal.user_id
+        if not principal.has_perm("webhooks:manage", scope_id=sub.scope_id):
+            return False
+        if principal.principal_type == "bot":
+            return bool(
+                principal.bot_scope_grants
+                and sub.scope_id in principal.bot_scope_grants
+                and principal.bot_scope_grants[sub.scope_id].status == "active"
+            )
+        if (
+            principal.principal_type == "pat"
+            and principal.allowed_scope_ids is not None
+            and sub.scope_id not in principal.allowed_scope_ids
+        ):
+            return False
+        if sub.created_by == principal.user_id:
+            return True
+        return bool(allow_scope_admin and self._is_scope_admin(uow, sub.scope_id, principal.user_id))
+
     def list_subscriptions(self, principal: Principal, scope_id: str | None = None) -> list[WebhookSubscription]:
         ensure_permission(principal, "webhooks:manage")
+        if scope_id is not None:
+            ensure_permission(principal, "webhooks:manage", scope_id=scope_id)
         with self._uow() as uow:
-            subs = uow.webhooks.list_subscriptions(scope_id)
-            return [
-                s
-                for s in subs
-                if s.created_by == principal.user_id
-                or (
-                    s.scope_id is not None
+            subs = uow.webhooks.list_subscriptions(scope_id, include_inactive=True)
+            out: list[WebhookSubscription] = []
+            for s in subs:
+                if s.scope_id is None:
+                    if self._can_access_subscription(uow, principal, s):
+                        out.append(s)
+                    continue
+                if self._can_access_subscription(uow, principal, s, allow_scope_admin=True) or (
+                    principal.principal_type != "bot"
+                    and principal.allowed_scope_ids is None
                     and principal.user_id is not None
                     and uow.scopes.get_member(s.scope_id, principal.user_id) is not None
-                )
-            ]
+                ):
+                    out.append(s)
+            return out
+
+    def update_subscription(
+        self,
+        principal: Principal,
+        webhook_id: str,
+        *,
+        active: bool | None = None,
+        events: list[str] | None = None,
+    ) -> WebhookSubscription:
+        ensure_permission(principal, "webhooks:manage")
+        with self._uow() as uow:
+            sub = uow.webhooks.get_subscription(webhook_id)
+            if sub is None:
+                raise NotFoundError(t("integ.webhook_not_found"))
+            if not self._can_access_subscription(uow, principal, sub, allow_scope_admin=True):
+                raise ForbiddenScopeError(t("integ.webhook_delete_denied"))
+            clean_events = list(dict.fromkeys(events)) if events is not None else None
+            if clean_events is not None and not clean_events:
+                clean_events = ["*"]
+            uow.webhooks.update_subscription(webhook_id, active=active, events=clean_events)
+            uow.commit()
+            updated = uow.webhooks.get_subscription(webhook_id)
+            if updated is None:
+                raise NotFoundError(t("integ.webhook_not_found"))
+            return updated
 
     def delete_subscription(self, principal: Principal, webhook_id: str) -> None:
         ensure_permission(principal, "webhooks:manage")
@@ -128,7 +208,7 @@ class WebhookService:
             sub = uow.webhooks.get_subscription(webhook_id)
             if sub is None:
                 raise NotFoundError(t("integ.webhook_not_found"))
-            if sub.created_by != principal.user_id:
+            if not self._can_access_subscription(uow, principal, sub, allow_scope_admin=True):
                 raise ForbiddenScopeError(t("integ.webhook_delete_denied"))
             uow.webhooks.delete_subscription(webhook_id)
             uow.commit()
@@ -139,7 +219,7 @@ class WebhookService:
             sub = uow.webhooks.get_subscription(webhook_id)
             if sub is None:
                 raise NotFoundError(t("integ.webhook_not_found"))
-            if sub.created_by != principal.user_id:
+            if not self._can_access_subscription(uow, principal, sub, allow_scope_admin=True):
                 raise ForbiddenScopeError(t("integ.webhook_deliveries_denied"))
             return uow.webhooks.list_deliveries(webhook_id)
 
@@ -147,7 +227,7 @@ class WebhookService:
         ensure_permission(principal, "webhooks:manage")
         with self._uow() as uow:
             sub = uow.webhooks.get_subscription(webhook_id)
-            if sub is None or sub.created_by != principal.user_id:
+            if sub is None or not self._can_access_subscription(uow, principal, sub, allow_scope_admin=True):
                 raise NotFoundError(t("integ.webhook_not_found"))
             delivery = uow.webhooks.get_delivery(delivery_id)
             if delivery is None or delivery.webhook_id != webhook_id:
@@ -251,9 +331,31 @@ class BridgeService:
         ensure_permission(principal, "bridges:manage", scope_id=scope_id)
         with self._uow() as uow:
             require_scope_access(
-                uow, principal, scope_id, write=True, require_exists=False, not_found_message=t("integ.bridge_scope_not_found")
+                uow,
+                principal,
+                scope_id,
+                write=True,
+                require_exists=False,
+                not_found_message=t("integ.bridge_scope_not_found"),
             )
             return uow.bridges.list_bridges_for_scope(scope_id)
+
+    def revoke_bridge(self, principal: Principal, scope_id: str, bridge_id: str) -> None:
+        ensure_permission(principal, "bridges:manage", scope_id=scope_id)
+        with self._uow() as uow:
+            require_scope_access(
+                uow,
+                principal,
+                scope_id,
+                write=True,
+                require_exists=False,
+                not_found_message=t("integ.bridge_scope_not_found"),
+            )
+            bridge = uow.bridges.get_bridge(bridge_id)
+            if bridge is None or bridge.scope_id != scope_id:
+                raise NotFoundError(t("integ.bridge_not_found"))
+            uow.bridges.revoke_bridge(bridge_id)
+            uow.commit()
 
     def apply_inbound_sync(
         self,
@@ -296,22 +398,30 @@ class BridgeService:
                 raise NotFoundError(t("integ.bridge_task_missing"))
             prev_ver = task.version
             prev_due_at = task.due_at
-            body_data = payload.get("payload", payload)
-            if isinstance(body_data, dict):
-                if body_data.get("contract_task_title"):
-                    task.title = truncate_visual_width(
-                        str(body_data["contract_task_title"]).strip(), MAX_TITLE_VISUAL_UNITS
-                    )
-                if body_data.get("deliverable_url") is not None:
-                    task.deliverable = str(body_data["deliverable_url"])
-                if body_data.get("due_at"):
-                    dt = datetime.fromisoformat(str(body_data["due_at"]))
-                    task.due_at = dt if dt.tzinfo else dt.replace(tzinfo=now.tzinfo)
-                    task.time_mode = TimeMode.EXACT
-                raw_state = body_data.get("state")
-                if raw_state in {s.value for s in TaskState}:
-                    task.state = TaskState(raw_state)
+            body_data = payload.get("payload", payload) if isinstance(payload, dict) else None
+            if not isinstance(body_data, dict):
+                raise ValidationError(t("integ.bridge_payload_invalid"))
+            if "contract_task_title" in body_data and body_data["contract_task_title"] is not None:
+                clean_title = str(body_data["contract_task_title"]).strip()
+                if not clean_title:
+                    raise ValidationError(t("task.val.summary"))
+                task.title = truncate_visual_width(clean_title, MAX_TITLE_VISUAL_UNITS)
+            if body_data.get("deliverable_url") is not None:
+                task.deliverable = str(body_data["deliverable_url"]).strip()[:500] or None
+            if body_data.get("due_at"):
+                try:
+                    dt = datetime.fromisoformat(str(body_data["due_at"]).strip().replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise ValidationError(t("task.val.summary")) from exc
+                task.due_at = dt if dt.tzinfo else dt.replace(tzinfo=now.tzinfo)
+                task.time_mode = TimeMode.EXACT
+            raw_state = body_data.get("state")
+            if raw_state in {s.value for s in TaskState}:
+                task.state = TaskState(raw_state)
 
+            from oncue.domain.rules.state_machine import validate_task_invariants
+
+            validate_task_invariants(task)
             task.version += 1
             task.updated_at = now
             uow.tasks.update_task(task, expected_version=prev_ver)
@@ -360,9 +470,18 @@ class CalendarService:
         source_calendar_id: str,
         slots: list[ExternalBusySlot],
     ) -> int:
-        ensure_permission(principal, "tasks:write")
         if not principal.user_id:
             raise ValidationError(t("integ.calendar_user_required"))
+        personal_scope = f"personal/{principal.user_id}"
+        if principal.principal_type == "bot":
+            if principal.bot_kind != "personal" or not principal.allow_direct_write:
+                raise ForbiddenScopeError(
+                    t("privacy.bot_personal_endpoint_denied"),
+                    code="BOT_PERSONAL_ENDPOINT_DENIED",
+                )
+            ensure_permission(principal, "tasks:write", scope_id=personal_scope)
+        else:
+            ensure_permission(principal, "tasks:write")
         now = self._clock.now()
         prefix = f"ext:{source_calendar_id}:"
         blocks: list[TimeBlock] = []
@@ -405,6 +524,12 @@ class CalendarService:
                 "X-WR-CALNAME:OnCue Schedule",
             ]
             for task in tasks:
+                if principal.allowed_scope_ids is not None and task.scope_id not in principal.allowed_scope_ids:
+                    continue
+                if principal.principal_type == "bot" and not principal.has_perm(
+                    "schedule:read", scope_id=task.scope_id
+                ):
+                    continue
                 end_dt = task.end_at
                 if task.due_at is None or end_dt is None:
                     continue

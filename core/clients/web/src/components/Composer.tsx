@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Loader2, Paperclip, Sparkles } from "lucide-react";
 import { useT } from "../i18n";
 import { api, ApiProblemError, formatFriendlyError, formatLimitBytes } from "../lib/api";
-import { toDatetimeLocalValue } from "../lib/dateUtils";
+import { fromDatetimeLocalValue, toDatetimeLocalValue } from "../lib/dateUtils";
 import { formatModShortcut } from "../lib/platform";
 import { notifyQuotaOrError } from "../lib/quotaToast";
 import { getTaskLimits, normalizeChecklistLines, validateTaskFields } from "../lib/taskValidation";
@@ -130,6 +130,8 @@ export function Composer({
   const [llmPromptVisible, setLlmPromptVisible] = useState(false);
 
   const [quickOpen, setQuickOpen] = useState(false);
+  const [quickCreating, setQuickCreating] = useState(false);
+  const quickCreatingRef = useRef(false);
   const [qTitle, setQTitle] = useState("");
   const [qChecklist, setQChecklist] = useState("");
   const [qDueLocal, setQDueLocal] = useState("");
@@ -432,6 +434,7 @@ export function Composer({
   };
 
   const handleQuickCreate = async () => {
+    if (quickCreatingRef.current || quickCreating) return;
     const title = qTitle.trim();
     const validationErr = validateTaskFields(
       { title: qTitle, checklist: qChecklist, deliverable: qDeliverable },
@@ -441,17 +444,25 @@ export function Composer({
       pushToast({ message: validationErr, tone: "warn" });
       return;
     }
+    if (qTimeMode === "EXACT" && !qDueLocal) {
+      pushToast({ message: t("inspector.saveSelectStart"), tone: "warn" });
+      return;
+    }
+    const dueIso = qTimeMode === "EXACT" ? fromDatetimeLocalValue(qDueLocal) : null;
+    const flexEndIso =
+      qTimeMode === "FLEXIBLE" && qFlexEndLocal ? fromDatetimeLocalValue(qFlexEndLocal) : null;
     const rawLines = normalizeChecklistLines(qChecklist);
     const cleanDeliverable = qDeliverable.trim();
+    quickCreatingRef.current = true;
+    setQuickCreating(true);
     try {
       await api.createTask(targetScope, {
         title,
         checklist: rawLines,
         deliverable: cleanDeliverable || null,
         assignee_id: targetScope.startsWith("personal/") ? currentUserId : qAssignee || currentUserId,
-        due_at: qTimeMode === "EXACT" && qDueLocal ? new Date(qDueLocal).toISOString() : null,
-        flex_window_end:
-          qTimeMode === "FLEXIBLE" && qFlexEndLocal ? new Date(qFlexEndLocal).toISOString() : null,
+        due_at: dueIso,
+        flex_window_end: flexEndIso,
         time_mode: qTimeMode,
         duration_minutes: qDuration,
         rigidity: qRigidity,
@@ -472,7 +483,15 @@ export function Composer({
       onCreatedTask();
       pushToast({ message: t("workspace.composer.createdTask", { title }), tone: "success" });
     } catch (err) {
-      pushToast({ message: formatFriendlyError(err, t("workspace.composer.createFailed")), tone: "warn" });
+      notifyQuotaOrError(err, {
+        fallback: t("workspace.composer.createFailed"),
+        capabilities,
+        pushToast,
+        openSettings,
+      });
+    } finally {
+      quickCreatingRef.current = false;
+      setQuickCreating(false);
     }
   };
 

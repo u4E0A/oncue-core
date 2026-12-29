@@ -122,13 +122,13 @@ export function useKeyboardShortcuts({
         e.preventDefault();
         focusComposer();
       } else if (e.key === "1") {
-        if (activeNav === "inbox" || activeNav === "facts") setActiveNav("me");
+        if (activeNav === "inbox" || activeNav === "facts" || activeNav === "orgs") setActiveNav("me");
         setCalMode("timeline");
       } else if (e.key === "2") {
-        if (activeNav === "inbox" || activeNav === "facts") setActiveNav("me");
+        if (activeNav === "inbox" || activeNav === "facts" || activeNav === "orgs") setActiveNav("me");
         setCalMode("week");
       } else if (e.key === "3") {
-        if (activeNav === "inbox" || activeNav === "facts") setActiveNav("me");
+        if (activeNav === "inbox" || activeNav === "facts" || activeNav === "orgs") setActiveNav("me");
         setCalMode("board");
       } else if (e.key === "?") {
         e.preventDefault();

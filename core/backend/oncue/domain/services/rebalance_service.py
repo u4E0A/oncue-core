@@ -15,6 +15,7 @@ from oncue.domain.errors import (
 from oncue.domain.i18n import t, t_plural
 from oncue.domain.models import (
     MAX_CHECKLIST_ITEM_VISUAL_UNITS,
+    MAX_TASK_DURATION_MINUTES,
     MAX_TITLE_VISUAL_UNITS,
     DomainEvent,
     MemberStatus,
@@ -66,6 +67,8 @@ class RebalanceService:
             raise ForbiddenScopeError(t("rb.bot_denied"))
         if not principal.user_id:
             raise ValidationError(t("rb.user_required"))
+        if not (1 <= team_b_duration_minutes <= MAX_TASK_DURATION_MINUTES):
+            raise ValidationError(t("task.val.summary"))
 
         now = self._clock.now()
         team_b_start_at = normalize_utc_or_aware(team_b_start_at, now)
@@ -89,19 +92,33 @@ class RebalanceService:
             if not task_overlaps:
                 raise ValidationError(t("rb.no_team_conflict"))
 
-            team_a_task = uow.tasks.get_task(task_overlaps[0].source_id)
-            if team_a_task is None:
-                raise NotFoundError(t("rb.original_task_missing"))
-            if is_personal_scope(team_a_task.scope_id):
+            overlapping_tasks: list[TaskCard] = []
+            seen_task_ids: set[str] = set()
+            for blk in task_overlaps:
+                if blk.source_id in seen_task_ids:
+                    continue
+                seen_task_ids.add(blk.source_id)
+                t_cand = uow.tasks.get_task(blk.source_id)
+                if t_cand is None:
+                    raise NotFoundError(t("rb.original_task_missing"))
+                if is_personal_scope(t_cand.scope_id):
+                    raise HardLockConflictError(t("rb.slot_locked"))
+                overlapping_tasks.append(t_cand)
+            if len(overlapping_tasks) > 1:
                 raise HardLockConflictError(t("rb.slot_locked"))
+            team_a_task = overlapping_tasks[0]
 
             # Deterministically find earliest ripple-safe slot after team_b end
             all_a_tasks = {t.task_id: t for t in uow.tasks.list_tasks_in_scope(team_a_task.scope_id, include_done=True)}
             prefs = uow.users.get_preferences(target_user_id)
             scope_a = uow.scopes.get_scope(team_a_task.scope_id)
-            # Treat Team B's requested window as occupied when computing Team A's new slot
+            # Treat Team B's requested window as occupied and exclude Team A's current slot when rescheduling it.
             hypothetical_blocks = [
-                *all_user_blocks,
+                *(
+                    b
+                    for b in all_user_blocks
+                    if not (b.source_type == "task" and b.source_id == team_a_task.task_id)
+                ),
                 TimeBlock(
                     block_id="hyp_b",
                     user_id=target_user_id,
@@ -139,10 +156,14 @@ class RebalanceService:
 
             if prop_start is None or prop_end is None or ripple is None:
                 fallback_blocks = [
-                    *uow.availability.list_blocks_for_user(
-                        target_user_id,
-                        from_at=end_b,
-                        to_at=end_b + timedelta(days=15),
+                    *(
+                        b
+                        for b in uow.availability.list_blocks_for_user(
+                            target_user_id,
+                            from_at=end_b,
+                            to_at=end_b + timedelta(days=15),
+                        )
+                        if not (b.source_type == "task" and b.source_id == team_a_task.task_id)
                     ),
                     TimeBlock(
                         block_id="hyp_b",
@@ -265,6 +286,19 @@ class RebalanceService:
 
             events: list[DomainEvent] = []
             if decision == "defer":
+                hold_blocks = uow.availability.list_blocks_for_user(
+                    tx.user_id,
+                    from_at=tx.proposed_new_start_at - timedelta(days=1),
+                    to_at=tx.proposed_new_end_at + timedelta(days=1),
+                )
+                if any(
+                    b.rigidity == Rigidity.HARD_LOCK
+                    and not (b.source_type == "task" and b.source_id == team_a_task.task_id)
+                    for b in find_overlapping_blocks(
+                        tx.proposed_new_start_at, tx.proposed_new_end_at, hold_blocks
+                    )
+                ):
+                    raise HardLockConflictError(t("rb.slot_locked"))
                 self._save_tx_transition(
                     uow, tx, status=RebalanceStatus.AWAITING_TEAM_A, prev_version=prev_ver, now=now
                 )
@@ -392,6 +426,26 @@ class RebalanceService:
             uow.availability.delete_blocks_by_source("rebalance_hold", tx.rebalance_id)
 
             if decision == "approve":
+                team_b_end = tx.team_b_start_at + timedelta(minutes=tx.team_b_duration_minutes)
+                approve_blocks = uow.availability.list_blocks_for_user(
+                    tx.user_id,
+                    from_at=min(tx.team_b_start_at, tx.proposed_new_start_at) - timedelta(days=1),
+                    to_at=max(team_b_end, tx.proposed_new_end_at) + timedelta(days=1),
+                )
+                if any(
+                    b.rigidity == Rigidity.HARD_LOCK
+                    and not (b.source_type == "task" and b.source_id == team_a_task.task_id)
+                    for b in find_overlapping_blocks(
+                        tx.proposed_new_start_at, tx.proposed_new_end_at, approve_blocks
+                    )
+                ):
+                    raise HardLockConflictError(t("rb.slot_locked"))
+                if any(
+                    b.rigidity == Rigidity.HARD_LOCK
+                    and not (b.source_type == "task" and b.source_id == team_a_task.task_id)
+                    for b in find_overlapping_blocks(tx.team_b_start_at, team_b_end, approve_blocks)
+                ):
+                    raise HardLockConflictError(t("rb.slot_locked"))
                 t_prev = team_a_task.version
                 team_a_task.due_at = tx.proposed_new_start_at
                 team_a_task.time_mode = TimeMode.EXACT

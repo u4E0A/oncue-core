@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Plus, ShieldCheck } from "lucide-react";
 import { formatIntlList, useT } from "../../../i18n";
 import { api, formatFriendlyError } from "../../../lib/api";
@@ -67,6 +67,10 @@ export function DeveloperTokensSection({
   const [auditOpenTokenId, setAuditOpenTokenId] = useState<string | null>(null);
   const [auditLogsByToken, setAuditLogsByToken] = useState<Record<string, BotAuditLog[]>>({});
   const [addGrantScopeByToken, setAddGrantScopeByToken] = useState<Record<string, string>>({});
+  const [addGrantPermsByToken, setAddGrantPermsByToken] = useState<Record<string, string[]>>({});
+  const [addGrantExpiresByToken, setAddGrantExpiresByToken] = useState<Record<string, string>>({});
+  const [creatingToken, setCreatingToken] = useState(false);
+  const auditSeqRef = useRef(0);
 
   const selectableScopes =
     newTokenType === "bot" && botKind === "personal"
@@ -117,6 +121,7 @@ export function DeveloperTokensSection({
   };
 
   const handleCreateToken = async () => {
+    if (creatingToken) return;
     const name = newTokenName.trim();
     if (!name || name.length > 60) {
       pushToast({ message: t("settings.dev.errNameLen"), tone: "warn" });
@@ -134,6 +139,7 @@ export function DeveloperTokensSection({
       pushToast({ message: t("settings.dev.errPerms"), tone: "warn" });
       return;
     }
+    setCreatingToken(true);
     try {
       const res = await api.createToken({
         token_type: newTokenType,
@@ -154,19 +160,25 @@ export function DeveloperTokensSection({
         message: formatFriendlyError(err, t("settings.dev.tokenIssueFailed")),
         tone: "warn",
       });
+    } finally {
+      setCreatingToken(false);
     }
   };
 
   const handleToggleAudit = async (tokenId: string) => {
     if (auditOpenTokenId === tokenId) {
+      auditSeqRef.current++;
       setAuditOpenTokenId(null);
       return;
     }
+    const seq = ++auditSeqRef.current;
     setAuditOpenTokenId(tokenId);
     try {
       const res = await api.listBotAudits(tokenId, 30);
+      if (auditSeqRef.current !== seq) return;
       setAuditLogsByToken((prev) => ({ ...prev, [tokenId]: res.items }));
     } catch {
+      if (auditSeqRef.current !== seq) return;
       setAuditLogsByToken((prev) => ({ ...prev, [tokenId]: [] }));
     }
   };
@@ -234,6 +246,7 @@ export function DeveloperTokensSection({
         <button
           type="button"
           disabled={
+            creatingToken ||
             !newTokenName.trim() ||
             (newTokenType === "bot" && selectedScopeIds.length === 0) ||
             (newTokenType === "bot" && botKind === "organization" && !botOrgId)
@@ -549,61 +562,125 @@ export function DeveloperTokensSection({
                     const addable = candidateScopes.filter((s) => !existing.has(s.scope_id));
                     if (addable.length === 0) return null;
                     const chosen = addGrantScopeByToken[tok.token_id] || "";
+                    const tokenBasePerms =
+                      tok.permissions && tok.permissions.length > 0
+                        ? tok.permissions
+                        : DEFAULT_TOKEN_PERMISSIONS;
+                    const chosenPerms = addGrantPermsByToken[tok.token_id] ?? tokenBasePerms;
+                    const chosenExpiry = addGrantExpiresByToken[tok.token_id] ?? "";
                     return (
-                      <div className="flex flex-wrap items-center gap-2 border-t border-[#F1F5F9] pt-1.5 text-[10px]">
-                        <CueSelect
-                          ariaLabel={t("settings.dev.grantAddBtn")}
-                          size="sm"
-                          value={chosen}
-                          onValueChange={(sid) =>
-                            setAddGrantScopeByToken((prev) => ({
-                              ...prev,
-                              [tok.token_id]: sid,
-                            }))
-                          }
-                          options={[
-                            { value: "", label: t("settings.dev.grantScopePlaceholder") },
-                            ...addable.map((s) => ({
-                              value: s.scope_id,
-                              label:
-                                s.effective_tier === "PERSONAL"
-                                  ? t("common.personalSpace")
-                                  : s.name,
-                            })),
-                          ]}
-                        />
-                        <button
-                          type="button"
-                          disabled={!chosen}
-                          onClick={async () => {
-                            try {
-                              await api.upsertBotGrant(tok.token_id, {
-                                scope_id: chosen,
-                                permissions:
-                                  tok.permissions && tok.permissions.length > 0
-                                    ? tok.permissions
-                                    : DEFAULT_TOKEN_PERMISSIONS,
-                              });
+                      <div className="flex flex-col gap-1.5 border-t border-[#F1F5F9] pt-1.5 text-[10px]">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <CueSelect
+                            ariaLabel={t("settings.dev.grantAddBtn")}
+                            size="sm"
+                            value={chosen}
+                            onValueChange={(sid) =>
                               setAddGrantScopeByToken((prev) => ({
                                 ...prev,
-                                [tok.token_id]: "",
-                              }));
-                              await refreshTokens();
-                              pushToast({
-                                message: t("settings.dev.grantUpdated"),
-                                tone: "success",
-                              });
-                            } catch (err) {
-                              pushToast({
-                                message: formatFriendlyError(err, t("settings.dev.grantFailed")),
-                                tone: "warn",
-                              });
+                                [tok.token_id]: sid,
+                              }))
                             }
-                          }}
-                          className="rounded border border-[#CBD5E1] bg-white px-2 py-0.5 font-medium text-[#0F172A] disabled:opacity-40"
-                        >
-                          {t("settings.dev.grantAddBtn")}
-                        </button>
+                            options={[
+                              { value: "", label: t("settings.dev.grantScopePlaceholder") },
+                              ...addable.map((s) => ({
+                                value: s.scope_id,
+                                label:
+                                  s.effective_tier === "PERSONAL"
+                                    ? t("common.personalSpace")
+                                    : s.name,
+                              })),
+                            ]}
+                          />
+                          <CueSelect
+                            ariaLabel={t("settings.dev.grantExpiryAria")}
+                            size="sm"
+                            value={chosenExpiry}
+                            onValueChange={(val) =>
+                              setAddGrantExpiresByToken((prev) => ({
+                                ...prev,
+                                [tok.token_id]: val,
+                              }))
+                            }
+                            options={[
+                              { value: "", label: t("settings.dev.expiryNever") },
+                              { value: "7", label: t("settings.dev.expiryDays", { days: 7 }) },
+                              { value: "30", label: t("settings.dev.expiryDays", { days: 30 }) },
+                              { value: "90", label: t("settings.dev.expiryDays", { days: 90 }) },
+                              { value: "365", label: t("settings.dev.expiryDays", { days: 365 }) },
+                            ]}
+                          />
+                          <button
+                            type="button"
+                            disabled={!chosen || chosenPerms.length === 0}
+                            onClick={async () => {
+                              try {
+                                await api.upsertBotGrant(tok.token_id, {
+                                  scope_id: chosen,
+                                  permissions: chosenPerms,
+                                  expires_days: chosenExpiry ? Number(chosenExpiry) : undefined,
+                                });
+                                setAddGrantScopeByToken((prev) => ({
+                                  ...prev,
+                                  [tok.token_id]: "",
+                                }));
+                                setAddGrantPermsByToken((prev) => {
+                                  const next = { ...prev };
+                                  delete next[tok.token_id];
+                                  return next;
+                                });
+                                setAddGrantExpiresByToken((prev) => {
+                                  const next = { ...prev };
+                                  delete next[tok.token_id];
+                                  return next;
+                                });
+                                await refreshTokens();
+                                pushToast({
+                                  message: t("settings.dev.grantUpdated"),
+                                  tone: "success",
+                                });
+                              } catch (err) {
+                                pushToast({
+                                  message: formatFriendlyError(err, t("settings.dev.grantFailed")),
+                                  tone: "warn",
+                                });
+                              }
+                            }}
+                            className="rounded border border-[#CBD5E1] bg-white px-2 py-0.5 font-medium text-[#0F172A] disabled:opacity-40"
+                          >
+                            {t("settings.dev.grantAddBtn")}
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="mr-1 text-[#64748B]">
+                            {t("settings.dev.grantPermsLabel")}:
+                          </span>
+                          {tokenBasePerms.map((perm) => {
+                            const checked = chosenPerms.includes(perm);
+                            return (
+                              <button
+                                key={perm}
+                                type="button"
+                                onClick={() =>
+                                  setAddGrantPermsByToken((prev) => {
+                                    const cur = prev[tok.token_id] ?? tokenBasePerms;
+                                    const next = cur.includes(perm)
+                                      ? cur.filter((p) => p !== perm)
+                                      : [...cur, perm];
+                                    return { ...prev, [tok.token_id]: next };
+                                  })
+                                }
+                                className={`rounded border px-1.5 py-0.5 font-mono-num ${
+                                  checked
+                                    ? "border-[#0E7490] bg-[#ECFEFF] text-[#0E7490]"
+                                    : "border-[#E2E8F0] bg-white text-[#94A3B8]"
+                                }`}
+                              >
+                                {perm}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     );
                   })()}

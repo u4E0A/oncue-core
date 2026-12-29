@@ -348,8 +348,10 @@ class ScopeService:
                 )
             actor_member = uow.scopes.get_member(scope_id, principal.user_id)
             is_org_admin = self._is_org_admin_for_scope(uow, scope, principal.user_id)
-            if not is_org_admin and (actor_member is None or actor_member.role not in {"OWNER", "ADMIN"}):
-                raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
+            if not is_org_admin:
+                ensure_scope_access(principal, scope_id, is_member=actor_member is not None, write=True)
+                if actor_member is None or actor_member.role not in {"OWNER", "ADMIN"}:
+                    raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
 
             target = (
                 uow.users.get_by_username(clean_username)
@@ -375,6 +377,9 @@ class ScopeService:
                     raise ValidationError(t("scope.not_shadow_member"))
 
             if scope.organization_id:
+                org = uow.organizations.get(scope.organization_id)
+                if org is None or org.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
                 # Inside an org: target must be an active org member; external anti-stranger prefs do not block.
                 target_org_mem = uow.organizations.get_member(scope.organization_id, target.user_id)
                 if target_org_mem is None or target_org_mem.status != "active":
@@ -548,10 +553,10 @@ class ScopeService:
             if scope is None:
                 raise NotFoundError(t("scope.not_found", scope_id=scope_id))
             actor_mem = uow.scopes.get_member(scope_id, principal.user_id)
-            if not self._is_org_admin_for_scope(uow, scope, principal.user_id) and (
-                actor_mem is None or actor_mem.role not in {"OWNER", "ADMIN"}
-            ):
-                raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
+            if not self._is_org_admin_for_scope(uow, scope, principal.user_id):
+                ensure_scope_access(principal, scope_id, is_member=actor_mem is not None, write=True)
+                if actor_mem is None or actor_mem.role not in {"OWNER", "ADMIN"}:
+                    raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
 
             if shadow_user_id is not None:
                 m = uow.scopes.get_member(scope_id, shadow_user_id)
@@ -607,10 +612,10 @@ class ScopeService:
             if scope is None:
                 raise NotFoundError(t("scope.not_found", scope_id=scope_id))
             actor_mem = uow.scopes.get_member(scope_id, principal.user_id)
-            if not self._is_org_admin_for_scope(uow, scope, principal.user_id) and (
-                actor_mem is None or actor_mem.role not in {"OWNER", "ADMIN"}
-            ):
-                raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
+            if not self._is_org_admin_for_scope(uow, scope, principal.user_id):
+                ensure_scope_access(principal, scope_id, is_member=actor_mem is not None, write=False)
+                if actor_mem is None or actor_mem.role not in {"OWNER", "ADMIN"}:
+                    raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
             invites = uow.scopes.list_invites_for_scope(scope_id)
             now = self._clock.now()
             user_ids = {i.target_user_id for i in invites if i.target_user_id} | {i.created_by for i in invites}
@@ -654,10 +659,10 @@ class ScopeService:
             if scope is None:
                 raise NotFoundError(t("scope.not_found", scope_id=scope_id))
             actor_mem = uow.scopes.get_member(scope_id, principal.user_id)
-            if not self._is_org_admin_for_scope(uow, scope, principal.user_id) and (
-                actor_mem is None or actor_mem.role not in {"OWNER", "ADMIN"}
-            ):
-                raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
+            if not self._is_org_admin_for_scope(uow, scope, principal.user_id):
+                ensure_scope_access(principal, scope_id, is_member=actor_mem is not None, write=True)
+                if actor_mem is None or actor_mem.role not in {"OWNER", "ADMIN"}:
+                    raise ForbiddenScopeError(t("scope.remove_owner_admin_only"))
             inv = uow.scopes.get_invite_by_id(invite_id)
             if inv is None or inv.scope_id != scope_id or inv.status != "pending":
                 raise NotFoundError(t("scope.invite_invalid"))
@@ -819,6 +824,9 @@ class ScopeService:
         if scope is None:
             raise NotFoundError(t("scope.invite_workspace_missing"))
         if scope.organization_id:
+            org = uow.organizations.get(scope.organization_id)
+            if org is None or org.status != "active":
+                raise ValidationError(t("org.archived_readonly"))
             org_mem = uow.organizations.get_member(scope.organization_id, user.user_id)
             if org_mem is None or org_mem.status != "active":
                 raise ForbiddenScopeError(t("org.membership_required_for_scope"), code="ORG_MEMBERSHIP_REQUIRED")
@@ -1032,6 +1040,24 @@ class ScopeService:
             uow.scopes.save_link(link)
             uow.commit()
             return link
+
+    def delete_scope_link(
+        self,
+        principal: Principal,
+        *,
+        source_scope_id: str,
+        target_scope_id: str,
+    ) -> bool:
+        ensure_permission(principal, "scopes:admin", scope_id=source_scope_id)
+        if source_scope_id == target_scope_id:
+            raise ValidationError(t("scope.link_self_denied"))
+        with self._uow() as uow:
+            require_scope_access(uow, principal, source_scope_id, write=True, require_exists=True)
+            deleted = uow.scopes.delete_link(source_scope_id, target_scope_id) or uow.scopes.delete_link(
+                target_scope_id, source_scope_id
+            )
+            uow.commit()
+            return deleted
 
     def list_links(self, principal: Principal, scope_id: str) -> list[ScopeLink]:
         ensure_permission(principal, "schedule:read", scope_id=scope_id)
@@ -1348,6 +1374,7 @@ class ScopeService:
                 )
 
             uow.scopes.delete_member(scope_id, member_user_id)
+            uow.webhooks.deactivate_member_subscriptions(scope_id, member_user_id)
             uow.scopes.revoke_pending_invites_for_scope_user(
                 scope_id,
                 member_user_id,

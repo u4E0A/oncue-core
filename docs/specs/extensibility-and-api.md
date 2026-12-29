@@ -255,7 +255,7 @@ class Principal:
 | `GET/POST /api/v1/scopes/{scope_id}/members` | `schedule:read` / `scopes:admin` | 列出空间花名册（含 `ACTIVE`/`SHADOW` 与 `unique_aliases`），或创建 `SHADOW` 影子成员 |
 | `POST /api/v1/scopes/{scope_id}/invites` | `scopes:admin` / `domain/` | 生成邀请链接（可指定绑定的 `shadow_user_id` 以便认领） |
 | `POST /api/v1/invites/{code}/accept` | 已认证用户 / `domain/` | 用户明确确认接受邀请并加入工作区；若绑定了 `SHADOW` 成员，**原子将名下全部任务/忙碌块原地认领**——若接受者已是该工作区 `ACTIVE` 成员则保留其原有角色与资料（避免唯一 `OWNER` 被降级为 `MEMBER`），否则将其转为 `ACTIVE`（已在注册时绑定账号的邀请仅允许该绑定账号接受，否则返回 `403 INVITE_BOUND_OTHER`） |
-| `GET/POST/DELETE /api/v1/scopes/{scope_id}/links` | `scopes:admin` / `domain/` | 管理空间与目标空间的 `SHARED` / `SCOPED` / `FEDERATED` 确定性隔离边界 |
+| `GET/POST/DELETE /api/v1/scopes/{scope_id}/links` | `scopes:admin` / `domain/` | 管理空间与目标空间的 `SHARED` / `SCOPED` / `FEDERATED` 确定性隔离边界（`DELETE` 通过 `?target_scope_id=` 对称移除） |
 | `GET /api/v1/scopes/{scope_id}/bot-grants` | `scopes:admin` / `domain/` | 列出当前工作区的所有 Bot 授权记录（含待审批 `pending`、已生效 `active`、已暂停 `paused` 与已撤销 `revoked`） |
 
 ### 4.4 任务直建、编辑、确定性动作与涟漪试算
@@ -320,10 +320,10 @@ class Principal:
 
 | 方法与路径 | 权限 / 路由 | 说明 |
 | ----- | ----- | ----- |
-| `GET/POST/DELETE /api/v1/webhooks` | `webhooks:manage` / `domain/` | 管理 Outbound Webhook 订阅（指定 `url`、`scope_id` 过滤、`events` 白名单、只读随机 `secret`） |
+| `GET/POST/PATCH/DELETE /api/v1/webhooks`（单条：`PATCH/DELETE /api/v1/webhooks/{webhook_id}`） | `webhooks:manage` / `domain/` | 管理 Outbound Webhook 订阅（指定 `url`、`scope_id` 过滤、`events` 白名单、只读随机 `secret`）；`PATCH` 支持启停（`active`）与更新 `events`；成员移出工作区时自动停用其名下订阅 |
 | `GET /api/v1/webhooks/{webhook_id}/deliveries` | `webhooks:manage` / `domain/` | 查询投递成功/失败日志与响应码 |
 | `POST /api/v1/webhooks/{webhook_id}/deliveries/{delivery_id}/replay` | `webhooks:manage` / `api/` | 手动重放失败或死信投递 |
-| `GET/POST/DELETE /api/v1/scopes/{scope_id}/bridges` | `bridges:manage` / `domain/` | 为 `FEDERATED` 空间创建、查询或吊销外部契约桥（生成 `bridge_url` 与 `oc_brg_*` 密钥）；`GET` 同样校验当前主体在 `scope_id` 上的有效成员身份与 `bridges:manage` 权限 |
+| `GET/POST/DELETE /api/v1/scopes/{scope_id}/bridges`（吊销：`DELETE /api/v1/scopes/{scope_id}/bridges/{bridge_id}`） | `bridges:manage` / `domain/` | 为 `FEDERATED` 空间创建、查询或吊销外部契约桥（生成 `bridge_url` 与 `oc_brg_*` 密钥）；`GET` 同样校验当前主体在 `scope_id` 上的有效成员身份与 `bridges:manage` 权限 |
 | `POST /api/v1/bridges/{bridge_id}/inbound` | `oc_brg_*` + HMAC / `domain/` | 接收外部 OnCue 实例或外部系统推入的单张契约卡状态/交付物更新 |
 | `GET /api/v1/me/calendar.ics` | PAT（带 `?token=` 或 Header） / `domain/` | 标准 iCalendar (`text/calendar`) 订阅源；支持 `?privacy=full`（仅本人）或 `?privacy=busy_only`（输出脱敏 `BUSY` 块） |
 | `POST /api/v1/me/external-blocks/sync` | `tasks:write` 或 Calendar Adapter | 导入外部日历（Google Calendar / CalDAV / Outlook / 飞书日历）的忙闲区间为脱敏 `global_time_blocks`（支持 `source_calendar_id` 幂等全量/增量覆盖） |

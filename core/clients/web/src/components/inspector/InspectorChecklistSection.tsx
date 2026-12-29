@@ -1,6 +1,7 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { FileText, Plus, X } from "lucide-react";
 import { useT } from "../../i18n";
+import { visualWidth } from "../../lib/textWidth";
 import type { Capabilities, ScopeMember, TaskCard } from "../../lib/types";
 import { TaskAttachments } from "./TaskAttachments";
 
@@ -53,7 +54,10 @@ export function InspectorChecklistSection({
       </div>
 
       <div className="divide-y divide-[#F1F5F9] overflow-hidden rounded-xl border border-[#CBD5E1] bg-white shadow-[inset_0_1px_2px_rgba(15,23,42,0.03)]">
-        {checklist.map((item, idx) => (
+        {checklist.map((item, idx) => {
+          const itemUnits = visualWidth(item.trim());
+          const itemOver = itemUnits > maxChecklistItemVisualUnits;
+          return (
           <div
             key={idx}
             className="group/step flex items-center gap-2.5 px-3 py-2 transition-colors focus-within:bg-[#F8FAFC]/80 hover:bg-[#F8FAFC]/60"
@@ -83,6 +87,11 @@ export function InspectorChecklistSection({
               }}
               className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
             />
+            {itemOver && (
+              <span className="shrink-0 font-mono-num text-[10px] text-[#E11D48]">
+                {itemUnits}/{maxChecklistItemVisualUnits}
+              </span>
+            )}
             <button
               disabled={closed}
               type="button"
@@ -93,7 +102,8 @@ export function InspectorChecklistSection({
               <X className="h-3 w-3" />
             </button>
           </div>
-        ))}
+          );
+        })}
 
         {checklist.length < maxChecklistItems && (
           <div className="flex items-center gap-2.5 bg-[#F8FAFC]/60 px-3 py-2 focus-within:bg-white">
@@ -121,6 +131,11 @@ export function InspectorChecklistSection({
               placeholder={t("inspector.checklist.addPlaceholder")}
               className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] outline-none"
             />
+            {visualWidth(draftStep.trim()) > maxChecklistItemVisualUnits && (
+              <span className="shrink-0 font-mono-num text-[10px] text-[#E11D48]">
+                {visualWidth(draftStep.trim())}/{maxChecklistItemVisualUnits}
+              </span>
+            )}
           </div>
         )}
       </div>

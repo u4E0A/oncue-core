@@ -172,6 +172,14 @@ class AppContainer:
                 allow_loopback=False,
             )
 
+        def _validate_worker_url(u: str) -> str:
+            return validate_outbound_url(
+                u,
+                allow_private=cfg.allow_private_outbound_urls,
+                allow_loopback=False,
+                fail_closed_on_dns_error=True,
+            )
+
         url_validator = _validate_url
         auth_service = AuthService(
             uow_factory,
@@ -223,7 +231,7 @@ class AppContainer:
             id_gen=id_gen,
             cipher=cipher,
             event_bus=event_bus,
-            url_validator=url_validator,
+            url_validator=_validate_worker_url,
             node_id=node_id,
             ai_run_timeout_seconds=cfg.ai_run_timeout_seconds,
             use_leases=(coordination.mode == "redis"),

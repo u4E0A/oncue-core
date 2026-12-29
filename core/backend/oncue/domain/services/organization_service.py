@@ -850,6 +850,7 @@ class OrganizationService:
                         )
                     )
                 uow.scopes.delete_member(scope.scope_id, target_user_id)
+                uow.webhooks.deactivate_member_subscriptions(scope.scope_id, target_user_id)
                 if scope.liaison_user_id == target_user_id:
                     rem_owners = [
                         m

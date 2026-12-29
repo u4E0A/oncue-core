@@ -128,8 +128,11 @@ export function useWorkspaceActions({
       reply?: string;
       assignee_id?: string;
       due_at?: string;
+      clear_due_at?: boolean;
       duration_minutes?: number;
       time_mode?: "EXACT" | "FLEXIBLE" | "TBD";
+      flex_window_end?: string;
+      clear_flex_window_end?: boolean;
       deliverable?: string;
       checklist?: string[];
     }

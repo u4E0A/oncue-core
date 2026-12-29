@@ -66,18 +66,20 @@ export function TimelineView({
 
   const groups = groupTasksByDay(tasks);
   const todayKey = toLocalDateKey(new Date(nowMs));
-  const overnightCarryovers = tasks.filter((t) => {
-    if (
-      !t.due_at ||
-      t.time_mode !== "EXACT" ||
-      t.state === "DONE" ||
-      t.state === "CANCELLED_NOTICE"
-    ) {
-      return false;
-    }
-    if (toLocalDateKey(new Date(t.due_at)) >= todayKey) return false;
-    return projectTaskToDaySegments(t).some((s) => s.dayKey === todayKey);
-  });
+  const overnightCarryovers = tasks
+    .filter((t) => {
+      if (
+        !t.due_at ||
+        t.time_mode !== "EXACT" ||
+        t.state === "DONE" ||
+        t.state === "CANCELLED_NOTICE"
+      ) {
+        return false;
+      }
+      if (toLocalDateKey(new Date(t.due_at)) >= todayKey) return false;
+      return projectTaskToDaySegments(t).some((s) => s.dayKey === todayKey);
+    })
+    .sort((a, b) => new Date(a.due_at!).getTime() - new Date(b.due_at!).getTime());
   const effectiveGroups =
     overnightCarryovers.length === 0
       ? groups

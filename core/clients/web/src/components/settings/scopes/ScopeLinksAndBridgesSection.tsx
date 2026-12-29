@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../../../i18n";
 import { api, formatFriendlyError, validateHttpUrlInput } from "../../../lib/api";
 import { fromDatetimeLocalValue } from "../../../lib/dateUtils";
@@ -6,6 +6,7 @@ import { MAX_TITLE_VISUAL_UNITS, visualWidth } from "../../../lib/textWidth";
 import type { Scope, ScopeTier } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
 import { CueSelect } from "../../ui/CueSelect";
+import { InlineConfirm } from "../../ui/InlineConfirm";
 
 interface ScopeLinksAndBridgesSectionProps {
   open: boolean;
@@ -26,6 +27,8 @@ export function ScopeLinksAndBridgesSection({
 }: ScopeLinksAndBridgesSectionProps) {
   const { t } = useT();
   const pushToast = useUIStore((s) => s.pushToast);
+  const openInspector = useUIStore((s) => s.openInspector);
+  const closeSettings = useUIStore((s) => s.closeSettings);
   const tierLabels: Record<ScopeTier, string> = {
     SHARED: t("settings.links.tierShared"),
     SCOPED: t("settings.links.tierScoped"),
@@ -50,6 +53,29 @@ export function ScopeLinksAndBridgesSection({
   const [bridgeDeliverable, setBridgeDeliverable] = useState("");
   const [bridgeDueLocal, setBridgeDueLocal] = useState("");
   const [bridgePeerUrl, setBridgePeerUrl] = useState("");
+  const [confirmDeleteLinkPeer, setConfirmDeleteLinkPeer] = useState<string | null>(null);
+  const [deletingLinkPeer, setDeletingLinkPeer] = useState<string | null>(null);
+  const [confirmRevokeBridgeId, setConfirmRevokeBridgeId] = useState<string | null>(null);
+  const [revokingBridgeId, setRevokingBridgeId] = useState<string | null>(null);
+  const activeScopeIdRef = useRef(activeScope.scope_id);
+  activeScopeIdRef.current = activeScope.scope_id;
+  const teamScopes = scopes.filter((s) => s.effective_tier !== "PERSONAL");
+
+  const refreshScopeLinks = async (scopeId: string) => {
+    if (typeof api.listScopeLinks !== "function") return;
+    try {
+      const res = await api.listScopeLinks(scopeId);
+      if (activeScopeIdRef.current === scopeId && res && Array.isArray(res.items)) {
+        setExistingLinks(res.items);
+      }
+    } catch {
+      if (activeScopeIdRef.current === scopeId) setExistingLinks([]);
+    }
+  };
+
+  useEffect(() => {
+    setLinkTargetScope("");
+  }, [activeScope.scope_id]);
 
   useEffect(() => {
     if (!open || activeScope.effective_tier === "PERSONAL") {
@@ -101,7 +127,7 @@ export function ScopeLinksAndBridgesSection({
 
   return (
     <>
-      {scopes.length > 1 && (
+      {teamScopes.length > 1 && (
         <div className="border-t border-[#E2E8F0] pt-4">
           <div className="mb-2 font-semibold text-[#0F172A]">{t("settings.links.heading")}</div>
           {existingLinks.length > 0 && (
@@ -115,12 +141,45 @@ export function ScopeLinksAndBridgesSection({
                 return (
                   <span
                     key={`${lk.source_scope_id}-${lk.target_scope_id}`}
-                    className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] text-[#0F172A]"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] text-[#0F172A]"
                   >
                     <span>{peerName}</span>
                     <span className="text-[#64748B]">
                       · {tierLabels[lk.tier] || lk.tier}
                     </span>
+                    <InlineConfirm
+                      confirming={confirmDeleteLinkPeer === peerId}
+                      onConfirmingChange={(openConfirm) =>
+                        setConfirmDeleteLinkPeer(openConfirm ? peerId : null)
+                      }
+                      busy={deletingLinkPeer === peerId}
+                      onConfirm={async () => {
+                        const scopeId = activeScope.scope_id;
+                        setDeletingLinkPeer(peerId);
+                        try {
+                          await api.deleteScopeLink(scopeId, peerId);
+                          await refreshScopeLinks(scopeId);
+                          pushToast({ message: t("settings.links.deleted"), tone: "info" });
+                          onChanged();
+                        } catch (err) {
+                          pushToast({
+                            message: formatFriendlyError(err, t("settings.links.deleteFailed")),
+                            tone: "warn",
+                          });
+                          return false;
+                        } finally {
+                          setDeletingLinkPeer(null);
+                        }
+                      }}
+                      triggerLabel="×"
+                      triggerAriaLabel={t("settings.links.deleteAria", { name: peerName })}
+                      confirmLabel={t("common.action.confirm")}
+                      cancelLabel={t("common.action.cancel")}
+                      triggerClassName="ml-0.5 text-[#94A3B8] hover:text-[#DC2626]"
+                      confirmClassName="rounded bg-[#DC2626] px-1.5 py-0.5 text-[10px] text-white"
+                      cancelClassName="text-[10px] text-[#64748B] hover:text-[#0F172A]"
+                      confirmWrapperClassName="inline-flex items-center gap-1"
+                    />
                   </span>
                 );
               })}
@@ -134,7 +193,7 @@ export function ScopeLinksAndBridgesSection({
               value={linkTargetScope}
               onValueChange={setLinkTargetScope}
               placeholder={t("settings.links.targetPlaceholder")}
-              options={scopes
+              options={teamScopes
                 .filter((s) => s.scope_id !== activeScope.scope_id)
                 .map((s) => ({
                   value: s.scope_id,
@@ -157,8 +216,10 @@ export function ScopeLinksAndBridgesSection({
               type="button"
               disabled={!linkTargetScope}
               onClick={async () => {
+                const scopeId = activeScope.scope_id;
                 try {
-                  await api.setScopeLink(activeScope.scope_id, linkTargetScope, linkTier);
+                  await api.setScopeLink(scopeId, linkTargetScope, linkTier);
+                  await refreshScopeLinks(scopeId);
                   pushToast({ message: t("settings.links.saved"), tone: "success" });
                   onChanged();
                 } catch (err) {
@@ -186,16 +247,72 @@ export function ScopeLinksAndBridgesSection({
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px]"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="font-mono-num truncate text-[#0F172A]">{b.bridge_id}</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono-num truncate text-[#0F172A]">{b.bridge_id}</span>
+                    {b.contract_task_id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeSettings();
+                          openInspector(b.contract_task_id);
+                        }}
+                        title={t("settings.links.bridgeOpenTask", { id: b.contract_task_id })}
+                        className="font-mono-num truncate text-[10px] text-[#0E7490] hover:underline"
+                      >
+                        {b.contract_task_id}
+                      </button>
+                    )}
+                  </div>
                   {b.peer_endpoint_url && (
                     <div className="font-mono-num truncate text-[10px] text-[#64748B]">
                       {b.peer_endpoint_url}
                     </div>
                   )}
                 </div>
-                <span className="shrink-0 rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
-                  {b.status}
-                </span>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
+                    {b.status}
+                  </span>
+                  {b.status.toLowerCase() !== "revoked" && (
+                    <InlineConfirm
+                      confirming={confirmRevokeBridgeId === b.bridge_id}
+                      onConfirmingChange={(openConfirm) =>
+                        setConfirmRevokeBridgeId(openConfirm ? b.bridge_id : null)
+                      }
+                      busy={revokingBridgeId === b.bridge_id}
+                      onConfirm={async () => {
+                        const reqScopeId = activeScope.scope_id;
+                        setRevokingBridgeId(b.bridge_id);
+                        try {
+                          await api.revokeBridge(reqScopeId, b.bridge_id);
+                          if (typeof api.listBridges === "function") {
+                            const r = await api.listBridges(reqScopeId);
+                            if (activeScopeIdRef.current === reqScopeId && r && Array.isArray(r.items)) {
+                              setBridges(r.items);
+                            }
+                          }
+                          pushToast({ message: t("settings.links.bridgeRevoked"), tone: "info" });
+                          onChanged();
+                        } catch (err) {
+                          pushToast({
+                            message: formatFriendlyError(err, t("settings.links.bridgeRevokeFailed")),
+                            tone: "warn",
+                          });
+                          return false;
+                        } finally {
+                          setRevokingBridgeId(null);
+                        }
+                      }}
+                      triggerLabel={t("common.action.revoke")}
+                      confirmLabel={t("common.action.confirm")}
+                      cancelLabel={t("common.action.cancel")}
+                      triggerClassName="text-[10px] text-[#DC2626] hover:underline"
+                      confirmClassName="rounded bg-[#DC2626] px-1.5 py-0.5 text-[10px] text-white"
+                      cancelClassName="text-[10px] text-[#64748B] hover:text-[#0F172A]"
+                      confirmWrapperClassName="inline-flex items-center gap-1"
+                    />
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -236,26 +353,33 @@ export function ScopeLinksAndBridgesSection({
                   return;
                 }
                 try {
-                  const res = await api.createBridge(activeScope.scope_id, {
+                  const reqScopeId = activeScope.scope_id;
+                  const res = await api.createBridge(reqScopeId, {
                     contract_title: title,
                     deliverable: cleanDeliv || null,
                     due_at: bridgeDueLocal ? fromDatetimeLocalValue(bridgeDueLocal) : null,
                     peer_endpoint_url: cleanUrl || null,
                   });
-                  setCreatedBridgeSecret(
-                    t("settings.links.bridgeSecretFmt", {
-                      id: res.bridge.bridge_id,
-                      token: res.bridge_token,
-                    })
-                  );
-                  setBridgeTitle("");
-                  setBridgeDeliverable("");
-                  setBridgeDueLocal("");
-                  setBridgePeerUrl("");
+                  if (activeScopeIdRef.current === reqScopeId) {
+                    setCreatedBridgeSecret(
+                      t("settings.links.bridgeSecretFmt", {
+                        id: res.bridge.bridge_id,
+                        token: res.bridge_token,
+                      })
+                    );
+                    setBridgeTitle("");
+                    setBridgeDeliverable("");
+                    setBridgeDueLocal("");
+                    setBridgePeerUrl("");
+                  }
                   if (typeof api.listBridges === "function") {
                     api
-                      .listBridges(activeScope.scope_id)
-                      .then((r) => setBridges(r.items))
+                      .listBridges(reqScopeId)
+                      .then((r) => {
+                        if (activeScopeIdRef.current === reqScopeId && r && Array.isArray(r.items)) {
+                          setBridges(r.items);
+                        }
+                      })
                       .catch(() => {});
                   }
                   onChanged();

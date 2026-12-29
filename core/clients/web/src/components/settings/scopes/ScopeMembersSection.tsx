@@ -50,6 +50,7 @@ export function ScopeMembersSection({
 
   useEffect(() => {
     setConfirmRemoveUid(null);
+    setClaimShadowId("");
   }, [activeScope.scope_id]);
 
   useEffect(() => {
@@ -59,19 +60,24 @@ export function ScopeMembersSection({
       setMemberSearchResults([]);
       return;
     }
+    let cancelled = false;
     const timer = window.setTimeout(async () => {
       setSearchingUsers(true);
       try {
         const res = await api.searchUsers(q, activeScope.scope_id);
+        if (cancelled) return;
         setMemberSearchResults(res.items);
         setIsOrgRosterSearch(Boolean(res.is_org_roster));
       } catch {
-        setMemberSearchResults([]);
+        if (!cancelled) setMemberSearchResults([]);
       } finally {
-        setSearchingUsers(false);
+        if (!cancelled) setSearchingUsers(false);
       }
     }, 180);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [open, memberSearchQ, activeScope.scope_id]);
 
   const ownerCount = activeMembers.filter((x) => x.role === "OWNER").length;

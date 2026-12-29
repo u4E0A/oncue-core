@@ -389,6 +389,29 @@ async def create_scope_link(
     return {"link": link_to_dto(link)}
 
 
+@router.delete("/scopes/{scope_id:path}/links")
+async def delete_scope_link(
+    scope_id: str,
+    target_scope_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, bool]:
+    with container.uow_factory() as uow:
+        prev_link = uow.scopes.get_link(scope_id, target_scope_id)
+    deleted = container.scope_service.delete_scope_link(
+        principal, source_scope_id=scope_id, target_scope_id=target_scope_id
+    )
+    if deleted and prev_link is not None and prev_link.tier.value == "SHARED":
+        with container.uow_factory() as uow:
+            src_members = {m.user_id for m in uow.scopes.list_members(scope_id)}
+            tgt_members = {m.user_id for m in uow.scopes.list_members(target_scope_id)}
+        for uid in tgt_members - src_members:
+            await container.event_bus.revoke_connections(user_id=uid, scope_ids=[scope_id])
+        for uid in src_members - tgt_members:
+            await container.event_bus.revoke_connections(user_id=uid, scope_ids=[target_scope_id])
+    return {"deleted": deleted}
+
+
 @router.get("/scopes/{scope_id:path}/bridges")
 async def list_bridges(
     scope_id: str,
@@ -419,6 +442,17 @@ async def create_bridge(
         "bridge_token": raw_secret,
         "contract_task": task_to_dto(task),
     }
+
+
+@router.delete("/scopes/{scope_id:path}/bridges/{bridge_id}")
+async def revoke_bridge(
+    scope_id: str,
+    bridge_id: str,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, str]:
+    container.bridge_service.revoke_bridge(principal, scope_id, bridge_id)
+    return {"status": "revoked"}
 
 
 @catchall_router.patch("/scopes/{scope_id:path}")

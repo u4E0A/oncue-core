@@ -83,6 +83,7 @@ class FactService:
         fid = fact_id or self._id_gen.new_id("fact")
 
         with self._uow() as uow:
+            ensure_permission(principal, "facts:write", scope_id=scope_id)
             require_scope_access(uow, principal, scope_id, write=True, require_exists=False)
             if uow.facts.get_fact(fid) is not None:
                 raise ValidationError(t("fact.already_exists", fact_id=fid))
@@ -127,6 +128,7 @@ class FactService:
             fact = uow.facts.get_fact(fact_id)
             if fact is None:
                 raise NotFoundError(t("fact.not_found"))
+            ensure_permission(principal, "facts:write", scope_id=fact.scope_id)
             require_scope_access(uow, principal, fact.scope_id, write=True, require_exists=False)
 
             prev_version = fact.version
@@ -192,6 +194,7 @@ class FactService:
             fact = uow.facts.get_fact(fact_id)
             if fact is None:
                 raise NotFoundError(t("fact.not_found"))
+            ensure_permission(principal, "facts:read", scope_id=fact.scope_id)
             require_scope_access(uow, principal, fact.scope_id, write=False, require_exists=False)
             tasks = uow.tasks.list_tasks_referencing_fact(fact_id, include_done=True)
             visible: list[TaskCard] = []
@@ -213,6 +216,7 @@ class FactService:
             fact = uow.facts.get_fact(fact_id)
             if task is None or fact is None:
                 raise NotFoundError(t("fact.task_or_fact_missing"))
+            ensure_permission(principal, "tasks:act", scope_id=task.scope_id)
             require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
             prev_ver = task.version
             task.fact_ack_versions[fact_id] = fact.semantic_version

@@ -82,9 +82,20 @@ export function StatusBoardView({
                     key={task.task_id}
                     layoutId={`board-card-${task.task_id}`}
                     transition={SPRING_SNAPPY}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => openInspector(task.task_id)}
+                    onKeyDown={(e) => {
+                      if (
+                        (e.key === "Enter" || e.key === " ") &&
+                        !(e.target as HTMLElement | null)?.closest("button, a")
+                      ) {
+                        e.preventDefault();
+                        openInspector(task.task_id);
+                      }
+                    }}
                     style={{ borderLeftWidth: 3, borderLeftColor: accent }}
-                    className="flex cursor-pointer flex-col gap-1.5 rounded-lg border border-[#E2E8F0] bg-white p-3 shadow-2xs transition-colors hover:border-[#CBD5E1]"
+                    className="flex cursor-pointer flex-col gap-1.5 rounded-lg border border-[#E2E8F0] bg-white p-3 shadow-2xs transition-colors hover:border-[#CBD5E1] focus-visible:outline-2 focus-visible:outline-[#0E7490]"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
                       <span className="truncate font-medium" style={{ color: accent }}>

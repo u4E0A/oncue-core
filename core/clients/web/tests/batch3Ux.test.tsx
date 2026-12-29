@@ -396,9 +396,14 @@ describe("Batch 3 UX enhancements", () => {
     const renameInput = screen.getByRole("textbox", { name: "工作区名称" });
     fireEvent.change(renameInput, { target: { value: "产品研创" } });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "保存名称" }));
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
     });
-    expect(updateScopeSpy).toHaveBeenCalledWith("team_alpha", { name: "产品研创" });
+    expect(updateScopeSpy).toHaveBeenCalledWith("team_alpha", {
+      name: "产品研创",
+      accent_color: "#0E7490",
+      default_work_preset: "STANDARD_9_18",
+      liaison_user_id: "u_me",
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "移除" }));
     await act(async () => {

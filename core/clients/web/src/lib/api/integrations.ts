@@ -76,6 +76,7 @@ export const integrationsApi = {
         url: string;
         events: string[];
         active: boolean;
+        created_by?: string | null;
         created_at: string | null;
       }>;
     }>("/api/v1/webhooks"),
@@ -84,8 +85,23 @@ export const integrationsApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  updateWebhook: (id: string, payload: { active?: boolean; events?: string[] }) =>
+    request<{
+      webhook: {
+        webhook_id: string;
+        scope_id: string | null;
+        url: string;
+        events: string[];
+        active: boolean;
+        created_by?: string | null;
+        created_at: string | null;
+      };
+    }>(`/api/v1/webhooks/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   deleteWebhook: (id: string) =>
-    request<{ status: string }>(`/api/v1/webhooks/${id}`, { method: "DELETE" }),
+    request<{ status: string }>(`/api/v1/webhooks/${encodeURIComponent(id)}`, { method: "DELETE" }),
   listWebhookDeliveries: (webhookId: string) =>
     request<{ items: WebhookDeliveryItem[] }>(
       `/api/v1/webhooks/${encodeURIComponent(webhookId)}/deliveries`

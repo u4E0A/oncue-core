@@ -70,6 +70,7 @@ export function useRealtimeEvents(userId: string | undefined) {
         "my-schedule",
         "my-inbox",
         "scope-schedule",
+        "task",
         "my-facts",
         "notifications",
         "orgSync",
@@ -223,7 +224,7 @@ export function useRealtimeEvents(userId: string | undefined) {
         } catch {
           return;
         }
-        refresh("my-schedule", "my-inbox", "scope-schedule", "my-facts", "notifications");
+        refresh("my-schedule", "my-inbox", "scope-schedule", "task", "my-facts", "notifications");
       };
 
       const eventTypes = [

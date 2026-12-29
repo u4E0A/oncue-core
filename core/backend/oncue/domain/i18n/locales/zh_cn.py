@@ -384,6 +384,7 @@ MESSAGES_ZH_CN: dict[str, str] = {
     "integ.bridge_ts_invalid": "请求时间戳格式无效。",
     "integ.bridge_ts_expired": "请求时间戳已过期（超过 ±300 秒允许范围）。",
     "integ.bridge_sig_invalid": "HMAC 签名校验失败。",
+    "integ.bridge_payload_invalid": "协作同步请求体格式无效。",
     "integ.bridge_task_missing": "关联任务不存在。",
     "integ.calendar_user_required": "需要用户身份同步外部日历。",
     "integ.ics_user_required": "日历订阅需要用户主体。",

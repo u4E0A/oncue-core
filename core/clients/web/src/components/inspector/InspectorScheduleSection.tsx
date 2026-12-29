@@ -27,6 +27,7 @@ interface InspectorScheduleSectionProps {
   setDurationMin: (v: number) => void;
   onEndTimeErrorChange?: (hasError: boolean) => void;
   ripple: RippleImpact | null;
+  resetTick?: number;
 }
 
 export function InspectorScheduleSection({
@@ -41,6 +42,7 @@ export function InspectorScheduleSection({
   setDurationMin,
   onEndTimeErrorChange,
   ripple,
+  resetTick = 0,
 }: InspectorScheduleSectionProps) {
   const { t, tPlural } = useT();
   const endDraft = useEndTimeDraft({
@@ -49,7 +51,7 @@ export function InspectorScheduleSection({
     active: timeMode === "EXACT",
     onDurationChange: setDurationMin,
     rangeErrorText: t("workspace.composer.endTimeRangeErr"),
-    resetKey: task.task_id,
+    resetKey: `${task.task_id}:${task.version}:${resetTick}`,
   });
   useEffect(() => {
     onEndTimeErrorChange?.(Boolean(endDraft.error));

@@ -6,6 +6,7 @@ from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from oncue.domain.errors import ValidationError
 from oncue.domain.i18n import t
 from oncue.domain.models import (
     MAX_CHECKLIST_ITEM_VISUAL_UNITS,
@@ -148,13 +149,19 @@ def reconcile_negotiation_proposal(
 
     resolved_duration: int | None = None
     if proposed_duration_minutes is not None:
-        resolved_duration = max(1, min(MAX_TASK_DURATION_MINUTES, int(proposed_duration_minutes)))
+        if isinstance(proposed_duration_minutes, bool):
+            raise ValidationError(t("task.val.summary"))
+        try:
+            parsed_dur = int(proposed_duration_minutes)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError(t("task.val.summary")) from exc
+        resolved_duration = max(1, min(MAX_TASK_DURATION_MINUTES, parsed_dur))
 
     resolved_deliverable: str | None = None
     if proposed_deliverable is not None:
         stripped_deliv = proposed_deliverable.strip()
         if stripped_deliv:
-            resolved_deliverable = stripped_deliv[:120]
+            resolved_deliverable = stripped_deliv[:500]
 
     resolved_checklist: list[str] | None = None
     if proposed_checklist is not None:

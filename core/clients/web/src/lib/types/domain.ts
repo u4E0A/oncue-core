@@ -467,6 +467,10 @@ export interface TaskNegotiationItem {
   task_title?: string | null;
   task_state?: TaskState | null;
   task_due_at?: string | null;
+  task_duration_minutes?: number | null;
+  task_time_mode?: TimeMode | null;
+  task_deliverable?: string | null;
+  task_flex_window_end?: string | null;
   suggested_assignee_name?: string | null;
   created_at: string | null;
   updated_at: string | null;

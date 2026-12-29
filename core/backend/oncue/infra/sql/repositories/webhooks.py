@@ -38,15 +38,60 @@ class SQLWebhookRepository(SQLRepository):
         row = self._conn.execute("SELECT * FROM webhook_subscriptions WHERE webhook_id = ?", (webhook_id,)).fetchone()
         return self._to_sub(row) if row else None
 
-    def list_subscriptions(self, scope_id: str | None = None) -> list[WebhookSubscription]:
+    def list_subscriptions(
+        self, scope_id: str | None = None, *, include_inactive: bool = False
+    ) -> list[WebhookSubscription]:
         if scope_id is None:
-            rows = self._conn.execute("SELECT * FROM webhook_subscriptions WHERE active = 1").fetchall()
+            sql = (
+                "SELECT * FROM webhook_subscriptions"
+                if include_inactive
+                else "SELECT * FROM webhook_subscriptions WHERE active = 1"
+            )
+            rows = self._conn.execute(sql).fetchall()
+        elif include_inactive:
+            rows = self._conn.execute(
+                "SELECT * FROM webhook_subscriptions WHERE (scope_id IS NULL OR scope_id = ?)",
+                (scope_id,),
+            ).fetchall()
         else:
             rows = self._conn.execute(
                 "SELECT * FROM webhook_subscriptions WHERE active = 1 AND (scope_id IS NULL OR scope_id = ?)",
                 (scope_id,),
             ).fetchall()
         return [self._to_sub(r) for r in rows]
+
+    def update_subscription(
+        self,
+        webhook_id: str,
+        *,
+        active: bool | None = None,
+        events: list[str] | None = None,
+    ) -> bool:
+        sets: list[str] = []
+        params: list[object] = []
+        if active is not None:
+            sets.append("active = ?")
+            params.append(1 if active else 0)
+        if events is not None:
+            sets.append("events_json = ?")
+            params.append(json.dumps(events))
+        if not sets:
+            return False
+        self._begin_write()
+        params.append(webhook_id)
+        cur = self._conn.execute(
+            f"UPDATE webhook_subscriptions SET {', '.join(sets)} WHERE webhook_id = ?",
+            tuple(params),
+        )
+        return cur.rowcount > 0
+
+    def deactivate_member_subscriptions(self, scope_id: str, user_id: str) -> int:
+        self._begin_write()
+        cur = self._conn.execute(
+            "UPDATE webhook_subscriptions SET active = 0 WHERE scope_id = ? AND created_by = ? AND active = 1",
+            (scope_id, user_id),
+        )
+        return cur.rowcount
 
     def delete_subscription(self, webhook_id: str) -> bool:
         self._begin_write()

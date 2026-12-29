@@ -281,8 +281,9 @@ class TaskService:
                 )
             if flex_window_end is not None:
                 flex_window_end = normalize_utc_or_aware(flex_window_end, now)
-            if time_mode == TimeMode.EXACT and due_at is not None and target_assignee != "UNASSIGNED" and not is_shadow:
+            if due_at is not None:
                 due_at = normalize_utc_or_aware(due_at, now)
+            if time_mode == TimeMode.EXACT and due_at is not None and target_assignee != "UNASSIGNED" and not is_shadow:
                 initial_state = self._ensure_create_schedule_slot(
                     uow,
                     scope_id=scope_id,
@@ -566,6 +567,7 @@ class TaskService:
             task = uow.tasks.get_task(task_id)
             if task is None:
                 raise NotFoundError(t("task.not_found"))
+            ensure_permission(principal, "tasks:write", scope_id=task.scope_id)
             require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
             if task.state in {TaskState.DONE, TaskState.CANCELLED_NOTICE}:
                 raise InvalidStateTransitionError(t("task.edit_closed"))
@@ -701,6 +703,7 @@ class TaskService:
             task = uow.tasks.get_task(task_id)
             if task is None:
                 raise NotFoundError(t("task.not_found"))
+            ensure_permission(principal, "tasks:act", scope_id=task.scope_id)
             require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
             validate_action_allowed(task.state, action)
 

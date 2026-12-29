@@ -103,6 +103,17 @@ class ScheduleService:
                 else []
             )
             rebalances = uow.rebalances.list_for_user(uid)
+            if principal.allowed_scope_ids is not None:
+                rb_tasks = uow.tasks.get_tasks_by_ids([rb.team_a_task_id for rb in rebalances])
+                rebalances = [
+                    rb
+                    for rb in rebalances
+                    if rb.team_b_scope_id in principal.allowed_scope_ids
+                    or (
+                        rb_tasks.get(rb.team_a_task_id) is not None
+                        and rb_tasks[rb.team_a_task_id].scope_id in principal.allowed_scope_ids
+                    )
+                ]
             return {
                 "scheduled_tasks": scheduled,
                 "flex_tasks": flex,
@@ -117,7 +128,7 @@ class ScheduleService:
         assignee_id: str | None = None,
         include_done: bool = False,
     ) -> list[TaskCard]:
-        ensure_permission(principal, "schedule:read")
+        ensure_permission(principal, "schedule:read", scope_id=scope_id)
         with self._uow() as uow:
             _, is_member, links, _ = require_scope_access(uow, principal, scope_id, write=False)
             tasks = uow.tasks.list_tasks_in_scope(scope_id, include_done=include_done)
@@ -134,6 +145,17 @@ class ScheduleService:
         if not principal.user_id:
             raise ForbiddenScopeError(tr("sched.inbox_user_required"))
         uid = principal.user_id
+        if principal.allowed_scope_ids is not None:
+            uid_scope_filter = principal.allowed_scope_ids
+        elif principal.principal_type == "bot" and principal.bot_scope_grants is not None:
+            uid_scope_filter = frozenset(
+                sid
+                for sid, g in principal.bot_scope_grants.items()
+                if g.status == "active" and ("*" in g.permissions or "schedule:read" in g.permissions)
+            )
+        else:
+            uid_scope_filter = None
+
         with self._uow() as uow:
             my_tasks = uow.tasks.list_tasks_for_assignee(uid, include_done=False)
             seen_task_ids = {t.task_id for t in my_tasks}
@@ -141,6 +163,8 @@ class ScheduleService:
             seen_slot_ids: set[str] = set()
             scopes = uow.scopes.list_scopes_for_user(uid)
             for s in scopes:
+                if uid_scope_filter is not None and s.scope_id not in uid_scope_filter:
+                    continue
                 for t in uow.tasks.list_tasks_in_scope(s.scope_id, include_done=False):
                     if t.pending_handoff_to == uid and t.task_id not in seen_task_ids:
                         seen_task_ids.add(t.task_id)
@@ -152,6 +176,9 @@ class ScheduleService:
                     ):
                         seen_slot_ids.add(t.task_id)
                         slot_requests.append(t)
+
+            if uid_scope_filter is not None:
+                my_tasks = [t for t in my_tasks if t.scope_id in uid_scope_filter]
 
             cancelled_notices = [t for t in my_tasks if t.state == TaskState.CANCELLED_NOTICE]
             conflicts = [t for t in my_tasks if t.state == TaskState.CONFLICT]
@@ -165,6 +192,29 @@ class ScheduleService:
             my_rebalances = uow.rebalances.list_for_user(uid)
             team_a_approvals = uow.rebalances.list_awaiting_team_a_for_creator(uid)
             task_negotiations = uow.negotiations.list_open_inbox_for_user(uid)
+            if uid_scope_filter is not None:
+                team_a_tasks = uow.tasks.get_tasks_by_ids(
+                    [rb.team_a_task_id for rb in [*my_rebalances, *team_a_approvals]]
+                )
+                my_rebalances = [
+                    rb
+                    for rb in my_rebalances
+                    if rb.team_b_scope_id in uid_scope_filter
+                    or (
+                        team_a_tasks.get(rb.team_a_task_id) is not None
+                        and team_a_tasks[rb.team_a_task_id].scope_id in uid_scope_filter
+                    )
+                ]
+                team_a_approvals = [
+                    rb
+                    for rb in team_a_approvals
+                    if rb.team_b_scope_id in uid_scope_filter
+                    or (
+                        team_a_tasks.get(rb.team_a_task_id) is not None
+                        and team_a_tasks[rb.team_a_task_id].scope_id in uid_scope_filter
+                    )
+                ]
+                task_negotiations = [n for n in task_negotiations if n.scope_id in uid_scope_filter]
             return {
                 "cancelled_notices": cancelled_notices,
                 "conflicts": conflicts,
@@ -185,7 +235,7 @@ class ScheduleService:
         to_at: datetime | None = None,
         duration_minutes: int = 60,
     ) -> RadarSnapshot:
-        ensure_permission(principal, "radar:read")
+        ensure_permission(principal, "radar:read", scope_id=scope_id)
         now = self._clock.now()
         start = normalize_utc_or_aware(from_at or now, now)
         end = normalize_utc_or_aware(to_at or (start + timedelta(days=7)), now)
@@ -348,8 +398,8 @@ class ScheduleService:
         if target_uid != "UNASSIGNED":
             blocks = uow.availability.list_blocks_for_user(
                 target_uid,
-                from_at=now,
-                to_at=now + timedelta(days=7),
+                from_at=now - timedelta(days=1),
+                to_at=now + timedelta(days=8),
             )
             prefs = uow.users.get_preferences(target_uid)
             free_slots = suggest_free_slots(
@@ -382,7 +432,7 @@ class ScheduleService:
         *,
         assignee_id: str | None = None,
     ) -> dict[str, Any]:
-        ensure_permission(principal, "tasks:read")
+        ensure_permission(principal, "tasks:read", scope_id=scope_id)
         with self._uow() as uow:
             ctx = self._scope_suggestion_context(
                 uow, principal, scope_id, assignee_id=assignee_id, write=False
@@ -429,7 +479,7 @@ class ScheduleService:
         assignee_id: str | None = None,
         hint: str = "",
     ) -> dict[str, Any]:
-        ensure_permission(principal, "tasks:write")
+        ensure_permission(principal, "tasks:write", scope_id=scope_id)
         with self._uow() as uow:
             ctx = self._scope_suggestion_context(
                 uow, principal, scope_id, assignee_id=assignee_id, write=True
@@ -472,7 +522,7 @@ class ScheduleService:
         scope_id: str,
         raw_items: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        ensure_permission(principal, "tasks:write")
+        ensure_permission(principal, "tasks:write", scope_id=scope_id)
         with self._uow() as uow:
             scope, _, _, _ = require_scope_access(uow, principal, scope_id, write=True)
             members = uow.scopes.list_members(scope_id)

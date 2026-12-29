@@ -134,6 +134,7 @@ export function TaskNegotiateDialog({
   }, [open, task, llmConfigured, t]);
 
   const applySuggestion = (sug: NegotiationSuggestionItem) => {
+    negEndDraft.reset();
     setActiveSuggestionId(sug.suggestion_id);
     setRawMessage(sug.raw_message);
     setParseSource(sug.source === "llm" ? "llm" : "manual");
@@ -174,11 +175,10 @@ export function TaskNegotiateDialog({
     if (!open || !task || !previewReady || !dueLocal) return;
     const iso = fromDatetimeLocalValue(dueLocal);
     if (!iso) return;
-    const parsedDur = Number(durationMin) || task.duration_minutes;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void api
-        .ripplePreview(task.task_id, iso, parsedDur)
+        .ripplePreview(task.task_id, iso, parsedNegDur)
         .then((r: RippleImpact) => {
           if (cancelled) return;
           setImpact({
@@ -198,7 +198,7 @@ export function TaskNegotiateDialog({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, task, previewReady, dueLocal, durationMin]);
+  }, [open, task, previewReady, dueLocal, parsedNegDur]);
 
   if (!task) return null;
 
@@ -221,6 +221,7 @@ export function TaskNegotiateDialog({
       setStance(res.stance);
       setSummaryForRecipient(res.summary_for_recipient);
       const ch = res.proposed_changes;
+      negEndDraft.reset();
       if (ch.due_at) setDueLocal(toDatetimeLocalValue(ch.due_at));
       if (ch.duration_minutes !== undefined) setDurationMin(String(ch.duration_minutes));
       if (ch.deliverable !== undefined) setDeliverable(ch.deliverable);

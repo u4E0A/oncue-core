@@ -546,6 +546,21 @@ const workspaceEn = {
   "orgs.botGrantStatus.active": "Active",
   "orgs.botGrantStatus.paused": "Paused",
   "orgs.botGrantStatus.revoked": "Revoked",
+  "orgs.showArchived": "Show archived",
+  "orgs.archivedBadge": "Archived",
+  "orgs.renameLabel": "Organization name",
+  "orgs.renameSaved": "Organization name updated.",
+  "orgs.renameFailed": "Failed to rename organization.",
+  "orgs.auditFilterPlaceholder": "Filter by action...",
+  "orgs.auditFilterBtn": "Filter",
+  "orgs.auditPageInfo": "{start}–{end} of {total}",
+  "orgs.auditPrev": "Prev",
+  "orgs.auditNext": "Next",
+  "workspace.facts.refsEmpty": "No active tasks reference this fact.",
+  "workspace.facts.refsLoadFailed": "Failed to load referenced tasks.",
+  "workspace.facts.editLabel": "Label",
+  "workspace.cmd.openOrgs": "Organizations",
+  "workspace.cmd.openPersonal": "Personal Space",
 } as const satisfies Record<string, string>;
 
 export type WorkspaceCatalog = Record<keyof typeof workspaceEn, string>;

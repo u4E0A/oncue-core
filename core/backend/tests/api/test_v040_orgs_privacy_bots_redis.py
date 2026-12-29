@@ -709,10 +709,20 @@ async def test_redis_multi_instance_guardrails_and_cross_node_wake(tmp_path: Pat
     try:
         # Register an outbound webhook on sc_sync; remote wake must NOT enqueue duplicate webhook deliveries
         with _uow() as uow:
-            from oncue.domain.models import Scope, WebhookSubscription
+            from oncue.domain.models import MemberStatus, Scope, ScopeMember, User, WebhookSubscription
             from oncue.infra.security import FernetSecretCipher
 
             now = clock.now()
+            uow.users.save(
+                User(
+                    user_id="u1",
+                    username="sync_user",
+                    display_name="Sync User",
+                    email="sync@example.com",
+                    password_hash="hash",
+                    created_at=now,
+                )
+            )
             uow.scopes.save_scope(
                 Scope(
                     scope_id="sc_sync",
@@ -720,6 +730,17 @@ async def test_redis_multi_instance_guardrails_and_cross_node_wake(tmp_path: Pat
                     parent_scope_id=None,
                     liaison_user_id="u1",
                     created_at=now,
+                )
+            )
+            uow.scopes.save_member(
+                ScopeMember(
+                    scope_id="sc_sync",
+                    user_id="u1",
+                    display_name="Sync User",
+                    unique_aliases=[],
+                    status=MemberStatus.ACTIVE,
+                    role="OWNER",
+                    username="sync_user",
                 )
             )
             uow.webhooks.create_subscription(

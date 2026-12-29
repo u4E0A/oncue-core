@@ -119,6 +119,9 @@ export function useWorkspaceUrlSync({
         setWeekOffset(parsed.week ?? 0);
         if (parsed.task) openInspector(parsed.task);
         else closeInspector();
+        queueMicrotask(() => {
+          applyingPopStateRef.current = false;
+        });
       }
     };
     window.addEventListener("popstate", onPopState);

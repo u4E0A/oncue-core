@@ -55,6 +55,11 @@ class CreateWebhookRequest(BaseModel):
     scope_id: str | None = None
 
 
+class UpdateWebhookRequest(BaseModel):
+    active: bool | None = None
+    events: list[str] | None = Field(default=None, max_length=50)
+
+
 class CreateBridgeRequest(BaseModel):
     contract_title: str = Field(min_length=1, max_length=30)
     due_at: datetime | None = None

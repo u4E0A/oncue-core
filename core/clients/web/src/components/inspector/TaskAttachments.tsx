@@ -7,6 +7,7 @@ import type { Capabilities, ScopeMember, TaskAttachmentItem, TaskCard } from "..
 import { useAsyncRunner } from "../../hooks/useAsyncRunner";
 import { useUIStore } from "../../store/uiStore";
 import { InlineConfirm } from "../ui/InlineConfirm";
+import { CueSelect } from "../ui/CueSelect";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { isSafeImagePreview, useAttachmentPreviews } from "./useAttachmentPreviews";
 import { useTaskItems } from "./useTaskItems";
@@ -40,6 +41,8 @@ export function TaskAttachments({
   const [attachmentDragOver, setAttachmentDragOver] = useState(false);
   const previewUrls = useAttachmentPreviews(attachments);
   const [lightboxAtt, setLightboxAtt] = useState<TaskAttachmentItem | null>(null);
+  const [transferringAttId, setTransferringAttId] = useState<string | null>(null);
+  const [transferTarget, setTransferTarget] = useState<string>("");
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
 
   async function download(att: TaskAttachmentItem) {
@@ -313,48 +316,96 @@ export function TaskAttachments({
                 <div className="flex shrink-0 items-center gap-2">
                   {!closed &&
                     (Boolean(organizationId) ||
-                      scopeMembers.filter((m) => m.status === "ACTIVE").length > 1) && (
-                      <button
-                        type="button"
-                        title={t("inspector.attach.transferTitle")}
-                        onClick={() => {
-                          const active = scopeMembers.filter(
+                      scopeMembers.filter((m) => m.status === "ACTIVE").length > 1) && (() => {
+                      const ownerChoices = [
+                        ...(organizationId && att.resource_owner_type !== "organization"
+                          ? [
+                              {
+                                value: `organization:${organizationId}`,
+                                label: t("inspector.attach.ownerOrg"),
+                              },
+                            ]
+                          : []),
+                        ...scopeMembers
+                          .filter(
                             (m) =>
                               m.status === "ACTIVE" &&
                               !(att.resource_owner_type === "user" && m.user_id === att.resource_owner_id)
-                          );
-                          const toOrg = Boolean(
-                            organizationId && att.resource_owner_type !== "organization"
-                          );
-                          const targetType = toOrg ? "organization" : "user";
-                          const targetId = toOrg ? organizationId! : active[0]?.user_id;
-                          if (!targetId) return;
-                          void run(
-                            async () => {
-                              const res = await api.transferTaskAttachment(att.attachment_id, {
-                                to_owner_type: targetType,
-                                to_owner_id: targetId,
-                                reason: "manual_transfer",
-                              });
-                              setAttachments((prev) =>
-                                prev.map((x) =>
-                                  x.attachment_id === att.attachment_id ? res.attachment : x
-                                )
+                          )
+                          .map((m) => ({
+                            value: `user:${m.user_id}`,
+                            label: m.display_name,
+                          })),
+                      ];
+                      if (ownerChoices.length === 0) return null;
+                      const isPicking = transferringAttId === att.attachment_id;
+                      const resolvedTarget = ownerChoices.some((o) => o.value === transferTarget)
+                        ? transferTarget
+                        : ownerChoices[0].value;
+                      return isPicking ? (
+                        <div className="flex items-center gap-1">
+                          <CueSelect
+                            ariaLabel={t("inspector.attach.transferTitle")}
+                            size="sm"
+                            value={resolvedTarget}
+                            onValueChange={setTransferTarget}
+                            options={ownerChoices}
+                          />
+                          <button
+                            type="button"
+                            disabled={busyKey === `xfer:${att.attachment_id}`}
+                            onClick={() => {
+                              const sep = resolvedTarget.indexOf(":");
+                              const targetType = resolvedTarget.slice(0, sep) as "user" | "organization";
+                              const targetId = resolvedTarget.slice(sep + 1);
+                              void run(
+                                async () => {
+                                  const res = await api.transferTaskAttachment(att.attachment_id, {
+                                    to_owner_type: targetType,
+                                    to_owner_id: targetId,
+                                    reason: "manual_transfer",
+                                  });
+                                  setAttachments((prev) =>
+                                    prev.map((x) =>
+                                      x.attachment_id === att.attachment_id ? res.attachment : x
+                                    )
+                                  );
+                                  setTransferringAttId(null);
+                                  onChanged();
+                                  pushToast({
+                                    message: t("inspector.attach.transferred"),
+                                    tone: "success",
+                                  });
+                                },
+                                { key: `xfer:${att.attachment_id}` }
                               );
-                              onChanged();
-                              pushToast({
-                                message: t("inspector.attach.transferred"),
-                                tone: "success",
-                              });
-                            },
-                            { key: `xfer:${att.attachment_id}` }
-                          );
-                        }}
-                        className="rounded-md p-1 text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0E7490]"
-                      >
-                        <ArrowRightLeft className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+                            }}
+                            className="rounded bg-[#0E7490] px-1.5 py-0.5 text-[10px] font-medium text-white disabled:opacity-50"
+                          >
+                            {t("common.action.confirm")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTransferringAttId(null)}
+                            className="text-[10px] text-[#64748B]"
+                          >
+                            {t("common.action.cancel")}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          title={t("inspector.attach.transferTitle")}
+                          onClick={() => {
+                            setTransferTarget(ownerChoices[0].value);
+                            setTransferringAttId(att.attachment_id);
+                          }}
+                          className="rounded-md p-1 text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0E7490]"
+                        >
+                          <ArrowRightLeft className="h-3.5 w-3.5" />
+                        </button>
+                      );
+                    })()}
                   <button
                     type="button"
                     aria-label={t("inspector.attach.downloadAria", { name: att.filename })}

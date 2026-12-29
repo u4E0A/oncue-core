@@ -79,14 +79,21 @@ export function InspectorSubForms({
             options={memberOptions}
             placeholder={t("inspector.sub.relayMemberPlaceholder")}
           />
-          <input
-            type="text"
-            maxLength={30}
-            value={relayTitle}
-            onChange={(e) => onRelayTitleChange(e.target.value)}
-            placeholder={t("inspector.sub.relayTitlePlaceholder")}
-            className="cue-field rounded-lg px-2.5 py-1.5 text-xs"
-          />
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              maxLength={30}
+              value={relayTitle}
+              onChange={(e) => onRelayTitleChange(e.target.value)}
+              placeholder={t("inspector.sub.relayTitlePlaceholder")}
+              className="cue-field min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs"
+            />
+            {visualWidth(relayTitle.trim()) > MAX_TITLE_VISUAL_UNITS && (
+              <span className="shrink-0 font-mono-num text-[10px] text-[#E11D48]">
+                {visualWidth(relayTitle.trim())}/{MAX_TITLE_VISUAL_UNITS}
+              </span>
+            )}
+          </div>
           <div className="flex justify-end gap-2">
             <button
               type="button"

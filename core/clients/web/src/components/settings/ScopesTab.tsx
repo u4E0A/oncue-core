@@ -39,6 +39,9 @@ export function ScopesTab({
     scopes.find((s) => s.effective_tier !== "PERSONAL")?.scope_id || scopes[0]?.scope_id || ""
   );
   const [renameDraft, setRenameDraft] = useState("");
+  const [accentDraft, setAccentDraft] = useState("#0E7490");
+  const [presetDraft, setPresetDraft] = useState("STANDARD_9_18");
+  const [liaisonDraft, setLiaisonDraft] = useState("");
   const [savingName, setSavingName] = useState(false);
   const [leavingSelf, setLeavingSelf] = useState(false);
   const [confirmLeaveSelf, setConfirmLeaveSelf] = useState(false);
@@ -84,8 +87,17 @@ export function ScopesTab({
   useEffect(() => {
     if (!activeScope) return;
     setRenameDraft(activeScope.name);
+    setAccentDraft(activeScope.accent_color || "#0E7490");
+    setPresetDraft(activeScope.default_work_preset || "STANDARD_9_18");
+    setLiaisonDraft(activeScope.liaison_user_id || "");
     setConfirmLeaveSelf(false);
-  }, [activeScope?.scope_id, activeScope?.name]);
+  }, [
+    activeScope?.scope_id,
+    activeScope?.name,
+    activeScope?.accent_color,
+    activeScope?.default_work_preset,
+    activeScope?.liaison_user_id,
+  ]);
 
   useEffect(() => {
     if (!open || !activeScope || activeScope.effective_tier === "PERSONAL" || !canManageGovernance) {
@@ -293,48 +305,116 @@ export function ScopesTab({
           )}
 
           {canManageGovernance ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-              <span className="text-[11px] font-medium text-[#475569]">
-                {t("settings.scopes.nameLabel")}
-              </span>
-              <input
-                type="text"
-                aria-label={t("settings.scopes.nameLabel")}
-                value={renameDraft}
-                maxLength={40}
-                onChange={(e) => setRenameDraft(e.target.value)}
-                className="cue-field min-w-[160px] flex-1 rounded-lg px-2.5 py-1 text-xs"
-              />
-              <button
-                type="button"
-                disabled={
-                  savingName || !renameDraft.trim() || renameDraft.trim() === activeScope.name
-                }
-                onClick={async () => {
-                  const cleanName = renameDraft.trim();
-                  if (!cleanName) return;
-                  setSavingName(true);
-                  try {
-                    await api.updateScope(activeScope.scope_id, { name: cleanName });
-                    pushToast({
-                      message: t("settings.scopes.renamed", { name: cleanName }),
-                      tone: "success",
-                    });
-                    onChanged();
-                  } catch (err) {
-                    pushToast({
-                      message: formatFriendlyError(err, t("settings.scopes.renameFailed")),
-                      tone: "warn",
-                    });
-                  } finally {
-                    setSavingName(false);
+            <div className="flex flex-col gap-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-medium text-[#475569]">
+                  {t("settings.scopes.nameLabel")}
+                </span>
+                <input
+                  type="text"
+                  aria-label={t("settings.scopes.nameLabel")}
+                  value={renameDraft}
+                  maxLength={40}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  className="cue-field min-w-[160px] flex-1 rounded-lg px-2.5 py-1 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={
+                    savingName ||
+                    !renameDraft.trim() ||
+                    (renameDraft.trim() === activeScope.name &&
+                      accentDraft === (activeScope.accent_color || "#0E7490") &&
+                      presetDraft === (activeScope.default_work_preset || "STANDARD_9_18") &&
+                      liaisonDraft === (activeScope.liaison_user_id || ""))
                   }
-                }}
-                className="rounded-lg bg-[#0F172A] px-3 py-1 text-xs font-medium text-white disabled:opacity-45"
-              >
-                {savingName ? t("common.action.saving") : t("settings.scopes.saveName")}
-              </button>
-              {leaveConfirmControl}
+                  onClick={async () => {
+                    const cleanName = renameDraft.trim();
+                    if (!cleanName) return;
+                    setSavingName(true);
+                    try {
+                      await api.updateScope(activeScope.scope_id, {
+                        name: cleanName,
+                        accent_color: accentDraft,
+                        default_work_preset: presetDraft,
+                        liaison_user_id: liaisonDraft || null,
+                      });
+                      pushToast({
+                        message: t("settings.scopes.settingsSaved"),
+                        tone: "success",
+                      });
+                      onChanged();
+                    } catch (err) {
+                      pushToast({
+                        message: formatFriendlyError(err, t("settings.scopes.settingsSaveFailed")),
+                        tone: "warn",
+                      });
+                    } finally {
+                      setSavingName(false);
+                    }
+                  }}
+                  className="rounded-lg bg-[#0F172A] px-3 py-1 text-xs font-medium text-white disabled:opacity-45"
+                >
+                  {savingName ? t("common.action.saving") : t("common.action.save")}
+                </button>
+                {leaveConfirmControl}
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[#475569]">{t("settings.scopes.accentLabel")}</span>
+                  {["#0E7490", "#4F46E5", "#157347", "#D97706", "#DC2626", "#7C3AED"].map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      aria-label={hex}
+                      onClick={() => setAccentDraft(hex)}
+                      style={{ backgroundColor: hex }}
+                      className={`h-4 w-4 rounded-full border ${
+                        accentDraft.toLowerCase() === hex.toLowerCase()
+                          ? "border-[#0F172A] ring-2 ring-[#0F172A]/20"
+                          : "border-white"
+                      }`}
+                    />
+                  ))}
+                  <input
+                    type="text"
+                    aria-label={t("settings.scopes.accentLabel")}
+                    value={accentDraft}
+                    maxLength={7}
+                    onChange={(e) => setAccentDraft(e.target.value)}
+                    className="cue-field font-mono-num w-20 rounded px-1.5 py-0.5 text-[11px]"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[#475569]">{t("settings.scopes.workPresetLabel")}</span>
+                  <CueSelect
+                    ariaLabel={t("settings.scopes.workPresetLabel")}
+                    size="sm"
+                    value={presetDraft}
+                    onValueChange={setPresetDraft}
+                    options={[
+                      { value: "STANDARD_9_18", label: t("settings.scopes.presetStandard") },
+                      { value: "DEV_10_20", label: t("settings.scopes.presetDev") },
+                      { value: "CUSTOM", label: t("settings.scopes.presetCustom") },
+                    ]}
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[#475569]">{t("settings.scopes.liaisonLabel")}</span>
+                  <CueSelect
+                    ariaLabel={t("settings.scopes.liaisonLabel")}
+                    size="sm"
+                    value={liaisonDraft}
+                    onValueChange={setLiaisonDraft}
+                    options={[
+                      { value: "", label: t("settings.scopes.liaisonNone") },
+                      ...activeMembers
+                        .filter((m) => m.status === "ACTIVE")
+                        .map((m) => ({ value: m.user_id, label: m.display_name })),
+                    ]}
+                  />
+                </div>
+              </div>
             </div>
           ) : (
             leaveConfirmControl && (

@@ -408,7 +408,7 @@ class BackgroundDispatcher:
                 blocked_err: str | None = None
                 if self._url_validator is not None:
                     try:
-                        target_url = self._url_validator(sub.url)
+                        target_url = await asyncio.to_thread(self._url_validator, sub.url)
                     except Exception as exc:  # noqa: BLE001
                         blocked_err = str(exc)[:240] or "Blocked outbound target"
                 secret = self._cipher.decrypt(sub.secret_encrypted)

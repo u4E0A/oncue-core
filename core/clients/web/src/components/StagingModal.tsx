@@ -92,7 +92,7 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
   const hasInvalidTitle = selectedDrafts.some(
     (d) =>
       validateTaskFields({ title: d.title, checklist: d.checklist }) !== null ||
-      Boolean(endDrafts[d.draft_id]?.error)
+      (d.time_mode === "EXACT" && Boolean(endDrafts[d.draft_id]?.error))
   );
   const nothingSelected = selectedDraftIds.size === 0 && selectedFactIdx.size === 0;
   const allDraftsSelected = draftItems.length > 0 && selectedDraftIds.size === draftItems.length;
@@ -223,6 +223,14 @@ export function StagingModal({ run, membersMap = {}, onCommit, onCancel }: Stagi
                                   tmr.setDate(tmr.getDate() + 1);
                                   tmr.setHours(10, 0, 0, 0);
                                   dt = tmr.toISOString();
+                                }
+                                if (mode !== "EXACT") {
+                                  setEndDrafts((prev) => {
+                                    if (!(d.draft_id in prev)) return prev;
+                                    const next = { ...prev };
+                                    delete next[d.draft_id];
+                                    return next;
+                                  });
                                 }
                                 updateDraftItem(d.draft_id, { time_mode: mode, exact_datetime: dt });
                               }}

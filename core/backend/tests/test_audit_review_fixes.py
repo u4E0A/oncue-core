@@ -265,7 +265,10 @@ def test_seven_day_free_slots_long_duration_and_rebalance_hard_lock_guard(
         team_b_duration_minutes=60,
     )
     # Must NOT collide with [slot_a + 2h, slot_a + 4h].
-    assert tx.proposed_new_end_at <= slot_a + timedelta(hours=2) or tx.proposed_new_start_at >= slot_a + timedelta(hours=4)
+    assert (
+        tx.proposed_new_end_at <= slot_a + timedelta(hours=2)
+        or tx.proposed_new_start_at >= slot_a + timedelta(hours=4)
+    )
 
 
 def test_reconcile_non_adjacent_overnight_overlap_and_night_shift_quiet_hours() -> None:
@@ -416,8 +419,10 @@ def test_calendar_naive_normalization_bridge_sync_and_scope_member_org_check(
 @pytest.mark.asyncio
 async def test_api_duration_bounds_and_org_scope_ownership(tmp_path: Path) -> None:
     app = create_app(Settings(data_dir=tmp_path / "api_audit"))
-    async with app.router.lifespan_context(app):
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
             r_reg = await client.post(
                 "/api/v1/auth/register",
                 json={"username": "audit_api", "display_name": "Audit", "password": "password123"},
@@ -461,7 +466,9 @@ async def test_api_duration_bounds_and_org_scope_ownership(tmp_path: Path) -> No
             )
             assert r_rip_zero.status_code == 422
 
-            org = (await client.post("/api/v1/organizations", json={"name": "OrgA"}, headers=hdr)).json()["organization"]
+            org = (await client.post("/api/v1/organizations", json={"name": "OrgA"}, headers=hdr)).json()[
+                "organization"
+            ]
             r_assign = await client.post(
                 f"/api/v1/organizations/{org['org_id']}/scopes/{team_scope}/members",
                 json={"target_username": "audit_api"},
@@ -482,3 +489,146 @@ def test_mysql_0006_migration_widens_urls() -> None:
     content = sql_path.read_text(encoding="utf-8")
     assert "MODIFY COLUMN url VARCHAR(2048)" in content
     assert "MODIFY COLUMN peer_endpoint_url VARCHAR(2048)" in content
+
+
+def test_pat_scope_restriction_and_dns_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+
+    from oncue.domain.errors import ValidationError
+    from oncue.domain.models import Principal
+    from oncue.infra.net_guard import validate_outbound_url
+
+    pat = Principal(
+        principal_type="pat",
+        user_id="u1",
+        token_id="tok_1",
+        permissions=frozenset({"tasks:read"}),
+        allowed_scope_ids=frozenset({"sc_allowed"}),
+    )
+    assert pat.has_perm("tasks:read", scope_id="sc_allowed") is True
+    assert pat.has_perm("tasks:read", scope_id="sc_denied") is False
+    assert pat.has_perm("tasks:read") is True
+
+    def _boom(*_args: object, **_kwargs: object) -> list[object]:
+        raise OSError("dns failure")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _boom)
+    assert validate_outbound_url("https://nonexistent.invalid/hook", fail_closed_on_dns_error=False)
+    with pytest.raises(ValidationError):
+        validate_outbound_url("https://nonexistent.invalid/hook", fail_closed_on_dns_error=True)
+
+
+@pytest.mark.asyncio
+async def test_webhook_patch_member_removal_link_delete_bridge_revoke_and_neg_counter(
+    tmp_path: Path,
+) -> None:
+    app = create_app(Settings(data_dir=tmp_path / "deep_rev_api"))
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        r1 = await client.post(
+            "/api/v1/auth/register",
+            json={"username": "owner1", "display_name": "Owner1", "password": "password123"},
+        )
+        r2 = await client.post(
+            "/api/v1/auth/register",
+            json={"username": "member2", "display_name": "Member2", "password": "password123"},
+        )
+        h1 = {"Authorization": f"Bearer {r1.json()['session_token']}"}
+        h2 = {"Authorization": f"Bearer {r2.json()['session_token']}"}
+        u2_id = r2.json()["user"]["user_id"]
+
+        sc_a = (await client.post("/api/v1/scopes", json={"name": "ScopeA"}, headers=h1)).json()["scope"]["scope_id"]
+        sc_b = (await client.post("/api/v1/scopes", json={"name": "ScopeB"}, headers=h1)).json()["scope"]["scope_id"]
+        await client.patch("/api/v1/me/preferences", json={"direct_add_policy": "anyone"}, headers=h2)
+        assert (
+            await client.post(
+                f"/api/v1/scopes/{sc_a}/members/add-user", json={"target_username": "member2"}, headers=h1
+            )
+        ).status_code == 200
+
+        # Member creates scope webhook, pauses/resumes via PATCH, owner removes member -> auto-deactivated
+        wh_res = await client.post(
+            "/api/v1/webhooks",
+            json={"url": "https://hooks.example.test/m2", "scope_id": sc_a, "events": ["task.created"]},
+            headers=h2,
+        )
+        assert wh_res.status_code == 201, wh_res.text
+        wh_id = wh_res.json()["webhook"]["webhook_id"]
+        p_res = await client.patch(f"/api/v1/webhooks/{wh_id}", json={"active": False}, headers=h2)
+        assert p_res.status_code == 200 and p_res.json()["webhook"]["active"] is False
+        r_res = await client.patch(f"/api/v1/webhooks/{wh_id}", json={"active": True}, headers=h2)
+        assert r_res.status_code == 200 and r_res.json()["webhook"]["active"] is True
+
+        assert (await client.delete(f"/api/v1/scopes/{sc_a}/members/{u2_id}", headers=h1)).status_code == 200
+        owner_hooks = (await client.get(f"/api/v1/webhooks?scope_id={sc_a}", headers=h1)).json()["items"]
+        target_hook = next(w for w in owner_hooks if w["webhook_id"] == wh_id)
+        assert target_hook["active"] is False
+
+        # Symmetric scope link delete & bridge revoke
+        assert (
+            await client.post(
+                f"/api/v1/scopes/{sc_a}/links",
+                json={"target_scope_id": sc_b, "tier": "SCOPED"},
+                headers=h1,
+            )
+        ).status_code in {200, 201}
+        assert (
+            await client.delete(
+                f"/api/v1/scopes/{sc_b}/links", params={"target_scope_id": sc_a}, headers=h1
+            )
+        ).status_code == 200
+        assert (await client.get(f"/api/v1/scopes/{sc_a}/links", headers=h1)).json()["items"] == []
+
+        br = (
+            await client.post(
+                f"/api/v1/scopes/{sc_a}/bridges",
+                json={"contract_title": "Bridge contract"},
+                headers=h1,
+            )
+        ).json()["bridge"]
+        rev = await client.delete(f"/api/v1/scopes/{sc_a}/bridges/{br['bridge_id']}", headers=h1)
+        assert rev.status_code == 200 and rev.json()["status"] == "revoked"
+        br_list = (await client.get(f"/api/v1/scopes/{sc_a}/bridges", headers=h1)).json()["items"]
+        assert next(x for x in br_list if x["bridge_id"] == br["bridge_id"])["status"] == "REVOKED"
+
+        # Counter-offer clears due_at and sets flex_window_end
+        await client.post(
+            f"/api/v1/scopes/{sc_a}/members/add-user", json={"target_username": "member2"}, headers=h1
+        )
+        t_res = (
+            await client.post(
+                f"/api/v1/scopes/{sc_a}/tasks",
+                json={
+                    "title": "Negotiate me",
+                    "assignee_id": u2_id,
+                    "time_mode": "EXACT",
+                    "due_at": "2026-12-30T10:00:00Z",
+                },
+                headers=h1,
+            )
+        ).json()["task"]
+        neg_res = (
+            await client.post(
+                f"/api/v1/tasks/{t_res['task_id']}/negotiations",
+                json={"stance": "PROPOSE_CHANGES", "raw_message": "Need flexible window"},
+                headers=h2,
+            )
+        ).json()["negotiation"]
+        resolved = await client.post(
+            f"/api/v1/tasks/{t_res['task_id']}/negotiations/{neg_res['negotiation_id']}/resolve",
+            json={
+                "decision": "counter",
+                "time_mode": "FLEXIBLE",
+                "clear_due_at": True,
+                "flex_window_end": "2027-01-05",
+            },
+            headers=h1,
+        )
+        assert resolved.status_code == 200, resolved.text
+        updated_task = resolved.json()["task"]
+        assert updated_task["time_mode"] == "FLEXIBLE"
+        assert updated_task["due_at"] is None
+        assert updated_task["flex_window_end"] is not None
+

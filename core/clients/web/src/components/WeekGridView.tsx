@@ -62,19 +62,65 @@ export function WeekGridView({
   );
   const days = useMemo(() => getWeekDays(weekOffset), [weekOffset]);
   const [mobileSpan, setMobileSpan] = useState<1 | 3 | 7>(3);
+  const [mobileStartIdx, setMobileStartIdx] = useState<number | null>(null);
   const isNarrow = useMediaQuery("(max-width: 767px)");
   const nowMs = useMinuteClock();
   const nowDate = new Date(nowMs);
   const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
 
+  useEffect(() => {
+    setMobileStartIdx(null);
+  }, [mobileSpan]);
+
+  const effectiveMobileStart = useMemo(() => {
+    if (!isNarrow || mobileSpan === 7) return 0;
+    const maxStart = 7 - mobileSpan;
+    if (mobileStartIdx !== null) {
+      return Math.max(0, Math.min(maxStart, mobileStartIdx));
+    }
+    const todayPos = days.findIndex((day) => day.isToday);
+    const anchor = todayPos >= 0 ? todayPos : 0;
+    return Math.max(0, Math.min(maxStart, anchor));
+  }, [days, isNarrow, mobileSpan, mobileStartIdx]);
+
   const visibleDays = useMemo(() => {
     const indexed = days.map((day, dayIdx) => ({ day, dayIdx }));
     if (!isNarrow || mobileSpan === 7) return indexed;
-    const todayPos = indexed.findIndex((item) => item.day.isToday);
-    const anchor = todayPos >= 0 ? todayPos : 0;
-    const start = Math.max(0, Math.min(7 - mobileSpan, anchor));
-    return indexed.slice(start, start + mobileSpan);
-  }, [days, isNarrow, mobileSpan]);
+    return indexed.slice(effectiveMobileStart, effectiveMobileStart + mobileSpan);
+  }, [days, isNarrow, mobileSpan, effectiveMobileStart]);
+
+  const handleResetToToday = () => {
+    setMobileStartIdx(null);
+    resetWeek();
+  };
+
+  const handlePrevWindow = () => {
+    if (!isNarrow || mobileSpan === 7) {
+      shiftWeek(-1);
+      return;
+    }
+    const maxStart = 7 - mobileSpan;
+    if (effectiveMobileStart <= 0) {
+      shiftWeek(-1);
+      setMobileStartIdx(maxStart);
+    } else {
+      setMobileStartIdx(Math.max(0, effectiveMobileStart - mobileSpan));
+    }
+  };
+
+  const handleNextWindow = () => {
+    if (!isNarrow || mobileSpan === 7) {
+      shiftWeek(1);
+      return;
+    }
+    const maxStart = 7 - mobileSpan;
+    if (effectiveMobileStart >= maxStart) {
+      shiftWeek(1);
+      setMobileStartIdx(0);
+    } else {
+      setMobileStartIdx(Math.min(maxStart, effectiveMobileStart + mobileSpan));
+    }
+  };
 
   const gridBoundsRef = useRef<{ startHour: number; hours: number[] }>({
     startHour: DEFAULT_START_HOUR,
@@ -123,6 +169,7 @@ export function WeekGridView({
   const dragSegmentsByDay = useMemo(() => {
     const map = new Map<string, DayTimeSegment<null>>();
     if (!drag?.moved) return map;
+    const visibleDates = new Set(days.map((d) => d.isoDate));
     const dragStart =
       drag.mode === "resize"
         ? new Date(drag.initialDueAtIso)
@@ -146,6 +193,7 @@ export function WeekGridView({
       start: dragStart,
       end: dragEnd,
     })) {
+      if (!visibleDates.has(seg.dayKey)) continue;
       map.set(seg.dayKey, seg);
     }
     return map;
@@ -224,7 +272,12 @@ export function WeekGridView({
   }, [startHour, hours]);
 
   const totalH = hours.length * PX_PER_HOUR;
-  const weekRangeLabel = `${days[0].dateLabel} – ${days[6].dateLabel}`;
+  const weekRangeLabel =
+    isNarrow && mobileSpan < 7 && visibleDays.length > 0
+      ? visibleDays.length === 1
+        ? visibleDays[0].day.dateLabel
+        : `${visibleDays[0].day.dateLabel} – ${visibleDays[visibleDays.length - 1].day.dateLabel}`
+      : `${days[0].dateLabel} – ${days[6].dateLabel}`;
   const weekOffsetPrefix =
     weekOffset === 0
       ? null
@@ -250,7 +303,7 @@ export function WeekGridView({
           <button
             type="button"
             disabled={weekOffset === 0}
-            onClick={resetWeek}
+            onClick={handleResetToToday}
             className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
               weekOffset === 0
                 ? "cursor-default border-[#E2E8F0] bg-[#F8FAFC] text-[#94A3B8]"
@@ -262,7 +315,7 @@ export function WeekGridView({
           <button
             type="button"
             aria-label={t("workspace.week.prev")}
-            onClick={() => shiftWeek(-1)}
+            onClick={handlePrevWindow}
             className="rounded-lg border border-[#E2E8F0] bg-white p-1.5 text-[#475569] hover:bg-[#F1F5F9]"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
@@ -270,7 +323,7 @@ export function WeekGridView({
           <button
             type="button"
             aria-label={t("workspace.week.next")}
-            onClick={() => shiftWeek(1)}
+            onClick={handleNextWindow}
             className="rounded-lg border border-[#E2E8F0] bg-white p-1.5 text-[#475569] hover:bg-[#F1F5F9]"
           >
             <ChevronRight className="h-3.5 w-3.5" />

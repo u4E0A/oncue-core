@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
-import type { ApiTokenItem, Organization, Scope } from "../../lib/types";
+import type { ApiTokenItem, Organization, Scope, ScopeMember } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 import { DeveloperIntegrationsSection } from "./developer/DeveloperIntegrationsSection";
 import { DeveloperTokensSection } from "./developer/DeveloperTokensSection";
@@ -14,12 +14,15 @@ export interface DeveloperWebhookItem {
   url: string;
   events: string[];
   active: boolean;
+  created_by?: string | null;
   created_at?: string | null;
 }
 
 interface DeveloperTabProps {
   open?: boolean;
   scopes?: Scope[];
+  membersByScope?: Record<string, ScopeMember[]>;
+  currentUserId?: string;
   publicBaseUrl: string;
   onCopyText: (txt: string, label: string) => Promise<void>;
   initialTokens?: DeveloperTokenItem[];
@@ -29,6 +32,8 @@ interface DeveloperTabProps {
 export function DeveloperTab({
   open = true,
   scopes = [],
+  membersByScope = {},
+  currentUserId,
   publicBaseUrl,
   onCopyText,
   initialTokens,
@@ -84,6 +89,8 @@ export function DeveloperTab({
         webhooks={webhooks}
         setWebhooks={setWebhooks}
         scopes={scopes}
+        membersByScope={membersByScope}
+        currentUserId={currentUserId}
         onCopyText={onCopyText}
       />
 

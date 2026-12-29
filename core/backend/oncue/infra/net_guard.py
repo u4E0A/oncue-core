@@ -62,6 +62,7 @@ def validate_outbound_url(
     allow_private: bool = False,
     allow_loopback: bool = False,
     resolve_dns: bool = True,
+    fail_closed_on_dns_error: bool = False,
     field_label: str | None = None,
 ) -> str:
     """Normalize and validate an external HTTP(S) target against SSRF vectors."""
@@ -103,10 +104,10 @@ def validate_outbound_url(
         port = parsed.port or (443 if scheme == "https" else 80)
         try:
             infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except OSError:
-            # Allow offline unit tests with synthetic external domains (for example example.com)
-            # when no DNS resolver is reachable, while still blocking any live private resolution.
-            return cleaned
+        except OSError as exc:
+            if fail_closed_on_dns_error:
+                raise ValidationError(t("url.blocked_dns", label=label)) from exc
+            infos = []
         for info in infos:
             sockaddr = info[4]
             if not sockaddr:

@@ -204,14 +204,26 @@ def load_rendered_prompt(
 
 
 def parse_flex_window_end_dt(draft: dict[str, Any], default_tz: tzinfo | None) -> datetime | None:
-    """Parse YYYY-MM-DD flexible window deadline from draft dict into end-of-day tz-aware datetime."""
-    raw = draft.get("flex_window_end") or (
-        draft.get("anchor_date") if str(draft.get("time_mode") or "") == "FLEXIBLE" else None
-    )
+    """Parse YYYY-MM-DD or ISO-8601 flexible window deadline from draft dict."""
+    if "flex_window_end" in draft:
+        raw = draft.get("flex_window_end")
+    elif str(draft.get("time_mode") or "") == "FLEXIBLE":
+        raw = draft.get("anchor_date")
+    else:
+        raw = None
     if not raw:
         return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if "T" in text or "t" in text or " " in text:
+        try:
+            parsed_dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed_dt if parsed_dt.tzinfo is not None else parsed_dt.replace(tzinfo=default_tz)
     try:
-        parsed_d = date.fromisoformat(str(raw).strip())
+        parsed_d = date.fromisoformat(text)
     except ValueError:
         return None
     return datetime(parsed_d.year, parsed_d.month, parsed_d.day, 23, 59, tzinfo=default_tz)

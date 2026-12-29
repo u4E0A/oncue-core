@@ -25,6 +25,7 @@ from oncue.api.deps import (
 from oncue.api.schemas import (
     CreateWebhookRequest,
     SyncExternalBlocksRequest,
+    UpdateWebhookRequest,
     delivery_to_dto,
     task_to_dto,
     webhook_to_dto,
@@ -453,6 +454,19 @@ async def create_webhook(
     return {"webhook": webhook_to_dto(sub), "secret": secret}
 
 
+@router.patch("/webhooks/{webhook_id}")
+async def update_webhook(
+    webhook_id: str,
+    body: UpdateWebhookRequest,
+    principal: Principal = Depends(get_principal),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    sub = container.webhook_service.update_subscription(
+        principal, webhook_id, active=body.active, events=body.events
+    )
+    return {"webhook": webhook_to_dto(sub)}
+
+
 @router.delete("/webhooks/{webhook_id}")
 async def delete_webhook(
     webhook_id: str,
@@ -494,7 +508,13 @@ async def bridge_inbound(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     raw_body = await request.body()
-    payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    try:
+        decoded = raw_body.decode("utf-8") if raw_body else ""
+        payload = json.loads(decoded) if decoded.strip() else {}
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValidationError(t("integ.bridge_payload_invalid")) from exc
+    if not isinstance(payload, dict):
+        raise ValidationError(t("integ.bridge_payload_invalid"))
     bearer = extract_raw_token(request, authorization)
     task, events = container.bridge_service.apply_inbound_sync(
         bridge_id=bridge_id,

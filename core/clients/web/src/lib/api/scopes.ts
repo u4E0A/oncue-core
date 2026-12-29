@@ -26,6 +26,7 @@ export const scopesApi = {
       name?: string;
       accent_color?: string;
       default_work_preset?: string;
+      liaison_user_id?: string | null;
       governance_mode?: ScopeGovernanceMode;
       allow_subordinate_direct_decline?: boolean;
       allow_member_assign_others?: boolean;
@@ -122,6 +123,11 @@ export const scopesApi = {
       method: "POST",
       body: JSON.stringify({ target_scope_id, tier }),
     }),
+  deleteScopeLink: (sourceScopeId: string, targetScopeId: string) =>
+    request<{ deleted: boolean }>(
+      `/api/v1/scopes/${encodeURI(sourceScopeId)}/links?target_scope_id=${encodeURIComponent(targetScopeId)}`,
+      { method: "DELETE" }
+    ),
   listBridges: (scopeId: string) =>
     request<{
       items: Array<{
@@ -133,6 +139,11 @@ export const scopesApi = {
         created_at: string | null;
       }>;
     }>(`/api/v1/scopes/${encodeURI(scopeId)}/bridges`),
+  revokeBridge: (scopeId: string, bridgeId: string) =>
+    request<{ status: string }>(
+      `/api/v1/scopes/${encodeURI(scopeId)}/bridges/${encodeURIComponent(bridgeId)}`,
+      { method: "DELETE" }
+    ),
   createBridge: (
     scopeId: string,
     payload: {
@@ -224,6 +235,7 @@ export const scopesApi = {
       update_mode: "value_only" | "semantic_definition";
       value?: string;
       definition?: string;
+      label?: string;
     },
     expectedVersion?: number
   ) =>
@@ -235,6 +247,8 @@ export const scopesApi = {
         body: JSON.stringify(payload),
       }
     ),
+  listFactReferences: (factId: string) =>
+    request<{ items: TaskCard[] }>(`/api/v1/facts/${encodeURIComponent(factId)}/references`),
   ackFactSemantic: (taskId: string, factId: string) =>
     request<{ task: TaskCard }>(
       `/api/v1/tasks/${encodeURIComponent(taskId)}/facts/${encodeURIComponent(factId)}/ack-semantic-change`,
