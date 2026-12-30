@@ -349,7 +349,7 @@ export function BillingOrdersSubsPanel({
                     </td>
                     <td className="px-3 py-2">
                       {o.deferred_conflict ? (
-                        <div className="flex flex-col gap-0.5">
+                        <div className="flex flex-col gap-1">
                           <span className="inline-flex w-fit rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-medium text-[#92400E]">
                             {ORDER_STATUS_LABELS[o.status] ?? o.status} ·{" "}
                             {t("billing.orderStatus.deferredConflict")}
@@ -359,6 +359,56 @@ export function BillingOrdersSubsPanel({
                               {o.conflict_message}
                             </span>
                           )}
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await adminBillingApi.reconcileOrder(o.order_id, {
+                                    action: "mark_resolved",
+                                  });
+                                  await onReload();
+                                  onMutated?.();
+                                  pushToast({
+                                    message: t("billing.admOrders.reconciledToast"),
+                                    tone: "success",
+                                  });
+                                } catch (err) {
+                                  pushToast({
+                                    message: formatFriendlyError(err, t("admin.err.actionFailed")),
+                                    tone: "warn",
+                                  });
+                                }
+                              }}
+                              className="rounded border border-[#CBD5E1] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#0F172A] hover:border-[#0E7490]"
+                            >
+                              {t("billing.admOrders.reconcileResolve")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await adminBillingApi.reconcileOrder(o.order_id, {
+                                    action: "mark_refunded",
+                                  });
+                                  await onReload();
+                                  onMutated?.();
+                                  pushToast({
+                                    message: t("billing.admOrders.reconciledToast"),
+                                    tone: "info",
+                                  });
+                                } catch (err) {
+                                  pushToast({
+                                    message: formatFriendlyError(err, t("admin.err.actionFailed")),
+                                    tone: "warn",
+                                  });
+                                }
+                              }}
+                              className="rounded border border-[#FECACA] bg-[#FEF2F2] px-1.5 py-0.5 text-[10px] font-medium text-[#B91C1C]"
+                            >
+                              {t("billing.admOrders.reconcileRefund")}
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         (ORDER_STATUS_LABELS[o.status] ?? o.status)

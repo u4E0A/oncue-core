@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Building2, LogIn, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { useT } from "../i18n";
 import { api, formatFriendlyError } from "../lib/api";
+import { copyTextWithToast } from "../lib/clipboard";
 import { formatShortDateTime } from "../lib/dateUtils";
 import { formatBytes } from "../lib/format";
 import type {
@@ -77,6 +78,12 @@ export function OrganizationsView({
   const [botAuditOpenId, setBotAuditOpenId] = useState<string | null>(null);
   const [botAudits, setBotAudits] = useState<Record<string, BotAuditLog[]>>({});
   const [confirmRemoveMemberId, setConfirmRemoveMemberId] = useState<string | null>(null);
+  const [confirmLeaveOrg, setConfirmLeaveOrg] = useState(false);
+  const [newBotName, setNewBotName] = useState("");
+  const [newBotPerms, setNewBotPerms] = useState<string[]>(["tasks:read", "schedule:read"]);
+  const [newBotExpiresDays, setNewBotExpiresDays] = useState<string>("");
+  const [issuingBot, setIssuingBot] = useState(false);
+  const [revealedBotToken, setRevealedBotToken] = useState<string | null>(null);
   const [passwordModal, setPasswordModal] = useState<{
     title: string;
     desc: string;
@@ -120,6 +127,11 @@ export function OrganizationsView({
     setInviteUsername("");
     setNewScopeName("");
     setConfirmRemoveMemberId(null);
+    setConfirmLeaveOrg(false);
+    setNewBotName("");
+    setNewBotPerms(["tasks:read", "schedule:read"]);
+    setNewBotExpiresDays("");
+    setRevealedBotToken(null);
     setPasswordModal(null);
     setConfirmPassword("");
   }, []);
@@ -165,6 +177,10 @@ export function OrganizationsView({
   const isOwner = selectedOrg?.my_role === "OWNER";
   const isAdmin = isOwner || selectedOrg?.my_role === "ADMIN";
   const isArchivedOrg = selectedOrg?.status === "archived";
+  const activeOwnerCount = members.filter((m) => m.role === "OWNER" && m.status === "active").length;
+  const canLeaveOrg = Boolean(
+    selectedOrg && !isArchivedOrg && selectedOrg.my_role && !(isOwner && activeOwnerCount <= 1)
+  );
 
   useEffect(() => {
     setRenameDraft(selectedOrg?.name || "");
@@ -284,7 +300,7 @@ export function OrganizationsView({
       const res = await api.createOrganization({ name: clean });
       setNewOrgName("");
       await loadOrgs();
-      setSelectedOrgId(res.organization.org_id);
+      handleSelectOrg(res.organization.org_id);
       pushToast({ message: t("orgs.created"), tone: "success" });
     } catch (err) {
       pushToast({ message: formatFriendlyError(err, t("orgs.createFailed")), tone: "warn" });
@@ -314,6 +330,7 @@ export function OrganizationsView({
           </label>
           <input
             type="text"
+            maxLength={80}
             value={newOrgName}
             onChange={(e) => setNewOrgName(e.target.value)}
             placeholder={t("orgs.newPlaceholder")}
@@ -391,32 +408,62 @@ export function OrganizationsView({
                     </button>
                   ))}
                 </div>
-                {isOwner && !isArchivedOrg && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmPassword("");
-                      setPasswordModal({
-                        title: t("orgs.archiveTitle"),
-                        desc: t("orgs.archiveDesc", { name: selectedOrg.name }),
-                        onConfirm: async (pw) => {
-                          await api.archiveOrganization(selectedOrg.org_id, pw);
+                <div className="flex items-center gap-2">
+                  {canLeaveOrg && (
+                    <InlineConfirm
+                      confirming={confirmLeaveOrg}
+                      onConfirmingChange={setConfirmLeaveOrg}
+                      onConfirm={async () => {
+                        try {
+                          await api.removeOrgMember(selectedOrg.org_id, currentUserId);
                           await loadOrgs();
                           onRefreshWorkspace();
-                          pushToast({ message: t("orgs.archivedToast"), tone: "info" });
-                        },
-                      });
-                    }}
-                    className="rounded-lg border border-[#FECACA] px-2.5 py-1 text-[11px] text-[#DC2626] hover:bg-[#FEF2F2]"
-                  >
-                    {t("orgs.archiveBtn")}
-                  </button>
-                )}
+                          pushToast({ message: t("orgs.leftToast"), tone: "info" });
+                        } catch (err) {
+                          pushToast({
+                            message: formatFriendlyError(err, t("orgs.leaveFailed")),
+                            tone: "warn",
+                          });
+                          return false;
+                        }
+                      }}
+                      triggerLabel={t("orgs.leaveBtn")}
+                      triggerClassName="rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] text-[#475569] hover:bg-[#F8FAFC]"
+                      promptText={t("orgs.leavePrompt", { name: selectedOrg.name })}
+                      confirmLabel={t("orgs.leaveConfirm")}
+                      cancelLabel={t("common.action.cancel")}
+                      confirmClassName="rounded bg-[#DC2626] px-2 py-0.5 text-[11px] font-medium text-white"
+                      cancelClassName="text-[11px] text-[#64748B]"
+                      confirmWrapperClassName="flex items-center gap-1.5"
+                    />
+                  )}
+                  {isOwner && !isArchivedOrg && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmPassword("");
+                        setPasswordModal({
+                          title: t("orgs.archiveTitle"),
+                          desc: t("orgs.archiveDesc", { name: selectedOrg.name }),
+                          onConfirm: async (pw) => {
+                            await api.archiveOrganization(selectedOrg.org_id, pw);
+                            await loadOrgs();
+                            onRefreshWorkspace();
+                            pushToast({ message: t("orgs.archivedToast"), tone: "info" });
+                          },
+                        });
+                      }}
+                      className="rounded-lg border border-[#FECACA] px-2.5 py-1 text-[11px] text-[#DC2626] hover:bg-[#FEF2F2]"
+                    >
+                      {t("orgs.archiveBtn")}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {subTab === "overview" && (
                 <div className="flex flex-col gap-3">
-                  {isAdmin && !isArchivedOrg && (
+                  {isOwner && !isArchivedOrg && (
                     <form
                       onSubmit={async (e) => {
                         e.preventDefault();
@@ -441,7 +488,7 @@ export function OrganizationsView({
                       <span className="text-[11px] text-[#475569]">{t("orgs.renameLabel")}</span>
                       <input
                         type="text"
-                        maxLength={60}
+                        maxLength={80}
                         aria-label={t("orgs.renameLabel")}
                         value={renameDraft}
                         onChange={(e) => setRenameDraft(e.target.value)}
@@ -519,10 +566,14 @@ export function OrganizationsView({
                         size="sm"
                         value={inviteRole}
                         onValueChange={setInviteRole}
-                        options={[
-                          { value: "MEMBER", label: "MEMBER" },
-                          { value: "ADMIN", label: "ADMIN" },
-                        ]}
+                        options={
+                          isOwner
+                            ? [
+                                { value: "MEMBER", label: "MEMBER" },
+                                { value: "ADMIN", label: "ADMIN" },
+                              ]
+                            : [{ value: "MEMBER", label: "MEMBER" }]
+                        }
                       />
                       <button
                         type="button"
@@ -567,7 +618,7 @@ export function OrganizationsView({
                           )}
                         </div>
                         <div className="flex items-center gap-2">
-                          {isOwner && m.user_id !== currentUserId ? (
+                          {isOwner && !isArchivedOrg && m.user_id !== currentUserId ? (
                             <>
                               <CueSelect<OrgRole>
                                 ariaLabel={t("orgs.roleAria")}
@@ -642,9 +693,48 @@ export function OrganizationsView({
                               />
                             </>
                           ) : (
-                            <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
-                              {m.role}
-                            </span>
+                            <>
+                              <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
+                                {m.role}
+                              </span>
+                              {isAdmin &&
+                                !isOwner &&
+                                !isArchivedOrg &&
+                                m.role === "MEMBER" &&
+                                m.user_id !== currentUserId && (
+                                  <InlineConfirm
+                                    confirming={confirmRemoveMemberId === m.user_id}
+                                    onConfirmingChange={(next) =>
+                                      setConfirmRemoveMemberId(next ? m.user_id : null)
+                                    }
+                                    onConfirm={async () => {
+                                      try {
+                                        await api.removeOrgMember(selectedOrg.org_id, m.user_id);
+                                        await loadOrgDetail();
+                                        onRefreshWorkspace();
+                                      } catch (err) {
+                                        pushToast({
+                                          message: formatFriendlyError(
+                                            err,
+                                            t("common.err.requestFailed")
+                                          ),
+                                          tone: "warn",
+                                        });
+                                        return false;
+                                      }
+                                    }}
+                                    triggerLabel=""
+                                    triggerAriaLabel={t("common.action.remove")}
+                                    triggerIcon={<Trash2 className="h-3.5 w-3.5" />}
+                                    triggerClassName="rounded p-1 text-[#DC2626] hover:bg-[#FEF2F2]"
+                                    confirmLabel={t("common.action.remove")}
+                                    cancelLabel={t("common.action.cancel")}
+                                    confirmClassName="rounded bg-[#DC2626] px-2 py-0.5 text-[11px] font-medium text-white"
+                                    cancelClassName="text-[11px] text-[#64748B]"
+                                    confirmWrapperClassName="contents"
+                                  />
+                                )}
+                            </>
                           )}
                         </div>
                       </div>
@@ -665,23 +755,25 @@ export function OrganizationsView({
                               {i.target_display_name || i.target_username || i.target_user_id} ·{" "}
                               {i.role}
                             </span>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  await api.revokeOrgInvite(selectedOrg.org_id, i.invite_id);
-                                  await loadOrgDetail();
-                                } catch (err) {
-                                  pushToast({
-                                    message: formatFriendlyError(err, t("common.err.requestFailed")),
-                                    tone: "warn",
-                                  });
-                                }
-                              }}
-                              className="text-[11px] text-[#DC2626] hover:underline"
-                            >
-                              {t("common.action.revoke")}
-                            </button>
+                            {!isArchivedOrg && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await api.revokeOrgInvite(selectedOrg.org_id, i.invite_id);
+                                    await loadOrgDetail();
+                                  } catch (err) {
+                                    pushToast({
+                                      message: formatFriendlyError(err, t("common.err.requestFailed")),
+                                      tone: "warn",
+                                    });
+                                  }
+                                }}
+                                className="text-[11px] text-[#DC2626] hover:underline"
+                              >
+                                {t("common.action.revoke")}
+                              </button>
+                            )}
                           </div>
                         ))}
                     </div>
@@ -752,7 +844,7 @@ export function OrganizationsView({
                                 >
                                   {t("orgs.openScope")}
                                 </button>
-                              ) : isAdmin ? (
+                              ) : isAdmin && !isArchivedOrg ? (
                                 <button
                                   type="button"
                                   onClick={async () => {
@@ -774,7 +866,7 @@ export function OrganizationsView({
                                   {t("orgs.explicitJoinBtn")}
                                 </button>
                               ) : null}
-                              {isOwner && (
+                              {isOwner && !isArchivedOrg && (
                                 <button
                                   type="button"
                                   onClick={async () => {
@@ -939,7 +1031,7 @@ export function OrganizationsView({
                               {tx.kind.toUpperCase()} · {tx.scope_id}
                             </span>
                             <div className="flex items-center gap-2">
-                              {isOwner && (
+                              {isOwner && !isArchivedOrg && (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -970,7 +1062,7 @@ export function OrganizationsView({
                                   {t("common.action.approve")}
                                 </button>
                               )}
-                              {isOwner && (
+                              {isOwner && !isArchivedOrg && (
                                 <button
                                   type="button"
                                   onClick={async () => {
@@ -996,7 +1088,7 @@ export function OrganizationsView({
                                   {t("common.action.reject")}
                                 </button>
                               )}
-                              {(isOwner || tx.requested_by === currentUserId) && (
+                              {!isArchivedOrg && (isOwner || tx.requested_by === currentUserId) && (
                                 <button
                                   type="button"
                                   onClick={async () => {
@@ -1032,6 +1124,119 @@ export function OrganizationsView({
 
               {subTab === "bots" && (
                 <div className="flex flex-col gap-3">
+                  {isAdmin && selectedOrg.status === "active" && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const cleanName = newBotName.trim();
+                        if (!cleanName || newBotPerms.length === 0 || issuingBot) return;
+                        setIssuingBot(true);
+                        try {
+                          const res = await api.createToken({
+                            token_type: "bot",
+                            bot_kind: "organization",
+                            organization_id: selectedOrg.org_id,
+                            name: cleanName,
+                            permissions: newBotPerms,
+                            expires_days: newBotExpiresDays ? Number(newBotExpiresDays) : null,
+                          });
+                          setNewBotName("");
+                          setRevealedBotToken(res.token);
+                          await loadOrgDetail();
+                          pushToast({ message: t("orgs.issueBotSuccess"), tone: "success" });
+                        } catch (err) {
+                          pushToast({
+                            message: formatFriendlyError(err, t("orgs.issueBotFailed")),
+                            tone: "warn",
+                          });
+                        } finally {
+                          setIssuingBot(false);
+                        }
+                      }}
+                      className="flex flex-col gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3"
+                    >
+                      <div className="text-[11px] font-semibold text-[#0F172A]">
+                        {t("orgs.issueBotHeading")}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          maxLength={60}
+                          value={newBotName}
+                          onChange={(e) => setNewBotName(e.target.value)}
+                          placeholder={t("orgs.issueBotNamePlaceholder")}
+                          className="cue-field min-w-[160px] flex-1 rounded-lg px-2.5 py-1.5"
+                        />
+                        <CueSelect
+                          ariaLabel={t("settings.dev.expiryAria")}
+                          size="sm"
+                          value={newBotExpiresDays}
+                          onValueChange={setNewBotExpiresDays}
+                          options={[
+                            { value: "", label: t("settings.dev.expiryNever") },
+                            { value: "30", label: t("settings.dev.expiryDays", { days: 30 }) },
+                            { value: "90", label: t("settings.dev.expiryDays", { days: 90 }) },
+                            { value: "365", label: t("settings.dev.expiryDays", { days: 365 }) },
+                          ]}
+                        />
+                        <button
+                          type="submit"
+                          disabled={issuingBot || !newBotName.trim() || newBotPerms.length === 0}
+                          className="rounded-lg bg-[#0E7490] px-3 py-1.5 font-medium text-white disabled:opacity-40"
+                        >
+                          {t("orgs.issueBotBtn")}
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-[#475569]">
+                        {(
+                          [
+                            "schedule:read",
+                            "tasks:read",
+                            "tasks:write",
+                            "tasks:act",
+                            "facts:read",
+                            "facts:write",
+                            "ingest:run",
+                            "radar:read",
+                            "rebalance:act",
+                          ] as const
+                        ).map((permId) => (
+                          <label key={permId} className="inline-flex cursor-pointer items-center gap-1">
+                            <input
+                              type="checkbox"
+                              checked={newBotPerms.includes(permId)}
+                              onChange={() =>
+                                setNewBotPerms((prev) =>
+                                  prev.includes(permId)
+                                    ? prev.filter((x) => x !== permId)
+                                    : [...prev, permId]
+                                )
+                              }
+                            />
+                            <span>{t(`settings.dev.perm.${permId}`)}</span>
+                          </label>
+                        ))}
+                      </div>
+                      {revealedBotToken && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#A5F3FC] bg-[#ECFEFF] px-3 py-2 text-[11px] text-[#0E7490]">
+                          <code className="font-mono-num break-all">{revealedBotToken}</code>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyTextWithToast(
+                                revealedBotToken,
+                                t("settings.dev.tokenCopyLabel"),
+                                pushToast
+                              )
+                            }
+                            className="shrink-0 rounded bg-[#0E7490] px-2 py-0.5 text-white"
+                          >
+                            {t("settings.dev.copyOnce")}
+                          </button>
+                        </div>
+                      )}
+                    </form>
+                  )}
                   {orgBots.length === 0 ? (
                     <div className="text-[#64748B]">{t("orgs.botsEmpty")}</div>
                   ) : (
@@ -1096,7 +1301,7 @@ export function OrganizationsView({
                                 <span className="text-[10px] text-[#94A3B8]">
                                   {t("settings.dev.revoked")}
                                 </span>
-                              ) : (
+                              ) : !isArchivedOrg ? (
                                 <button
                                   type="button"
                                   onClick={async () => {
@@ -1121,7 +1326,7 @@ export function OrganizationsView({
                                 >
                                   {t("settings.dev.revokeBtn")}
                                 </button>
-                              )}
+                              ) : null}
                             </div>
                           </div>
 
@@ -1161,7 +1366,7 @@ export function OrganizationsView({
                                       </span>{" "}
                                       · v{g.grant_version}
                                     </span>
-                                    {!b.revoked_at && g.status !== "revoked" && (
+                                    {!isArchivedOrg && !b.revoked_at && g.status !== "revoked" && (
                                       <div className="flex items-center gap-2">
                                         {isScopeAdmin && g.status !== "active" && (
                                           <button

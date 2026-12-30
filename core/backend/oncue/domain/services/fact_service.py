@@ -39,8 +39,32 @@ class FactService:
             parents = get_parent_scope_chain(uow, scope_id)
             if principal.principal_type == "bot" or principal.allowed_scope_ids is not None:
                 allowed = principal.allowed_scope_ids or frozenset()
-                parents = [p for p in parents if p in allowed]
+                parents = [p for p in parents if p in allowed and principal.has_perm("facts:read", scope_id=p)]
             return uow.facts.list_facts_in_scope(scope_id, include_parent_scopes=parents)
+
+    @staticmethod
+    def _is_task_ref_visible(
+        uow: UnitOfWork,
+        principal: Principal,
+        fact_scope_id: str,
+        t_item: TaskCard,
+    ) -> bool:
+        if not principal.has_perm("facts:read", scope_id=t_item.scope_id):
+            return False
+        if principal.principal_type == "bot":
+            if principal.allowed_scope_ids is None or t_item.scope_id not in principal.allowed_scope_ids:
+                return False
+            if principal.bot_scope_grants is not None:
+                grant = principal.bot_scope_grants.get(t_item.scope_id)
+                if grant is None or grant.status != "active":
+                    return False
+        elif principal.allowed_scope_ids is not None and t_item.scope_id not in principal.allowed_scope_ids:
+            return False
+        t_member = (
+            principal.user_id is not None
+            and uow.scopes.get_member(t_item.scope_id, principal.user_id) is not None
+        )
+        return bool(t_member or t_item.scope_id == fact_scope_id)
 
     def list_all_my_facts(self, principal: Principal) -> list[dict[str, Any]]:
         ensure_permission(principal, "facts:read")
@@ -48,21 +72,32 @@ class FactService:
             return []
         if not principal.user_id:
             return []
+        personal_sid = f"personal/{principal.user_id}"
         with self._uow() as uow:
             if principal.principal_type == "bot":
                 allowed = principal.allowed_scope_ids or frozenset()
-                scope_ids = [sid for sid in allowed if not sid.startswith("personal/")]
+                scope_ids = [
+                    sid
+                    for sid in allowed
+                    if (not sid.startswith("personal/") or sid == personal_sid)
+                    and principal.has_perm("facts:read", scope_id=sid)
+                ]
             else:
                 scopes = uow.scopes.list_scopes_for_user(principal.user_id)
-                scope_ids = [s.scope_id for s in scopes if not s.scope_id.startswith("personal/")]
+                scope_ids = [personal_sid, *(s.scope_id for s in scopes)]
                 for s in scopes:
                     scope_ids.extend(get_parent_scope_chain(uow, s.scope_id))
                 if principal.allowed_scope_ids is not None:
                     scope_ids = [sid for sid in scope_ids if sid in principal.allowed_scope_ids]
+                scope_ids = [sid for sid in scope_ids if principal.has_perm("facts:read", scope_id=sid)]
             facts = uow.facts.list_all_accessible_facts(list(dict.fromkeys(scope_ids)))
             out: list[dict[str, Any]] = []
             for f in facts:
-                refs = uow.tasks.list_tasks_referencing_fact(f.fact_id, include_done=False)
+                refs = [
+                    t_item
+                    for t_item in uow.tasks.list_tasks_referencing_fact(f.fact_id, include_done=True)
+                    if self._is_task_ref_visible(uow, principal, f.scope_id, t_item)
+                ]
                 out.append({"fact": f, "reference_count": len(refs)})
             return out
 
@@ -85,6 +120,11 @@ class FactService:
         with self._uow() as uow:
             ensure_permission(principal, "facts:write", scope_id=scope_id)
             require_scope_access(uow, principal, scope_id, write=True, require_exists=False)
+            scope_obj = uow.scopes.get_scope(scope_id)
+            if scope_obj is not None and scope_obj.organization_id:
+                org_obj = uow.organizations.get(scope_obj.organization_id)
+                if org_obj is None or org_obj.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
             if uow.facts.get_fact(fid) is not None:
                 raise ValidationError(t("fact.already_exists", fact_id=fid))
             fact = CanonicalFact(
@@ -130,6 +170,11 @@ class FactService:
                 raise NotFoundError(t("fact.not_found"))
             ensure_permission(principal, "facts:write", scope_id=fact.scope_id)
             require_scope_access(uow, principal, fact.scope_id, write=True, require_exists=False)
+            scope_obj = uow.scopes.get_scope(fact.scope_id)
+            if scope_obj is not None and scope_obj.organization_id:
+                org_obj = uow.organizations.get(scope_obj.organization_id)
+                if org_obj is None or org_obj.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
 
             prev_version = fact.version
             if label is not None and label.strip():
@@ -197,14 +242,11 @@ class FactService:
             ensure_permission(principal, "facts:read", scope_id=fact.scope_id)
             require_scope_access(uow, principal, fact.scope_id, write=False, require_exists=False)
             tasks = uow.tasks.list_tasks_referencing_fact(fact_id, include_done=True)
-            visible: list[TaskCard] = []
-            for t_item in tasks:
-                t_member = (
-                    principal.user_id is not None
-                    and uow.scopes.get_member(t_item.scope_id, principal.user_id) is not None
-                )
-                if t_member or t_item.scope_id == fact.scope_id:
-                    visible.append(t_item)
+            visible = [
+                t_item
+                for t_item in tasks
+                if self._is_task_ref_visible(uow, principal, fact.scope_id, t_item)
+            ]
             return visible
 
     def ack_semantic_change(

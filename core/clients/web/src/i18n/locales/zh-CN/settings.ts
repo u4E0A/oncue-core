@@ -387,6 +387,14 @@ const settingsZh = {
   "settings.links.bridgeOpenTask": "打开契约任务 {id}",
   "settings.dev.grantPermsLabel": "权限",
   "settings.dev.grantExpiryAria": "授权有效期",
+  "settings.scopes.joinInvitePlaceholder": "粘贴邀请码或邀请链接",
+  "settings.scopes.joinInviteSuccess": "已加入工作区。",
+  "settings.scopes.joinInviteFailed": "无法通过该邀请加入工作区。",
+  "settings.scopes.joinInviteBtn": "加入",
+  "settings.dev.webhookEditEvents": "编辑事件",
+  "settings.dev.grantEditPerms": "编辑权限",
+  "settings.dev.perm.scopes:admin": "管理工作区",
+  "settings.dev.perm.bridges:manage": "管理外部桥接",
 } as const satisfies Record<keyof typeof settingsEn, string>;
 
 const _check: AssertCatalogMatch<typeof settingsEn, typeof settingsZh> = settingsZh;

@@ -89,6 +89,7 @@ def enrich_negotiations_dtos(uow: UnitOfWork, items: list[TaskNegotiation]) -> l
                 task_duration_minutes=task.duration_minutes if task else None,
                 task_time_mode=task.time_mode.value if task else None,
                 task_deliverable=task.deliverable if task else None,
+                task_checklist=task.checklist if task else None,
                 task_flex_window_end=task.flex_window_end if task else None,
                 initiator_name=names.get(n.initiator_id),
                 recipient_name=names.get(n.recipient_id),

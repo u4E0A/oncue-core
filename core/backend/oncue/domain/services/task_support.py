@@ -14,6 +14,7 @@ from oncue.domain.models import (
     TaskCard,
     TaskState,
     TimeBlock,
+    TimeMode,
 )
 from oncue.domain.ports import UnitOfWork
 from oncue.domain.rules.dag import are_all_upstream_done
@@ -27,6 +28,7 @@ def sync_time_block(uow: UnitOfWork, task: TaskCard) -> None:
     end_at = task.end_at
     if (
         task.state in {TaskState.READY, TaskState.WAITING}
+        and task.time_mode == TimeMode.EXACT
         and end_at is not None
         and task.due_at is not None
         and task.assignee_id != "UNASSIGNED"

@@ -8,7 +8,7 @@ import {
   taskCrossesLocalMidnight,
   toDatetimeLocalValue,
 } from "../lib/dateUtils";
-import { normalizeChecklistLines } from "../lib/taskValidation";
+import { normalizeChecklistLines, validateTaskFields } from "../lib/taskValidation";
 import type {
   ScopeMember,
   TaskCard,
@@ -44,7 +44,7 @@ function seedCounterValues(negotiation: TaskNegotiationItem, task?: TaskCard) {
     task?.flex_window_end ?? negotiation.task_flex_window_end ?? null
   );
   const deliverable = pc.deliverable ?? task?.deliverable ?? negotiation.task_deliverable ?? "";
-  const checklistText = (pc.checklist ?? task?.checklist ?? []).join("\n");
+  const checklistText = (pc.checklist ?? task?.checklist ?? negotiation.task_checklist ?? []).join("\n");
   return { timeMode, dueLocal, duration, flexEndLocal, deliverable, checklistText };
 }
 
@@ -128,7 +128,15 @@ export function NegotiationLeaderActions({
       ? formatMinutesHHMM(counterEndObj.getHours() * 60 + counterEndObj.getMinutes())
       : "";
 
+  const nextChecklistPreview = normalizeChecklistLines(counterChecklistText);
+  const checklistError = validateTaskFields({
+    title: "ok",
+    checklist: nextChecklistPreview,
+  });
+  const counterDueMissing = counterTimeMode === "EXACT" && !counterDueLocal;
+
   const submitCounter = async () => {
+    if (counterDueMissing || checklistError) return;
     if (counterTimeMode === "EXACT" && counterEndDraft.error) return;
     const baseTimeMode: TimeMode =
       task?.time_mode ?? negotiation.task_time_mode ?? "TBD";
@@ -138,7 +146,7 @@ export function NegotiationLeaderActions({
       task?.flex_window_end ?? negotiation.task_flex_window_end ?? null
     );
     const baseDeliverable = (task?.deliverable ?? negotiation.task_deliverable ?? "").trim();
-    const baseChecklist = task?.checklist ?? null;
+    const baseChecklist = task?.checklist ?? negotiation.task_checklist ?? null;
     const pc = negotiation.proposed_changes ?? {};
 
     const terms: CounterOfferTerms = {};
@@ -323,6 +331,9 @@ export function NegotiationLeaderActions({
             placeholder={t("workspace.review.stepsPlaceholder")}
             className="cue-field resize-none rounded-lg px-2 py-1 text-[11px]"
           />
+          {checklistError && (
+            <p className="text-[10px] text-[#BE123C]">{checklistError}</p>
+          )}
           <div className="flex items-center justify-end gap-1.5">
             <button
               type="button"
@@ -333,7 +344,12 @@ export function NegotiationLeaderActions({
             </button>
             <button
               type="button"
-              disabled={busy || (counterTimeMode === "EXACT" && Boolean(counterEndDraft.error))}
+              disabled={
+                busy ||
+                counterDueMissing ||
+                Boolean(checklistError) ||
+                (counterTimeMode === "EXACT" && Boolean(counterEndDraft.error))
+              }
               onClick={() => void submitCounter()}
               className="rounded-md bg-[#0E7490] px-2.5 py-1 font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
             >

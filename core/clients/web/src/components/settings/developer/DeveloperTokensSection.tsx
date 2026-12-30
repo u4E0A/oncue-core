@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp, Plus, ShieldCheck } from "lucide-react";
 import { formatIntlList, useT } from "../../../i18n";
 import { api, formatFriendlyError } from "../../../lib/api";
 import { formatShortDateTime } from "../../../lib/dateUtils";
-import type { BotAuditLog, BotKind, Organization, Scope } from "../../../lib/types";
+import type { BotAuditLog, BotKind, Organization, Scope, ScopeMember } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
 import { CueSelect } from "../../ui/CueSelect";
 import { CueSwitch } from "../../ui/CueSwitch";
@@ -20,6 +20,8 @@ const PERMISSION_KEYS = [
   "ingest:run",
   "radar:read",
   "rebalance:act",
+  "scopes:admin",
+  "bridges:manage",
   "webhooks:manage",
 ] as const;
 
@@ -37,6 +39,8 @@ interface DeveloperTokensSectionProps {
   setTokens: (items: DeveloperTokenItem[]) => void;
   scopes: Scope[];
   orgs?: Organization[];
+  membersByScope?: Record<string, ScopeMember[]>;
+  currentUserId?: string;
   onCopyText: (txt: string, label: string) => Promise<void>;
 }
 
@@ -45,6 +49,8 @@ export function DeveloperTokensSection({
   setTokens,
   scopes,
   orgs = [],
+  membersByScope = {},
+  currentUserId,
   onCopyText,
 }: DeveloperTokensSectionProps) {
   const { t } = useT();
@@ -69,9 +75,13 @@ export function DeveloperTokensSection({
   const [addGrantScopeByToken, setAddGrantScopeByToken] = useState<Record<string, string>>({});
   const [addGrantPermsByToken, setAddGrantPermsByToken] = useState<Record<string, string[]>>({});
   const [addGrantExpiresByToken, setAddGrantExpiresByToken] = useState<Record<string, string>>({});
+  const [editingGrantId, setEditingGrantId] = useState<string | null>(null);
+  const [editingGrantPerms, setEditingGrantPerms] = useState<string[]>([]);
+  const [savingGrantId, setSavingGrantId] = useState<string | null>(null);
   const [creatingToken, setCreatingToken] = useState(false);
   const auditSeqRef = useRef(0);
 
+  const adminOrgs = orgs.filter((o) => o.my_role === "OWNER" || o.my_role === "ADMIN");
   const selectableScopes =
     newTokenType === "bot" && botKind === "personal"
       ? personalScope
@@ -98,8 +108,8 @@ export function DeveloperTokensSection({
     } else {
       setSelectedScopeIds([]);
     }
-    if (nextKind === "organization" && !botOrgId && orgs.length > 0) {
-      setBotOrgId(orgs[0].org_id);
+    if (nextKind === "organization" && !adminOrgs.some((o) => o.org_id === botOrgId)) {
+      setBotOrgId(adminOrgs[0]?.org_id || "");
     }
   };
 
@@ -131,7 +141,7 @@ export function DeveloperTokensSection({
       pushToast({ message: t("settings.dev.errBotOrg"), tone: "warn" });
       return;
     }
-    if (newTokenType === "bot" && selectedScopeIds.length === 0) {
+    if (newTokenType === "bot" && botKind !== "organization" && selectedScopeIds.length === 0) {
       pushToast({ message: t("settings.dev.errBotScope"), tone: "warn" });
       return;
     }
@@ -215,10 +225,13 @@ export function DeveloperTokensSection({
             ariaLabel={t("settings.dev.botOrgAria")}
             size="sm"
             value={botOrgId}
-            onValueChange={setBotOrgId}
+            onValueChange={(nextOrgId) => {
+              setBotOrgId(nextOrgId);
+              setSelectedScopeIds([]);
+            }}
             options={
-              orgs.length > 0
-                ? orgs.map((o) => ({ value: o.org_id, label: o.name }))
+              adminOrgs.length > 0
+                ? adminOrgs.map((o) => ({ value: o.org_id, label: o.name }))
                 : [{ value: "", label: t("settings.dev.noOrgsOption") }]
             }
           />
@@ -248,7 +261,7 @@ export function DeveloperTokensSection({
           disabled={
             creatingToken ||
             !newTokenName.trim() ||
-            (newTokenType === "bot" && selectedScopeIds.length === 0) ||
+            (newTokenType === "bot" && botKind !== "organization" && selectedScopeIds.length === 0) ||
             (newTokenType === "bot" && botKind === "organization" && !botOrgId)
           }
           onClick={() => void handleCreateToken()}
@@ -454,9 +467,31 @@ export function DeveloperTokensSection({
                           </span>{" "}
                           · v{g.grant_version}
                         </span>
-                        {!tok.revoked_at && g.status !== "revoked" && (
+                        {!tok.revoked_at && g.status !== "revoked" && (() => {
+                          const gScope = scopes.find((s) => s.scope_id === g.scope_id);
+                          const isPersonalGrant =
+                            gScope?.effective_tier === "PERSONAL" ||
+                            (Boolean(currentUserId) && g.scope_id === `personal/${currentUserId}`);
+                          const isScopeAdm = Boolean(
+                            currentUserId &&
+                              (membersByScope[g.scope_id] ?? []).some(
+                                (m) =>
+                                  m.user_id === currentUserId &&
+                                  m.status === "ACTIVE" &&
+                                  (m.role === "OWNER" || m.role === "ADMIN")
+                              )
+                          );
+                          const isOrgAdm = Boolean(
+                            gScope?.organization_id &&
+                              adminOrgs.some(
+                                (o) => o.org_id === gScope.organization_id && o.status === "active"
+                              )
+                          );
+                          const canApproveGrant =
+                            !currentUserId || isPersonalGrant || isScopeAdm || isOrgAdm;
+                          return (
                           <div className="flex items-center gap-2">
-                            {g.status !== "active" && (
+                            {g.status !== "active" && canApproveGrant && (
                               <button
                                 type="button"
                                 onClick={async () => {
@@ -538,6 +573,90 @@ export function DeveloperTokensSection({
                             >
                               {t("common.action.revoke")}
                             </button>
+                            {canApproveGrant && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (editingGrantId === g.grant_id) {
+                                    setEditingGrantId(null);
+                                  } else {
+                                    setEditingGrantId(g.grant_id);
+                                    setEditingGrantPerms(
+                                      g.permissions && g.permissions.length > 0
+                                        ? [...g.permissions]
+                                        : [...DEFAULT_TOKEN_PERMISSIONS]
+                                    );
+                                  }
+                                }}
+                                className="text-[#0E7490] hover:underline"
+                              >
+                                {t("settings.dev.grantEditPerms")}
+                              </button>
+                            )}
+                          </div>
+                          );
+                        })()}
+                        {editingGrantId === g.grant_id && (
+                          <div className="mt-1 flex w-full flex-col gap-1.5 rounded border border-[#E2E8F0] bg-[#F8FAFC] p-2">
+                            <div className="flex flex-wrap gap-1">
+                              {PERMISSION_KEYS.map((perm) => {
+                                const checked = editingGrantPerms.includes(perm);
+                                return (
+                                  <button
+                                    key={perm}
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingGrantPerms((prev) =>
+                                        prev.includes(perm)
+                                          ? prev.filter((x) => x !== perm)
+                                          : [...prev, perm]
+                                      )
+                                    }
+                                    className={`rounded-full border px-2 py-0.5 font-mono-num text-[10px] ${
+                                      checked
+                                        ? "border-[#0E7490] bg-[#ECFEFF] text-[#0E7490]"
+                                        : "border-[#E2E8F0] bg-white text-[#64748B]"
+                                    }`}
+                                  >
+                                    {perm}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingGrantId(null)}
+                                className="text-[#64748B]"
+                              >
+                                {t("common.action.cancel")}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingGrantId === g.grant_id || editingGrantPerms.length === 0}
+                                onClick={async () => {
+                                  setSavingGrantId(g.grant_id);
+                                  try {
+                                    await api.patchBotGrant(tok.token_id, g.grant_id, {
+                                      permissions: editingGrantPerms,
+                                    });
+                                    setEditingGrantId(null);
+                                    await refreshTokens();
+                                    pushToast({ message: t("settings.dev.grantUpdated"), tone: "success" });
+                                  } catch (err) {
+                                    pushToast({
+                                      message: formatFriendlyError(err, t("settings.dev.grantFailed")),
+                                      tone: "warn",
+                                    });
+                                  } finally {
+                                    setSavingGrantId((cur) => (cur === g.grant_id ? null : cur));
+                                  }
+                                }}
+                                className="rounded bg-[#0E7490] px-2 py-0.5 font-medium text-white disabled:opacity-45"
+                              >
+                                {t("common.action.save")}
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>

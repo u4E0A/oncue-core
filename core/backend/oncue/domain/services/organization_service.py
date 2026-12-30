@@ -352,8 +352,27 @@ class OrganizationService:
             org.archived_at = now
             org.updated_at = now
             uow.organizations.save(org)
+            for inv in uow.organizations.list_invites_for_org(org_id, status="pending"):
+                uow.organizations.transition_invite_status(
+                    inv.invite_id,
+                    org_id=org_id,
+                    to_status="revoked",
+                    decided_by=principal.user_id,
+                    decided_at=now,
+                )
+            for tx in uow.organizations.list_transfers_for_org(org_id, status="pending"):
+                uow.organizations.transition_transfer_status(
+                    tx.transfer_id,
+                    org_id=org_id,
+                    to_status="cancelled",
+                    updated_at=now,
+                )
             for s in uow.scopes.list_scopes_for_organization(org_id):
                 revoked_token_ids.extend(uow.tokens.revoke_grants_for_scope(s.scope_id, now))
+                uow.scopes.revoke_pending_invites_for_scope(
+                    s.scope_id, revoked_by=principal.user_id, revoked_at=now
+                )
+                uow.webhooks.deactivate_scope_subscriptions(s.scope_id, now)
             for tok in uow.tokens.list_for_organization(org_id):
                 if uow.tokens.revoke_by_id(tok.token_id, now):
                     revoked_token_ids.append(tok.token_id)
@@ -849,8 +868,27 @@ class OrganizationService:
                             created_at=now,
                         )
                     )
+                for att in uow.attachments.list_for_scope(scope.scope_id):
+                    if att.resource_owner_type == "user" and att.resource_owner_id == target_user_id:
+                        uow.attachments.update_owner(
+                            att.attachment_id, owner_type="organization", owner_id=org_id
+                        )
+                        uow.attachments.append_transfer_audit(
+                            AttachmentTransferAudit(
+                                transfer_audit_id=self._id_gen.new_id("ata"),
+                                attachment_id=att.attachment_id,
+                                scope_id=scope.scope_id,
+                                from_owner_type="user",
+                                from_owner_id=target_user_id,
+                                to_owner_type="organization",
+                                to_owner_id=org_id,
+                                actor_user_id=principal.user_id,
+                                reason="org_member_removed_auto_transfer",
+                                created_at=now,
+                            )
+                        )
                 uow.scopes.delete_member(scope.scope_id, target_user_id)
-                uow.webhooks.deactivate_member_subscriptions(scope.scope_id, target_user_id)
+                uow.webhooks.deactivate_member_subscriptions(scope.scope_id, target_user_id, now)
                 if scope.liaison_user_id == target_user_id:
                     rem_owners = [
                         m

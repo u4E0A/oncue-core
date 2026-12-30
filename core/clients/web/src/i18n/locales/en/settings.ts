@@ -384,6 +384,14 @@ const settingsEn = {
   "settings.links.bridgeOpenTask": "Open contract task {id}",
   "settings.dev.grantPermsLabel": "Permissions",
   "settings.dev.grantExpiryAria": "Grant expiry",
+  "settings.scopes.joinInvitePlaceholder": "Paste invite code or link",
+  "settings.scopes.joinInviteSuccess": "Joined workspace.",
+  "settings.scopes.joinInviteFailed": "Couldn't join workspace with this invite.",
+  "settings.scopes.joinInviteBtn": "Join",
+  "settings.dev.webhookEditEvents": "Edit events",
+  "settings.dev.grantEditPerms": "Edit permissions",
+  "settings.dev.perm.scopes:admin": "Manage workspaces",
+  "settings.dev.perm.bridges:manage": "Manage bridges",
 } as const satisfies Record<string, string>;
 
 export type SettingsCatalog = Record<keyof typeof settingsEn, string>;

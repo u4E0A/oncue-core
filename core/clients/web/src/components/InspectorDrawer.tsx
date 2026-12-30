@@ -571,8 +571,9 @@ export function InspectorDrawer({
                         </div>
 
                         {(isAssignee || isPersonal) &&
-                          task.state !== "DONE" &&
-                          task.state !== "CANCELLED_NOTICE" && (
+                          (task.state === "PENDING_CONFIRM" ||
+                            task.state === "WAITING" ||
+                            task.state === "READY") && (
                             <button
                               type="button"
                               role="switch"
@@ -656,6 +657,15 @@ export function InspectorDrawer({
                           capabilities={capabilities}
                           scopeMembers={members}
                           organizationId={scope?.organization_id}
+                          currentUserId={currentUserId}
+                          isScopeAdmin={Boolean(
+                            members.some(
+                              (m) =>
+                                m.user_id === currentUserId &&
+                                m.status === "ACTIVE" &&
+                                (m.role === "OWNER" || m.role === "ADMIN")
+                            )
+                          )}
                           checklist={form.checklist}
                           setChecklist={form.setChecklist}
                           draftStep={form.draftStep}

@@ -225,4 +225,12 @@ export const adminBillingApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  reconcileOrder: (
+    orderId: string,
+    payload: { action: "mark_resolved" | "mark_refunded"; note?: string }
+  ) =>
+    adminRequest<{ order: AdminBillingOrderItem }>(
+      `/billing/orders/${encodeURIComponent(orderId)}/reconcile`,
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
 };

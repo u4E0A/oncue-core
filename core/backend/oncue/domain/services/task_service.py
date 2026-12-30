@@ -79,18 +79,26 @@ class TaskService:
         ensure_permission(principal, "tasks:read")
         with self._uow() as uow:
             if principal.principal_type == "bot":
-                scope_ids = list(principal.allowed_scope_ids or ())
-            else:
-                if not principal.user_id and not principal.allowed_scope_ids:
-                    raise NotFoundError(t("task.bridge_not_found"))
                 scope_ids = []
-                if principal.user_id:
-                    scope_ids.append(f"personal/{principal.user_id}")
-                    scope_ids.extend(s.scope_id for s in uow.scopes.list_scopes_for_user(principal.user_id))
+                for sid in sorted(principal.allowed_scope_ids or ()):
+                    if not principal.has_perm("tasks:read", scope_id=sid):
+                        continue
+                    if is_personal_scope(sid):
+                        if principal.bot_kind != "personal" or sid != f"personal/{principal.user_id}":
+                            continue
+                    elif principal.bot_kind == "personal" and (
+                        not principal.user_id
+                        or uow.scopes.get_member(sid, principal.user_id) is None
+                    ):
+                        continue
+                    scope_ids.append(sid)
+            else:
+                if not principal.user_id:
+                    raise NotFoundError(t("task.bridge_not_found"))
+                scope_ids = [f"personal/{principal.user_id}"]
+                scope_ids.extend(s.scope_id for s in uow.scopes.list_scopes_for_user(principal.user_id))
                 if principal.allowed_scope_ids is not None:
-                    scope_ids = [s for s in scope_ids if s in principal.allowed_scope_ids] or list(
-                        principal.allowed_scope_ids
-                    )
+                    scope_ids = [s for s in scope_ids if s in principal.allowed_scope_ids]
             if not scope_ids:
                 raise NotFoundError(t("task.bridge_not_found"))
             task = uow.tasks.get_by_external_ref(system, external_id, scope_ids)
@@ -242,7 +250,13 @@ class TaskService:
         now = self._clock.now()
 
         with self._uow() as uow:
-            require_scope_access(uow, principal, scope_id, write=True, not_found_message=t("scope.not_found_plain"))
+            scope_obj, _, _, _ = require_scope_access(
+                uow, principal, scope_id, write=True, not_found_message=t("scope.not_found_plain")
+            )
+            if scope_obj is not None and scope_obj.organization_id:
+                org_obj = uow.organizations.get(scope_obj.organization_id)
+                if org_obj is None or org_obj.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
 
             if is_personal_scope(scope_id):
                 owner_uid = scope_id.split("/", 1)[1]
@@ -279,6 +293,10 @@ class TaskService:
                     t("task.val.summary"),
                     meta={"fields": {"duration_minutes": t("task.val.duration_range")}},
                 )
+            if time_mode in {TimeMode.FLEXIBLE, TimeMode.TBD} and due_at is not None:
+                raise ValidationError(t("task.val.summary"))
+            if time_mode != TimeMode.FLEXIBLE:
+                flex_window_end = None
             if flex_window_end is not None:
                 flex_window_end = normalize_utc_or_aware(flex_window_end, now)
             if due_at is not None:
@@ -401,11 +419,17 @@ class TaskService:
             task.locked_fields.add("deliverable")
         if time_mode is not None:
             task.time_mode = time_mode
+            if time_mode in {TimeMode.FLEXIBLE, TimeMode.TBD}:
+                if due_at is not None:
+                    raise ValidationError(t("task.val.summary"))
+                task.due_at = None
             task.locked_fields.add("time_mode")
         if clear_due_at:
             task.due_at = None
             task.locked_fields.add("due_at")
         elif due_at is not None:
+            if task.time_mode in {TimeMode.FLEXIBLE, TimeMode.TBD} and time_mode is not None:
+                raise ValidationError(t("task.val.summary"))
             task.due_at = normalize_utc_or_aware(due_at, now)
             if task.time_mode == TimeMode.TBD:
                 task.time_mode = TimeMode.EXACT
@@ -418,7 +442,7 @@ class TaskService:
                 )
             task.duration_minutes = duration_minutes
             task.locked_fields.add("duration_minutes")
-        if clear_flex_window_end:
+        if clear_flex_window_end or task.time_mode != TimeMode.FLEXIBLE:
             task.flex_window_end = None
         elif flex_window_end is not None:
             task.flex_window_end = normalize_utc_or_aware(flex_window_end, now)
@@ -569,6 +593,11 @@ class TaskService:
                 raise NotFoundError(t("task.not_found"))
             ensure_permission(principal, "tasks:write", scope_id=task.scope_id)
             require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
+            scope_obj = uow.scopes.get_scope(task.scope_id)
+            if scope_obj is not None and scope_obj.organization_id:
+                org_obj = uow.organizations.get(scope_obj.organization_id)
+                if org_obj is None or org_obj.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
             if task.state in {TaskState.DONE, TaskState.CANCELLED_NOTICE}:
                 raise InvalidStateTransitionError(t("task.edit_closed"))
 
@@ -637,6 +666,22 @@ class TaskService:
                 self._apply_task_reassignment(
                     uow, task, principal, assignee_id=assignee_id, now=now, all_tasks=all_tasks
                 )
+                if (
+                    task.assignee_id != prev_assignee_id
+                    and task.state == TaskState.READY
+                    and task.time_mode == TimeMode.EXACT
+                    and task.due_at is not None
+                    and task.assignee_id != "UNASSIGNED"
+                ):
+                    reassign_overlaps, _ = find_hard_lock_overlaps(
+                        uow,
+                        assignee_id=task.assignee_id,
+                        start_at=task.due_at,
+                        duration_minutes=task.duration_minutes,
+                        exclude_task_id=task.task_id,
+                    )
+                    if reassign_overlaps:
+                        task.state = TaskState.CONFLICT
 
             validate_task_invariants(task)
             task.version += 1

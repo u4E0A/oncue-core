@@ -25,6 +25,7 @@ from oncue.domain.models import (
 )
 from oncue.domain.ports import Clock, IdGenerator, UnitOfWork
 from oncue.domain.rules.privacy import (
+    ensure_permission,
     ensure_scope_access,
     ensure_task_readable,
     is_personal_scope,
@@ -338,6 +339,8 @@ def load_readable_task(uow: UnitOfWork, principal: Principal, task_id: str) -> T
     task = uow.tasks.get_task(task_id)
     if task is None:
         raise NotFoundError(t("task.not_found"))
+    if principal.principal_type == "bot":
+        ensure_permission(principal, "tasks:read", scope_id=task.scope_id)
     is_member = (
         principal.user_id is not None and uow.scopes.get_member(task.scope_id, principal.user_id) is not None
     )

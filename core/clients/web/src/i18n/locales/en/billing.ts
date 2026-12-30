@@ -269,6 +269,9 @@ const billingEn = {
   "billing.checkout.terminalDesc": "Order status: {status}",
   "billing.admOrders.deferredConflictOrders": "Needs reconciliation",
   "billing.admOrders.filterDeferredConflict": "Paid (needs reconciliation)",
+  "billing.admOrders.reconciledToast": "Order reconciled.",
+  "billing.admOrders.reconcileResolve": "Mark resolved",
+  "billing.admOrders.reconcileRefund": "Mark refunded",
 } as const satisfies Record<string, string>;
 
 export type BillingCatalog = Record<keyof typeof billingEn, string>;

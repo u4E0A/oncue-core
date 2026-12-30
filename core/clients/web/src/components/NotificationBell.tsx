@@ -120,7 +120,13 @@ export function NotificationBell({ scopes = [] }: { scopes?: Scope[] }) {
   const handleMarkAllRead = async (scopedCategory?: "schedule" | "platform") => {
     setMarkingAll(true);
     try {
-      const res = await api.markAllNotificationsRead(scopedCategory);
+      let res;
+      if (scopedCategory === "platform") {
+        await api.markAllNotificationsRead("platform");
+        res = await api.markAllNotificationsRead("security");
+      } else {
+        res = await api.markAllNotificationsRead(scopedCategory);
+      }
       const nowIso = new Date().toISOString();
       setItems((prev) =>
         prev.map((x) => {

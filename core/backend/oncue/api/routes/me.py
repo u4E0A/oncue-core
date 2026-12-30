@@ -176,6 +176,8 @@ async def patch_preferences(
     container: AppContainer = Depends(get_container),
 ) -> dict[str, Any]:
     uid = require_user_id(principal, t("auth.preferences_self_only"), allow_pat=True)
+    if principal.principal_type == "pat" and principal.allowed_scope_ids is not None:
+        raise ForbiddenScopeError(t("privacy.token_scope_denied"))
     user, prefs = container.auth_service.update_preferences(
         uid,
         display_name=body.display_name,
@@ -378,7 +380,9 @@ async def create_token(
         token_type=body.token_type,
         name=body.name,
         permissions=set(body.permissions),
-        allowed_scope_ids=set(body.allowed_scope_ids) if body.allowed_scope_ids else None,
+        allowed_scope_ids=(
+            set(body.allowed_scope_ids) if body.allowed_scope_ids is not None else None
+        ),
         expires_days=body.expires_days,
         bot_kind=body.bot_kind,
         organization_id=body.organization_id,

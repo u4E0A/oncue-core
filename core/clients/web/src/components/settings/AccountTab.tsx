@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { LogOut, ShieldCheck } from "lucide-react";
 import { formatIntlDate, useT } from "../../i18n";
+import { QueryClientContext } from "@tanstack/react-query";
 import { api, formatFriendlyError, setStoredToken } from "../../lib/api";
+import { resetClientSessionState } from "../../lib/sessionReset";
 import type { AuthSessionInfo, Capabilities, User } from "../../lib/types";
 import { useUIStore } from "../../store/uiStore";
 
@@ -21,6 +23,7 @@ export function AccountTab({
   onCloseDialog,
 }: AccountTabProps) {
   const { t, tPlural } = useT();
+  const qc = useContext(QueryClientContext);
   const pushToast = useUIStore((s) => s.pushToast);
 
   const [sessions, setSessions] = useState<AuthSessionInfo[]>([]);
@@ -280,6 +283,7 @@ export function AccountTab({
               onClick={async () => {
                 await api.logoutAll(false).catch(() => {});
                 setStoredToken(null);
+                resetClientSessionState(qc);
                 onCloseDialog();
                 onChanged();
               }}

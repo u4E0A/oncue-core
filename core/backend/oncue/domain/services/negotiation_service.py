@@ -287,6 +287,8 @@ class TaskNegotiationService:
                 raise NotFoundError(t("neg.not_found"))
             if neg.status != "OPEN":
                 raise InvalidStateTransitionError(t("neg.already_resolved"))
+            if task.state in {TaskState.DONE, TaskState.CANCELLED_NOTICE}:
+                raise ValidationError(t("task.edit_closed"))
 
             scope = uow.scopes.get_scope(task.scope_id)
             ensure_permission(principal, "tasks:act", scope_id=task.scope_id)
@@ -419,14 +421,20 @@ class TaskNegotiationService:
         if time_mode is not None:
             task.time_mode = time_mode
             if time_mode in {TimeMode.FLEXIBLE, TimeMode.TBD}:
+                if due_at is not None:
+                    raise ValidationError(t("task.val.summary"))
                 task.due_at = None
         if clear_due_at:
             task.due_at = None
+            if time_mode is None and task.time_mode == TimeMode.EXACT:
+                task.time_mode = TimeMode.TBD
         if due_at is not None:
+            if task.time_mode in {TimeMode.FLEXIBLE, TimeMode.TBD} and time_mode is not None:
+                raise ValidationError(t("task.val.summary"))
             task.due_at = normalize_utc_or_aware(due_at, now)
             if time_mode is None:
                 task.time_mode = TimeMode.EXACT
-        if clear_flex_window_end or (time_mode is not None and time_mode != TimeMode.FLEXIBLE):
+        if clear_flex_window_end or task.time_mode != TimeMode.FLEXIBLE:
             task.flex_window_end = None
         elif flex_window_end is not None:
             task.flex_window_end = normalize_utc_or_aware(flex_window_end, now)
@@ -548,11 +556,23 @@ class TaskNegotiationService:
             task.duration_minutes = max(1, min(MAX_TASK_DURATION_MINUTES, int(changes["duration_minutes"])))
         if "time_mode" in changes and changes["time_mode"]:
             task.time_mode = TimeMode(str(changes["time_mode"]))
-        if "due_at" in changes and changes["due_at"]:
+            if task.time_mode in {TimeMode.FLEXIBLE, TimeMode.TBD}:
+                task.due_at = None
+            if task.time_mode != TimeMode.FLEXIBLE:
+                task.flex_window_end = None
+        if "due_at" in changes and changes["due_at"] and task.time_mode not in {TimeMode.FLEXIBLE, TimeMode.TBD}:
             parsed = datetime.fromisoformat(str(changes["due_at"]))
             task.due_at = normalize_utc_or_aware(parsed, now)
             if "time_mode" not in changes:
                 task.time_mode = TimeMode.EXACT
+        if "flex_window_end" in changes:
+            raw_fwe = changes["flex_window_end"]
+            if not raw_fwe or task.time_mode != TimeMode.FLEXIBLE:
+                task.flex_window_end = None
+            else:
+                task.flex_window_end = normalize_utc_or_aware(datetime.fromisoformat(str(raw_fwe)), now)
+        elif task.time_mode != TimeMode.FLEXIBLE:
+            task.flex_window_end = None
 
         next_assignee = explicit_assignee_id or changes.get("suggested_assignee_id")
         assignee_changed = False

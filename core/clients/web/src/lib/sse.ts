@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useUIStore } from "../store/uiStore";
 import { getAcceptLanguage, t } from "../i18n";
 import { getStoredToken, parseApiProblemResponse, setStoredToken } from "./api";
+import { resetClientSessionState } from "./sessionReset";
 import { showDesktopNotification } from "./desktopNotifications";
 import type { LiveStageInfo } from "./types";
 
@@ -170,6 +171,7 @@ export function useRealtimeEvents(userId: string | undefined) {
             refresh(
               "organizations",
               "scopes",
+              "members-all",
               "my-invites",
               "tokens",
               "orgSync",
@@ -177,6 +179,19 @@ export function useRealtimeEvents(userId: string | undefined) {
               "scopeInvitesSync",
               "billingSync"
             );
+            if (parsed.event_type === "organization.member_removed") {
+              const targetUid = String(parsed.payload?.user_id || "");
+              const store = useUIStore.getState();
+              if (targetUid === userId && store.activeNav.startsWith("team:")) {
+                const navScopeId = store.activeNav.slice(5);
+                const cachedScopes = qc.getQueryData<{ items?: Array<{ scope_id: string; organization_id?: string | null }> }>(["scopes"]);
+                const match = cachedScopes?.items?.find((s) => s.scope_id === navScopeId);
+                const removedOrgId = String(parsed.payload?.org_id || "");
+                if (!match || (removedOrgId && match.organization_id === removedOrgId)) {
+                  store.setActiveNav("me");
+                }
+              }
+            }
           } else if (parsed.event_type === "bot.grant_updated") {
             refresh("tokens", "organizations", "scopes", "tokensSync", "orgSync");
           } else if (parsed.event_type === "notification.created") {
@@ -321,6 +336,7 @@ export function useRealtimeEvents(userId: string | undefined) {
             if (resp.status === 401) {
               closed = true;
               setStoredToken(null);
+              resetClientSessionState(qc);
               setSseStatus("unauthorized");
               setLiveStage(null);
               void qc.invalidateQueries({ queryKey: ["me"] });

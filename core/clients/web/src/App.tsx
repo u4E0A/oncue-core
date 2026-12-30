@@ -2,14 +2,14 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "rea
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, MotionConfig } from "motion/react";
 import { useShallow } from "zustand/react/shallow";
-import { clearInMemoryAdminToken } from "./lib/adminToken";
+import { resetClientSessionState } from "./lib/sessionReset";
 import { api, ApiProblemError, formatFriendlyError, setStoredToken } from "./lib/api";
 import { projectTaskToDaySegments } from "./lib/dateUtils";
 import { FADE_QUICK } from "./lib/motion";
-import { useRealtimeEvents } from "./lib/sse";
+import { useRealtimeEvents, type SseStatus } from "./lib/sse";
 import { initTheme } from "./lib/theme";
 import { isServerVersionUnsupported } from "./lib/versionGate";
-import type { Capabilities, DraftProposal, InvitePreview, TaskCard, User } from "./lib/types";
+import type { Capabilities, DraftProposal, InvitePreview, LiveStageInfo, TaskCard, User } from "./lib/types";
 import { useInitialUrlEffects } from "./hooks/useInitialUrlEffects";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useTodayDateKey } from "./hooks/useMinuteClock";
@@ -65,6 +65,11 @@ const LazyTaskNegotiateDialog = lazy(() =>
     default: m.TaskNegotiateDialog,
   }))
 );
+const LazyRebalanceInitiateDialog = lazy(() =>
+  import("./components/RebalanceInitiateDialog").then((m) => ({
+    default: m.RebalanceInitiateDialog,
+  }))
+);
 const LazyStatusBoardView = lazy(() =>
   import("./components/StatusBoardView").then((m) => ({ default: m.StatusBoardView }))
 );
@@ -89,6 +94,14 @@ const queryClient = new QueryClient({
   },
 });
 
+interface RealtimeStateProp {
+  reconnecting: boolean;
+  sseStatus: SseStatus;
+  sseNotice: string | null;
+  liveStage: LiveStageInfo | null;
+  reconnectNow: () => void;
+}
+
 interface AuthenticatedWorkspaceProps {
   user: User;
   capabilities: Capabilities | undefined;
@@ -98,6 +111,7 @@ interface AuthenticatedWorkspaceProps {
   acceptingInvite: boolean;
   onClearPendingInvite: () => void;
   onSetAcceptingInvite: (val: boolean) => void;
+  realtime: RealtimeStateProp;
 }
 
 function AuthenticatedWorkspace({
@@ -109,11 +123,13 @@ function AuthenticatedWorkspace({
   acceptingInvite,
   onClearPendingInvite,
   onSetAcceptingInvite,
+  realtime,
 }: AuthenticatedWorkspaceProps) {
   const { t, tPlural } = useT();
   const qc = useQueryClient();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [negotiateTask, setNegotiateTask] = useState<TaskCard | null>(null);
+  const [rebalanceOpen, setRebalanceOpen] = useState(false);
   const todayKey = useTodayDateKey();
 
   const {
@@ -176,9 +192,7 @@ function AuthenticatedWorkspace({
     }))
   );
 
-  const { reconnecting, sseStatus, sseNotice, liveStage, reconnectNow } = useRealtimeEvents(
-    user.user_id
-  );
+  const { reconnecting, sseStatus, sseNotice, liveStage, reconnectNow } = realtime;
 
   const {
     scopes,
@@ -250,8 +264,7 @@ function AuthenticatedWorkspace({
       if (
         t &&
         (t.assignee_id === user.user_id || t.scope_id.startsWith("personal/")) &&
-        t.state !== "DONE" &&
-        t.state !== "CANCELLED_NOTICE"
+        (t.state === "PENDING_CONFIRM" || t.state === "WAITING" || t.state === "READY")
       ) {
         void handleTaskAction(t, "toggle_rigidity");
       }
@@ -353,24 +366,12 @@ function AuthenticatedWorkspace({
         billingEnabled={Boolean(capabilities?.commercial?.billing_enabled)}
         onLogout={async () => {
           await api.logout().catch(() => {});
-          clearInMemoryAdminToken();
           setStoredToken(null);
-          setComposerDraft("");
-          useUIStore.setState({
-            activeNav: "me",
-            personalScopeId: null,
-            targetScope: "",
-            scopeFilter: "ALL",
-            teamMemberFilter: "ALL",
-            activeRun: null,
-            settingsOpen: false,
-            composerDraft: "",
-          });
-          closeInspector();
+          resetClientSessionState(qc);
           if (typeof window !== "undefined" && window.location.pathname === "/") {
             window.history.replaceState({}, "", "/");
           }
-          void qc.resetQueries();
+          void qc.invalidateQueries({ queryKey: ["me"] });
         }}
         onOpenAdmin={adminAction}
         onCreateScope={async (name) => {
@@ -467,6 +468,7 @@ function AuthenticatedWorkspace({
               teamMemberFilter={teamMemberFilter}
               onSelectTeamMember={setTeamMemberFilter}
               onOpenInviteSettings={() => openSettings("scopes")}
+              onOpenRebalance={() => setRebalanceOpen(true)}
               showCompletedBoard={showCompletedBoard}
               onToggleShowCompletedBoard={toggleShowCompletedBoard}
               hideWaiting={hideWaiting}
@@ -750,7 +752,11 @@ function AuthenticatedWorkspace({
           <Suspense fallback={null}>
             <LazyStagingModal
               run={activeRun}
-              membersMap={membersMap}
+              membersMap={Object.fromEntries(
+                ((activeRun.scope_id ? membersByScope[activeRun.scope_id] : undefined) ?? []).map(
+                  (m) => [m.user_id, m]
+                )
+              )}
               onCommit={async (payload) => {
                 try {
                   await api.resumeRun(activeRun.run_id, payload, activeRun.draft_hash);
@@ -817,6 +823,20 @@ function AuthenticatedWorkspace({
             onSubmitted={() => {
               invalidateAll();
             }}
+          />
+        </Suspense>
+      )}
+
+      {rebalanceOpen && activeTeamScopeId && (
+        <Suspense fallback={null}>
+          <LazyRebalanceInitiateDialog
+            open={rebalanceOpen}
+            onOpenChange={setRebalanceOpen}
+            scopeId={activeTeamScopeId}
+            scopeName={scopesById[activeTeamScopeId]?.name || activeTeamScopeId}
+            members={activeTeamMembers}
+            currentUserId={user.user_id}
+            onCreated={invalidateAll}
           />
         </Suspense>
       )}
@@ -914,6 +934,7 @@ function AppGate() {
   const authenticated = meQuery.isSuccess;
   const user = meQuery.data?.user;
   const capabilities = capQuery.data;
+  const realtime = useRealtimeEvents(user?.user_id);
 
   useEffect(() => {
     if (user?.preferences?.locale) {
@@ -1030,6 +1051,7 @@ function AppGate() {
           }
         }}
         onAuthenticated={() => {
+          resetClientSessionState(qc);
           navigateTo("/");
           void qc.invalidateQueries();
         }}
@@ -1059,6 +1081,7 @@ function AppGate() {
         acceptingInvite={acceptingInvite}
         onClearPendingInvite={() => setPendingInvite(null)}
         onSetAcceptingInvite={setAcceptingInvite}
+        realtime={realtime}
       />
     );
   }

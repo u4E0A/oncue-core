@@ -10,6 +10,8 @@ interface InspectorChecklistSectionProps {
   capabilities?: Capabilities;
   scopeMembers?: ScopeMember[];
   organizationId?: string | null;
+  currentUserId?: string;
+  isScopeAdmin?: boolean;
   checklist: string[];
   setChecklist: Dispatch<SetStateAction<string[]>>;
   draftStep: string;
@@ -29,6 +31,8 @@ export function InspectorChecklistSection({
   capabilities,
   scopeMembers = [],
   organizationId,
+  currentUserId,
+  isScopeAdmin = false,
   checklist,
   setChecklist,
   draftStep,
@@ -175,6 +179,8 @@ export function InspectorChecklistSection({
         capabilities={capabilities}
         scopeMembers={scopeMembers}
         organizationId={organizationId}
+        currentUserId={currentUserId}
+        isScopeAdmin={isScopeAdmin}
         onChanged={onAttachmentsChanged}
       />
     </div>

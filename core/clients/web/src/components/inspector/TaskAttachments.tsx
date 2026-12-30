@@ -17,6 +17,8 @@ interface TaskAttachmentsProps {
   capabilities?: Capabilities;
   scopeMembers?: ScopeMember[];
   organizationId?: string | null;
+  currentUserId?: string;
+  isScopeAdmin?: boolean;
   onChanged: () => void;
 }
 
@@ -25,6 +27,8 @@ export function TaskAttachments({
   capabilities,
   scopeMembers = [],
   organizationId,
+  currentUserId,
+  isScopeAdmin = false,
   onChanged,
 }: TaskAttachmentsProps) {
   const { t } = useT();
@@ -315,6 +319,10 @@ export function TaskAttachments({
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   {!closed &&
+                    (isScopeAdmin ||
+                      (Boolean(currentUserId) &&
+                        att.resource_owner_type === "user" &&
+                        att.resource_owner_id === currentUserId)) &&
                     (Boolean(organizationId) ||
                       scopeMembers.filter((m) => m.status === "ACTIVE").length > 1) && (() => {
                       const ownerChoices = [
@@ -330,6 +338,7 @@ export function TaskAttachments({
                           .filter(
                             (m) =>
                               m.status === "ACTIVE" &&
+                              (isScopeAdmin || m.user_id === currentUserId) &&
                               !(att.resource_owner_type === "user" && m.user_id === att.resource_owner_id)
                           )
                           .map((m) => ({
@@ -377,7 +386,7 @@ export function TaskAttachments({
                                     tone: "success",
                                   });
                                 },
-                                { key: `xfer:${att.attachment_id}` }
+                                { key: `xfer:${att.attachment_id}`, capabilities }
                               );
                             }}
                             className="rounded bg-[#0E7490] px-1.5 py-0.5 text-[10px] font-medium text-white disabled:opacity-50"

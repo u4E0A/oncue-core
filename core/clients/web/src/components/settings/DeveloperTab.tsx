@@ -1,3 +1,4 @@
+import type { Dispatch, SetStateAction } from "react";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import type { ApiTokenItem, Organization, Scope, ScopeMember } from "../../lib/types";
@@ -82,13 +83,16 @@ export function DeveloperTab({
         setTokens={setTokens}
         scopes={scopes}
         orgs={orgs}
+        membersByScope={membersByScope}
+        currentUserId={currentUserId}
         onCopyText={onCopyText}
       />
 
       <DeveloperWebhooksSection
         webhooks={webhooks}
-        setWebhooks={setWebhooks}
+        setWebhooks={setWebhooks as Dispatch<SetStateAction<DeveloperWebhookItem[]>>}
         scopes={scopes}
+        orgs={orgs}
         membersByScope={membersByScope}
         currentUserId={currentUserId}
         onCopyText={onCopyText}

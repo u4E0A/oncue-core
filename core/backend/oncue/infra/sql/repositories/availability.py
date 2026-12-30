@@ -6,7 +6,6 @@ from datetime import datetime
 from typing import Literal
 
 from oncue.domain.models import Rigidity, TimeBlock
-from oncue.infra.sql.dialect import escape_like_pattern
 from oncue.infra.sql.repositories.base import SQLRepository
 from oncue.infra.sql.repositories.mapping import decode_required_datetime
 
@@ -80,8 +79,8 @@ class SQLAvailabilityRepository(SQLRepository):
         self._begin_write()
         self._conn.execute(
             "DELETE FROM global_time_blocks WHERE user_id = ? AND source_type = 'external_cal' "
-            "AND source_id LIKE ? ESCAPE '!'",
-            (user_id, f"{escape_like_pattern(source_prefix)}%"),
+            "AND SUBSTR(source_id, 1, ?) = ?",
+            (user_id, len(source_prefix), source_prefix),
         )
         for blk in blocks:
             self.upsert_task_block(blk)

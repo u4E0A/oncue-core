@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { ensureOptionalNamespace, t } from "../i18n";
 import { api, formatFriendlyError, setStoredToken, setUnauthorizedHandler } from "../lib/api";
+import { resetClientSessionState } from "../lib/sessionReset";
 import type { InvitePreview } from "../lib/types";
 import type { ToastItem } from "../store/uiStore";
 
@@ -52,6 +53,7 @@ export function useInitialUrlEffects({
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setStoredToken(null);
+      resetClientSessionState(qc);
       void qc.invalidateQueries({ queryKey: ["me"] });
       const now = Date.now();
       if (now - lastUnauthorizedAtRef.current > 3000) {

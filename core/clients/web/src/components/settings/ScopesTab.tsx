@@ -46,6 +46,8 @@ export function ScopesTab({
   const [leavingSelf, setLeavingSelf] = useState(false);
   const [confirmLeaveSelf, setConfirmLeaveSelf] = useState(false);
   const [generatedInvite, setGeneratedInvite] = useState<string | null>(null);
+  const [joinInviteInput, setJoinInviteInput] = useState("");
+  const [joiningInvite, setJoiningInvite] = useState(false);
   const [createdBridgeSecret, setCreatedBridgeSecret] = useState<string | null>(null);
   const [outgoingInvites, setOutgoingInvites] = useState<
     Array<{
@@ -210,7 +212,7 @@ export function ScopesTab({
           }))}
           className="min-w-[180px]"
         />
-        {activeScope.effective_tier !== "PERSONAL" && (
+        {activeScope.effective_tier !== "PERSONAL" && canManageGovernance && (
           <button
             type="button"
             onClick={async () => {
@@ -231,6 +233,50 @@ export function ScopesTab({
             {t("settings.scopes.createInvite")}
           </button>
         )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-xs">
+        <input
+          type="text"
+          value={joinInviteInput}
+          onChange={(e) => setJoinInviteInput(e.target.value)}
+          placeholder={t("settings.scopes.joinInvitePlaceholder")}
+          aria-label={t("settings.scopes.joinInvitePlaceholder")}
+          className="cue-field min-w-[180px] flex-1 rounded-lg px-2.5 py-1 text-xs"
+        />
+        <button
+          type="button"
+          disabled={joiningInvite || !joinInviteInput.trim()}
+          onClick={async () => {
+            const raw = joinInviteInput.trim();
+            let code = raw;
+            try {
+              const u = new URL(raw);
+              const q = u.searchParams.get("invite");
+              if (q) code = q.trim();
+            } catch {
+              // raw invite code
+            }
+            if (!code) return;
+            setJoiningInvite(true);
+            try {
+              await api.acceptInvite(code);
+              setJoinInviteInput("");
+              pushToast({ message: t("settings.scopes.joinInviteSuccess"), tone: "success" });
+              onChanged();
+            } catch (err) {
+              pushToast({
+                message: formatFriendlyError(err, t("settings.scopes.joinInviteFailed")),
+                tone: "warn",
+              });
+            } finally {
+              setJoiningInvite(false);
+            }
+          }}
+          className="rounded-lg bg-[#0E7490] px-3 py-1 text-xs font-medium text-white hover:bg-[#155E75] disabled:opacity-45"
+        >
+          {t("settings.scopes.joinInviteBtn")}
+        </button>
       </div>
 
       {activeScope.effective_tier === "PERSONAL" ? (
@@ -337,7 +383,7 @@ export function ScopesTab({
                         name: cleanName,
                         accent_color: accentDraft,
                         default_work_preset: presetDraft,
-                        liaison_user_id: liaisonDraft || null,
+                        ...(liaisonDraft ? { liaison_user_id: liaisonDraft } : {}),
                       });
                       pushToast({
                         message: t("settings.scopes.settingsSaved"),
@@ -406,12 +452,9 @@ export function ScopesTab({
                     size="sm"
                     value={liaisonDraft}
                     onValueChange={setLiaisonDraft}
-                    options={[
-                      { value: "", label: t("settings.scopes.liaisonNone") },
-                      ...activeMembers
-                        .filter((m) => m.status === "ACTIVE")
-                        .map((m) => ({ value: m.user_id, label: m.display_name })),
-                    ]}
+                    options={activeMembers
+                      .filter((m) => m.status === "ACTIVE")
+                      .map((m) => ({ value: m.user_id, label: m.display_name }))}
                   />
                 </div>
               </div>

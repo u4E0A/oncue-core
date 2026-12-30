@@ -184,6 +184,11 @@ class SQLTokenRepository(SQLRepository):
                 """,
                 (revoked_at.isoformat(), revoked_at.isoformat(), scope_id),
             )
+            placeholders = ",".join("?" for _ in token_ids)
+            self._conn.execute(
+                f"UPDATE api_tokens SET grant_version = grant_version + 1 WHERE token_id IN ({placeholders})",
+                tuple(token_ids),
+            )
         return token_ids
 
     def revoke_grants_for_org_user(self, org_id: str, user_id: str, revoked_at: datetime) -> list[str]:

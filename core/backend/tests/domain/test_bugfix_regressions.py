@@ -68,7 +68,9 @@ def test_shared_link_requires_peer_scope_membership(
     p_out = Principal("user", u_outsider.user_id, None, ALL_USER_PERMISSIONS)
 
     s_a = scope_svc.create_scope(p_a, name="Scope A", scope_id="scope_a")
-    s_b = scope_svc.create_scope(p_b, name="Scope B", scope_id="scope_b")
+    s_b = scope_svc.create_scope(p_a, name="Scope B", scope_id="scope_b")
+    _, inv_b = scope_svc.create_invite(p_a, s_b.scope_id)
+    scope_svc.accept_invite(p_b, inv_b)
     scope_svc.set_scope_link(p_a, source_scope_id=s_a.scope_id, target_scope_id=s_b.scope_id, tier=ScopeTier.SHARED)
 
     t_a, _ = task_svc.create_task(p_a, s_a.scope_id, title="秘密计划", assignee_id=u_a.user_id)

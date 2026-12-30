@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from oncue.domain.models import WebhookDelivery, WebhookSubscription
@@ -50,12 +50,12 @@ class SQLWebhookRepository(SQLRepository):
             rows = self._conn.execute(sql).fetchall()
         elif include_inactive:
             rows = self._conn.execute(
-                "SELECT * FROM webhook_subscriptions WHERE (scope_id IS NULL OR scope_id = ?)",
+                "SELECT * FROM webhook_subscriptions WHERE scope_id = ?",
                 (scope_id,),
             ).fetchall()
         else:
             rows = self._conn.execute(
-                "SELECT * FROM webhook_subscriptions WHERE active = 1 AND (scope_id IS NULL OR scope_id = ?)",
+                "SELECT * FROM webhook_subscriptions WHERE active = 1 AND scope_id = ?",
                 (scope_id,),
             ).fetchall()
         return [self._to_sub(r) for r in rows]
@@ -85,12 +85,49 @@ class SQLWebhookRepository(SQLRepository):
         )
         return cur.rowcount > 0
 
-    def deactivate_member_subscriptions(self, scope_id: str, user_id: str) -> int:
+    def cancel_pending_for_webhook(self, webhook_id: str, now: datetime) -> int:
         self._begin_write()
+        cur = self._conn.execute(
+            """
+            UPDATE webhook_deliveries
+            SET status = 'DEAD_LETTER', last_error = 'webhook_deactivated',
+                claimed_by = NULL, claim_expires_at = NULL, updated_at = ?
+            WHERE webhook_id = ? AND status IN ('PENDING', 'RETRYING')
+            """,
+            (now.isoformat(), webhook_id),
+        )
+        return cur.rowcount
+
+    def deactivate_member_subscriptions(
+        self, scope_id: str, user_id: str, now: datetime | None = None
+    ) -> int:
+        self._begin_write()
+        ts = now or datetime.now(UTC)
+        rows = self._conn.execute(
+            "SELECT webhook_id FROM webhook_subscriptions WHERE scope_id = ? AND created_by = ? AND active = 1",
+            (scope_id, user_id),
+        ).fetchall()
         cur = self._conn.execute(
             "UPDATE webhook_subscriptions SET active = 0 WHERE scope_id = ? AND created_by = ? AND active = 1",
             (scope_id, user_id),
         )
+        for r in rows:
+            self.cancel_pending_for_webhook(str(r["webhook_id"]), ts)
+        return cur.rowcount
+
+    def deactivate_scope_subscriptions(self, scope_id: str, now: datetime | None = None) -> int:
+        self._begin_write()
+        ts = now or datetime.now(UTC)
+        rows = self._conn.execute(
+            "SELECT webhook_id FROM webhook_subscriptions WHERE scope_id = ? AND active = 1",
+            (scope_id,),
+        ).fetchall()
+        cur = self._conn.execute(
+            "UPDATE webhook_subscriptions SET active = 0 WHERE scope_id = ? AND active = 1",
+            (scope_id,),
+        )
+        for r in rows:
+            self.cancel_pending_for_webhook(str(r["webhook_id"]), ts)
         return cur.rowcount
 
     def delete_subscription(self, webhook_id: str) -> bool:
@@ -165,6 +202,10 @@ class SQLWebhookRepository(SQLRepository):
             WHERE status IN ('PENDING', 'RETRYING')
               AND (next_retry_at IS NULL OR next_retry_at <= ?)
               AND (claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at <= ?)
+              AND EXISTS (
+                SELECT 1 FROM webhook_subscriptions ws
+                WHERE ws.webhook_id = webhook_deliveries.webhook_id AND ws.active = 1
+              )
             ORDER BY created_at ASC LIMIT ?{suffix}
             """,
             (now_iso, now_iso, limit),
@@ -192,6 +233,10 @@ class SQLWebhookRepository(SQLRepository):
             SELECT * FROM webhook_deliveries
             WHERE status IN ('PENDING', 'RETRYING')
               AND (next_retry_at IS NULL OR next_retry_at <= ?)
+              AND EXISTS (
+                SELECT 1 FROM webhook_subscriptions ws
+                WHERE ws.webhook_id = webhook_deliveries.webhook_id AND ws.active = 1
+              )
             ORDER BY created_at ASC LIMIT ?
             """,
             (now.isoformat(), limit),

@@ -269,6 +269,8 @@ class RebalanceService:
         reason: str | None = None,
     ) -> tuple[RebalanceTransaction, list[DomainEvent]]:
         ensure_permission(principal, "rebalance:act")
+        if principal.principal_type == "bot":
+            raise ForbiddenScopeError(t("rb.bot_denied"))
         now = self._clock.now()
         with self._uow() as uow:
             tx = uow.rebalances.get(rebalance_id)
@@ -283,6 +285,16 @@ class RebalanceService:
             team_a_task = uow.tasks.get_task(tx.team_a_task_id)
             if team_a_task is None:
                 raise NotFoundError(t("rb.original_task_missing"))
+            if principal.allowed_scope_ids is not None and (
+                team_a_task.scope_id not in principal.allowed_scope_ids
+                or tx.team_b_scope_id not in principal.allowed_scope_ids
+            ):
+                raise ForbiddenScopeError(t("privacy.token_scope_denied"))
+            if decision in {"defer", "handoff"} and (
+                team_a_task.state in {TaskState.DONE, TaskState.CANCELLED_NOTICE}
+                or team_a_task.assignee_id != tx.user_id
+            ):
+                raise InvalidStateTransitionError(t("rb.invalid_state"))
 
             events: list[DomainEvent] = []
             if decision == "defer":
@@ -336,11 +348,25 @@ class RebalanceService:
                 )
 
             elif decision == "handoff":
-                if not handoff_to_user_id:
+                clean_handoff = (handoff_to_user_id or "").strip()
+                if not clean_handoff or clean_handoff == "UNASSIGNED" or clean_handoff == tx.user_id:
                     raise ValidationError(t("rb.reassign_target_required"))
+                handoff_to_user_id = clean_handoff
                 target_member = uow.scopes.get_member(team_a_task.scope_id, handoff_to_user_id)
                 if target_member is None:
                     raise ValidationError(t("rb.reassign_not_in_scope"))
+                team_b_end = tx.team_b_start_at + timedelta(minutes=tx.team_b_duration_minutes)
+                handoff_blocks = uow.availability.list_blocks_for_user(
+                    tx.user_id,
+                    from_at=tx.team_b_start_at - timedelta(days=1),
+                    to_at=team_b_end + timedelta(days=1),
+                )
+                if any(
+                    b.rigidity == Rigidity.HARD_LOCK
+                    and not (b.source_type == "task" and b.source_id == team_a_task.task_id)
+                    for b in find_overlapping_blocks(tx.team_b_start_at, team_b_end, handoff_blocks)
+                ):
+                    raise HardLockConflictError(t("rb.slot_locked"))
                 t_prev = team_a_task.version
                 if target_member.status == MemberStatus.SHADOW:
                     team_a_task.assignee_id = handoff_to_user_id
@@ -408,6 +434,8 @@ class RebalanceService:
         reason: str | None = None,
     ) -> tuple[RebalanceTransaction, list[DomainEvent]]:
         ensure_permission(principal, "rebalance:act")
+        if principal.principal_type == "bot":
+            raise ForbiddenScopeError(t("rb.bot_denied"))
         now = self._clock.now()
         with self._uow() as uow:
             tx = uow.rebalances.get(rebalance_id)
@@ -418,8 +446,18 @@ class RebalanceService:
             team_a_task = uow.tasks.get_task(tx.team_a_task_id)
             if team_a_task is None:
                 raise NotFoundError(t("rb.original_task_missing"))
+            if principal.allowed_scope_ids is not None and (
+                team_a_task.scope_id not in principal.allowed_scope_ids
+                or tx.team_b_scope_id not in principal.allowed_scope_ids
+            ):
+                raise ForbiddenScopeError(t("privacy.token_scope_denied"))
             if principal.user_id != team_a_task.creator_id:
                 raise ForbiddenScopeError(t("rb.approve_creator_only"))
+            if decision == "approve" and (
+                team_a_task.state in {TaskState.DONE, TaskState.CANCELLED_NOTICE}
+                or team_a_task.assignee_id != tx.user_id
+            ):
+                raise InvalidStateTransitionError(t("rb.invalid_state"))
 
             prev_ver = tx.version
             events: list[DomainEvent] = []
@@ -504,6 +542,8 @@ class RebalanceService:
 
     def withdraw(self, principal: Principal, rebalance_id: str) -> tuple[RebalanceTransaction, list[DomainEvent]]:
         ensure_permission(principal, "rebalance:act")
+        if principal.principal_type == "bot":
+            raise ForbiddenScopeError(t("rb.bot_denied"))
         now = self._clock.now()
         with self._uow() as uow:
             tx = uow.rebalances.get(rebalance_id)
@@ -513,6 +553,13 @@ class RebalanceService:
                 raise ForbiddenScopeError(t("rb.withdraw_requester_only"))
             if tx.status != RebalanceStatus.AWAITING_TEAM_A:
                 raise InvalidStateTransitionError(t("rb.withdraw_pending_only"))
+            team_a_task = uow.tasks.get_task(tx.team_a_task_id)
+            if principal.allowed_scope_ids is not None and (
+                team_a_task is None
+                or team_a_task.scope_id not in principal.allowed_scope_ids
+                or tx.team_b_scope_id not in principal.allowed_scope_ids
+            ):
+                raise ForbiddenScopeError(t("privacy.token_scope_denied"))
 
             prev_ver = tx.version
             uow.availability.delete_blocks_by_source("rebalance_hold", tx.rebalance_id)

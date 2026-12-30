@@ -21,6 +21,7 @@ interface WorkspaceToolbarProps {
   teamMemberFilter: string;
   onSelectTeamMember: (userId: string) => void;
   onOpenInviteSettings: () => void;
+  onOpenRebalance?: () => void;
   showCompletedBoard: boolean;
   onToggleShowCompletedBoard: () => void;
   hideWaiting: boolean;
@@ -41,6 +42,7 @@ export function WorkspaceToolbar({
   teamMemberFilter,
   onSelectTeamMember,
   onOpenInviteSettings,
+  onOpenRebalance,
   showCompletedBoard,
   onToggleShowCompletedBoard,
   hideWaiting,
@@ -170,6 +172,18 @@ export function WorkspaceToolbar({
             onOpenInvite={onOpenInviteSettings}
           />
         )}
+
+        {activeTeamScopeId &&
+          onOpenRebalance &&
+          activeTeamMembers.some((m) => m.status === "ACTIVE" && m.user_id !== currentUserId) && (
+            <button
+              type="button"
+              onClick={onOpenRebalance}
+              className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#475569] transition-colors hover:border-[#0E7490] hover:text-[#0E7490]"
+            >
+              {t("workspace.rebalance.triggerBtn")}
+            </button>
+          )}
 
         {calMode === "board" && (
           <button

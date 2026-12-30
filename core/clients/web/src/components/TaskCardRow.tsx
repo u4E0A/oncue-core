@@ -91,7 +91,8 @@ export function TaskCardRow({
   const isWaiting = task.state === "WAITING";
   const isFocused = !continuedFromPrev && focusedTaskId === task.task_id;
   const canToggleLock =
-    task.assignee_id === currentUserId || task.scope_id.startsWith("personal/");
+    (task.state === "PENDING_CONFIRM" || task.state === "WAITING" || task.state === "READY") &&
+    (task.assignee_id === currentUserId || task.scope_id.startsWith("personal/"));
   const canAccept = canAcceptTask(task, currentUserId, membersMap);
   const canQuickReschedule =
     Boolean(onQuickReschedule) && canQuickRescheduleTask(task, currentUserId, membersMap);

@@ -11,6 +11,7 @@ from typing import Any
 from oncue.domain.errors import (
     BridgeSignatureInvalidError,
     ForbiddenScopeError,
+    InvalidStateTransitionError,
     NotFoundError,
     ValidationError,
 )
@@ -153,7 +154,10 @@ class WebhookService:
         ):
             return False
         if sub.created_by == principal.user_id:
-            return True
+            mem = uow.scopes.get_member(sub.scope_id, principal.user_id) if principal.user_id else None
+            if mem is not None and mem.status.value == "ACTIVE":
+                return True
+            return self._is_scope_admin(uow, sub.scope_id, principal.user_id)
         return bool(allow_scope_admin and self._is_scope_admin(uow, sub.scope_id, principal.user_id))
 
     def list_subscriptions(self, principal: Principal, scope_id: str | None = None) -> list[WebhookSubscription]:
@@ -161,6 +165,8 @@ class WebhookService:
         if scope_id is not None:
             ensure_permission(principal, "webhooks:manage", scope_id=scope_id)
         with self._uow() as uow:
+            if scope_id is not None and not self._is_scope_admin(uow, scope_id, principal.user_id):
+                require_scope_access(uow, principal, scope_id, write=False, require_exists=False)
             subs = uow.webhooks.list_subscriptions(scope_id, include_inactive=True)
             out: list[WebhookSubscription] = []
             for s in subs:
@@ -196,6 +202,8 @@ class WebhookService:
             if clean_events is not None and not clean_events:
                 clean_events = ["*"]
             uow.webhooks.update_subscription(webhook_id, active=active, events=clean_events)
+            if active is False:
+                uow.webhooks.cancel_pending_for_webhook(webhook_id, self._clock.now())
             uow.commit()
             updated = uow.webhooks.get_subscription(webhook_id)
             if updated is None:
@@ -229,6 +237,8 @@ class WebhookService:
             sub = uow.webhooks.get_subscription(webhook_id)
             if sub is None or not self._can_access_subscription(uow, principal, sub, allow_scope_admin=True):
                 raise NotFoundError(t("integ.webhook_not_found"))
+            if not sub.active:
+                raise ValidationError(t("integ.webhook_not_found"))
             delivery = uow.webhooks.get_delivery(delivery_id)
             if delivery is None or delivery.webhook_id != webhook_id:
                 raise NotFoundError(t("integ.delivery_not_found"))
@@ -416,8 +426,12 @@ class BridgeService:
                 task.due_at = dt if dt.tzinfo else dt.replace(tzinfo=now.tzinfo)
                 task.time_mode = TimeMode.EXACT
             raw_state = body_data.get("state")
+            prev_state = task.state
             if raw_state in {s.value for s in TaskState}:
-                task.state = TaskState(raw_state)
+                next_state = TaskState(raw_state)
+                if prev_state in {TaskState.DONE, TaskState.CANCELLED_NOTICE} and next_state != prev_state:
+                    raise InvalidStateTransitionError(t("task.edit_closed"))
+                task.state = next_state
 
             from oncue.domain.rules.state_machine import validate_task_invariants
 
@@ -430,6 +444,32 @@ class BridgeService:
                 uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
             if task.state != TaskState.READY:
                 uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
+            extra_events: list[DomainEvent] = []
+            if prev_state != TaskState.DONE and task.state == TaskState.DONE:
+                uow.negotiations.close_open_for_task(
+                    task.task_id,
+                    status="WITHDRAWN",
+                    decision="reject",
+                    actor_id=None,
+                    decided_at=now,
+                )
+                from oncue.domain.services.task_actions.completion import _unlock_downstream_tasks
+                from oncue.domain.services.task_actions.context import ActionContext
+
+                unlock_ctx = ActionContext(
+                    uow=uow,
+                    clock=self._clock,
+                    id_gen=self._id_gen,
+                    principal=Principal("bridge", None, bridge_id, frozenset()),
+                    task=task,
+                    expected_version=prev_ver,
+                    previous_state=prev_state,
+                    data={},
+                    now=now,
+                    events=extra_events,
+                    extra_result={},
+                )
+                _unlock_downstream_tasks(unlock_ctx)
             evt = emit_domain_event(
                 uow,
                 self._id_gen,
@@ -441,7 +481,7 @@ class BridgeService:
                 payload={"task_id": task.task_id, "bridge_id": bridge_id, "version": task.version},
             )
             uow.commit()
-            return task, [evt]
+            return task, [evt, *extra_events]
 
 
 def _escape_ics_text(value: str) -> str:
@@ -473,15 +513,16 @@ class CalendarService:
         if not principal.user_id:
             raise ValidationError(t("integ.calendar_user_required"))
         personal_scope = f"personal/{principal.user_id}"
-        if principal.principal_type == "bot":
-            if principal.bot_kind != "personal" or not principal.allow_direct_write:
-                raise ForbiddenScopeError(
-                    t("privacy.bot_personal_endpoint_denied"),
-                    code="BOT_PERSONAL_ENDPOINT_DENIED",
-                )
-            ensure_permission(principal, "tasks:write", scope_id=personal_scope)
-        else:
-            ensure_permission(principal, "tasks:write")
+        if principal.principal_type == "bot" and (
+            principal.bot_kind != "personal" or not principal.allow_direct_write
+        ):
+            raise ForbiddenScopeError(
+                t("privacy.bot_personal_endpoint_denied"),
+                code="BOT_PERSONAL_ENDPOINT_DENIED",
+            )
+        ensure_permission(principal, "tasks:write", scope_id=personal_scope)
+        if principal.allowed_scope_ids is not None and personal_scope not in principal.allowed_scope_ids:
+            raise ForbiddenScopeError(t("privacy.token_scope_denied"))
         now = self._clock.now()
         prefix = f"ext:{source_calendar_id}:"
         blocks: list[TimeBlock] = []

@@ -230,6 +230,18 @@ export const tasksApi = {
       { method: "POST", body: fd }
     );
   },
+  initiateRebalance: (payload: {
+    target_user_id: string;
+    team_b_scope_id: string;
+    team_b_title: string;
+    team_b_checklist?: string[];
+    team_b_start_at: string;
+    team_b_duration_minutes?: number;
+  }) =>
+    request<{ rebalance: RebalanceItem }>("/api/v1/me/rebalance", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   rebalanceDecide: (
     rebalanceId: string,
     payload: { decision: "defer" | "handoff" | "decline"; handoff_to_user_id?: string; reason?: string }

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from oncue.domain.errors import ValidationError
 from oncue.domain.i18n import t
 from oncue.domain.models import (
+    MAX_CHECKLIST_ITEM_VISUAL_UNITS,
     MAX_TASK_DURATION_MINUTES,
     UNDO_GRACE_SECONDS,
     MemberStatus,
@@ -15,9 +16,15 @@ from oncue.domain.models import (
 from oncue.domain.rules.dag import are_all_upstream_done
 from oncue.domain.rules.notifications import build_notification_if_eligible
 from oncue.domain.rules.state_machine import validate_task_invariants
+from oncue.domain.rules.text_width import visual_width
 from oncue.domain.services.common import emit_domain_event, normalize_utc_or_aware
 from oncue.domain.services.task_actions.context import ActionContext
-from oncue.domain.services.task_support import ensure_can_assign, sync_time_block
+from oncue.domain.services.task_support import (
+    ensure_can_assign,
+    find_hard_lock_overlaps,
+    resolve_ready_or_waiting,
+    sync_time_block,
+)
 
 
 def complete(ctx: ActionContext) -> None:
@@ -28,6 +35,13 @@ def complete(ctx: ActionContext) -> None:
     ctx.save()
     uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
     uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
+    uow.negotiations.close_open_for_task(
+        task.task_id,
+        status="WITHDRAWN",
+        decision="reject",
+        actor_id=ctx.principal.user_id,
+        decided_at=now,
+    )
 
     unlocked_ids = _unlock_downstream_tasks(ctx)
     ctx.extra_result["unlocked_task_ids"] = unlocked_ids
@@ -46,7 +60,29 @@ def undo_complete(ctx: ActionContext) -> None:
     task = ctx.task
     uow = ctx.uow
     now = ctx.now
-    task.state = TaskState.READY
+    if ctx.previous_state != TaskState.DONE:
+        raise ValidationError(t("task.edit_closed"))
+    audits = uow.tasks.list_audits(task.task_id)
+    if audits and audits[-1].action in {"cancel", "ack_cancel"}:
+        raise ValidationError(t("task.edit_closed"))
+    all_tasks = {t_item.task_id: t_item for t_item in uow.tasks.list_tasks_in_scope(task.scope_id, include_done=True)}
+    restored_state = resolve_ready_or_waiting(task, all_tasks)
+    if (
+        restored_state == TaskState.READY
+        and task.time_mode == TimeMode.EXACT
+        and task.due_at is not None
+        and task.assignee_id != "UNASSIGNED"
+    ):
+        hard_overlaps, _ = find_hard_lock_overlaps(
+            uow,
+            assignee_id=task.assignee_id,
+            start_at=task.due_at,
+            duration_minutes=task.duration_minutes,
+            exclude_task_id=task.task_id,
+        )
+        if hard_overlaps:
+            restored_state = TaskState.CONFLICT
+    task.state = restored_state
     ctx.save()
 
     # Roll back downstream tasks that became READY from this task and cancel grace notifications
@@ -94,6 +130,13 @@ def complete_and_relay(ctx: ActionContext) -> None:
     ctx.save()
     uow.notifications.cancel_pending_for_task(task.task_id, "DUE_SOON", now)
     uow.notifications.cancel_pending_for_task(task.task_id, "UNLOCKED", now)
+    uow.negotiations.close_open_for_task(
+        task.task_id,
+        status="WITHDRAWN",
+        decision="reject",
+        actor_id=principal.user_id,
+        decided_at=now,
+    )
 
     try:
         next_dur = int(data.get("next_duration_minutes", 60))
@@ -104,7 +147,22 @@ def complete_and_relay(ctx: ActionContext) -> None:
 
     next_due: datetime | None = None
     if data.get("next_due_at"):
-        next_due = normalize_utc_or_aware(datetime.fromisoformat(str(data["next_due_at"])), now)
+        try:
+            next_due = normalize_utc_or_aware(
+                datetime.fromisoformat(str(data["next_due_at"]).replace("Z", "+00:00")),
+                now,
+            )
+        except ValueError as exc:
+            raise ValidationError(t("task.val.summary")) from exc
+
+    raw_checklist = data.get("next_checklist", [])
+    if not isinstance(raw_checklist, list):
+        raise ValidationError(t("task.val.summary"))
+    clean_checklist = [str(c).strip() for c in raw_checklist if str(c).strip()]
+    if len(clean_checklist) > 3 or any(
+        visual_width(item) > MAX_CHECKLIST_ITEM_VISUAL_UNITS for item in clean_checklist
+    ):
+        raise ValidationError(t("task.val.summary"))
 
     relay_fact_refs = list(task.fact_refs)
     loaded_facts = uow.facts.get_facts_by_ids(relay_fact_refs)
@@ -116,18 +174,29 @@ def complete_and_relay(ctx: ActionContext) -> None:
         elif fid in task.fact_ack_versions:
             relay_fact_acks[fid] = task.fact_ack_versions[fid]
 
+    relay_state = (
+        TaskState.READY
+        if next_uid == principal.user_id or next_member.status == MemberStatus.SHADOW
+        else TaskState.PENDING_CONFIRM
+    )
+    if relay_state == TaskState.READY and next_due is not None and next_uid != "UNASSIGNED":
+        relay_overlaps, _ = find_hard_lock_overlaps(
+            uow,
+            assignee_id=next_uid,
+            start_at=next_due,
+            duration_minutes=next_dur,
+        )
+        if relay_overlaps:
+            relay_state = TaskState.CONFLICT
+
     relay_task = TaskCard(
         task_id=ctx.id_gen.new_id("task"),
         scope_id=task.scope_id,
         creator_id=principal.user_id or task.creator_id,
         assignee_id=next_uid,
-        state=(
-            TaskState.READY
-            if next_uid == principal.user_id or next_member.status == MemberStatus.SHADOW
-            else TaskState.PENDING_CONFIRM
-        ),
+        state=relay_state,
         title=next_title,
-        checklist=[str(c).strip() for c in data.get("next_checklist", []) if str(c).strip()],
+        checklist=clean_checklist,
         due_at=next_due,
         duration_minutes=next_dur,
         time_mode=TimeMode.EXACT if next_due else TimeMode.TBD,

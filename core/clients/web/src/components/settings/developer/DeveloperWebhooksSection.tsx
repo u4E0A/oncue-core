@@ -1,8 +1,9 @@
+import type { Dispatch, SetStateAction } from "react";
 import { useRef, useState } from "react";
 import { Copy, RotateCw, Trash2, Webhook } from "lucide-react";
 import { useT } from "../../../i18n";
 import { api, formatFriendlyError, validateHttpUrlInput } from "../../../lib/api";
-import type { Scope, ScopeMember, WebhookDeliveryItem } from "../../../lib/types";
+import type { Organization, Scope, ScopeMember, WebhookDeliveryItem } from "../../../lib/types";
 import { useUIStore } from "../../../store/uiStore";
 import { CueSelect } from "../../ui/CueSelect";
 import { InlineConfirm } from "../../ui/InlineConfirm";
@@ -33,8 +34,9 @@ const WEBHOOK_EVENT_OPTIONS = [
 
 interface DeveloperWebhooksSectionProps {
   webhooks: DeveloperWebhookItem[];
-  setWebhooks: (items: DeveloperWebhookItem[]) => void;
+  setWebhooks: Dispatch<SetStateAction<DeveloperWebhookItem[]>>;
   scopes?: Scope[];
+  orgs?: Organization[];
   membersByScope?: Record<string, ScopeMember[]>;
   currentUserId?: string;
   onCopyText: (txt: string, label: string) => Promise<void>;
@@ -44,6 +46,7 @@ export function DeveloperWebhooksSection({
   webhooks,
   setWebhooks,
   scopes = [],
+  orgs = [],
   membersByScope = {},
   currentUserId,
   onCopyText,
@@ -57,6 +60,9 @@ export function DeveloperWebhooksSection({
   const [webhookError, setWebhookError] = useState<string | null>(null);
   const [revealedWebhookSecret, setRevealedWebhookSecret] = useState<string | null>(null);
   const [confirmDeleteWebhookId, setConfirmDeleteWebhookId] = useState<string | null>(null);
+  const [editingEventsId, setEditingEventsId] = useState<string | null>(null);
+  const [editingEventsDraft, setEditingEventsDraft] = useState<string[]>(["*"]);
+  const [savingEventsId, setSavingEventsId] = useState<string | null>(null);
   const [expandedWebhookId, setExpandedWebhookId] = useState<string | null>(null);
   const [deliveriesByWebhook, setDeliveriesByWebhook] = useState<
     Record<string, WebhookDeliveryItem[]>
@@ -73,7 +79,19 @@ export function DeveloperWebhooksSection({
     if (w.created_by === currentUserId) return true;
     if (!w.scope_id) return false;
     const mem = (membersByScope[w.scope_id] || []).find((m) => m.user_id === currentUserId);
-    return Boolean(mem && mem.status === "ACTIVE" && (mem.role === "OWNER" || mem.role === "ADMIN"));
+    if (mem && mem.status === "ACTIVE" && (mem.role === "OWNER" || mem.role === "ADMIN")) {
+      return true;
+    }
+    const sc = scopes.find((s) => s.scope_id === w.scope_id);
+    if (sc?.organization_id) {
+      return orgs.some(
+        (o) =>
+          o.org_id === sc.organization_id &&
+          o.status === "active" &&
+          (o.my_role === "OWNER" || o.my_role === "ADMIN")
+      );
+    }
+    return false;
   };
 
   const toggleEvent = (ev: string) => {
@@ -278,8 +296,8 @@ export function DeveloperWebhooksSection({
                             const res = await api.updateWebhook(w.webhook_id, {
                               active: nextActive,
                             });
-                            setWebhooks(
-                              webhooks.map((item) =>
+                            setWebhooks((prev) =>
+                              prev.map((item) =>
                                 item.webhook_id === w.webhook_id
                                   ? { ...item, ...res.webhook }
                                   : item
@@ -308,6 +326,20 @@ export function DeveloperWebhooksSection({
                         {w.active
                           ? t("settings.dev.webhookPause")
                           : t("settings.dev.webhookResume")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (editingEventsId === w.webhook_id) {
+                            setEditingEventsId(null);
+                          } else {
+                            setEditingEventsId(w.webhook_id);
+                            setEditingEventsDraft(w.events.length > 0 ? [...w.events] : ["*"]);
+                          }
+                        }}
+                        className="text-[11px] text-[#475569] hover:text-[#0E7490]"
+                      >
+                        {t("settings.dev.webhookEditEvents")}
                       </button>
                       <button
                         type="button"
@@ -355,6 +387,75 @@ export function DeveloperWebhooksSection({
                     </div>
                   )}
                 </div>
+                {canManage && editingEventsId === w.webhook_id && (
+                  <div className="mt-2 flex flex-col gap-2 border-t border-[#F1F5F9] pt-2 text-[10px]">
+                    <div className="flex flex-wrap gap-1">
+                      {["*", ...WEBHOOK_EVENT_OPTIONS].map((ev) => {
+                        const active = editingEventsDraft.includes(ev);
+                        return (
+                          <button
+                            key={ev}
+                            type="button"
+                            onClick={() =>
+                              setEditingEventsDraft((prev) => {
+                                if (ev === "*") return ["*"];
+                                const base = prev.filter((x) => x !== "*");
+                                const next = base.includes(ev)
+                                  ? base.filter((x) => x !== ev)
+                                  : [...base, ev];
+                                return next.length === 0 ? ["*"] : next;
+                              })
+                            }
+                            className={`rounded-full border px-2 py-0.5 font-mono-num ${
+                              active
+                                ? "border-[#0E7490] bg-[#ECFEFF] text-[#0E7490]"
+                                : "border-[#E2E8F0] bg-white text-[#64748B]"
+                            }`}
+                          >
+                            {ev}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingEventsId(null)}
+                        className="text-[#64748B] hover:text-[#0F172A]"
+                      >
+                        {t("common.action.cancel")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingEventsId === w.webhook_id}
+                        onClick={async () => {
+                          setSavingEventsId(w.webhook_id);
+                          try {
+                            const nextEvs = editingEventsDraft.length > 0 ? editingEventsDraft : ["*"];
+                            const res = await api.updateWebhook(w.webhook_id, { events: nextEvs });
+                            setWebhooks((prev) =>
+                              prev.map((item) =>
+                                item.webhook_id === w.webhook_id ? { ...item, ...res.webhook } : item
+                              )
+                            );
+                            setEditingEventsId(null);
+                            pushToast({ message: t("settings.dev.webhookStatusUpdated"), tone: "success" });
+                          } catch (err) {
+                            pushToast({
+                              message: formatFriendlyError(err, t("settings.dev.webhookStatusFailed")),
+                              tone: "warn",
+                            });
+                          } finally {
+                            setSavingEventsId((cur) => (cur === w.webhook_id ? null : cur));
+                          }
+                        }}
+                        className="rounded bg-[#0E7490] px-2.5 py-0.5 font-medium text-white disabled:opacity-50"
+                      >
+                        {t("common.action.save")}
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {canManage && isExpanded && (
                   <div className="mt-2 border-t border-[#F1F5F9] pt-2 text-[11px]">
                     {loadingDeliveriesId === w.webhook_id ? (

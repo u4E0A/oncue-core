@@ -250,7 +250,8 @@ export function ScopeMembersSection({
         })}
       </div>
 
-      <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3">
+      {(actorMember?.role === "OWNER" || actorMember?.role === "ADMIN" || !currentUserId) && (
+        <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#F4F7FA] p-3">
         <div className="mb-2 flex items-center justify-between gap-2">
           <span className="font-semibold text-[#0F172A]">
             {t("settings.members.searchHeading")}
@@ -378,6 +379,7 @@ export function ScopeMembersSection({
           </div>
         )}
       </div>
+      )}
 
       <div className="mt-2.5 flex flex-wrap gap-2">
         <input

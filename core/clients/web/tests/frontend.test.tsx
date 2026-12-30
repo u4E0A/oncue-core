@@ -175,7 +175,19 @@ describe("OnCue Web HCI behaviors", () => {
     render(
       <Composer
         scopes={SCOPES}
-        membersByScope={MEMBERS}
+        membersByScope={{
+          default: [
+            {
+              scope_id: "default",
+              user_id: "u_secret_pk_1",
+              display_name: "林希",
+              unique_aliases: [],
+              role: "OWNER",
+              status: "ACTIVE",
+            },
+            ...MEMBERS.default,
+          ],
+        }}
         capabilities={undefined}
         currentUserId="u_me"
         liveStage={null}
@@ -198,7 +210,19 @@ describe("OnCue Web HCI behaviors", () => {
     render(
       <Composer
         scopes={SCOPES}
-        membersByScope={MEMBERS}
+        membersByScope={{
+          default: [
+            {
+              scope_id: "default",
+              user_id: "u_secret_pk_1",
+              display_name: "林希",
+              unique_aliases: [],
+              role: "OWNER",
+              status: "ACTIVE",
+            },
+            ...MEMBERS.default,
+          ],
+        }}
         capabilities={undefined}
         currentUserId="u_me"
         liveStage={null}
@@ -515,7 +539,19 @@ describe("Calendar overlap lanes & TaskCardRow 4-element presentation", () => {
           },
         }}
         scopes={SCOPES}
-        membersByScope={MEMBERS}
+        membersByScope={{
+          default: [
+            {
+              scope_id: "default",
+              user_id: "u_secret_pk_1",
+              display_name: "林希",
+              unique_aliases: [],
+              role: "OWNER",
+              status: "ACTIVE",
+            },
+            ...MEMBERS.default,
+          ],
+        }}
         capabilities={undefined}
         onChanged={vi.fn()}
       />

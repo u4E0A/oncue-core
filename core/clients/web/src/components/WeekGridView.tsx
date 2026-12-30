@@ -291,6 +291,14 @@ export function WeekGridView({
   const weekRangeDisplay = weekOffsetPrefix
     ? `${weekOffsetPrefix} · ${weekRangeLabel}`
     : weekRangeLabel;
+  const todayAnchor = useMemo(() => {
+    if (!isNarrow || mobileSpan === 7) return 0;
+    const todayPos = days.findIndex((day) => day.isToday);
+    return Math.max(0, Math.min(7 - mobileSpan, todayPos >= 0 ? todayPos : 0));
+  }, [days, isNarrow, mobileSpan]);
+  const isAtToday =
+    weekOffset === 0 &&
+    (!isNarrow || mobileSpan === 7 || effectiveMobileStart === todayAnchor);
   const currentLineTop = ((nowMinutes - startHour * 60) / 60) * PX_PER_HOUR;
   const nowStamp = `${String(Math.floor(nowMinutes / 60)).padStart(2, "0")}:${String(
     nowMinutes % 60
@@ -302,15 +310,15 @@ export function WeekGridView({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            disabled={weekOffset === 0}
+            disabled={isAtToday}
             onClick={handleResetToToday}
             className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-              weekOffset === 0
+              isAtToday
                 ? "cursor-default border-[#E2E8F0] bg-[#F8FAFC] text-[#94A3B8]"
                 : "border-[#A5F3FC] bg-[#ECFEFF] text-[#0E7490] hover:bg-[#CFFAFE]"
             }`}
           >
-            {weekOffset === 0 ? t("workspace.week.today") : t("workspace.week.backToThisWeek")}
+            {isAtToday ? t("workspace.week.today") : t("workspace.week.backToThisWeek")}
           </button>
           <button
             type="button"

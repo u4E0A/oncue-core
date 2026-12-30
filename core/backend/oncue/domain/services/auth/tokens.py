@@ -152,6 +152,9 @@ class AuthTokensMixin:
 
         effective_bot_kind: BotKind | None = None
         clean_org_id: str | None = None
+        if token_type == "pat" and allowed_scope_ids is not None and len(allowed_scope_ids) == 0:
+            raise ValidationError(t("auth.bot_token_scope_required"))
+
         if token_type == "bot":
             effective_bot_kind = bot_kind or "workspace"
             if effective_bot_kind not in {"personal", "workspace", "organization"}:
@@ -199,6 +202,16 @@ class AuthTokensMixin:
                 and not self._can_manage_org_bots(uow, clean_org_id, principal.user_id)
             ):
                 raise ForbiddenScopeError(t("org.admin_required"))
+
+            if token_type == "pat" and allowed_scope_ids is not None:
+                for sid in sorted(allowed_scope_ids):
+                    if sid == f"personal/{principal.user_id}":
+                        continue
+                    if is_personal_scope(sid):
+                        raise ForbiddenScopeError(t("privacy.personal_owner_only"))
+                    mem = uow.scopes.get_member(sid, principal.user_id)
+                    if mem is None or mem.status != MemberStatus.ACTIVE:
+                        raise ForbiddenScopeError(t("privacy.scope_denied"), meta={"scope_id": sid})
 
             # Validate initial requested scopes and derive default-deny / explicit grants
             uow.tokens.create(tok)
@@ -453,6 +466,10 @@ class AuthTokensMixin:
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
                 raise NotFoundError(t("scope.not_found", scope_id=scope_id))
+            if scope.organization_id:
+                org = uow.organizations.get(scope.organization_id)
+                if org is None or org.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
             if is_personal_scope(scope_id):
                 if (
                     tok.bot_kind != "personal"

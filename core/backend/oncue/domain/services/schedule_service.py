@@ -86,6 +86,8 @@ class ScheduleService:
             items = list(merged.values())
             if principal.allowed_scope_ids is not None:
                 items = [t for t in items if t.scope_id in principal.allowed_scope_ids]
+            if principal.principal_type == "bot":
+                items = [t for t in items if principal.has_perm("schedule:read", scope_id=t.scope_id)]
             if scope_id:
                 items = [t for t in items if t.scope_id == scope_id]
 
@@ -103,16 +105,16 @@ class ScheduleService:
                 else []
             )
             rebalances = uow.rebalances.list_for_user(uid)
-            if principal.allowed_scope_ids is not None:
+            if principal.principal_type == "bot":
+                rebalances = []
+            elif principal.allowed_scope_ids is not None:
                 rb_tasks = uow.tasks.get_tasks_by_ids([rb.team_a_task_id for rb in rebalances])
                 rebalances = [
                     rb
                     for rb in rebalances
                     if rb.team_b_scope_id in principal.allowed_scope_ids
-                    or (
-                        rb_tasks.get(rb.team_a_task_id) is not None
-                        and rb_tasks[rb.team_a_task_id].scope_id in principal.allowed_scope_ids
-                    )
+                    and rb_tasks.get(rb.team_a_task_id) is not None
+                    and rb_tasks[rb.team_a_task_id].scope_id in principal.allowed_scope_ids
                 ]
             return {
                 "scheduled_tasks": scheduled,
@@ -145,14 +147,16 @@ class ScheduleService:
         if not principal.user_id:
             raise ForbiddenScopeError(tr("sched.inbox_user_required"))
         uid = principal.user_id
-        if principal.allowed_scope_ids is not None:
-            uid_scope_filter = principal.allowed_scope_ids
-        elif principal.principal_type == "bot" and principal.bot_scope_grants is not None:
-            uid_scope_filter = frozenset(
+        if principal.principal_type == "bot" and principal.bot_scope_grants is not None:
+            uid_scope_filter: frozenset[str] | None = frozenset(
                 sid
                 for sid, g in principal.bot_scope_grants.items()
-                if g.status == "active" and ("*" in g.permissions or "schedule:read" in g.permissions)
+                if g.status == "active"
+                and (principal.allowed_scope_ids is None or sid in principal.allowed_scope_ids)
+                and principal.has_perm("schedule:read", scope_id=sid)
             )
+        elif principal.allowed_scope_ids is not None:
+            uid_scope_filter = principal.allowed_scope_ids
         else:
             uid_scope_filter = None
 
@@ -192,7 +196,10 @@ class ScheduleService:
             my_rebalances = uow.rebalances.list_for_user(uid)
             team_a_approvals = uow.rebalances.list_awaiting_team_a_for_creator(uid)
             task_negotiations = uow.negotiations.list_open_inbox_for_user(uid)
-            if uid_scope_filter is not None:
+            if principal.principal_type == "bot":
+                my_rebalances = []
+                team_a_approvals = []
+            elif uid_scope_filter is not None:
                 team_a_tasks = uow.tasks.get_tasks_by_ids(
                     [rb.team_a_task_id for rb in [*my_rebalances, *team_a_approvals]]
                 )
@@ -200,20 +207,17 @@ class ScheduleService:
                     rb
                     for rb in my_rebalances
                     if rb.team_b_scope_id in uid_scope_filter
-                    or (
-                        team_a_tasks.get(rb.team_a_task_id) is not None
-                        and team_a_tasks[rb.team_a_task_id].scope_id in uid_scope_filter
-                    )
+                    and team_a_tasks.get(rb.team_a_task_id) is not None
+                    and team_a_tasks[rb.team_a_task_id].scope_id in uid_scope_filter
                 ]
                 team_a_approvals = [
                     rb
                     for rb in team_a_approvals
                     if rb.team_b_scope_id in uid_scope_filter
-                    or (
-                        team_a_tasks.get(rb.team_a_task_id) is not None
-                        and team_a_tasks[rb.team_a_task_id].scope_id in uid_scope_filter
-                    )
+                    and team_a_tasks.get(rb.team_a_task_id) is not None
+                    and team_a_tasks[rb.team_a_task_id].scope_id in uid_scope_filter
                 ]
+            if uid_scope_filter is not None:
                 task_negotiations = [n for n in task_negotiations if n.scope_id in uid_scope_filter]
             return {
                 "cancelled_notices": cancelled_notices,
@@ -328,10 +332,12 @@ class ScheduleService:
             if principal.principal_type == "bot" and principal.bot_kind != "personal":
                 scope_ids = [s for s in scope_ids if not is_personal_scope(s)]
 
-            tasks = uow.tasks.search_tasks(q, scope_ids, include_archive=include_archive, limit=limit)
+            task_scope_ids = [s for s in scope_ids if principal.has_perm("tasks:read", scope_id=s)]
+            fact_scope_ids = [s for s in scope_ids if principal.has_perm("facts:read", scope_id=s)]
+            tasks = uow.tasks.search_tasks(q, task_scope_ids, include_archive=include_archive, limit=limit)
             facts = [
                 f
-                for f in uow.facts.list_all_accessible_facts([s for s in scope_ids if not is_personal_scope(s)])
+                for f in uow.facts.list_all_accessible_facts(fact_scope_ids)
                 if q.lower() in f.label.lower() or q.lower() in f.definition.lower() or q.lower() in f.value.lower()
             ][:10]
             seen_members: dict[str, SearchMemberHit] = {}

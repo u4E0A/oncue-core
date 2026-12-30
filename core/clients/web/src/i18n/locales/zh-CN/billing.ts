@@ -272,6 +272,9 @@ const billingZh = {
   "billing.checkout.terminalDesc": "当前订单状态：{status}",
   "billing.admOrders.deferredConflictOrders": "待对账订单",
   "billing.admOrders.filterDeferredConflict": "已支付（待对账）",
+  "billing.admOrders.reconciledToast": "订单对账状态已更新",
+  "billing.admOrders.reconcileResolve": "标记已核销",
+  "billing.admOrders.reconcileRefund": "标记已退款",
 } as const satisfies Record<keyof typeof billingEn, string>;
 
 const _check: AssertCatalogMatch<typeof billingEn, typeof billingZh> = billingZh;

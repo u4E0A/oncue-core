@@ -552,6 +552,10 @@ class ScopeService:
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
                 raise NotFoundError(t("scope.not_found", scope_id=scope_id))
+            if scope.organization_id:
+                org = uow.organizations.get(scope.organization_id)
+                if org is None or org.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
             actor_mem = uow.scopes.get_member(scope_id, principal.user_id)
             if not self._is_org_admin_for_scope(uow, scope, principal.user_id):
                 ensure_scope_access(principal, scope_id, is_member=actor_mem is not None, write=True)
@@ -658,6 +662,10 @@ class ScopeService:
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
                 raise NotFoundError(t("scope.not_found", scope_id=scope_id))
+            if scope.organization_id:
+                org = uow.organizations.get(scope.organization_id)
+                if org is None or org.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
             actor_mem = uow.scopes.get_member(scope_id, principal.user_id)
             if not self._is_org_admin_for_scope(uow, scope, principal.user_id):
                 ensure_scope_access(principal, scope_id, is_member=actor_mem is not None, write=True)
@@ -1015,6 +1023,26 @@ class ScopeService:
             uow.commit()
             return inv, [ev]
 
+    def _require_scope_admin_or_org_admin(
+        self,
+        uow: UnitOfWork,
+        principal: Principal,
+        scope: Scope,
+    ) -> ScopeMember | None:
+        if principal.principal_type == "bot" or not principal.user_id:
+            raise ForbiddenScopeError(t("scope.member_manage_user_required"))
+        if scope.organization_id:
+            org = uow.organizations.get(scope.organization_id)
+            if org is None or org.status != "active":
+                raise ValidationError(t("org.archived_readonly"))
+        is_org_admin = self._is_org_admin_for_scope(uow, scope, principal.user_id)
+        actor_member = uow.scopes.get_member(scope.scope_id, principal.user_id)
+        if not is_org_admin:
+            ensure_scope_access(principal, scope.scope_id, is_member=actor_member is not None, write=True)
+            if actor_member is None or actor_member.role not in {"OWNER", "ADMIN"}:
+                raise ForbiddenScopeError(t("scope.governance_admin_only"))
+        return actor_member
+
     def set_scope_link(
         self,
         principal: Principal,
@@ -1029,9 +1057,15 @@ class ScopeService:
         if is_personal_scope(source_scope_id) or is_personal_scope(target_scope_id):
             raise ValidationError(t("scope.personal_no_external_share"))
         with self._uow() as uow:
-            if uow.scopes.get_scope(source_scope_id) is None or uow.scopes.get_scope(target_scope_id) is None:
+            source_scope = uow.scopes.get_scope(source_scope_id)
+            target_scope = uow.scopes.get_scope(target_scope_id)
+            if source_scope is None or target_scope is None:
                 raise NotFoundError(t("scope.link_scope_missing"))
-            require_scope_access(uow, principal, source_scope_id, write=True, require_exists=False)
+            self._require_scope_admin_or_org_admin(uow, principal, source_scope)
+            if tier == ScopeTier.SHARED:
+                ensure_permission(principal, "scopes:admin", scope_id=target_scope_id)
+                self._require_scope_admin_or_org_admin(uow, principal, target_scope)
+            uow.scopes.delete_link(target_scope_id, source_scope_id)
             link = ScopeLink(
                 source_scope_id=source_scope_id,
                 target_scope_id=target_scope_id,
@@ -1052,10 +1086,13 @@ class ScopeService:
         if source_scope_id == target_scope_id:
             raise ValidationError(t("scope.link_self_denied"))
         with self._uow() as uow:
-            require_scope_access(uow, principal, source_scope_id, write=True, require_exists=True)
-            deleted = uow.scopes.delete_link(source_scope_id, target_scope_id) or uow.scopes.delete_link(
-                target_scope_id, source_scope_id
-            )
+            source_scope = uow.scopes.get_scope(source_scope_id)
+            if source_scope is None:
+                raise NotFoundError(t("scope.not_found_plain"))
+            self._require_scope_admin_or_org_admin(uow, principal, source_scope)
+            d1 = uow.scopes.delete_link(source_scope_id, target_scope_id)
+            d2 = uow.scopes.delete_link(target_scope_id, source_scope_id)
+            deleted = d1 or d2
             uow.commit()
             return deleted
 
@@ -1112,8 +1149,15 @@ class ScopeService:
     ) -> tuple[Scope, list[DomainEvent]]:
         ensure_permission(principal, "scopes:admin", scope_id=scope_id)
         with self._uow() as uow:
-            scope, _, _, actor_member = require_scope_access(uow, principal, scope_id, write=True)
-            assert scope is not None
+            scope = uow.scopes.get_scope(scope_id)
+            if scope is None:
+                raise NotFoundError(t("scope.not_found_plain"))
+            if is_personal_scope(scope_id):
+                _, _, _, actor_member = require_scope_access(uow, principal, scope_id, write=True)
+                is_org_admin = False
+            else:
+                actor_member = self._require_scope_admin_or_org_admin(uow, principal, scope)
+                is_org_admin = self._is_org_admin_for_scope(uow, scope, principal.user_id)
 
             changing_governance = any(
                 v is not None
@@ -1127,7 +1171,7 @@ class ScopeService:
             if changing_governance:
                 if is_personal_scope(scope_id):
                     raise ValidationError(t("scope.personal_no_governance"))
-                if not can_manage_scope_governance(actor_member):
+                if not is_org_admin and not can_manage_scope_governance(actor_member):
                     raise ForbiddenScopeError(t("scope.governance_admin_only"))
                 scope.governance = apply_governance_patch(
                     scope.governance,
@@ -1140,9 +1184,17 @@ class ScopeService:
             if name is not None and name.strip():
                 scope.name = name.strip()[:40]
             if liaison_user_id is not None:
-                if is_personal_scope(scope_id) and liaison_user_id != scope.liaison_user_id:
-                    raise ValidationError(t("scope.personal_no_external_member"))
-                scope.liaison_user_id = liaison_user_id
+                clean_liaison = liaison_user_id.strip()
+                if is_personal_scope(scope_id):
+                    if clean_liaison != scope.liaison_user_id:
+                        raise ValidationError(t("scope.personal_no_external_member"))
+                else:
+                    if not clean_liaison:
+                        raise ValidationError(t("scope.member_not_found"))
+                    liaison_mem = uow.scopes.get_member(scope_id, clean_liaison)
+                    if liaison_mem is None or liaison_mem.status != MemberStatus.ACTIVE:
+                        raise ValidationError(t("scope.member_not_found"))
+                    scope.liaison_user_id = clean_liaison
             if accent_color is not None:
                 scope.accent_color = accent_color
             if default_work_preset is not None:
@@ -1179,12 +1231,18 @@ class ScopeService:
         new_role: ScopeRole,
     ) -> tuple[ScopeMember, list[DomainEvent]]:
         ensure_permission(principal, "scopes:admin", scope_id=scope_id)
+        if not principal.user_id or principal.principal_type == "bot":
+            raise ForbiddenScopeError(t("scope.member_manage_user_required"))
         if is_personal_scope(scope_id):
             raise ValidationError(t("scope.personal_no_roles"))
         with self._uow() as uow:
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
                 raise NotFoundError(t("scope.not_found_plain"))
+            if scope.organization_id:
+                org = uow.organizations.get(scope.organization_id)
+                if org is None or org.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
             members = uow.scopes.list_members(scope_id)
             actor_member = next((m for m in members if m.user_id == principal.user_id), None)
             is_org_admin = self._is_org_admin_for_scope(uow, scope, principal.user_id)
@@ -1255,9 +1313,16 @@ class ScopeService:
             scope = uow.scopes.get_scope(scope_id)
             if scope is None:
                 raise NotFoundError(t("scope.not_found_plain"))
+            if scope.organization_id:
+                org = uow.organizations.get(scope.organization_id)
+                if org is None or org.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
             members = uow.scopes.list_members(scope_id)
             actor_member = next((m for m in members if m.user_id == principal.user_id), None)
             is_org_admin = self._is_org_admin_for_scope(uow, scope, principal.user_id)
+            is_self = member_user_id == principal.user_id
+            if not is_self:
+                ensure_permission(principal, "scopes:admin", scope_id=scope_id)
             if not is_org_admin:
                 ensure_scope_access(principal, scope_id, is_member=actor_member is not None, write=True)
 
@@ -1265,7 +1330,6 @@ class ScopeService:
             if target_member is None:
                 raise NotFoundError(t("scope.member_not_found"))
 
-            is_self = member_user_id == principal.user_id
             owner_count = sum(1 for m in members if m.role == "OWNER")
             if not is_self and not is_org_admin:
                 if actor_member is None or actor_member.role not in {"OWNER", "ADMIN"}:

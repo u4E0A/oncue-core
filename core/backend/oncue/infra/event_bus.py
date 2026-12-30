@@ -1010,7 +1010,24 @@ class HybridEventBus:
                 key = (scope_id, uid)
                 if key not in member_cache:
                     m = uow.scopes.get_member(scope_id, uid)
-                    member_cache[key] = bool(m is not None and m.status.value == "ACTIVE")
+                    if m is not None and m.status.value == "ACTIVE":
+                        member_cache[key] = True
+                    else:
+                        sc = uow.scopes.get_scope(scope_id)
+                        if sc is not None and sc.organization_id:
+                            org = uow.organizations.get(sc.organization_id)
+                            org_mem = (
+                                uow.organizations.get_member(sc.organization_id, uid)
+                                if org is not None and org.status == "active"
+                                else None
+                            )
+                            member_cache[key] = bool(
+                                org_mem is not None
+                                and org_mem.status == "active"
+                                and org_mem.role in {"OWNER", "ADMIN"}
+                            )
+                        else:
+                            member_cache[key] = False
                 return member_cache[key]
 
             def _can_receive_unscoped_sub(creator_uid: str, ev: DomainEvent) -> bool:

@@ -179,6 +179,11 @@ class AttachmentService:
                 raise NotFoundError(t("task.not_found"))
             ensure_permission(principal, "tasks:write", scope_id=task.scope_id)
             require_scope_access(uow, principal, task.scope_id, write=True, require_exists=False)
+            scope_obj = uow.scopes.get_scope(task.scope_id)
+            if scope_obj is not None and scope_obj.organization_id:
+                org_obj = uow.organizations.get(scope_obj.organization_id)
+                if org_obj is None or org_obj.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
 
             existing_count = uow.attachments.count_for_task(task_id)
             if existing_count >= self._max_per_task:
@@ -309,12 +314,25 @@ class AttachmentService:
             if att is None:
                 raise NotFoundError(t("attachment.not_found"))
             member = uow.scopes.get_member(att.scope_id, principal.user_id)
-            ensure_scope_access(principal, att.scope_id, is_member=member is not None, write=True)
-            is_allowed = (
-                principal.user_id == att.resource_owner_id
-                or (member is not None and member.role in {"OWNER", "ADMIN"})
+            scope = uow.scopes.get_scope(att.scope_id)
+            is_org_admin = False
+            if scope is not None and scope.organization_id:
+                org = uow.organizations.get(scope.organization_id)
+                if org is None or org.status != "active":
+                    raise ValidationError(t("org.archived_readonly"))
+                org_mem = uow.organizations.get_member(scope.organization_id, principal.user_id)
+                is_org_admin = bool(
+                    org_mem is not None and org_mem.status == "active" and org_mem.role in {"OWNER", "ADMIN"}
+                )
+            if not is_org_admin:
+                ensure_scope_access(principal, att.scope_id, is_member=member is not None, write=True)
+            is_scope_admin = bool(
+                is_org_admin or (member is not None and member.role in {"OWNER", "ADMIN"})
             )
+            is_allowed = principal.user_id == att.resource_owner_id or is_scope_admin
             if not is_allowed:
+                raise ForbiddenScopeError(t("attachment.transfer_denied"))
+            if to_owner_type == "user" and to_owner_id != principal.user_id and not is_scope_admin:
                 raise ForbiddenScopeError(t("attachment.transfer_denied"))
 
             if to_owner_type == "user":
@@ -322,7 +340,6 @@ class AttachmentService:
                 if tm is None or tm.status.value != "ACTIVE":
                     raise ValidationError(t("attachment.transfer_target_invalid"))
             else:
-                scope = uow.scopes.get_scope(att.scope_id)
                 if scope is None or scope.organization_id != to_owner_id:
                     raise ValidationError(t("attachment.transfer_target_invalid"))
 
